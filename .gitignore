@@ -1,0 +1,57 @@
+# 大文件与产物不进仓库（另行分发）
+dist/
+build/
+out/
+generated-images/
+searched-images/
+screenshots/
+*.zip
+*.exe
+*.blockmap
+*.msi
+*.dmg
+*.ipa
+*.app
+
+# 依赖
+node_modules/
+
+# 本机运行产物
+*.log
+logs/**/*.log
+data/
+backups/
+certs/
+*.local
+*.local.json
+
+# 用户数据与敏感信息（真实令牌/证书只存在于用户数据目录，本就不在项目内）
+.env
+.env.*
+!.env.example
+*.p12
+*.mobileprovision
+*.cer
+*.crt
+*.pem
+*.key
+*.pfx
+*.p8
+*.jks
+*.keystore
+*.ppk
+id_rsa*
+*.token
+*.secret
+p12_base64.txt
+profile_base64.txt
+
+# 系统杂项
+.DS_Store
+Thumbs.db
+
+# 个人设计画布/临时工作文件（不进版本库）
+*.miora
+
+# 个人 AI 助手会话记忆（仅本机保留，不进版本库）
+.workbuddy/

@@ -1,0 +1,673 @@
+// 页面渲染：每个分区一个函数，结构统一
+//
+// 分区：首页 / 成员 / 派发 / 运行 / 审核 / 历史 / MCP / 资料库 / 设置
+'use strict';
+
+/** 当前项目 */
+function proj() {
+  const ps = DATA.projects && DATA.projects.projects ? DATA.projects.projects : [];
+  const id = DATA.currentProjectId;
+  return (id && ps.find(p => p.id === id)) || ps[0] || null;
+}
+
+/** 当前项目任务 */
+function tasks() {
+  const p = proj();
+  return p && Array.isArray(p.tasks) ? p.tasks : [];
+}
+
+/** 查找任务 */
+function findTask(id) {
+  return tasks().find(t => t.id === id);
+}
+
+/** 查找成员 */
+function member(name) {
+  return (DATA.members || []).find(m => m.name === name);
+}
+
+/** 统计 */
+function stats() {
+  const ts = tasks();
+  return {
+    total: ts.length,
+    running: ts.filter(t => t.status === '运行中').length,
+    handoff: ts.filter(t => t.status === '等待交接' || t.status === '等待人工确认').length,
+    done: ts.filter(t => t.status === '已完成').length,
+    failed: ts.filter(t => t.status === '失败').length
+  };
+}
+
+// ============ 首页 ============
+
+function renderHome() {
+  const ts = tasks();
+  const s = stats();
+  const p = proj();
+  const memberCount = (DATA.members || []).length;
+  return `
+  <div class="page-head">
+    <img src="${A}dashboard.png" alt="">
+    <div><h1>${esc(p ? p.name : '项目')}</h1>
+      <div class="desc">${s.total} 项任务 · ${memberCount} 名成员 · 原件只读，产物写入输出目录</div></div>
+    <img class="hero-mini" src="${A}hero.png" alt="">
+  </div>
+  <div class="grid g4" style="margin-bottom:15px">
+    <div class="stat"><div class="lbl">任务总数</div><div class="val">${s.total}</div></div>
+    <div class="stat"><div class="lbl">运行中</div><div class="val">${s.running}</div></div>
+    <div class="stat"><div class="lbl">等待交接/确认</div><div class="val">${s.handoff}</div></div>
+    <div class="stat"><div class="lbl">已完成</div><div class="val">${s.done}</div></div>
+  </div>
+  <div class="card">
+    <div class="sec-title"><img src="${A}dashboard.png" alt=""><h2>任务清单</h2></div>
+    ${ts.length ? `<div class="tablewrap"><table>
+      <thead><tr><th>编号</th><th>设备编号</th><th>任务</th><th>负责人</th>
+        <th>预期交付物</th><th>依据</th><th>审核状态</th><th>任务状态</th></tr></thead>
+      <tbody>${ts.map(t => `
+        <tr data-task="${esc(t.id)}">
+          <td class="mono">${esc(t.id)}</td>
+          <td>${esc(t.device || '待补')}</td>
+          <td class="wrap">${esc(t.title)}</td>
+          <td>${esc(t.owner)}</td>
+          <td class="wrap">${esc(t.expect || '—')}</td>
+          <td class="wrap">${esc(t.basis || '—')}</td>
+          <td>${statusTag(t.review || '待确认')}</td>
+          <td>${statusTag(t.status || '空闲')}</td>
+        </tr>`).join('')}</tbody></table></div>`
+      : emptyBlock('dashboard.png', '还没有任务', '点右上角「新建任务」开始，或在派发区领取')}
+  </div>`;
+}
+
+// ============ 成员管理 ============
+
+function renderMembers() {
+  const list = DATA.members || [];
+  return `
+  <div class="page-head"><img src="${A}members.png" alt=""><div><h1>成员管理</h1>
+    <div class="desc">共 ${list.length} 个 Agent（数量不固定）· 支持新增 / 编辑 / 删除 / 启停 · 自定义名称、头像、角色、能力、连接方式与任务分配规则</div></div>
+    <button class="btn primary sm" id="btnAddMember" style="margin-left:auto">新增 Agent</button></div>
+  <div class="grid g3">${list.length ? list.map(m => memberCard(m)).join('') : emptyBlock('members.png', '还没有 Agent', '点击右上角「新增 Agent」创建第一个 Agent')}</div>`;
+}
+
+// ============ 派发区 ============
+
+function renderDispatch() {
+  const ts = tasks();
+  const sc = DATA.scheduler || {};
+  return `
+  <div class="page-head"><img src="${A}dispatch.png" alt=""><div><h1>派发区</h1>
+    <div class="desc">生成交接提示词 → 复制 → 打开客户端/网页入口 → 导入结果。外部 AI Agent 走网页/客户端手动交接，官方接口可用时可直接派发。总调度官：${esc(sc.coordinator || '—')} · 全局并行上限：${esc(sc.parallelLimit || 2)}</div></div></div>
+  <div class="card">
+    <div class="sec-title"><img src="${A}dispatch.png" alt=""><h2>任务与调度</h2>
+      <div class="spacer"></div>
+      <button class="btn sm" id="btnAggregateProject">汇总项目结果</button>
+      <button class="btn sm" id="btnRecommendAll">智能分配（调度中心）</button>
+      <button class="btn sm primary" id="btnDispatchNewTask">新建任务</button>
+    </div>
+    <div class="tablewrap"><table>
+      <thead><tr><th>编号</th><th>任务</th><th>负责人</th><th>类型 / 状态</th>
+        <th>预期交付物</th><th>依据</th><th>操作</th></tr></thead>
+      <tbody>${ts.map(t => {
+        const m = member(t.owner);
+        const canDispatch = m && m.conn === '可用';
+        const canRetry = ['失败', '已取消'].includes(t.status);
+        return `<tr>
+          <td class="mono">${esc(t.id)}${t.parentTaskId ? `<div class="hint">父 ${esc(t.parentTaskId)}</div>` : ''}</td>
+          <td class="wrap">${esc(t.title)}${(t.dependsOn || []).length ? `<div class="hint">依赖 ${esc(t.dependsOn.join('、'))}</div>` : ''}</td>
+          <td>${esc(t.owner)}</td>
+          <td>${esc(t.taskType || '—')}<div>${statusTag(t.status)}</div></td>
+          <td class="wrap">${esc(t.expect || '—')}</td>
+          <td class="wrap">${esc(t.basis || '—')}</td>
+          <td style="white-space:nowrap">
+            <button class="btn sm" data-dispatch="${esc(t.id)}">手动交接</button>
+            ${canDispatch ? `<button class="btn sm primary" data-dispatch-api="${esc(t.id)}">官方接口派发</button>` : ''}
+            <button class="btn sm" data-split="${esc(t.id)}">拆解</button>
+            <button class="btn sm" data-transfer="${esc(t.id)}">转交</button>
+            ${canRetry ? `<button class="btn sm" data-retry="${esc(t.id)}">重试</button>` : ''}
+          </td></tr>`;
+      }).join('')}</tbody></table></div>
+  </div>
+  <div class="card">
+    <div class="sec-title"><img src="${A}running.png" alt=""><h2>交接提示词预览</h2></div>
+    <div class="workspace" id="promptView">选择任务后点击「手动交接」生成提示词</div>
+  </div>`;
+}
+
+// ============ 运行区 ============
+
+function renderRunning() {
+  const ts = tasks().filter(t =>
+    ['运行中', '等待交接', '等待人工确认', '失败'].includes(t.status));
+  const active = (DATA.members || []).filter(m => m.status !== '空闲' || m.taskId);
+
+  const taskCards = ts.map(t => {
+    const m = member(t.owner);
+    const el = m && m.startedAt ? fmtDur(Date.now() - m.startedAt)
+      : (t.updatedAt ? fmtDur(Date.now() - t.updatedAt) : '—');
+    return `<div class="mcard">
+      <div class="mh">
+        <img class="mimg" src="${avatarOf(m || { name: t.owner })}" alt="">
+        <div style="flex:1;min-width:0">
+          <div class="mn">${esc(t.owner)}</div>
+          <div class="mr">${esc(t.id)} · ${esc(t.title)}</div>
+        </div>
+        ${statusTag(t.status)}
+      </div>
+      <div class="mrow">
+        <span class="hint">设备</span><span class="hint">${esc(t.device || '待补')}</span>
+        <span class="hint">已用时</span><b>${el}</b>
+      </div>
+      <div class="kv">
+        <span class="k">开始时间</span><span class="v">${fmtTime(t.startedAt || (m && m.startedAt))}</span>
+        <span class="k">最近更新</span><span class="v">${fmtTime(t.updatedAt || (m && m.updatedAt))}</span>
+        <span class="k">结果路径</span><span class="v">${esc(t.output || '—')}</span>
+      </div>
+    </div>`;
+  }).join('');
+
+  const memberCards = active.map(m => `
+    <div class="mcard">
+      <div class="mh">
+        <img class="mimg" src="${avatarOf(m)}" alt="">
+        <div style="flex:1;min-width:0">
+          <div class="mn">${esc(m.name)}</div>
+          <div class="mr">${esc(m.taskTitle || '无进行中任务')}</div>
+        </div>
+        ${statusTag(m.status)}
+      </div>
+      <div class="mrow"><span class="hint">已用时</span>
+        <b id="el2-${esc(m.name)}">${fmtDur(m.elapsed)}</b></div>
+      ${m.log ? `<div class="note">${esc(m.log)}</div>` : ''}
+    </div>`).join('');
+
+  const all = taskCards + memberCards;
+  return `
+  <div class="page-head"><img src="${A}running.png" alt=""><div><h1>运行区</h1>
+    <div class="desc">只有收到实际执行反馈才显示运行中；无法获取状态时不做虚假进度</div></div></div>
+  ${all ? `<div class="grid g3">${all}</div>`
+    : `<div class="card">${emptyBlock('status/idle.png', '当前没有进行中的任务', '在「派发区」选择任务开始交接')}</div>`}`;
+}
+
+// ============ 审核区 ============
+
+function renderReview() {
+  const ts = tasks().filter(t => t.output || (t.review && t.review !== '已确认'));
+  return `
+  <div class="page-head"><img src="${A}review.png" alt=""><div><h1>审核区</h1>
+    <div class="desc">无依据的结论标为「待确认」，由你最终审核</div></div></div>
+  <div class="card">
+    <div class="sec-title"><img src="${A}review.png" alt=""><h2>待审核产物</h2></div>
+    ${ts.length ? `<div class="tablewrap"><table>
+      <thead><tr><th>编号</th><th>任务</th><th>负责人</th><th>结果路径</th>
+        <th>依据</th><th>审核状态</th><th>操作</th></tr></thead>
+      <tbody>${ts.map(t => `<tr>
+        <td class="mono">${esc(t.id)}</td>
+        <td class="wrap">${esc(t.title)}</td>
+        <td>${esc(t.owner)}</td>
+        <td class="mono wrap">${esc(t.output || '—')}</td>
+        <td class="wrap">${esc(t.basis || '—')}</td>
+        <td>${statusTag(t.review || '待确认')}</td>
+        <td style="white-space:nowrap">
+          <button class="btn sm" data-review="${esc(t.id)}" data-v="已确认">通过</button>
+          <button class="btn sm" data-review="${esc(t.id)}" data-v="退回">退回</button>
+        </td></tr>`).join('')}</tbody></table></div>`
+      : emptyBlock('review.png', '暂无待审核产物', '导入结果后会在此出现')}
+  </div>`;
+}
+
+// ============ 历史记录 ============
+
+function renderHistory() {
+  const h = DATA.history || [];
+  return `
+  <div class="page-head"><img src="${A}history.png" alt=""><div><h1>历史记录</h1>
+    <div class="desc">任务拆解、执行与验收的完整事件流</div></div></div>
+  <div class="card">
+    <div class="sec-title"><img src="${A}history.png" alt=""><h2>事件流</h2>
+      <div class="spacer"></div>
+      <span class="hint">共 ${h.length} 条</span></div>
+    ${h.length ? `<div class="tablewrap"><table>
+      <thead><tr><th style="width:150px">类型</th><th style="width:150px">时间</th><th>内容</th></tr></thead>
+      <tbody>${h.map(x => `<tr>
+        <td>${statusTag(x.type)}</td>
+        <td class="mono">${fmtTime(x.at)}</td>
+        <td class="wrap">${esc(String(x.content || '').slice(0, 240))}</td>
+      </tr>`).join('')}</tbody></table></div>`
+      : emptyBlock('history.png', '暂无历史记录')}
+  </div>`;
+}
+
+// ============ MCP 工具 ============
+
+function renderMcp() {
+  const caps = (DATA.mcp && DATA.mcp.capabilities) || [];
+  const colorFor = s => (s === '可用' || s === '已连接') ? 'green'
+    : (s === '未接入' ? 'red' : (s === '待验证' ? 'orange' : 'gray'));
+  return `
+  <div class="page-head"><img src="${A}mcp.png" alt=""><div><h1>MCP 工具</h1>
+    <div class="desc">先查各客户端已有工具，缺什么再接什么，不要求五个成员重复安装</div></div></div>
+  <div class="card">
+    <div class="sec-title"><img src="${A}mcp.png" alt=""><h2>能力清单</h2>
+      <div class="spacer"></div>
+      <button class="btn sm" id="btnMcpAdd">登记能力</button>
+      <button class="btn sm" id="btnMcpReset">恢复默认</button>
+    </div>
+    <div class="tablewrap"><table>
+      <thead><tr><th>能力</th><th>实现</th><th>来源</th><th>作用范围</th><th>状态</th><th>备注</th></tr></thead>
+      <tbody>${caps.map(c => `<tr>
+        <td>${esc(c.name)}</td>
+        <td class="wrap">${esc(c.impl || '—')}</td>
+        <td>${esc(c.source || '—')}</td>
+        <td class="wrap">${esc(c.scope || '—')}</td>
+        <td><span class="tag ${colorFor(c.state)}">${esc(c.state)}</span></td>
+        <td class="wrap hint">${esc(c.note || '')}</td>
+      </tr>`).join('')}</tbody></table></div>
+  </div>`;
+}
+
+// ============ 项目资料库 ============
+
+function renderLibrary() {
+  const p = proj();
+  return `
+  <div class="page-head"><img src="${A}library.png" alt=""><div><h1>项目资料库</h1>
+    <div class="desc">原件只读，产物写入输出目录</div></div></div>
+  <div class="card">
+    <div class="sec-title"><img src="${A}library.png" alt=""><h2>目录</h2></div>
+    <table><tbody>${dirRows(p)}</tbody></table>
+  </div>
+  <div class="card">
+    <div class="sec-title"><img src="${A}library.png" alt=""><h2>项目列表</h2></div>
+    <table><thead><tr><th>ID</th><th>名称</th><th>任务数</th><th>涉及标准</th><th>操作</th></tr></thead>
+    <tbody>${((DATA.projects && DATA.projects.projects) || []).map(x => `<tr>
+      <td class="mono">${esc(x.id)}</td>
+      <td>${esc(x.name)}</td>
+      <td>${(x.tasks || []).length}</td>
+      <td class="wrap">${(x.standards || []).map(esc).join('、') || '—'}</td>
+      <td><button class="btn sm" data-select-project="${esc(x.id)}">切换</button></td>
+    </tr>`).join('')}</tbody></table>
+  </div>`;
+}
+
+// ============ 设置 ============
+
+function renderSettings() {
+  const p = proj();
+  const memberRows = (DATA.members || []).map(m => `<tr>
+    <td>${esc(m.name)}${m.enabled === false ? ' <span class="tag gray">已停用</span>' : ''}</td>
+    <td>${esc(m.type || '—')}</td>
+    <td class="wrap">${esc(m.duty)}</td>
+    <td>${statusTag(m.access)}</td>
+    <td>${statusTag(m.conn, m.connSource)}</td>
+    <td class="hint">${esc(m.connDetail || '')}</td>
+    <td style="white-space:nowrap"><button class="btn sm" data-config="${esc(m.name)}">编辑</button>
+      <button class="btn sm" data-act="delete" data-mem="${esc(m.name)}">删除</button></td>
+  </tr>`).join('');
+
+  const sc = DATA.scheduler || {};
+  const coordOpts = '<option value="">（未指定）</option>' + (DATA.members || []).map(m =>
+    `<option value="${esc(m.name)}" ${sc.coordinator === m.name ? 'selected' : ''}>${esc(m.name)}${m.enabled === false ? '（已停用）' : ''}</option>`).join('');
+  return `
+  <div class="page-head"><img src="${A}settings.png" alt=""><div><h1>设置</h1>
+    <div class="desc">外观、调度中心、成员接入、配置备份与项目目录权限</div></div></div>
+
+  <div class="card"><div class="sec-title"><img src="${A}settings.png" alt=""><h2>外观</h2></div>
+    <div class="seg">
+      <button data-theme="system" class="active">跟随系统</button>
+      <button data-theme="light">浅色</button>
+      <button data-theme="dark">深色</button>
+    </div>
+  </div>
+
+  <div class="card"><div class="sec-title"><img src="${A}members.png" alt=""><h2>调度中心</h2></div>
+    <div class="hint" style="margin-bottom:8px">规则调度引擎（本地计算，不调用外部模型）：按任务类型、专业领域、能力标签、优先级、并发负载与 Token 成本限制推荐 Agent，推荐结果需你确认后才写入负责人。</div>
+    <div class="row wrap" style="align-items:flex-end;gap:12px">
+      <div><label class="field">总调度官</label><select id="schCoordinator" style="min-width:180px">${coordOpts}</select></div>
+      <div><label class="field">全局并行上限（1-20）</label><input type="number" id="schParallelLimit" min="1" max="20" value="${esc(sc.parallelLimit || 2)}" style="width:110px"></div>
+      <div><label class="field">自动推荐</label><select id="schAutoRecommend"><option value="1" ${sc.autoRecommend !== false ? 'selected' : ''}>开启</option><option value="0" ${sc.autoRecommend === false ? 'selected' : ''}>关闭</option></select></div>
+      <button class="btn sm primary" id="btnSaveScheduler">保存调度配置</button>
+    </div>
+    <div class="note" style="margin-top:8px">${esc(sc.rulesDoc || '')}</div>
+  </div>
+
+  <div class="card"><div class="sec-title"><img src="${A}members.png" alt=""><h2>成员接入</h2>
+      <div class="spacer"></div>
+      <button class="btn sm primary" id="btnAddMember">新增 Agent</button>
+      <button class="btn sm" id="btnDetectClients">探测本机客户端</button>
+    </div>
+    <div class="tablewrap"><table>
+      <thead><tr><th>成员</th><th>类型</th><th>职责</th><th>接入方式</th>
+        <th>连接状态</th><th>说明</th><th>操作</th></tr></thead>
+      <tbody>${memberRows}</tbody></table></div>
+  </div>
+
+  <div class="card"><div class="sec-title"><img src="${A}library.png" alt=""><h2>配置备份与迁移</h2></div>
+    <div class="hint" style="margin-bottom:9px">
+      导出的配置包不含任何密钥（只保存环境变量名）。导入可在其它电脑上复用同一套成员与任务配置。</div>
+    <div class="row wrap">
+      <button class="btn sm" id="btnExportConfig">导出配置包</button>
+      <button class="btn sm" id="btnImportConfig">导入配置包</button>
+      <button class="btn sm" id="btnBackup">创建完整备份</button>
+      <button class="btn sm" id="btnResetMembers">恢复默认成员</button>
+      <button class="btn sm" id="btnResetProjects">恢复默认项目</button>
+    </div>
+  </div>
+
+  <div class="card"><div class="sec-title"><img src="${A}review.png" alt=""><h2>项目目录与权限</h2></div>
+    <div class="hint" style="margin-bottom:9px">
+      仅开放本项目目录：原件只读，输出目录可写。暂不接入 MES、PLC、设备控制网络与公司邮箱。</div>
+    <table><tbody>${dirRows(p)}</tbody></table>
+  </div>
+
+  <div class="card"><div class="sec-title"><img src="${A}settings.png" alt=""><h2>运行环境</h2></div>
+    <div class="kv" id="sysInfo"><span class="k">加载中</span><span class="v">—</span></div>
+  </div>`;
+}
+
+// ============ 成员工作台（AI Farm 2.0） ============
+
+/** 当前工作台成员（由 app.js 维护，缺省取第一个 adapter） */
+function wbAdapter() {
+  const list = DATA.adapters || [];
+  const name = window.wbMember;
+  return list.find(a => a.displayName === name) || list[0] || null;
+}
+
+/** 成员任务（当前项目内，按 owner 过滤） */
+function wbTasks(name) {
+  return tasks().filter(t => t.owner === name);
+}
+
+/**
+ * 工作台专属按钮表。
+ * kind: 'real' = 连接真实功能；'na' = 未接入（点击弹出原因，绝不装饰、绝不伪装）。
+ */
+const WB_BUTTONS = {
+  'GPT': [
+    { act: 'newtask', label: '新建调度任务', kind: 'real' },
+    { act: 'autosplit', label: '自动拆解任务', kind: 'na', why: '需要模型服务密钥（GLM 等）。请在「模型服务」页配置并启用服务商后使用；当前不会伪造拆解结果。' },
+    { act: 'alloc', label: '智能分配成员', kind: 'real' },
+    { act: 'assign', label: '指定成员执行', kind: 'real' },
+    { act: 'parallel', label: '并行任务管理', kind: 'real' },
+    { act: 'relations', label: '查看协作关系', kind: 'real' },
+    { act: 'gotoreview', label: '审核执行结果', kind: 'real' },
+    { act: 'crossval', label: '交叉验证', kind: 'na', why: '交叉验证需要至少 2 个可用的模型接口。请在「模型服务」页完成密钥配置并通过探测后再使用。' },
+    { act: 'rework', label: '要求返工', kind: 'real' },
+    { act: 'report', label: '生成最终报告', kind: 'real' },
+    { act: 'decisions', label: '查看决策记录', kind: 'real' },
+    { act: 'dispatchlog', label: '查看调度日志', kind: 'real' }
+  ],
+  'WorkBuddy': [
+    { act: 'desktop', label: '桌面状态', kind: 'na', why: 'Native Bridge 尚未提供桌面/窗口读取能力，未接入。' },
+    { act: 'winlist', label: '窗口列表', kind: 'na', why: 'Native Bridge 尚未提供窗口枚举能力，未接入。' },
+    { act: 'fgwin', label: '前台窗口', kind: 'na', why: 'Native Bridge 尚未提供前台窗口识别，未接入。' },
+    { act: 'taskbar', label: '任务栏', kind: 'na', why: 'Native Bridge 尚未提供任务栏状态读取，未接入。' },
+    { act: 'trayinfo', label: '系统托盘', kind: 'na', why: 'Native Bridge 尚未提供托盘信息读取，未接入。' },
+    { act: 'shot', label: '屏幕截图', kind: 'na', why: '屏幕截图涉及隐私边界，需要专项授权与实现，当前未接入。' },
+    { act: 'library', label: '文件浏览器', kind: 'real' },
+    { act: 'fileinfo', label: '文件信息', kind: 'real' },
+    { act: 'devenv', label: '开发环境', kind: 'real' },
+    { act: 'script', label: '脚本执行', kind: 'na', why: '脚本执行属高风险操作，需要授权检查 + 白名单 + 审计的完整实现后才开放，当前未接入。' },
+    { act: 'service', label: '服务状态', kind: 'na', why: 'Windows 服务状态查询未接入（不影响监控服务的系统健康接口）。' },
+    { act: 'bridge', label: 'Native Bridge 状态', kind: 'real' },
+    { act: 'exelog', label: '执行日志', kind: 'real' }
+  ],
+  'Gemini': [
+    { act: 'img', label: '上传图片分析', kind: 'na', why: '需要 Gemini 平台 API 授权（密钥与配额），当前未接入，不伪造识别结果。' },
+    { act: 'batchimg', label: '批量图片对比', kind: 'na', why: '需要 Gemini 平台 API 授权，未接入。' },
+    { act: 'video', label: '视频分析', kind: 'na', why: '需要 Gemini 平台 API 授权，未接入。' },
+    { act: 'pdf', label: 'PDF 解析', kind: 'na', why: 'PDF 解析依赖模型多模态能力，等待模型服务接入。' },
+    { act: 'ocr', label: 'OCR 识别', kind: 'na', why: 'OCR 依赖模型多模态能力，等待模型服务接入。' },
+    { act: 'draw', label: '图纸识别', kind: 'na', why: '依赖模型多模态能力，等待模型服务接入。' },
+    { act: 'defect', label: '缺陷分析', kind: 'na', why: '依赖模型多模态能力，等待模型服务接入。' },
+    { act: 'imgdiff', label: '版本差异比较', kind: 'na', why: '依赖模型多模态能力，等待模型服务接入。' },
+    { act: 'genimg', label: '图片生成', kind: 'na', why: '图片生成接口未接入。' },
+    { act: 'report', label: '导出分析报告', kind: 'real' }
+  ],
+  'Antigravity': [
+    { act: 'newtask', label: '创建开发任务', kind: 'real' },
+    { act: 'projstruct', label: '分析项目结构', kind: 'real' },
+    { act: 'design', label: '技术方案设计', kind: 'na', why: '方案设计依赖模型服务（Antigravity 平台 API 未开放授权），未接入。' },
+    { act: 'module', label: '创建代码模块', kind: 'na', why: '代码生成依赖平台 API 授权，未接入。' },
+    { act: 'modify', label: '修改代码', kind: 'na', why: '代码修改依赖平台 API 授权，未接入。' },
+    { act: 'test', label: '执行测试', kind: 'na', why: '测试执行器未接入（避免未授权执行任意命令）。' },
+    { act: 'bug', label: 'Bug 调试', kind: 'na', why: '依赖平台 API 授权，未接入。' },
+    { act: 'codereview', label: '代码审查', kind: 'na', why: '依赖平台 API 授权，未接入。' },
+    { act: 'gitdiff', label: 'Git 差异', kind: 'na', why: 'Git 集成未接入。' },
+    { act: 'gitcommit', label: '创建提交', kind: 'na', why: 'Git 集成未接入。' },
+    { act: 'build', label: '构建程序', kind: 'na', why: '构建流水线未接入。' },
+    { act: 'report', label: '生成开发报告', kind: 'real' }
+  ],
+  '豆包': [
+    { act: 'write', label: '中文写作', kind: 'na', why: '需要模型服务密钥（豆包/GLM 等）。配置后自动可用；当前不伪造生成内容。' },
+    { act: 'polish', label: '内容润色', kind: 'na', why: '需要模型服务密钥，未接入。' },
+    { act: 'translate', label: '中英翻译', kind: 'na', why: '需要模型服务密钥，未接入。' },
+    { act: 'minutes', label: '会议纪要', kind: 'na', why: '需要模型服务密钥，未接入。' },
+    { act: 'docsum', label: '文档总结', kind: 'na', why: '需要模型服务密钥，未接入。' },
+    { act: 'actions', label: '提取行动事项', kind: 'na', why: '需要模型服务密钥，未接入。' },
+    { act: 'organize', label: '资料整理', kind: 'real' },
+    { act: 'report', label: '工作报告', kind: 'real' },
+    { act: 't2s', label: '繁简转换', kind: 'na', why: '需要模型服务密钥，未接入。' },
+    { act: 'terms', label: '术语统一', kind: 'na', why: '需要模型服务密钥，未接入。' },
+    { act: 'manual', label: '生成说明书', kind: 'na', why: '需要模型服务密钥，未接入。' },
+    { act: 'exportdoc', label: '导出文档', kind: 'real' }
+  ],
+  'Meta Muse': [
+    { act: 'openweb', label: '打开浏览器', kind: 'real' },
+    { act: 'webtask', label: '新建网页任务', kind: 'na', why: 'Meta Muse 平台未提供可调用的官方 API / OAuth / MCP，无法由调度台代执行网页操作。请手动交接并在平台内逐次批准敏感操作。' },
+    { act: 'research', label: '网页资料搜集', kind: 'na', why: '平台 API 未授权，未接入。' },
+    { act: 'session', label: '浏览器会话', kind: 'na', why: '平台 API 未授权，未接入。' },
+    { act: 'apps', label: '已授权应用', kind: 'na', why: '尚未获得任何平台授权记录，如实显示未接入。' },
+    { act: 'mail', label: '邮箱连接', kind: 'na', why: '邮箱连接需要平台授权，未接入。' },
+    { act: 'inbox', label: '收件箱摘要', kind: 'na', why: '邮箱连接未建立，未接入。' },
+    { act: 'draftmail', label: '草拟邮件', kind: 'na', why: '邮箱连接未建立，未接入。' },
+    { act: 'calendar', label: '日历连接', kind: 'na', why: '日历连接需要平台授权，未接入。' },
+    { act: 'schedule', label: '查看日程', kind: 'na', why: '日历连接未建立，未接入。' },
+    { act: 'draftcal', label: '创建日程草案', kind: 'na', why: '日历连接未建立，未接入。' },
+    { act: 'newtask', label: '新建长期任务', kind: 'real' },
+    { act: 'cycle', label: '设置周期检查', kind: 'na', why: '周期调度器未接入（避免无人在场时执行不可控操作）。' },
+    { act: 'follow', label: '待跟进事项', kind: 'real' },
+    { act: 'trace', label: '执行轨迹', kind: 'real' },
+    { act: 'watch', label: '监测任务', kind: 'na', why: '网页变化监测依赖平台 API，未接入。' },
+    { act: 'changereport', label: '变化报告', kind: 'na', why: '监测能力未接入。' },
+    { act: 'approval', label: '待人工审批', kind: 'real' },
+    { act: 'authlog', label: '授权记录', kind: 'real' }
+  ]
+};
+
+function wbBtnRow(name) {
+  const isCustom = !Object.prototype.hasOwnProperty.call(WB_BUTTONS, name);
+  const btns = isCustom ? [
+    { act: 'newtask', label: '新建任务', kind: 'real' },
+    { act: 'assign', label: '派人执行', kind: 'real' },
+    { act: 'follow', label: '待跟进事项', kind: 'real' },
+    { act: 'report', label: '生成执行报告', kind: 'real' },
+    { act: 'trace', label: '执行轨迹', kind: 'real' }
+  ] : WB_BUTTONS[name];
+  return btns.map(b => {
+    if (b.kind === 'real') {
+      return `<button class="btn sm" data-wba="${esc(b.act)}" data-wbmem="${esc(name)}">${esc(b.label)}</button>`;
+    }
+    return `<button class="btn sm na" data-na="${esc(b.label)}" data-why="${esc(b.why)}" title="未接入">${esc(b.label)}<span class="nabadge">未接入</span></button>`;
+  }).join('');
+}
+
+function renderWorkbench() {
+  const av = wbAdapter();
+  if (!av) return emptyBlock('members.png', '暂无成员', '请先在成员管理添加成员');
+  const name = av.displayName;
+  const myTasks = wbTasks(name);
+  const running = myTasks.filter(t => t.status === '运行中');
+  const queued = myTasks.filter(t => t.status === '等待交接');
+  const confirming = myTasks.filter(t => t.status === '等待人工确认');
+  const done = myTasks.filter(t => t.status === '已完成');
+  const failed = myTasks.filter(t => t.status === '失败');
+  const cancelled = myTasks.filter(t => t.status === '已取消');
+  const us = av.usageStatistics || {};
+  const logs = (DATA.history || []).filter(h => !h.member || h.member === name).slice(-60).reverse();
+
+  const taskRows = list => list.length ? `<div class="tablewrap"><table>
+    <thead><tr><th>编号</th><th>任务</th><th>类型</th><th>依赖</th><th>状态</th><th>审核</th><th>更新时间</th></tr></thead>
+    <tbody>${list.map(t => `<tr>
+      <td class="mono">${esc(t.id)}</td>
+      <td class="wrap">${esc(t.title)}</td>
+      <td>${esc(t.taskType || '—')}</td>
+      <td class="mono">${esc((t.dependsOn || []).join('、') || '—')}</td>
+      <td>${statusTag(t.status)}</td>
+      <td>${statusTag(t.review || '待确认')}</td>
+      <td>${fmtTime(t.updatedAt)}</td></tr>`).join('')}</tbody></table></div>`
+    : '<div class="hint">暂无</div>';
+
+  return `
+  <div class="page-head"><img src="${avatarOf(av)}" alt="" style="width:56px;height:56px"><div><h1>${esc(name)} · 工作台</h1>
+    <div class="desc">${esc(av.role || '')} · ${esc(av.description || av.type || '')} · Provider：${esc(av.provider || '未识别（未直连平台 API）')}</div></div></div>
+
+  <div class="ops" style="margin-bottom:12px;flex-wrap:wrap;gap:8px">${(DATA.adapters || []).map(a =>
+    `<button class="btn sm ${a.displayName === name ? 'primary' : ''}" data-wb="${esc(a.displayName)}">
+      <img src="${avatarOf(a)}" style="width:20px;height:20px;vertical-align:-4px;border-radius:50%" alt=""> ${esc(a.displayName)}</button>`).join('')}</div>
+
+  <div class="grid g4" style="margin-bottom:12px">
+    <div class="stat"><div class="lbl">模型服务状态</div><div class="val" style="font-size:15px">${statusTag(av.modelStatus || '未探测')}</div></div>
+    <div class="stat"><div class="lbl">平台连接</div><div class="val" style="font-size:15px">${statusTag(av.connectionStatus || '未验证')}</div></div>
+    <div class="stat"><div class="lbl">执行环境</div><div class="val" style="font-size:15px">${statusTag(av.executionEnvironmentStatus || '未接入')}</div></div>
+    <div class="stat"><div class="lbl">权限范围</div><div class="val" style="font-size:15px">${(av.permissionScope || []).map(s => `<span class="tag blue">${esc(s)}</span>`).join(' ') || '—'}</div></div>
+  </div>
+
+  <div class="card">
+    <div class="sec-title"><img src="${A}dispatch.png" alt=""><h2>专属操作</h2><span class="hint" style="margin-left:auto">灰色按钮 = 未接入（点击查看原因）</span></div>
+    <div class="ops" style="flex-wrap:wrap;gap:8px">${wbBtnRow(name)}</div>
+  </div>
+
+  <div class="card">
+    <div class="sec-title"><img src="${A}running.png" alt=""><h2>当前与排队</h2></div>
+    ${taskRows(running.concat(queued, confirming))}
+  </div>
+
+  <div class="card">
+    <div class="sec-title"><img src="${A}history.png" alt=""><h2>历史任务</h2>
+      <span class="hint" style="margin-left:auto">完成 ${done.length} · 失败 ${failed.length} · 取消 ${cancelled.length}</span></div>
+    ${taskRows(done.concat(failed, cancelled).slice(-20).reverse())}
+  </div>
+
+  <div class="card">
+    <div class="sec-title"><img src="${A}running.png" alt=""><h2>实时执行日志</h2>
+      <span class="hint" style="margin-left:auto">最近 ${logs.length} 条（事件流）</span></div>
+    ${logs.length ? `<div class="tablewrap"><table><thead><tr><th>时间</th><th>类型</th><th>内容</th></tr></thead>
+      <tbody>${logs.map(h => `<tr><td style="white-space:nowrap">${fmtTime(h.at)}</td><td>${esc(h.type || '')}</td>
+        <td class="wrap">${esc(h.content || '')}</td></tr>`).join('')}</tbody></table></div>`
+      : '<div class="hint">暂无日志</div>'}
+  </div>
+
+  <div class="card">
+    <div class="sec-title"><img src="${A}members.png" alt=""><h2>使用统计与授权</h2></div>
+    <div class="kv">
+      <span class="k">任务总数</span><span class="v">${us.total || 0}</span>
+      <span class="k">已完成</span><span class="v">${us.completed || 0}</span>
+      <span class="k">失败</span><span class="v">${us.failed || 0}</span>
+      <span class="k">最近执行</span><span class="v">${fmtTime(us.lastRunAt || av.heartbeatAt)}</span>
+      <span class="k">最近心跳</span><span class="v">${fmtTime(av.heartbeatAt)}</span>
+      <span class="k">最近失败</span><span class="v">${av.lastError ? `${esc(av.lastError.taskId)} · ${esc(av.lastError.failReason || '')}` : '—'}</span>
+      <span class="k">权限等级</span><span class="v">${esc(av.permission || '—')}</span>
+      <span class="k">能力模块</span><span class="v">${(av.capabilities || []).map(esc).join('、') || '—'}</span>
+      <span class="k">已接入工具</span><span class="v">${(av.availableTools || []).map(esc).join('、') || '—'}</span>
+      <span class="k">适合任务</span><span class="v">${(av.supportedTaskTypes || []).map(esc).join('、') || '—'}</span>
+      <span class="k">平台 / 渠道</span><span class="v">${esc(av.platform || '—')}</span>
+      <span class="k">专业领域</span><span class="v">${(av.specialties || []).map(esc).join('、') || '—'}</span>
+      <span class="k">任务类型</span><span class="v">${(av.taskTypes || []).map(esc).join('、') || '—'}</span>
+      <span class="k">调度优先级</span><span class="v">${esc(av.schedulingPriority || 5)} / 10 · 最大并发 ${esc(av.maxConcurrency || 1)}</span>
+      <span class="k">成本限制</span><span class="v">月度 Token：${av.costLimit && av.costLimit.monthlyTokens ? esc(av.costLimit.monthlyTokens) : '不限'} · 单次上限：${av.costLimit && av.costLimit.maxTokensPerCall ? esc(av.costLimit.maxTokensPerCall) : '默认'}</span>
+      <span class="k">最近成果</span><span class="v">${av.lastCompletedTask ? `${esc(av.lastCompletedTask.id)} ${esc(av.lastCompletedTask.title || '')}` : '—'}</span>
+    </div>
+  </div>`;
+}
+
+// ============ 模型服务（AI Farm 2.0） ============
+
+function renderModels() {
+  const md = DATA.models;
+  if (!md) {
+    return `<div class="page-head"><img src="${A}mcp.png" alt=""><div><h1>模型服务</h1>
+      <div class="desc">Model Provider 适配层</div></div></div>
+      <div class="card"><div class="hint">正在加载模型服务商配置…</div></div>`;
+  }
+  const usage = md.usage || {};
+  const byProvider = usage.byProvider || {};
+  return `
+  <div class="page-head"><img src="${A}mcp.png" alt=""><div><h1>模型服务</h1>
+    <div class="desc">统一 Model Provider 适配层：业务只传 providerId，模型名不写死；密钥只存环境变量名，绝不落盘；支持自定义服务商</div></div>
+    <button class="btn primary sm" data-mp="add" style="margin-left:auto">新增模型服务商</button>
+    <button class="btn sm" data-mp="probe" style="margin-left:8px">探测全部</button>
+    <button class="btn sm" data-mp="refresh" style="margin-left:8px">刷新</button></div>
+
+  ${(md.providers || []).length === 0 ? `<div class="card">${emptyBlock('mcp.png', '还没有模型服务商', '点击右上角「新增模型服务商」配置自定义 OpenAI 兼容接口')}</div>` : ''}
+  ${(md.providers || []).map(p => {
+    const key = p.apiKeyPresent;
+    return `<div class="card">
+      <div class="sec-title"><img src="${A}mcp.png" alt=""><h2>${esc(p.name)}（${esc(p.id)}）</h2>
+        <span style="margin-left:auto">${statusTag(p.modelStatus || (key ? '未探测' : '未配置密钥'))}
+        ${p.enabled ? statusTag('已启用') : statusTag('未启用')}</span></div>
+      <div class="kv">
+        <span class="k">接口地址</span><span class="v mono">${esc(p.baseUrl)}</span>
+        <span class="k">密钥环境变量</span><span class="v">${esc(p.apiKeyEnv || '—')}（${key ? '已配置' : '未配置'}）</span>
+        <span class="k">默认模型</span><span class="v"><input type="text" class="mono" id="mpModel-${esc(p.id)}" value="${esc(p.defaultModel)}" style="width:220px">
+          <button class="btn sm" data-mp="savemodel" data-id="${esc(p.id)}">保存</button></span>
+        <span class="k">可用模型</span><span class="v">${(p.models || []).map(esc).join('、') || '—'}</span>
+        <span class="k">能力</span><span class="v">${(p.capabilities || []).map(esc).join('、') || '—'}</span>
+        <span class="k">超时 / 重试</span><span class="v">${p.timeoutMs}ms · 最多 ${p.retry && p.retry.maxAttempts} 次</span>
+        <span class="k">探测详情</span><span class="v">${esc((p.probeDetail || '—'))}${p.probeAt ? '（' + fmtTime(p.probeAt) + '）' : ''}</span>
+        <span class="k">调用统计</span><span class="v">${byProvider[p.id] ? byProvider[p.id].calls + ' 次 / ' + byProvider[p.id].tokens + ' tokens / 失败 ' + byProvider[p.id].failures : '—'}</span>
+      </div>
+      <div class="ops">
+        <button class="btn sm ${p.enabled ? '' : 'primary'}" data-mp="toggle" data-id="${esc(p.id)}" data-v="${p.enabled ? '0' : '1'}">${p.enabled ? '停用' : '启用'}</button>
+        <button class="btn sm" data-mp="test" data-id="${esc(p.id)}" data-name="${esc(p.name)}">调用测试</button>
+        <button class="btn sm" data-mp="edit" data-id="${esc(p.id)}">编辑</button>
+        <button class="btn sm" data-mp="delete" data-id="${esc(p.id)}" data-name="${esc(p.name)}">删除</button>
+      </div>
+    </div>`;
+  }).join('')}
+
+  <div class="card">
+    <div class="sec-title"><img src="${A}history.png" alt=""><h2>Token 用量与调用日志</h2>
+      <span class="hint" style="margin-left:auto">累计 ${usage.calls || 0} 次调用 · ${usage.totalTokens || 0} tokens · 失败 ${usage.failures || 0}</span></div>
+    ${(md.recent || []).length ? `<div class="tablewrap"><table><thead><tr><th>时间</th><th>服务商</th><th>模型</th><th>结果</th><th>耗时</th><th>Tokens</th><th>错误</th></tr></thead>
+      <tbody>${md.recent.slice().reverse().map(u => `<tr>
+        <td style="white-space:nowrap">${fmtTime(u.ts)}</td><td>${esc(u.providerId)}</td><td class="mono">${esc(u.model)}</td>
+        <td>${u.ok ? statusTag('可用') : statusTag('失败')}</td><td>${u.latencyMs || 0}ms</td>
+        <td>${(u.totalTokens != null ? u.totalTokens : '—')}</td><td class="wrap">${esc(u.error || '')}</td></tr>`).join('')}</tbody></table></div>`
+      : '<div class="hint">还没有调用记录。配置密钥并启用后，点「探测全部」或「调用测试」会产生真实记录。</div>'}
+  </div>
+
+  <div class="card">
+    <div class="sec-title"><img src="${A}members.png" alt=""><h2>成员接口状态（来自统一 Adapter）</h2></div>
+    <div class="tablewrap"><table><thead><tr><th>成员</th><th>连接类型</th><th>连接状态</th><th>模型状态</th><th>执行环境</th><th>Provider</th></tr></thead>
+    <tbody>${(DATA.adapters || []).map(a => `<tr>
+      <td>${esc(a.displayName)}</td><td>${esc(a.connectionType)}</td><td>${statusTag(a.connectionStatus)}</td>
+      <td>${statusTag(a.modelStatus)}</td><td>${statusTag(a.executionEnvironmentStatus)}</td>
+      <td>${esc(a.provider || '—')}</td></tr>`).join('')}</tbody></table></div>
+    <div class="note">说明：三态状态分离 —— 模型服务可用性 / 平台连接 / 执行环境各自独立判定；
+      「未探测」表示配置了接口但还没有真实探测，「未接入」表示该成员没有任何直连通道。</div>
+  </div>`;
+}
+
+// ============ 页面注册表 ============
+
+const PAGES = {
+  home: renderHome, members: renderMembers, dispatch: renderDispatch,
+  running: renderRunning, review: renderReview, history: renderHistory,
+  mcp: renderMcp, library: renderLibrary, settings: renderSettings,
+  workbench: renderWorkbench, models: renderModels
+};
+
+const TITLES = {
+  home: '首页任务清单', members: '成员管理', dispatch: '派发区', running: '运行区',
+  review: '审核区', history: '历史记录', mcp: 'MCP 工具', library: '项目资料库',
+  settings: '设置', workbench: '成员工作台', models: '模型服务'
+};
+
+/** 面包屑分组 */
+function groupOf(p) {
+  if (p === 'home' || p === 'dispatch' || p === 'running') return '工作台';
+  if (p === 'settings') return '系统';
+  if (p === 'mcp' || p === 'library' || p === 'models') return '资源';
+  return 'Agent 协作';
+}

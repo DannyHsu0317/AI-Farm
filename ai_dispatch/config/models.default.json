@@ -1,0 +1,58 @@
+{
+  "_说明": "Model Provider 注册表（AI Farm 2.0）。业务逻辑不得写死模型名：调用时只传 providerId，模型从 defaultModel / 覆盖参数读取。密钥永远只存环境变量名（apiKeyEnv），本文件与导出包中都不允许出现密钥本身。",
+  "schemaVersion": 1,
+  "providers": [
+    {
+      "id": "glm",
+      "name": "智谱 GLM",
+      "baseUrl": "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+      "apiKeyEnv": "ZHIPUAI_API_KEY",
+      "defaultModel": "glm-4-flash",
+      "models": ["glm-4-flash", "glm-4-plus", "glm-4.5-flash"],
+      "capabilities": ["chat", "function-calling", "long-context", "json-output"],
+      "timeoutMs": 60000,
+      "retry": { "maxAttempts": 2, "backoffMs": 1000 },
+      "usageTracking": true,
+      "enabled": false
+    },
+    {
+      "id": "deepseek",
+      "name": "DeepSeek",
+      "baseUrl": "https://api.deepseek.com/chat/completions",
+      "apiKeyEnv": "DEEPSEEK_API_KEY",
+      "defaultModel": "deepseek-chat",
+      "models": ["deepseek-chat", "deepseek-reasoner"],
+      "capabilities": ["chat", "function-calling", "json-output"],
+      "timeoutMs": 60000,
+      "retry": { "maxAttempts": 2, "backoffMs": 1000 },
+      "usageTracking": true,
+      "enabled": false
+    },
+    {
+      "id": "openai",
+      "name": "OpenAI",
+      "baseUrl": "https://api.openai.com/v1/chat/completions",
+      "apiKeyEnv": "OPENAI_API_KEY",
+      "defaultModel": "gpt-4o-mini",
+      "models": ["gpt-4o-mini", "gpt-4o"],
+      "capabilities": ["chat", "function-calling", "json-output", "vision"],
+      "timeoutMs": 60000,
+      "retry": { "maxAttempts": 2, "backoffMs": 1000 },
+      "usageTracking": true,
+      "enabled": false
+    },
+    {
+      "id": "gemini",
+      "name": "Google Gemini",
+      "baseUrl": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+      "apiKeyEnv": "GEMINI_API_KEY",
+      "defaultModel": "gemini-2.0-flash",
+      "models": ["gemini-2.0-flash", "gemini-2.5-flash"],
+      "capabilities": ["chat", "function-calling", "json-output", "vision", "long-context"],
+      "timeoutMs": 60000,
+      "retry": { "maxAttempts": 2, "backoffMs": 1000 },
+      "usageTracking": true,
+      "enabled": false
+    }
+  ]
+}

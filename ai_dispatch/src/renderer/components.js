@@ -1,0 +1,175 @@
+// 可复用 UI 组件：状态标签、成员卡片、空态、格式化
+//
+// 所有模块共用同一套组件，保证视觉与语义一致。
+'use strict';
+
+/** 资源根路径 */
+const A = 'assets/naiwa/';
+
+/** 成员头像：支持内置相对路径与受限大小的 base64 data URL，其它值回退默认图 */
+function avatarOf(member) {
+  let raw = (member && member.avatar) || '';
+  if (!raw && member && member.name) {
+    const m = memberMap[member.name];
+    if (m && m.avatar) raw = m.avatar;
+  }
+  raw = String(raw || '').trim();
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(raw) && raw.length <= 420000) return raw;
+  if (/^[A-Za-z0-9_-][A-Za-z0-9_./-]*$/.test(raw) && raw.indexOf('..') < 0 && raw.charAt(0) !== '/') return A + raw;
+  return A + 'status/idle.png';
+}
+
+/** 任务状态 → 奶娃表情 */
+const STATUS_ICON = {
+  '空闲': 'status/idle.png',
+  '等待交接': 'status/waiting.png',
+  '运行中': 'status/working.png',
+  '等待人工确认': 'status/approval.png',
+  '已完成': 'status/success.png',
+  '失败': 'status/error.png',
+  '已取消': 'status/offline.png',
+  '离线': 'status/offline.png',
+  '连接中': 'status/connecting.png',
+  '项目完成': 'status/celebration.png',
+  // 外部 AI Agent 展示状态
+  '未连接': 'status/offline.png',
+  '在线': 'status/idle.png',
+  '执行中': 'status/working.png',
+  '等待授权': 'status/approval.png',
+  '执行失败': 'status/error.png',
+  '异常': 'status/error.png'
+};
+
+/** 标签配色 */
+const TAG_COLOR = {
+  '空闲': 'gray', '等待交接': 'orange', '运行中': 'blue', '等待人工确认': 'purple',
+  '已完成': 'green', '失败': 'red', '已取消': 'gray',
+  '官方接口': 'blue', '手动交接': 'orange', '未配置': 'gray',
+  '未验证': 'gray', '可用': 'green', '连接失败': 'red',
+  '未连接': 'gray', '在线': 'green', '执行中': 'blue', '等待授权': 'purple',
+  '执行失败': 'red', '异常': 'red', '已停用': 'gray',
+  '待确认': 'orange', '已确认': 'green', '退回': 'red',
+  // 三态状态 / 模型服务
+  '平台内建': 'gray', '未探测': 'gray', '未配置密钥': 'gray', '密钥无效': 'red',
+  '限流': 'orange', '模型接口': 'blue', '本机客户端': 'blue', '外部平台': 'purple',
+  '人工交接': 'orange', '未接入': 'gray', '未启用': 'gray',
+  'READ': 'blue', 'ANALYZE': 'purple', 'EXECUTE': 'orange', 'APPROVE': 'red'
+};
+
+/** 全局成员映射（由 app.js 填充） */
+let memberMap = {};
+
+/** HTML 转义 */
+function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+
+/**
+ * 状态标签。
+ * 连接来源（真实探测 / 手动交接 / 模拟测试）用角标区分，避免混淆。
+ */
+function statusTag(s, source) {
+  const color = TAG_COLOR[s] || 'gray';
+  const ic = STATUS_ICON[s] ? `<img src="${A}${STATUS_ICON[s]}" alt="">` : '';
+  const src = source ? `<span class="srcbadge">${esc(source)}</span>` : '';
+  return `<span class="tag ${color}">${ic}${esc(s || '—')}${src}</span>`;
+}
+
+/** 空态块 */
+function emptyBlock(icon, title, hint, small) {
+  return `<div class="empty${small ? ' small' : ''}">
+    <img src="${A}${icon}" alt="">
+    <div class="t">${esc(title)}</div>
+    ${hint ? `<div class="hint">${esc(hint)}</div>` : ''}
+  </div>`;
+}
+
+/** 时长格式化 */
+function fmtDur(ms) {
+  if (!ms || ms < 0) return '—';
+  const s = Math.floor(ms / 1000);
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), ss = s % 60;
+  if (h > 0) return h + '时' + m + '分';
+  if (m > 0) return m + '分' + ss + '秒';
+  return ss + '秒';
+}
+
+/** 时间格式化 */
+function fmtTime(ts) {
+  if (!ts) return '—';
+  const d = new Date(ts);
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+/**
+ * 成员卡片。
+ * 展示：头像、名称、类型、职责、能力标签、接入方式、连接状态（含来源）、任务状态、
+ *       当前任务、已完成数、最近执行、开始时间、已用时、最近更新、交付物、权限、可用工具。
+ * 外部 AI Agent 额外展示：展示状态（未连接 / 在线 / 执行中 / 等待授权 / 执行失败 / 异常）、
+ *       任务分配规则、网页入口与启用/停用开关。
+ */
+function memberCard(m) {
+  const busy = m.status === '运行中';
+  const external = m.type === '外部 AI Agent';
+  const av = `<img class="mimg" src="${avatarOf(m)}" alt="">`;
+  const connTag = external ? statusTag(m.agentState || '未连接') : statusTag(m.conn, m.connSource);
+  const caps = (m.capabilities || []).length
+    ? `<div class="caps">${m.capabilities.map(c => `<span class="cap">${esc(c)}</span>`).join('')}</div>` : '';
+  const ruleNote = ((m.suitableFor || []).length || (m.notSuitableFor || []).length)
+    ? `<div class="note">适合：${(m.suitableFor || []).map(esc).join('、') || '—'}<br>不适合：${(m.notSuitableFor || []).map(esc).join('、') || '—'}</div>` : '';
+  return `<div class="mcard ${busy ? 'busy' : ''}${m.enabled === false ? ' off' : ''}" data-mem="${esc(m.name)}">
+    <div class="mh">
+      ${av}
+      <div style="flex:1;min-width:0">
+        <div class="mn">${esc(m.name)}${m.type ? `<span class="mtype">${esc(m.type)}</span>` : ''}</div>
+        <div class="mr">${esc(m.duty || '')}</div>
+      </div>
+      ${m.enabled === false ? statusTag('已停用') : statusTag(m.status)}
+    </div>
+    ${caps}
+    <div class="mrow">
+      <span class="hint">接入方式</span>${statusTag(m.access)}
+      <span class="hint">${external ? '连接状态' : '连接状态'}</span>${connTag}
+    </div>
+    <div class="kv">
+      <span class="k">当前任务</span><span class="v">${m.taskId ? `${esc(m.taskId)} ${esc(m.taskTitle || '')}` : '—'}</span>
+      <span class="k">已完成任务</span><span class="v">${m.completedCount || 0} 项</span>
+      <span class="k">最近执行</span><span class="v">${fmtTime(m.lastRunAt)}</span>
+      <span class="k">开始时间</span><span class="v">${fmtTime(m.startedAt)}</span>
+      <span class="k">已用时</span><span class="v" id="el-${esc(m.name)}">${fmtDur(m.elapsed)}</span>
+      <span class="k">最近更新</span><span class="v">${fmtTime(m.updatedAt)}</span>
+      <span class="k">权限等级</span><span class="v">${esc(m.permission || '—')}</span>
+      <span class="k">可用工具</span><span class="v">${(m.tools || []).map(esc).join('、') || '—'}</span>
+      <span class="k">交付物</span><span class="v">${(m.deliverables || []).map(esc).join('、') || '—'}</span>
+    </div>
+    ${ruleNote}
+    ${m.connDetail ? `<div class="note">${esc(m.connDetail)}</div>` : ''}
+    <div class="ops">
+      <button class="btn sm" data-act="tasks" data-mem="${esc(m.name)}">查看任务</button>
+      <button class="btn sm" data-act="config" data-mem="${esc(m.name)}">接入设置</button>
+      <button class="btn sm" data-act="history" data-mem="${esc(m.name)}">任务历史</button>
+      ${m.webUrl ? `<button class="btn sm" data-act="openweb" data-mem="${esc(m.name)}">打开网页入口</button>` : ''}
+      ${m.result ? `<button class="btn sm" data-act="result" data-mem="${esc(m.name)}">结果</button>` : ''}
+      ${m.log ? `<button class="btn sm" data-act="log" data-mem="${esc(m.name)}">日志</button>` : ''}
+      <button class="btn sm" data-act="toggle" data-mem="${esc(m.name)}">${m.enabled === false ? '启用' : '停用'}</button>
+      <button class="btn sm" data-act="delete" data-mem="${esc(m.name)}" title="删除该 Agent 配置">删除</button>
+    </div>
+  </div>`;
+}
+
+/** 目录行（原件/输出/交接/待确认） */
+function dirRows(p) {
+  const rows = [
+    ['source', '原件（只读）', p && p.sourceDir],
+    ['output', '输出（可写）', p && p.outputDir],
+    ['handoff', '交接记录', p && p.handoffDir],
+    ['pending', '待确认', p && p.pendingDir]
+  ];
+  return rows.map(([k, label, dir]) => `
+    <tr><td style="width:130px">${esc(label)}</td>
+      <td class="mono">${esc(dir || '—')}</td>
+      <td style="width:90px"><button class="btn sm" data-folder="${k}">打开</button></td></tr>
+  `).join('');
+}

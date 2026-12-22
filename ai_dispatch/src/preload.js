@@ -1,0 +1,109 @@
+// 渲染进程与主进程之间的安全桥接
+//
+// 暴露的接口全部是显式白名单，渲染进程无法直接访问 Node API。
+'use strict';
+
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('api', {
+  // 数据
+  load: () => ipcRenderer.invoke('data:load'),
+
+  // 配置
+  saveMembers: m => ipcRenderer.invoke('members:save', m),
+  createMember: spec => ipcRenderer.invoke('member:create', spec),
+  updateMember: (name, patch) => ipcRenderer.invoke('member:update', { name, patch }),
+  deleteMember: name => ipcRenderer.invoke('member:delete', { name }),
+  pickAvatar: () => ipcRenderer.invoke('member:pickAvatar'),
+  saveProjects: p => ipcRenderer.invoke('projects:save', p),
+  saveMcp: m => ipcRenderer.invoke('mcp:save', m),
+  selectProject: id => ipcRenderer.invoke('project:select', id),
+  createProject: spec => ipcRenderer.invoke('project:create', spec),
+  deleteProject: id => ipcRenderer.invoke('project:delete', id),
+
+  // 任务
+  createTask: spec => ipcRenderer.invoke('task:create', spec),
+  updateTask: (projectId, taskId, patch) =>
+    ipcRenderer.invoke('task:update', { taskId, patch }),
+  deleteTask: taskId => ipcRenderer.invoke('task:delete', taskId),
+  splitTask: payload => ipcRenderer.invoke('task:split', payload),
+  transferTask: payload => ipcRenderer.invoke('task:transfer', payload),
+  retryTask: payload => ipcRenderer.invoke('task:retry', payload),
+  aggregateProject: () => ipcRenderer.invoke('project:aggregate'),
+  schedulerGet: () => ipcRenderer.invoke('scheduler:get'),
+  schedulerSave: patch => ipcRenderer.invoke('scheduler:save', patch),
+  schedulerRecommend: payload => ipcRenderer.invoke('scheduler:recommend', payload),
+  platformsList: () => ipcRenderer.invoke('platforms:list'),
+  platformsAdd: raw => ipcRenderer.invoke('platforms:add', raw),
+
+  // 交接与执行
+  handoffPrompt: (projectId, taskId, member) =>
+    ipcRenderer.invoke('handoff:prompt', { taskId, member }),
+  markHandoff: (projectId, taskId, member) =>
+    ipcRenderer.invoke('handoff:mark', { taskId, member }),
+  dispatch: (projectId, taskId, member, prompt) =>
+    ipcRenderer.invoke('member:dispatch', { taskId, member, prompt }),
+
+  // 结果
+  importResult: (projectId, taskId, member, content, outputPath, authRecord) =>
+    ipcRenderer.invoke('result:import', { taskId, member, content, outputPath, authRecord }),
+  review: (projectId, taskId, verdict) =>
+    ipcRenderer.invoke('result:review', { taskId, verdict }),
+
+  // 文件与目录（经由本机能力接口）
+  writeOutput: (projectId, relPath, content) =>
+    ipcRenderer.invoke('file:write', { relPath, content }),
+  listDir: (projectId, which) => ipcRenderer.invoke('file:list', { which }),
+  openFolder: (projectId, which) => ipcRenderer.invoke('folder:open', { which }),
+
+  // 接入探测（真实探测成员通道）
+  probe: () => ipcRenderer.invoke('probe:all'),
+
+  // 客户端
+  openClient: client => ipcRenderer.invoke('client:open', { client }),
+  openWeb: url => ipcRenderer.invoke('web:open', { url }),
+  detectClients: () => ipcRenderer.invoke('client:detect'),
+
+  // MCP
+  registerMcp: cap => ipcRenderer.invoke('mcp:register', cap),
+  updateMcp: (id, patch) => ipcRenderer.invoke('mcp:update', { id, patch }),
+  resetMcp: () => ipcRenderer.invoke('mcp:reset'),
+
+  // 配置导入导出与备份
+  exportConfig: opts => ipcRenderer.invoke('config:export', opts),
+  importConfig: (bundle, mode) => ipcRenderer.invoke('config:import', { bundle, mode }),
+  resetMembers: () => ipcRenderer.invoke('config:resetMembers'),
+  resetProjects: () => ipcRenderer.invoke('config:resetProjects'),
+  backup: opts => ipcRenderer.invoke('config:backup', opts),
+  backupList: () => ipcRenderer.invoke('config:backupList'),
+
+  // AI
+  ask: (name, prompt) => ipcRenderer.invoke('ask', name, prompt),
+
+  // 统一 Agent Adapter（AI Farm 2.0）
+  agentsAdapter: () => ipcRenderer.invoke('agents:adapter'),
+
+  // 模型服务（Model Provider 层）
+  modelsList: () => ipcRenderer.invoke('models:list'),
+  modelsProbe: () => ipcRenderer.invoke('models:probe'),
+  modelsCall: params => ipcRenderer.invoke('models:call', params),
+  modelsSave: patch => ipcRenderer.invoke('models:save', patch),
+  modelsUsage: () => ipcRenderer.invoke('models:usage'),
+
+  // 系统
+  systemInfo: () => ipcRenderer.invoke('system:info'),
+
+  // 窗口
+  fold: () => ipcRenderer.invoke('win:fold'),
+  expand: () => ipcRenderer.invoke('win:expand'),
+  pin: () => ipcRenderer.invoke('win:pin'),
+  hide: () => ipcRenderer.invoke('win:hide'),
+  maximize: () => ipcRenderer.invoke('win:maximize'),
+  quit: () => ipcRenderer.invoke('win:quit'),
+  winState: () => ipcRenderer.invoke('win:state'),
+
+  // 事件订阅
+  onFolded: cb => ipcRenderer.on('view:folded', (e, v) => cb(v)),
+  onMemberUpdate: cb => ipcRenderer.on('member:update', (e, v) => cb(v)),
+  onProbeDone: cb => ipcRenderer.on('probe:done', (e, v) => cb(v))
+});

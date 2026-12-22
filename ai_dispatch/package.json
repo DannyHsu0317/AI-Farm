@@ -1,0 +1,149 @@
+{
+  "name": "ai-dispatch-studio",
+  "version": "1.9.0",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-builder --win",
+    "dist": "electron-builder --win",
+    "pack": "electron-builder --win --dir",
+    "test": "node tests/core.test.js && node tests/monitor.test.js",
+    "test:core": "node tests/core.test.js",
+    "test:monitor": "node tests/monitor.test.js",
+    "test:regression": "node tests/regression.test.js",
+    "test:responsive": "node tests/responsive.test.js",
+    "test:swift": "node ../ios/tools/check_swift.js",
+    "swift": "node ../ios/tools/check_swift.js",
+    "gen:xcodeproj": "node ../ios/tools/gen-xcodeproj.js",
+    "bootstrap:check": "node scripts/ai-bootstrap.js check",
+    "bootstrap:template": "node scripts/ai-bootstrap.js template"
+  },
+  "devDependencies": {
+    "electron": "28.3.3",
+    "electron-builder": "^24.13.3"
+  },
+  "productName": "AI 调度台",
+  "description": "本地 AI Agent 调度台",
+  "author": "DANNY",
+  "build": {
+    "afterPack": "scripts/afterPack.js",
+    "appId": "com.wellshin.ai-dispatch",
+    "productName": "AI 调度台",
+    "icon": "icon.ico",
+    "directories": {
+      "output": "../dist",
+      "buildResources": "."
+    },
+    "files": [
+      "main.js",
+      "index.html",
+      "package.json",
+      "package-lock.json",
+      "start.bat",
+      "src/main.js",
+      "src/ipc.js",
+      "src/project.js",
+      "src/paths.js",
+      "src/preload.js",
+      "src/core/config.js",
+      "src/core/members.js",
+      "src/core/tasks.js",
+      "src/core/results.js",
+      "src/core/logger.js",
+      "src/core/mcp.js",
+      "src/core/bridge.js",
+      "src/core/ai.js",
+      "src/core/agents.js",
+      "src/core/models.js",
+      "src/core/scheduler.js",
+      "src/core/platforms.js",
+      "src/renderer/styles.css",
+      "src/renderer/components.js",
+      "src/renderer/pages.js",
+      "src/renderer/app.js",
+      "config/members.default.json",
+      "config/projects.default.json",
+      "config/models.default.json",
+      "config/scheduler.default.json",
+      "config/platforms.default.json",
+      "icon.png",
+      "icon-small.png",
+      "icon.ico",
+      "scripts/afterPack.js",
+      "tests/core.test.js",
+      "tests/regression.test.js",
+      "tests/responsive.test.js",
+      "tests/cdp.js",
+      "tests/README.md",
+      "assets/naiwa/*.png",
+      "assets/naiwa/members/*.png",
+      "assets/naiwa/status/*.png",
+      "src/monitor/config.js",
+      "src/monitor/ws.js",
+      "src/monitor/store.js",
+      "src/monitor/server.js",
+      "src/monitor/heartbeat.js",
+      "scripts/monitor-cert.js",
+      "scripts/monitor-autostart.ps1",
+      "start-monitor.bat",
+      "tests/monitor.test.js"
+    ],
+    "extraResources": [
+      {
+        "from": "src/core",
+        "to": "monitor-src/core",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "src/monitor",
+        "to": "monitor-src/monitor",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "src/paths.js",
+        "to": "monitor-src/paths.js"
+      },
+      {
+        "from": "scripts/monitor-cert.js",
+        "to": "monitor-src/scripts/monitor-cert.js"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "icon.ico",
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "installerLanguages": [
+        "zh_CN"
+      ],
+      "language": "2052",
+      "shortcutName": "AI 调度台"
+    },
+    "portable": {
+      "artifactName": "AI调度台-便携版.exe"
+    },
+    "artifactName": "${productName}-${version}-${arch}.${ext}"
+  }
+}

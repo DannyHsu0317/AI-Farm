@@ -1,0 +1,1421 @@
+// 渲染进程主逻辑：状态管理、页面调度、事件绑定、主题与计时
+'use strict';
+
+let DATA = {
+  members: [], adapters: [], models: null, modelsLoaded: false,
+  projects: { projects: [] }, history: [], agents: {},
+  mcp: { capabilities: [] }, currentProjectId: null
+};
+let page = 'home';
+window.wbMember = '';
+const $ = id => document.getElementById(id);
+
+// ---------- 轻提示 ----------
+let toastTimer = null;
+function toast(msg) {
+  const el = $('sideStatus');
+  if (!el) return;
+  el.textContent = msg;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.textContent = '就绪 · 本地运行'; }, 2800);
+}
+
+// ---------- 渲染 ----------
+function render() {
+  document.querySelectorAll('.nav-item').forEach(el =>
+    el.classList.toggle('active', el.dataset.page === page));
+  $('crumb').innerHTML = groupOf(page) + ' / <b>' + esc(TITLES[page]) + '</b>';
+  $('content').innerHTML = (PAGES[page] || renderHome)();
+  $('navTaskCount').textContent = tasks().length;
+  $('navMemberCount').textContent = (DATA.members || []).length;
+  const p = proj();
+  $('sideProject').textContent = p ? p.name : 'AI 调度台';
+  $('cTitle').textContent = p ? p.name : 'AI 调度台';
+  bindPage();
+  renderCompact();
+  // 设置页的外观分段按钮与实际主题保持一致
+  document.querySelectorAll('[data-theme]').forEach(x =>
+    x.classList.toggle('active', x.dataset.theme === themeOrder[themeIdx]));
+  if (page === 'settings') loadSystemInfo();
+}
+
+/** 折叠小框：五个成员一行一个，状态与运行时长一眼可见 */
+function renderCompact() {
+  $('cList').innerHTML = (DATA.members || []).map(m => {
+    return `<div class="crow">
+      <img src="${avatarOf(m)}" alt="">
+      <span class="nm">${esc(m.name)}</span>
+      <span class="st">${esc(m.status)}</span>
+      <span class="el" id="cel-${esc(m.name)}">${fmtDur(m.elapsed)}</span>
+    </div>`;
+  }).join('');
+}
+
+// ---------- 事件绑定 ----------
+function bindPage() {
+  document.querySelectorAll('[data-act]').forEach(b => b.addEventListener('click', e => {
+    e.stopPropagation();
+    const n = b.dataset.mem, a = b.dataset.act;
+    if (a === 'config') editMember(n);
+    if (a === 'tasks') { page = 'dispatch'; render(); }
+    if (a === 'openweb') openMemberWeb(n);
+    if (a === 'toggle') toggleMember(n);
+    if (a === 'delete') removeMember(n);
+    if (a === 'result') showModal('结果 · ' + n, '<div class="workspace">' + esc(member(n).result || '—') + '</div>', '', null);
+    if (a === 'log') showModal('日志 · ' + n, '<div class="workspace">' + esc(member(n).log || '—') + '</div>', '', null);
+    if (a === 'history') showMemberHistory(n);
+  }));
+
+  document.querySelectorAll('[data-config]').forEach(b =>
+    b.addEventListener('click', () => editMember(b.dataset.config)));
+
+  const btnAddMember = $('btnAddMember');
+  if (btnAddMember) btnAddMember.addEventListener('click', () => editMember(''));
+
+  const btnDispatchNew = $('btnDispatchNewTask');
+  if (btnDispatchNew) btnDispatchNew.addEventListener('click', () => $('btnNewTask').click());
+  const btnAggregate = $('btnAggregateProject');
+  if (btnAggregate) btnAggregate.addEventListener('click', aggregateProject);
+  const btnRecommendAll = $('btnRecommendAll');
+  if (btnRecommendAll) btnRecommendAll.addEventListener('click', () => wbAction('alloc', window.wbMember || ''));
+
+  document.querySelectorAll('[data-split]').forEach(b =>
+    b.addEventListener('click', () => splitTask(b.dataset.split)));
+  document.querySelectorAll('[data-transfer]').forEach(b =>
+    b.addEventListener('click', () => transferTask(b.dataset.transfer)));
+  document.querySelectorAll('[data-retry]').forEach(b =>
+    b.addEventListener('click', () => retryTask(b.dataset.retry)));
+
+  const btnSaveScheduler = $('btnSaveScheduler');
+  if (btnSaveScheduler) btnSaveScheduler.addEventListener('click', async () => {
+    const r = await window.api.schedulerSave({
+      coordinator: $('schCoordinator').value,
+      parallelLimit: Number($('schParallelLimit').value) || 2,
+      autoRecommend: $('schAutoRecommend').value === '1'
+    });
+    if (!r.ok) { toast(r.error || '保存失败'); return; }
+    DATA.scheduler = r.settings;
+    await reload();
+    toast('调度配置已保存');
+  });
+
+  document.querySelectorAll('[data-dispatch]').forEach(b =>
+    b.addEventListener('click', () => doHandoff(b.dataset.dispatch)));
+
+  document.querySelectorAll('[data-dispatch-api]').forEach(b =>
+    b.addEventListener('click', () => doApiDispatch(b.dataset.dispatchApi)));
+
+  document.querySelectorAll('[data-review]').forEach(b => b.addEventListener('click', async () => {
+    const r = await window.api.review(proj().id, b.dataset.review, b.dataset.v);
+    if (r.ok) { await reload(); toast('审核状态已更新：' + b.dataset.v); }
+    else toast(r.error || '审核失败');
+  }));
+
+  document.querySelectorAll('[data-folder]').forEach(b => b.addEventListener('click', async () => {
+    const r = await window.api.openFolder(proj().id, b.dataset.folder);
+    if (r.ok) toast('已打开 ' + r.dir);
+    else toast(r.error || '打开失败');
+  }));
+
+  document.querySelectorAll('[data-select-project]').forEach(b => b.addEventListener('click', async () => {
+    const r = await window.api.selectProject(b.dataset.selectProject);
+    if (r.ok) { await reload(); toast('已切换到 ' + proj().name); }
+  }));
+
+  document.querySelectorAll('[data-theme]').forEach(b => b.addEventListener('click', () => {
+    setTheme(b.dataset.theme);
+  }));
+
+  document.querySelectorAll('tbody tr[data-task]').forEach(tr => tr.addEventListener('click', () => {
+    const t = findTask(tr.dataset.task);
+    if (t) showModal(t.id + ' · ' + t.title, taskDetail(t), '', null);
+  }));
+
+  const btnMcpAdd = $('btnMcpAdd');
+  if (btnMcpAdd) btnMcpAdd.addEventListener('click', showMcpRegister);
+  const btnMcpReset = $('btnMcpReset');
+  if (btnMcpReset) btnMcpReset.addEventListener('click', async () => {
+    await window.api.resetMcp();
+    await reload();
+    toast('MCP 能力清单已恢复默认');
+  });
+
+  const btnExport = $('btnExportConfig');
+  if (btnExport) btnExport.addEventListener('click', doExportConfig);
+  const btnImport = $('btnImportConfig');
+  if (btnImport) btnImport.addEventListener('click', doImportConfig);
+  const btnBackup = $('btnBackup');
+  if (btnBackup) btnBackup.addEventListener('click', doBackup);
+  const btnResetM = $('btnResetMembers');
+  if (btnResetM) btnResetM.addEventListener('click', async () => {
+    const r = await window.api.resetMembers();
+    await reload();
+    toast('已恢复默认成员配置（' + (r.count || 0) + ' 名）');
+  });
+  const btnResetP = $('btnResetProjects');
+  if (btnResetP) btnResetP.addEventListener('click', async () => {
+    await window.api.resetProjects();
+    await reload();
+    toast('已恢复默认项目配置');
+  });
+
+  const btnDetect = $('btnDetectClients');
+  if (btnDetect) btnDetect.addEventListener('click', showDetectedClients);
+
+  bindWorkbench();
+  bindModels();
+}
+
+// ---------- 成员工作台（AI Farm 2.0） ----------
+
+function bindWorkbench() {
+  // 成员卡片点击 → 进入该成员工作台
+  document.querySelectorAll('.mcard[data-mem]').forEach(card => {
+    card.addEventListener('click', () => {
+      window.wbMember = card.dataset.mem;
+      page = 'workbench';
+      render();
+    });
+  });
+
+  // 工作台成员切换
+  document.querySelectorAll('[data-wb]').forEach(b =>
+    b.addEventListener('click', () => {
+      window.wbMember = b.dataset.wb;
+      render();
+    }));
+
+  // 未接入按钮：如实说明原因
+  document.querySelectorAll('[data-na]').forEach(b =>
+    b.addEventListener('click', () => {
+      showModal('未接入 · ' + b.dataset.na,
+        '<div class="note">' + esc(b.dataset.why) + '</div>' +
+        '<div class="hint">本项目原则：所有未实现的功能都明确标记，绝不伪装可用。</div>',
+        '知道了', null);
+    }));
+
+  // 真实功能按钮
+  document.querySelectorAll('[data-wba]').forEach(b =>
+    b.addEventListener('click', () => wbAction(b.dataset.wba, b.dataset.wbmem)));
+}
+
+async function wbAction(act, memberName) {
+  const name = memberName || window.wbMember || (DATA.adapters[0] && DATA.adapters[0].displayName) || '';
+  const av = (DATA.adapters || []).find(a => a.displayName === name) || {};
+  const my = wbTasksOf(name);
+
+  switch (act) {
+    case 'newtask':
+      wbNewTask(name);
+      break;
+
+    case 'assign':
+      page = 'dispatch';
+      render();
+      break;
+
+    case 'gotoreview':
+      page = 'review';
+      render();
+      break;
+
+    case 'library':
+      page = 'library';
+      render();
+      break;
+
+    case 'alloc': {
+      // 智能调度中心（规则引擎）：按任务类型/专业领域/能力标签/优先级/并发/成本限制打分，不调用外部模型
+      const cands = tasks().filter(t => t.status === '空闲');
+      if (!cands.length) { showModal('智能分配', '<div class="hint">当前没有「空闲」任务可分配。</div>', '知道了', null); break; }
+      const recs = await Promise.all(cands.map(t => window.api.schedulerRecommend({ taskId: t.id })));
+      const rows = cands.map((t, i) => {
+        const data = recs[i] || {};
+        const results = (data.results || []);
+        const best = results.find(r => r.eligible && r.score > 0) || null;
+        const topBlocked = results.slice(0, 3);
+        const altText = topBlocked.map(r => r.name + (r.eligible ? ' (' + r.score + ')' : ' [不可用：' + r.reasons.join('；') + ']')).join('；');
+        return { t: t, best: best, altText: altText, settings: data.settings || {} };
+      });
+      const coord = (rows[0] && rows[0].settings.coordinator) || (DATA.scheduler && DATA.scheduler.coordinator) || '—';
+      showModal('智能分配成员（调度中心 · 规则推荐）',
+        '<div class="hint">总调度官：<b>' + esc(coord) + '</b>。按任务内容与 Agent 专业领域、能力标签、任务类型、调度优先级、并发负载和 Token 成本限制打分；已停用、命中不适合规则、满载或超额度的 Agent 会被排除。最终由你确认后才写入负责人。</div>' +
+        '<div class="tablewrap"><table><thead><tr><th>任务</th><th>推荐 Agent</th><th>打分依据</th><th>候选（含不可用原因）</th><th>操作</th></tr></thead><tbody>' +
+        rows.map(r => `<tr><td class="wrap">${esc(r.t.id)} ${esc(r.t.title)}</td>
+          <td>${r.best ? esc(r.best.name) : '—'}</td>
+          <td class="wrap">${r.best ? esc(r.best.reasons.join('；')) + ' · 总分 ' + r.best.score : '无可用推荐，请手动指定或检查规则'}</td>
+          <td class="wrap hint">${esc(r.altText)}</td>
+          <td>${r.best ? `<button class="btn sm primary" data-wbassign="${esc(r.t.id)}|${esc(r.best.name)}">指派</button>` : ''}</td></tr>`).join('') +
+        '</tbody></table></div>', '关闭', null);
+      break;
+    }
+
+    case 'parallel': {
+      const running = tasks().filter(t => t.status === '运行中');
+      showModal('并行任务管理',
+        running.length ? '<div class="tablewrap"><table><thead><tr><th>成员</th><th>任务</th><th>开始时间</th><th>已用时</th></tr></thead><tbody>' +
+          running.map(t => {
+            const m = member(t.owner) || {};
+            return `<tr><td>${esc(t.owner)}</td><td class="wrap">${esc(t.id)} ${esc(t.title)}</td>
+              <td>${fmtTime(t.startedAt)}</td><td id="wbEl-${esc(t.id)}">${fmtDur(m.elapsed)}</td></tr>`;
+          }).join('') + '</tbody></table></div>'
+        : '<div class="hint">当前没有运行中的任务。</div>', '关闭', null);
+      break;
+    }
+
+    case 'relations': {
+      const evs = (DATA.history || []).filter(h => /派发|交接|回收|审核|退回/.test(h.type || '')).slice(-40).reverse();
+      showModal('协作关系（事件流）',
+        evs.length ? '<div class="tablewrap"><table><thead><tr><th>时间</th><th>类型</th><th>成员</th><th>任务</th><th>内容</th></tr></thead><tbody>' +
+          evs.map(h => `<tr><td style="white-space:nowrap">${fmtTime(h.at)}</td><td>${esc(h.type)}</td><td>${esc(h.member || '—')}</td>
+            <td class="mono">${esc(h.taskId || '—')}</td><td class="wrap">${esc(h.content || '')}</td></tr>`).join('') + '</tbody></table></div>'
+        : '<div class="hint">还没有派发 / 交接 / 回收 / 审核事件。</div>', '关闭', null);
+      break;
+    }
+
+    case 'rework': {
+      const done = my.filter(t => t.status === '已完成' || t.status === '失败' || t.review === '待确认');
+      if (!done.length) { toast('该成员没有可返工的任务'); break; }
+      showModal('要求返工 · ' + name,
+        '<div class="hint">选择任务并填写返工原因；任务将被标记为「退回」，可重新派发。</div>' +
+        '<label class="field">任务</label><select id="wbReworkTask">' +
+        done.map(t => `<option value="${esc(t.id)}">${esc(t.id)} ${esc(t.title)}</option>`).join('') +
+        '</select><label class="field">返工原因</label><input type="text" id="wbReworkWhy" placeholder="请说明需要返工的原因">',
+        '确认退回', async () => {
+          const tid = $('wbReworkTask').value;
+          const why = $('wbReworkWhy').value.trim();
+          if (!why) { toast('请填写返工原因'); return false; }
+          const r = await window.api.review(proj().id, tid, '退回');
+          if (!r.ok) { toast(r.error || '退回失败'); return false; }
+          const t = findTask(tid);
+          if (t) await window.api.updateTask(proj().id, tid, { failReason: '退回：' + why, status: '等待交接' });
+          await reload();
+          toast('已退回：' + tid);
+          return true;
+        });
+      break;
+    }
+
+    case 'report': {
+      const p = proj();
+      if (!p) { toast('没有当前项目'); break; }
+      const us = av.usageStatistics || {};
+      const lines = [];
+      lines.push('# 执行报告 · ' + name);
+      lines.push('');
+      lines.push('- 项目：' + p.name);
+      lines.push('- 生成时间：' + fmtTime(Date.now()));
+      lines.push('- 岗位：' + (av.role || '') + ' · Provider：' + (av.provider || '未直连'));
+      lines.push('- 任务总数：' + (us.total || 0) + '（完成 ' + (us.completed || 0) + ' / 失败 ' + (us.failed || 0) + '）');
+      lines.push('');
+      lines.push('## 任务明细');
+      lines.push('');
+      lines.push('| 编号 | 任务 | 状态 | 审核 | 授权记录 |');
+      lines.push('| --- | --- | --- | --- | --- |');
+      for (const t of my) {
+        lines.push('| ' + t.id + ' | ' + (t.title || '') + ' | ' + t.status + ' | ' + (t.review || '待确认') + ' | ' + (t.authRecord || '—') + ' |');
+      }
+      lines.push('');
+      if (av.lastError) lines.push('## 最近失败\n\n- ' + av.lastError.taskId + '：' + (av.lastError.failReason || ''));
+      lines.push('');
+      lines.push('> 本报告由调度台按任务记录自动汇总，只读生成，写入输出目录。');
+      const rel = '报告_' + name + '_' + Date.now() + '.md';
+      const r = await window.api.writeOutput(proj().id, rel, lines.join('\n'));
+      if (r && r.ok) {
+        await window.api.openFolder(proj().id, 'output');
+        toast('报告已生成：' + rel);
+      } else {
+        toast((r && r.error) || '报告生成失败');
+      }
+      break;
+    }
+
+    case 'decisions': {
+      const evs = (DATA.history || []).filter(h => h.member === name || /审核|派发|创建任务|保存/.test(h.type || '')).slice(-40).reverse();
+      showModal('决策与操作记录 · ' + name,
+        evs.length ? '<div class="tablewrap"><table><thead><tr><th>时间</th><th>类型</th><th>内容</th></tr></thead><tbody>' +
+          evs.map(h => `<tr><td style="white-space:nowrap">${fmtTime(h.at)}</td><td>${esc(h.type)}</td><td class="wrap">${esc(h.content || '')}</td></tr>`).join('') + '</tbody></table></div>'
+        : '<div class="hint">暂无记录</div>', '关闭', null);
+      break;
+    }
+
+    case 'dispatchlog': {
+      const evs = (DATA.history || []).slice(-80).reverse();
+      showModal('调度日志（全部事件）',
+        '<div class="tablewrap"><table><thead><tr><th>时间</th><th>级别</th><th>类型</th><th>内容</th></tr></thead><tbody>' +
+        evs.map(h => `<tr><td style="white-space:nowrap">${fmtTime(h.at)}</td><td>${esc(h.level || '')}</td><td>${esc(h.type)}</td><td class="wrap">${esc(h.content || '')}</td></tr>`).join('') +
+        '</tbody></table></div>', '关闭', null);
+      break;
+    }
+
+    case 'fileinfo': {
+      const r = await window.api.listDir(proj() ? proj().id : '', 'output');
+      showModal('输出目录文件信息',
+        (r && r.ok && r.items && r.items.length)
+          ? '<div class="tablewrap"><table><thead><tr><th>文件</th><th>大小</th><th>修改时间</th></tr></thead><tbody>' +
+            r.items.map(f => `<tr><td class="wrap mono">${esc(f.name || f)}</td><td>${f.size != null ? f.size + ' B' : '—'}</td><td>${f.mtime ? fmtTime(f.mtime) : '—'}</td></tr>`).join('') +
+            '</tbody></table></div>'
+          : '<div class="hint">输出目录为空或读取失败：' + esc((r && r.error) || '') + '</div>', '关闭', null);
+      break;
+    }
+
+    case 'devenv':
+    case 'bridge': {
+      const r = await window.api.systemInfo();
+      showModal(act === 'devenv' ? '开发环境' : 'Native Bridge 状态',
+        '<div class="kv">' +
+        Object.keys(r || {}).map(k => `<span class="k">${esc(k)}</span><span class="v mono">${esc(JSON.stringify(r[k]) === '""' ? '' : String(Array.isArray(r[k]) || typeof r[k] === 'object' ? JSON.stringify(r[k]) : r[k]))}</span>`).join('') +
+        '</div>', '关闭', null);
+      break;
+    }
+
+    case 'exelog': {
+      const m = member(name);
+      showModal('执行日志 · ' + name, '<div class="workspace">' + esc((m && m.log) || '暂无运行日志') + '</div>', '关闭', null);
+      break;
+    }
+
+    case 'projstruct': {
+      const p = proj();
+      showModal('项目结构 · ' + (p ? p.name : '—'),
+        p ? `<div class="kv">
+          <span class="k">原件只读</span><span class="v mono">${esc(p.sourceDir)}</span>
+          <span class="k">输出可写</span><span class="v mono">${esc(p.outputDir)}</span>
+          <span class="k">交接记录</span><span class="v mono">${esc(p.handoffDir)}</span>
+          <span class="k">待确认</span><span class="v mono">${esc(p.pendingDir)}</span>
+          <span class="k">任务数</span><span class="v">${(p.tasks || []).length}</span>
+          <span class="k">标准</span><span class="v">${(p.standards || []).map(esc).join('、') || '—'}</span>
+        </div>` : '<div class="hint">没有当前项目</div>', '关闭', null);
+      break;
+    }
+
+    case 'openweb': {
+      const m = member(name);
+      if (!m || !m.webUrl) { toast('该成员没有配置网页入口'); break; }
+      const r = await window.api.openWeb(m.webUrl);
+      toast(r.ok ? '已打开网页入口（调度台无法验证登录状态）' : (r.error || '打开失败'));
+      break;
+    }
+
+    case 'follow': {
+      const open = my.filter(t => t.status === '等待交接' || t.status === '运行中' || t.status === '等待人工确认');
+      showModal('待跟进事项 · ' + name,
+        open.length ? '<div class="tablewrap"><table><thead><tr><th>编号</th><th>任务</th><th>状态</th><th>更新</th></tr></thead><tbody>' +
+          open.map(t => `<tr><td class="mono">${esc(t.id)}</td><td class="wrap">${esc(t.title)}</td><td>${statusTag(t.status)}</td><td>${fmtTime(t.updatedAt)}</td></tr>`).join('') + '</tbody></table></div>'
+        : '<div class="hint">暂无待跟进任务</div>', '关闭', null);
+      break;
+    }
+
+    case 'trace': {
+      const evs = (DATA.history || []).filter(h => h.member === name).slice(-50).reverse();
+      showModal('执行轨迹 · ' + name,
+        evs.length ? '<div class="tablewrap"><table><thead><tr><th>时间</th><th>类型</th><th>任务</th><th>内容</th></tr></thead><tbody>' +
+          evs.map(h => `<tr><td style="white-space:nowrap">${fmtTime(h.at)}</td><td>${esc(h.type)}</td><td class="mono">${esc(h.taskId || '—')}</td><td class="wrap">${esc(h.content || '')}</td></tr>`).join('') + '</tbody></table></div>'
+        : '<div class="hint">暂无执行轨迹（事件流中还没有该成员的记录）</div>', '关闭', null);
+      break;
+    }
+
+    case 'approval': {
+      const wait = my.filter(t => t.status === '等待人工确认');
+      page = 'review';
+      render();
+      toast(wait.length ? '有 ' + wait.length + ' 个任务等待人工确认' : '该成员暂无待确认任务（已打开审核区）');
+      break;
+    }
+
+    case 'authlog': {
+      const withAuth = my.filter(t => t.authRecord);
+      showModal('授权记录 · ' + name,
+        withAuth.length ? '<div class="tablewrap"><table><thead><tr><th>任务</th><th>授权记录</th></tr></thead><tbody>' +
+          withAuth.map(t => `<tr><td class="mono">${esc(t.id)}</td><td class="wrap">${esc(t.authRecord)}</td></tr>`).join('') + '</tbody></table></div>'
+        : '<div class="hint">暂无授权记录（未涉及敏感操作的任务不登记）</div>', '关闭', null);
+      break;
+    }
+
+    case 'organize': {
+      const r = await window.api.listDir(proj() ? proj().id : '', 'output');
+      showModal('资料整理 · 输出目录',
+        (r && r.ok && r.items && r.items.length)
+          ? '<div class="tablewrap"><table><thead><tr><th>文件</th><th>大小</th><th>修改时间</th></tr></thead><tbody>' +
+            r.items.map(f => `<tr><td class="wrap mono">${esc(f.name || f)}</td><td>${f.size != null ? f.size + ' B' : '—'}</td><td>${f.mtime ? fmtTime(f.mtime) : '—'}</td></tr>`).join('') + '</tbody></table></div>'
+          : '<div class="hint">输出目录为空</div>', '关闭', null);
+      break;
+    }
+
+    case 'exportdoc': {
+      wbAction('report', name);
+      break;
+    }
+
+    default:
+      toast('未知操作：' + act);
+  }
+}
+
+/** 新建任务（预填负责人） */
+function wbNewTask(owner) {
+  const pool = (DATA.members || []).filter(m => m.enabled !== false);
+  if (!pool.length) { toast('没有可用 Agent，请先新增或启用 Agent'); return; }
+  showModal('新建任务' + (owner ? ' · 指派 ' + owner : ''),
+    '<label class="field">任务标题</label><input type="text" id="wbTaskTitle" placeholder="例如：整理设备资料">' +
+    '<label class="field">负责人</label><select id="wbTaskOwner">' +
+    pool.map(m => `<option ${m.name === owner ? 'selected' : ''}>${esc(m.name)}</option>`).join('') +
+    '</select><div id="wbTaskRuleHint" class="hint" style="margin:-2px 0 8px"></div>' +
+    '<label class="field">设备编号</label><input type="text" id="wbTaskDevice" placeholder="设备编号待补">' +
+    '<label class="field">预期交付物</label><input type="text" id="wbTaskExpect">' +
+    '<label class="field">依据（标准条款 / 资料页码）</label><input type="text" id="wbTaskBasis">' +
+    '<label class="field">任务类型（可选：analyze / execute / write / develop）</label><input type="text" id="wbTaskType">',
+    '创建', async () => {
+      const ownerName = $('wbTaskOwner').value;
+      const spec = {
+        owner: ownerName,
+        title: $('wbTaskTitle').value.trim(),
+        device: $('wbTaskDevice').value.trim(),
+        expect: $('wbTaskExpect').value.trim(),
+        basis: $('wbTaskBasis').value.trim(),
+        taskType: $('wbTaskType').value.trim()
+      };
+      if (!spec.title || !spec.owner) { toast('标题与负责人必填'); return false; }
+      const om = member(spec.owner);
+      const hit = ruleHit(om, [spec.title, spec.device, spec.expect, spec.basis].join(' '));
+      if (hit) { toast('任务分配规则拦截：涉及「' + hit + '」，请改派其他 Agent'); return false; }
+      const r = await window.api.createTask(spec);
+      if (!r.ok) { toast(r.error || '创建失败'); return false; }
+      await reload();
+      toast('已创建 ' + r.task.id);
+      return true;
+    }, modal => {
+      const sel = modal.querySelector('#wbTaskOwner');
+      const hint = modal.querySelector('#wbTaskRuleHint');
+      if (!sel || !hint) return;
+      const upd = () => { const rt = ruleText(member(sel.value)); hint.textContent = rt ? ('任务分配规则 · ' + rt) : ''; };
+      sel.addEventListener('change', upd);
+      upd();
+    });
+}
+
+// ---------- 模型服务页（AI Farm 2.0） ----------
+
+function bindModels() {
+  if (page === 'models' && !DATA.modelsLoaded) {
+    DATA.modelsLoaded = true;
+    window.api.modelsList().then(md => {
+      DATA.models = md;
+      if (page === 'models') render();
+    }).catch(() => { DATA.modelsLoaded = false; });
+  }
+
+  document.querySelectorAll('[data-mp]').forEach(b => b.addEventListener('click', async () => {
+    const act = b.dataset.mp;
+    const id = b.dataset.id;
+    if (act === 'probe') {
+      b.disabled = true;
+      toast('正在探测模型服务商与成员接口…');
+      const r = await window.api.modelsProbe();
+      b.disabled = false;
+      const md = await window.api.modelsList();
+      DATA.models = md;
+      if (r && r.ok) {
+        const pv = Object.entries(r.providers || {}).map(([k, v]) => k + '=' + v.status).join('，');
+        toast('探测完成：' + pv);
+      } else {
+        toast('探测完成（详见各服务商状态）');
+      }
+      render();
+    } else if (act === 'refresh') {
+      DATA.modelsLoaded = false;
+      DATA.models = null;
+      render();
+    } else if (act === 'savemodel') {
+      const input = $('mpModel-' + id);
+      if (!input) return;
+      const r = await window.api.modelsSave({ id: id, defaultModel: input.value.trim() });
+      toast(r.ok ? '已保存默认模型' : (r.error || '保存失败'));
+      const md = await window.api.modelsList();
+      DATA.models = md;
+      render();
+    } else if (act === 'toggle') {
+      const enable = b.dataset.v === '1';
+      const r = await window.api.modelsSave({ id: id, enabled: enable });
+      toast(r.ok ? (enable ? '已启用' : '已停用') : (r.error || '操作失败'));
+      const md = await window.api.modelsList();
+      DATA.models = md;
+      render();
+    } else if (act === 'add') {
+      editProviderModal('');
+    } else if (act === 'edit') {
+      editProviderModal(id);
+    } else if (act === 'delete') {
+      deleteProviderConfirm(id, b.dataset.name || id);
+    } else if (act === 'test') {
+      const prov = ((DATA.models && DATA.models.providers) || []).find(x => x.id === id) || {};
+      showModal('调用测试 · ' + (b.dataset.name || id),
+        '<div class="hint">发送一条最小请求验证连通性；产生的 Token 用量会记入调用日志。密钥只从环境变量读取，本页不显示也不保存密钥。</div>' +
+        '<label class="field">提示词</label><textarea id="mpTestPrompt" rows="3">用一句话介绍你自己</textarea>',
+        '发送', async () => {
+          const prompt = $('mpTestPrompt').value.trim() || 'ping';
+          toast('调用中…');
+          const r = await window.api.modelsCall({ providerId: id, prompt: prompt, maxTokens: 200 });
+          if (!r.ok) {
+            showModal('调用失败 · ' + id,
+              '<div class="note">状态：' + esc(r.status || '') + '<br>原因：' + esc(r.error || '') + '</div>' +
+              '<div class="hint">密钥通过环境变量 ' + esc(prov.apiKeyEnv || '（未配置环境变量名）') + ' 配置；本页绝不显示或存储密钥。</div>', '知道了', null);
+            return true;
+          }
+          const usage = r.usage || {};
+          showModal('调用成功 · ' + id,
+            '<div class="workspace">' + esc(r.content || '（空响应）') + '</div>' +
+            '<div class="hint">模型：' + esc(r.model) + ' · 耗时 ' + r.latencyMs + 'ms · tokens：' +
+            (usage.totalTokens != null ? usage.totalTokens : '—') +
+            (r.toolCalls && r.toolCalls.length ? ' · 工具请求（待审批）：' + r.toolCalls.map(t => esc(t.name)).join(', ') : '') + '</div>',
+            '知道了', null);
+          const md = await window.api.modelsList();
+          DATA.models = md;
+          return true;
+        });
+    }
+  }));
+}
+
+/** 新增 / 编辑模型服务商（密钥只填环境变量名，绝不保存密钥值） */
+function editProviderModal(id) {
+  const isNew = !id;
+  const p = isNew ? {
+    id: '', name: '', baseUrl: '', apiKeyEnv: '', defaultModel: '',
+    models: [], capabilities: ['chat'], timeoutMs: 60000,
+    retry: { maxAttempts: 1, backoffMs: 500 }, usageTracking: true, enabled: false, note: ''
+  } : (((DATA.models && DATA.models.providers) || []).find(x => x.id === id) || {});
+  if (!isNew && !p.id) { toast('未找到模型服务商：' + id); return; }
+  const splitList = s => String(s || '').split(/[,，、\n]/).map(x => x.trim()).filter(Boolean);
+  showModal(isNew ? '新增模型服务商' : '编辑模型服务商 · ' + p.name,
+    '<div class="hint" style="margin-bottom:6px">使用 OpenAI Chat Completions 兼容协议。密钥只允许填写「环境变量名」（如 MY_LLM_API_KEY），密钥值请设置到系统环境变量中，调度台不会保存或显示密钥本身。</div>' +
+    '<label class="field">服务商 ID（小写字母开头，仅字母/数字/_/-，创建后不可改）</label>' +
+    '<input type="text" id="mpfId" value="' + esc(p.id || '') + '" ' + (isNew ? '' : 'disabled') + ' placeholder="例如 my_llm">' +
+    '<label class="field">显示名称</label><input type="text" id="mpfName" value="' + esc(p.name || '') + '" placeholder="例如 我的自建模型网关">' +
+    '<label class="field">接口地址（https；仅本机 localhost / 127.0.0.1 可用 http）</label>' +
+    '<input type="text" id="mpfBaseUrl" class="mono" value="' + esc(p.baseUrl || '') + '" placeholder="https://api.example.com/v1/chat/completions">' +
+    '<label class="field">密钥环境变量名（只填变量名，不要填密钥）</label>' +
+    '<input type="text" id="mpfApiKeyEnv" class="mono" value="' + esc(p.apiKeyEnv || '') + '" placeholder="MY_LLM_API_KEY">' +
+    '<label class="field">默认模型</label><input type="text" id="mpfDefaultModel" class="mono" value="' + esc(p.defaultModel || '') + '" placeholder="model-name">' +
+    '<label class="field">可选模型（逗号分隔，仅展示/选择用）</label><input type="text" id="mpfModels" value="' + esc((p.models || []).join(',')) + '">' +
+    '<label class="field">能力（逗号分隔，如 chat,function-calling）</label><input type="text" id="mpfCaps" value="' + esc((p.capabilities || []).join(',')) + '">' +
+    '<label class="field">超时（毫秒）</label><input type="number" id="mpfTimeout" value="' + esc(p.timeoutMs || 60000) + '">' +
+    '<label class="field">最大重试次数 / 重试间隔（毫秒）</label>' +
+    '<input type="number" id="mpfMaxAttempts" value="' + esc((p.retry && p.retry.maxAttempts) || 1) + '" style="width:100px"> ' +
+    '<input type="number" id="mpfBackoff" value="' + esc((p.retry && p.retry.backoffMs) || 500) + '" style="width:120px">' +
+    '<label class="field">启用状态</label><select id="mpfEnabled"><option value="1" ' + (p.enabled ? 'selected' : '') + '>启用</option><option value="0" ' + (!p.enabled ? 'selected' : '') + '>停用</option></select>' +
+    '<label class="field">备注（可选）</label><input type="text" id="mpfNote" value="' + esc(p.note || '') + '">',
+    isNew ? '创建' : '保存',
+    async () => {
+      const payload = {
+        id: isNew ? $('mpfId').value.trim() : p.id,
+        create: isNew,
+        name: $('mpfName').value.trim(),
+        baseUrl: $('mpfBaseUrl').value.trim(),
+        apiKeyEnv: $('mpfApiKeyEnv').value.trim(),
+        defaultModel: $('mpfDefaultModel').value.trim(),
+        models: splitList($('mpfModels').value),
+        capabilities: splitList($('mpfCaps').value),
+        timeoutMs: Number($('mpfTimeout').value) || 60000,
+        retry: { maxAttempts: Number($('mpfMaxAttempts').value) || 1, backoffMs: Number($('mpfBackoff').value) || 500 },
+        enabled: $('mpfEnabled').value === '1',
+        note: $('mpfNote').value.trim()
+      };
+      const r = await window.api.modelsSave(payload);
+      if (!r.ok) { toast(r.error || '保存失败'); return false; }
+      DATA.models = await window.api.modelsList();
+      render();
+      toast(isNew ? '已新增模型服务商 ' + payload.id : '已保存模型服务商 ' + payload.id);
+      return true;
+    });
+}
+
+/** 删除模型服务商（被 Agent 引用时会由主进程拒绝） */
+function deleteProviderConfirm(id, name) {
+  showModal('删除模型服务商 · ' + name,
+    '<div class="note">将删除自定义/默认服务商配置 <b>' + esc(id) + '</b>（仅影响本机用户数据目录的 models.json，不改源码默认配置）。<br>' +
+    '如果仍有 Agent 选用该服务商，删除会被拒绝，请先在这些 Agent 的编辑页改换连接方式。</div>',
+    '确认删除', async () => {
+      const r = await window.api.modelsSave({ id: id, delete: true });
+      if (!r.ok) { toast(r.error || '删除失败'); return false; }
+      DATA.models = await window.api.modelsList();
+      render();
+      toast('已删除模型服务商 ' + id);
+      return true;
+    });
+}
+
+/** 工作台任务快捷过滤 */
+function wbTasksOf(name) {
+  return tasks().filter(t => t.owner === name);
+}
+
+// 工作台指派（智能分配弹窗内）
+document.addEventListener('click', async ev => {
+  const el = ev.target.closest('[data-wbassign]');
+  if (!el) return;
+  const parts = String(el.dataset.wbassign).split('|');
+  if (parts.length !== 2) return;
+  const r = await window.api.updateTask(proj() ? proj().id : '', parts[0], { owner: parts[1] });
+  if (r.ok) {
+    await reload();
+    toast('已指派 ' + parts[0] + ' → ' + parts[1]);
+  } else {
+    toast(r.error || '指派失败');
+  }
+});
+
+/** 探测本机已安装的 AI 客户端（只展示真实存在的路径，可一键复制） */
+async function showDetectedClients() {
+  const r = await window.api.detectClients();
+  const found = (r && r.found) || {};
+  const names = Object.keys(found);
+  const body = names.length
+    ? '<div class="hint" style="margin-bottom:8px">以下是本机真实存在的客户端路径，可复制后填入成员的「客户端可执行文件」。</div>' +
+      '<div class="tablewrap"><table><thead><tr><th>客户端</th><th>实际路径</th></tr></thead><tbody>' +
+      names.map(n => `<tr><td>${esc(n)}</td><td class="mono wrap">${esc(found[n])}</td></tr>`).join('') +
+      '</tbody></table></div>'
+    : '<div class="hint">未在本机常见安装位置发现已知客户端（WorkBuddy / Antigravity / Gemini / 豆包）。<br>' +
+      '如果客户端装在自定义目录，请在成员「接入设置」里直接填写完整路径（支持 ${HOME} 占位符）。</div>';
+  showModal('本机客户端探测', body, '知道了', null);
+}
+
+/** 打开成员网页入口（仅 https；打开网页不等于已连接，也不代表已登录） */
+async function openMemberWeb(name) {
+  const m = member(name);
+  if (!m || !m.webUrl) { toast('该成员没有配置网页入口'); return; }
+  const r = await window.api.openWeb(m.webUrl);
+  toast(r.ok ? '已打开网页入口（调度台无法验证登录状态）' : (r.error || '打开失败'));
+}
+
+/** 启用 / 停用 Agent（只影响调度台展示与派单，不影响对方账号；连接状态不变） */
+async function toggleMember(name) {
+  const a = (DATA.agents || {})[name];
+  if (!a) return;
+  const enable = a.enabled === false;
+  const r = await window.api.updateMember(name, { enabled: enable });
+  if (!r.ok) { toast(r.error || '操作失败'); return; }
+  await window.api.probe();
+  await reload();
+  toast((enable ? '已启用 ' : '已停用 ') + name);
+}
+
+/** 删除 Agent（含二次确认；有进行中任务的会被主进程拒绝） */
+function removeMember(name) {
+  const m = member(name);
+  if (!m) return;
+  showModal('删除 Agent · ' + name,
+    '<div class="note">将删除 Agent <b>' + esc(name) + '</b> 的配置（角色、能力、连接方式、分配规则）。<br>' +
+    '已产生的历史任务记录会保留，便于追溯；工作台入口随配置移除。<br>' +
+    '如果该 Agent 仍有「等待交接 / 运行中 / 等待人工确认」任务，删除会被拒绝，请先完成、取消或改派。</div>',
+    '确认删除', async () => {
+      const r = await window.api.deleteMember(name);
+      if (!r.ok) { toast(r.error || '删除失败'); return false; }
+      await window.api.probe();
+      await reload();
+      if (window.wbMember === name) {
+        window.wbMember = (DATA.adapters[0] && DATA.adapters[0].displayName) || '';
+        render();
+      }
+      toast('已删除 Agent：' + name);
+      return true;
+    });
+}
+
+/**
+ * 任务分配规则命中检查：任务文本命中成员的「不适合」关键词时返回命中的条目。
+ * 例如 Meta Muse 不承接 Windows 本机操作 / PLC / 电气设计 / 硬件访问 / 本地源码修改。
+ */
+function ruleHit(m, text) {
+  const t = String(text || '').toLowerCase().replace(/\s+/g, '');
+  const list = (m && m.notSuitableFor) || [];
+  for (const p of list) {
+    const tokens = String(p).toLowerCase().split(/[\s,，、/]+/).filter(Boolean);
+    const cands = [];
+    for (const tok of tokens) {
+      cands.push(tok);
+      const core = tok.replace(/(操作|设计|访问|修改|处理)$/, '');
+      if (core.length >= 2) cands.push(core);
+    }
+    if (cands.some(c => c.length >= 2 && t.indexOf(c) >= 0)) return p;
+  }
+  return '';
+}
+
+/** 成员任务分配规则文本 */
+function ruleText(m) {
+  if (!m) return '';
+  const s = (m.suitableFor || []), n = (m.notSuitableFor || []);
+  if (!s.length && !n.length) return '';
+  return '适合：' + (s.join('、') || '—') + '　不适合：' + (n.join('、') || '—');
+}
+
+/** 任务详情文本 */
+function taskDetail(t) {
+  return [
+    '设备编号：' + (t.device || '待补'),
+    '负责人：' + t.owner,
+    '输入文件：' + ((t.input || []).join('、') || '—'),
+    '预期交付物：' + (t.expect || '—'),
+    '依据：' + (t.basis || '—'),
+    '结果路径：' + (t.output || '—'),
+    '审核状态：' + (t.review || '待确认'),
+    '任务状态：' + (t.status || '空闲'),
+    '派发时间：' + fmtTime(t.assignedAt),
+    '开始时间：' + fmtTime(t.startedAt),
+    '结束时间：' + fmtTime(t.finishedAt),
+    '失败原因：' + (t.failReason || '—'),
+    '授权记录：' + (t.authRecord || '—'),
+    '最近更新：' + fmtTime(t.updatedAt),
+    '',
+    '说明：涉及 UL / NFPA / NEC / ETL 的技术结论须注明标准版本及条款，或原始资料的文件名与页码；没有依据的标为「待确认」。'
+  ].join('\n');
+}
+
+// ---------- 手动交接 ----------
+async function doHandoff(taskId) {
+  const t = findTask(taskId);
+  if (!t) return;
+  const r = await window.api.handoffPrompt(proj().id, taskId, t.owner);
+  if (!r.ok) { toast(r.error || '生成失败'); return; }
+  const pv = $('promptView');
+  if (pv) pv.textContent = r.prompt;
+  // 派发瞬间置「等待交接」，不是「运行中」
+  const mh = await window.api.markHandoff(proj().id, taskId, t.owner);
+  if (!mh.ok) { toast(mh.error || '派发失败'); return; }
+
+  const m = member(t.owner);
+  const ext = !!(m && m.type === '外部 AI Agent');
+  const webOnly = !!(m && !m.client && m.webUrl);
+  const extHint = ext
+    ? '<div class="note" style="margin-bottom:8px">' + esc(t.owner) +
+      ' 是外部 AI Agent（' + esc(webOnly ? '网页端 / 客户端' : '手动交接') +
+      '）：调度台无法自动派单或验证登录状态，连接状态以实际探测为准。' +
+      '请复制提示词，打开入口后在对方应用内粘贴执行，再把结果带回导入。<br>' +
+      '敏感操作（发送邮件、下单、提交重要表单、付款等）必须由本人在 ' + esc(t.owner) + ' 端逐次批准，并在此登记授权记录。</div>'
+    : '';
+  showModal('手动交接 · ' + t.id,
+    extHint +
+    '<div class="hint" style="margin-bottom:8px">提示词已生成并保存到交接记录目录。复制后粘贴到 ' +
+    esc(t.owner) + '，把结果贴在下方导入。</div>' +
+    '<textarea id="mPrompt" rows="10" class="mono">' + esc(r.prompt) + '</textarea>' +
+    '<label class="field">导入结果（粘贴 ' + esc(t.owner) + ' 的回复）</label>' +
+    '<textarea id="mResult" rows="6"></textarea>' +
+    '<label class="field">结果文件路径（可选，写入输出目录）</label>' +
+    '<input type="text" id="mOutput" placeholder="02_输出_可写/xxx.pdf">' +
+    '<label class="field">授权记录（可选：敏感操作的确认情况，如「已确认在 Muse 端发送邮件」「未涉及敏感操作」）</label>' +
+    '<input type="text" id="mAuth" placeholder="未涉及敏感操作">',
+    '复制提示词 · 打开 ' + esc(t.owner) + ' · 导入结果',
+    async () => {
+      const prompt = $('mPrompt').value;
+      const content = $('mResult').value;
+      const output = $('mOutput').value.trim();
+      const auth = $('mAuth') ? $('mAuth').value.trim() : '';
+      const imp = await window.api.importResult(proj().id, taskId, t.owner, content, output, auth);
+      if (!imp.ok) { toast(imp.error || '导入失败'); return false; }
+      await reload();
+      toast('结果已导入，任务进入等待人工确认');
+      return true;
+    },
+    modal => {
+      const copyBtn = modal.querySelector('.mcopy');
+      if (copyBtn) copyBtn.addEventListener('click', () => {
+        const txt = modal.querySelector('#mPrompt').value;
+        navigator.clipboard.writeText(txt)
+          .then(() => toast('提示词已复制'))
+          .catch(() => {
+            const ta = modal.querySelector('#mPrompt');
+            ta.select();
+            document.execCommand('copy');
+            toast('提示词已复制');
+          });
+      });
+      const openBtn = modal.querySelector('.mopen');
+      if (openBtn) {
+        if (m && m.client) {
+          openBtn.addEventListener('click', async () => {
+            const res = await window.api.openClient(m.client);
+            toast(res.ok ? '已启动客户端（连接状态需另行验证）' : (res.error || '启动失败'));
+          });
+        } else if (m && m.webUrl) {
+          openBtn.textContent = '打开网页入口';
+          openBtn.addEventListener('click', async () => {
+            const res = await window.api.openWeb(m.webUrl);
+            toast(res.ok ? '已打开网页入口（调度台无法验证登录状态）' : (res.error || '打开失败'));
+          });
+        } else {
+          openBtn.style.display = 'none';
+        }
+      }
+    });
+}
+
+// ---------- 官方接口派发 ----------
+async function doApiDispatch(taskId) {
+  const t = findTask(taskId);
+  if (!t) return;
+  const m = member(t.owner);
+  if (!m || m.conn !== '可用') {
+    if (m && m.type === '外部 AI Agent') {
+      showModal('外部 Agent 无官方接口',
+        '<div class="hint">' + esc(t.owner) + ' 是外部 AI Agent，连接状态 = <b>' + esc(m.agentState || '未连接') + '</b>。<br><br>' +
+        (t.owner === 'Meta Muse'
+          ? 'Meta 未提供可被调度台调用的公开 API / OAuth / 官方 MCP Server，调度台无法自动派单或回传结果，'
+          : '该 Agent 当前未配置可用的官方接口（或接口尚未通过授权探测），调度台无法自动派单或回传结果，') +
+        '因此不提供「官方接口派发」。<br><br>' +
+        '请使用「手动交接」：复制提示词 → 打开网页入口或客户端 → 在 ' + esc(t.owner) +
+        ' 内粘贴执行 → 把结果带回导入；敏感操作须由本人确认并在授权记录中登记。</div>', '知道了', null);
+      return;
+    }
+    showModal('官方接口当前不可用',
+      '<div class="hint">检测结果：连接状态 = <b>' + esc(m ? m.conn : '未验证') + '</b>（' +
+      esc(m ? (m.connDetail || '') : '') + '）。<br><br>' +
+      '官方接口派发需要该成员的 CLI 已完成独立授权。WorkBuddy 桌面端自带 <span class="mono">codebuddy</span> CLI，' +
+      '但该 CLI 需要独立登录，桌面端登录态不共享。<br><br>' +
+      '如需启用，请在终端执行：<br><span class="mono">codebuddy /login</span><br>' +
+      '或配置 API Key：<span class="mono">CODEBUDDY_API_KEY=...</span>' +
+      '（中国版另需 <span class="mono">CODEBUDDY_INTERNET_ENVIRONMENT=internal</span>）。<br><br>' +
+      '在此之前请使用「手动交接」。</div>', '知道了', null);
+    return;
+  }
+  toast('正在派发给 ' + t.owner + '…');
+  const r = await window.api.dispatch(proj().id, taskId, t.owner, '');
+  await reload();
+  if (r.ok) toast(t.owner + ' 已返回结果');
+  else toast('派发失败：' + (r.error || '未知错误'));
+}
+
+// ---------- 任务拆解 / 转交 / 重试 / 结果汇总 ----------
+
+/** 拆解任务：串行（链式依赖）/ 并行（独立子任务），可自动推荐负责人并生成汇总子任务 */
+function splitTask(parentId) {
+  const p = findTask(parentId);
+  if (!p) { toast('任务不存在：' + parentId); return; }
+  const enabled = (DATA.members || []).filter(m => m.enabled !== false);
+  const coord = (DATA.scheduler && DATA.scheduler.coordinator) || '';
+  showModal('拆解任务 · ' + parentId + ' ' + p.title,
+    '<div class="hint">每行一个子任务，格式：<span class="mono">标题 | 负责人(留空自动推荐) | 任务类型(可选)</span>。<br>' +
+    '串行 = 后一个依赖前一个；并行 = 子任务互不依赖。汇总子任务会指派给总调度官（' + esc(coord || '未指定，回退父任务负责人') + '）并依赖全部子任务。</div>' +
+    '<label class="field">执行方式</label><select id="spMode"><option value="serial">串行执行（链式依赖）</option><option value="parallel">并行执行（互不依赖）</option></select>' +
+    '<label class="field">子任务列表</label>' +
+    '<textarea id="spSteps" rows="6" placeholder="资料检索与分析 | | analyze&#10;标准条款核对 | Gemini | review&#10;报告撰写 | 豆包 | write">' + esc(p.title || '') + ' | | analyze</textarea>' +
+    '<label class="field">汇总</label><select id="spAggregate"><option value="1">生成汇总子任务（依赖全部子任务，指派总调度官）</option><option value="0">不生成汇总子任务</option></select>' +
+    '<div class="hint">可用 Agent：' + esc(enabled.map(m => m.name).join('、') || '无（请先创建/启用 Agent）') + '</div>',
+    '创建子任务', async () => {
+      const raw = $('spSteps').value.split('\n').map(x => x.trim()).filter(Boolean);
+      if (!raw.length) { toast('请至少填写一个子任务'); return false; }
+      const steps = raw.map(line => {
+        const parts = line.split('|').map(x => x.trim());
+        return { title: parts[0] || '', owner: parts[1] || '', taskType: parts[2] || '' };
+      });
+      const r = await window.api.splitTask({
+        parentTaskId: parentId,
+        mode: $('spMode').value,
+        aggregate: $('spAggregate').value === '1',
+        steps: steps
+      });
+      if (!r.ok) { toast(r.error || '拆解失败'); return false; }
+      await reload();
+      toast('已创建 ' + r.tasks.length + ' 个子任务' + (r.aggregate ? ' + 汇总任务 ' + r.aggregate.id : ''));
+      return true;
+    });
+}
+
+/** 转交任务给另一个可用 Agent */
+function transferTask(taskId) {
+  const t = findTask(taskId);
+  if (!t) { toast('任务不存在：' + taskId); return; }
+  const candidates = (DATA.members || []).filter(m => m.enabled !== false && m.name !== t.owner);
+  if (!candidates.length) { toast('没有其他可用 Agent 可转交'); return; }
+  showModal('转交任务 · ' + taskId + ' ' + t.title,
+    '<div class="hint">当前负责人：<b>' + esc(t.owner) + '</b>。转交后任务负责人改为目标 Agent；如果任务处于等待交接/运行中/等待人工确认，会重置为「空闲」以便重新派发。已产生的记录保留。</div>' +
+    '<label class="field">转交给</label><select id="trTo">' + candidates.map(m =>
+      `<option value="${esc(m.name)}">${esc(m.name)} · ${esc(m.role || m.duty || '')}</option>`).join('') + '</select>' +
+    '<label class="field">转交说明（可选）</label><input type="text" id="trReason" placeholder="例如：原负责人并发已满 / 专业更匹配">',
+    '确认转交', async () => {
+      const r = await window.api.transferTask({ taskId: taskId, to: $('trTo').value, reason: $('trReason').value.trim() });
+      if (!r.ok) { toast(r.error || '转交失败'); return false; }
+      await reload();
+      toast('已转交给 ' + r.to + (r.resetStatus ? '（状态重置为空闲）' : ''));
+      return true;
+    });
+}
+
+/** 重试失败/已取消任务：回到空闲并累加 retryCount，可重新交接 */
+async function retryTask(taskId) {
+  const r = await window.api.retryTask({ taskId: taskId });
+  if (!r.ok) { toast(r.error || '重试失败'); return; }
+  await reload();
+  toast('任务 ' + taskId + ' 已重置为空闲（第 ' + (r.task.retryCount || 1) + ' 次重试）');
+}
+
+/** 汇总当前项目全部任务与待确认事项，写入 02_输出_可写 */
+async function aggregateProject() {
+  const r = await window.api.aggregateProject();
+  if (!r.ok) { toast(r.error || '汇总失败'); return; }
+  await reload();
+  toast('已生成项目结果汇总：' + r.file);
+}
+
+// ---------- 成员配置 / 新增 / 编辑 ----------
+const BUILTIN_AVATARS = [
+  ['members/gpt.png', 'GPT'], ['members/workbuddy.png', 'WorkBuddy'],
+  ['members/gemini.png', 'Gemini'], ['members/antigravity.png', 'Antigravity'],
+  ['members/doubao.png', '豆包'], ['members/meta_muse.png', 'Meta Muse'],
+  ['status/idle.png', '默认（空闲）'], ['status/working.png', '执行中'],
+  ['status/waiting.png', '等待交接'], ['status/approval.png', '等待确认']
+];
+
+async function ensureModelsForForm() {
+  if (!DATA.models) {
+    try { DATA.models = await window.api.modelsList(); }
+    catch (e) { DATA.models = { providers: [] }; }
+  }
+  return DATA.models;
+}
+
+/** 新增（name 为空）或编辑成员（name 为现有成员名）；支持改名、头像、连接方式、模型服务商与分配规则 */
+async function editMember(name) {
+  const isNew = !name;
+  const a = isNew ? {} : ((DATA.agents || {})[name] || null);
+  if (!isNew && !a) { toast('成员不存在：' + name); return; }
+  const md = await ensureModelsForForm();
+  const providers = (md && md.providers) || [];
+  const conn = a.connection || {};
+  const curProvider = conn.providerId || '';
+  const typeOpts = (DATA.memberType ? Object.values(DATA.memberType) : ['总指挥', '执行', '审查', '文案', '外部 AI Agent'])
+    .map(x => `<option ${a.type === x ? 'selected' : ''}>${esc(x)}</option>`).join('');
+  const permOpts = (DATA.permission ? Object.values(DATA.permission) : ['只读', '可编辑', '管理员'])
+    .map(x => `<option ${a.permission === x ? 'selected' : ''}>${esc(x)}</option>`).join('');
+  const curMode = conn.mode === 'api' ? 'api' : 'manual';
+  const providerOpts = '<option value="">不使用（自定义接口 / 手动交接）</option>' +
+    providers.map(p => `<option value="${esc(p.id)}" ${curProvider === p.id ? 'selected' : ''}>${esc(p.name)}（${esc(p.id)}）</option>`).join('');
+  const curAvatar = String(a.avatar || '').trim();
+  const isDataAvatar = /^data:image\//.test(curAvatar);
+  const builtinValues = BUILTIN_AVATARS.map(x => x[0]);
+  const avatarOpts = (isDataAvatar ? `<option value="${esc(curAvatar)}" selected>当前自定义头像（已上传）</option>` : '') +
+    (curAvatar && !isDataAvatar && !builtinValues.includes(curAvatar) ? `<option value="${esc(curAvatar)}" selected>当前头像：${esc(curAvatar)}</option>` : '') +
+    BUILTIN_AVATARS.map(([v, label]) => `<option value="${esc(v)}" ${curAvatar === v ? 'selected' : ''}>${esc(label)}（${esc(v)}）</option>`).join('') +
+    (!curAvatar ? `<option value="" selected>使用默认头像</option>` : `<option value="">使用默认头像</option>`);
+  const splitList = s => String(s || '').split(/[,，、\n]/).map(x => x.trim()).filter(Boolean);
+  const safePreview = avatarOf({ avatar: curAvatar || 'status/idle.png' });
+
+  showModal(isNew ? '新增 Agent' : '编辑 Agent · ' + name,
+    '<div class="hint" style="margin-bottom:6px">接入方式（官方接口 / 手动交接 / 未配置）与连接状态由程序按下方配置自动判定，不手工指定。' +
+    '接口模式需同时填写接口地址与模型名称；手动交接可填客户端路径或 https 网页入口（网页端连接状态恒为未验证）。</div>' +
+    '<label class="field">Agent 名称（必填，唯一）</label><input type="text" id="fName" value="' + esc(isNew ? '' : name) + '" placeholder="例如 资料核查助手">' +
+    '<label class="field">Agent ID（可选，唯一；留空自动生成）</label><input type="text" id="fId" value="' + esc(a.id || '') + '" placeholder="例如 researcher_01">' +
+    '<label class="field">头像</label>' +
+    '<div class="row" style="align-items:center;gap:8px">' +
+      '<img id="fAvatarPreview" src="' + safePreview + '" alt="" style="width:44px;height:44px;border-radius:10px;object-fit:cover;background:var(--hover)">' +
+      '<select id="fAvatarPick" style="flex:1">' + avatarOpts + '</select>' +
+      '<button class="btn sm" id="fAvatarUpload" type="button">上传图片</button>' +
+      '<button class="btn sm" id="fAvatarClear" type="button">默认</button>' +
+    '</div>' +
+    '<input type="hidden" id="fAvatar" value="' + esc(curAvatar) + '">' +
+    '<div class="hint" style="margin-top:4px">支持内置头像或上传 PNG/JPG/WEBP/GIF（≤300 KB）；自定义头像保存在本机用户配置中，不写入源码目录。</div>' +
+    '<label class="field">成员类型</label><select id="fType">' + typeOpts + '</select>' +
+    '<label class="field">职责 / 角色描述</label><input type="text" id="fDuty" value="' + esc(a.duty || a.role || '') + '" placeholder="例如 网页资料调研与汇总">' +
+    '<label class="field">平台 / 渠道说明（如 OpenAI 兼容 API、WorkBuddy 桌面客户端、网页端）</label>' +
+    '<input type="text" id="fPlatform" value="' + esc(a.platform || '') + '" placeholder="自定义平台说明">' +
+    '<label class="field">权限等级</label><select id="fPerm">' + permOpts + '</select>' +
+    '<label class="field">能力标签（逗号分隔，如 浏览器,事务管理,资料整理）</label>' +
+    '<input type="text" id="fCaps" value="' + esc((a.capabilities || []).join(',')) + '">' +
+    '<label class="field">专业领域（逗号分隔，如 标准合规,电气设计,技术审查；调度打分用）</label>' +
+    '<input type="text" id="fSpecialties" value="' + esc((a.specialties || []).join(',')) + '">' +
+    '<label class="field">可承接任务类型（逗号分隔：analyze,execute,write,develop,review,research,approve）</label>' +
+    '<input type="text" id="fTaskTypes" value="' + esc((a.taskTypes || []).join(',')) + '">' +
+    '<label class="field">调度优先级（1-10，越高越优先） / 最大并发任务数（1-20）</label>' +
+    '<input type="number" id="fPriority" min="1" max="10" value="' + esc(a.schedulingPriority || 5) + '" style="width:100px"> ' +
+    '<input type="number" id="fConcurrency" min="1" max="20" value="' + esc(a.maxConcurrency || 1) + '" style="width:110px">' +
+    '<label class="field">成本与用量限制：月度 Token 上限（0=不限） / 单次调用 maxTokens 上限（0=默认）</label>' +
+    '<input type="number" id="fMonthlyTokens" min="0" value="' + esc((a.costLimit && a.costLimit.monthlyTokens) || 0) + '" style="width:150px"> ' +
+    '<input type="number" id="fMaxTokens" min="0" value="' + esc((a.costLimit && a.costLimit.maxTokensPerCall) || 0) + '" style="width:150px">' +
+    '<label class="field">任务分配规则 · 适合派发的任务（逗号分隔，用于智能分配与提示）</label>' +
+    '<input type="text" id="fSuit" value="' + esc((a.suitableFor || []).join(',')) + '">' +
+    '<label class="field">任务分配规则 · 不适合派发的任务（逗号分隔，命中关键词时服务端会拦截创建/改派）</label>' +
+    '<input type="text" id="fNoSuit" value="' + esc((a.notSuitableFor || []).join(',')) + '">' +
+    '<label class="field">可用工具（逗号分隔，对应 MCP 能力 id）</label>' +
+    '<input type="text" id="fTools" value="' + esc((a.tools || []).join(',')) + '">' +
+    '<label class="field">交付物（逗号分隔，可选）</label>' +
+    '<input type="text" id="fDeliverables" value="' + esc((a.deliverables || []).join(',')) + '">' +
+    '<label class="field">连接方式</label><select id="fMode">' +
+      `<option value="manual" ${curMode === 'manual' ? 'selected' : ''}>手动交接（本机客户端 / 网页入口 / 人工）</option>` +
+      `<option value="api" ${curMode === 'api' ? 'selected' : ''}>官方接口 / 模型接口（OpenAI 兼容）</option>` +
+    '</select>' +
+    '<label class="field">模型服务商（可选；选择后自动填入接口地址、默认模型与密钥环境变量名，可再手动调整）</label>' +
+    '<select id="fProvider">' + providerOpts + '</select>' +
+    '<label class="field">客户端可执行文件（手动交接用，支持 ${HOME} 占位符）</label>' +
+    '<input type="text" id="fClient" value="' + esc(conn.client || a.client || '') + '">' +
+    '<label class="field">接口地址 / 网页入口地址（https 网址；只填 https 且为手动模式视为网页入口）</label>' +
+    '<input type="text" id="fUrl" value="' + esc(conn.url || a.url || '') + '">' +
+    '<label class="field">模型名称（接口模式必填）</label>' +
+    '<input type="text" id="fModel" value="' + esc(conn.model || a.model || '') + '">' +
+    '<label class="field">密钥环境变量名（可选，只填变量名，不要填密钥）</label>' +
+    '<input type="text" id="fEnv" value="' + esc(conn.env || a.env || '') + '">',
+    isNew ? '创建 Agent' : '保存',
+    async () => {
+      const newName = $('fName').value.trim();
+      if (!newName) { toast('Agent 名称不能为空'); return false; }
+      const spec = {
+        name: newName,
+        id: $('fId').value.trim(),
+        avatar: $('fAvatar').value.trim(),
+        type: $('fType').value,
+        duty: $('fDuty').value.trim(),
+        role: $('fDuty').value.trim(),
+        platform: $('fPlatform').value.trim(),
+        permission: $('fPerm').value,
+        capabilities: splitList($('fCaps').value),
+        specialties: splitList($('fSpecialties').value),
+        taskTypes: splitList($('fTaskTypes').value),
+        schedulingPriority: Number($('fPriority').value) || 5,
+        maxConcurrency: Number($('fConcurrency').value) || 1,
+        costLimit: {
+          monthlyTokens: Number($('fMonthlyTokens').value) || 0,
+          maxTokensPerCall: Number($('fMaxTokens').value) || 0
+        },
+        suitableFor: splitList($('fSuit').value),
+        notSuitableFor: splitList($('fNoSuit').value),
+        tools: splitList($('fTools').value),
+        deliverables: splitList($('fDeliverables').value),
+        connection: {
+          mode: $('fMode').value,
+          providerId: $('fProvider').value,
+          client: $('fClient').value.trim(),
+          url: $('fUrl').value.trim(),
+          model: $('fModel').value.trim(),
+          env: $('fEnv').value.trim()
+        }
+      };
+      const r = isNew
+        ? await window.api.createMember(spec)
+        : await window.api.updateMember(name, spec);
+      if (!r.ok) { toast(r.error || '保存失败'); return false; }
+      // 保存后立即重新判定接入方式与连接状态，界面不保留过期判定
+      await window.api.probe();
+      await reload();
+      if (isNew) window.wbMember = r.name;
+      toast(isNew ? '已新增 Agent：' + r.name : ('已保存 ' + r.name + (r.renamed ? '（已改名）' : '')));
+      return true;
+    },
+    modal => {
+      const hidden = modal.querySelector('#fAvatar');
+      const preview = modal.querySelector('#fAvatarPreview');
+      const pick = modal.querySelector('#fAvatarPick');
+      const updPreview = () => { preview.src = avatarOf({ avatar: hidden.value || 'status/idle.png' }); };
+      pick.addEventListener('change', () => { hidden.value = pick.value; updPreview(); });
+      modal.querySelector('#fAvatarClear').addEventListener('click', () => {
+        hidden.value = ''; pick.value = ''; updPreview();
+      });
+      modal.querySelector('#fAvatarUpload').addEventListener('click', async () => {
+        const r = await window.api.pickAvatar();
+        if (!r || r.canceled) return;
+        if (!r.ok) { toast(r.error || '选择头像失败'); return; }
+        hidden.value = r.dataUrl;
+        // 插入临时选项以反映当前上传状态
+        const opt = document.createElement('option');
+        opt.value = r.dataUrl; opt.textContent = '已上传：' + (r.name || '自定义头像'); opt.selected = true;
+        pick.appendChild(opt);
+        updPreview();
+      });
+      const provSel = modal.querySelector('#fProvider');
+      provSel.addEventListener('change', () => {
+        const p = providers.find(x => x.id === provSel.value);
+        if (!p) return;
+        if (p.baseUrl) modal.querySelector('#fUrl').value = p.baseUrl;
+        if (p.defaultModel) modal.querySelector('#fModel').value = p.defaultModel;
+        if (p.apiKeyEnv) modal.querySelector('#fEnv').value = p.apiKeyEnv;
+        modal.querySelector('#fMode').value = 'api';
+      });
+    });
+}
+
+/** 成员任务历史 */
+function showMemberHistory(name) {
+  const m = member(name);
+  const list = (m && m.taskHistory) || [];
+  const rows = list.length ? list.map(h => `
+    <tr><td class="mono">${esc(h.taskId || '—')}</td>
+    <td>${esc(h.type)}</td>
+    <td class="wrap">${esc(h.content)}</td>
+    <td class="mono">${fmtTime(h.at)}</td></tr>`).join('')
+    : '<tr><td colspan="4" class="hint">暂无该成员的历史事件</td></tr>';
+  showModal(name + ' · 任务历史',
+    '<div class="tablewrap"><table><thead><tr><th>任务</th><th>类型</th><th>内容</th><th>时间</th></tr></thead>' +
+    '<tbody>' + rows + '</tbody></table></div>', '', null);
+}
+
+// ---------- MCP 登记 ----------
+function showMcpRegister() {
+  showModal('登记 MCP 能力',
+    '<label class="field">能力 ID（唯一）</label><input type="text" id="mcpId" placeholder="如 pdf">' +
+    '<label class="field">能力名称</label><input type="text" id="mcpName">' +
+    '<label class="field">实现方式</label><input type="text" id="mcpImpl">' +
+    '<label class="field">来源</label><input type="text" id="mcpSource" placeholder="MCP 连接器 / 内置">' +
+    '<label class="field">作用范围</label><input type="text" id="mcpScope">' +
+    '<label class="field">状态</label><select id="mcpState">' +
+    ['可用', '已连接', '待验证', '未安装', '未连接', '未接入'].map(x => `<option>${esc(x)}</option>`).join('') +
+    '</select>',
+    '登记',
+    async () => {
+      const r = await window.api.registerMcp({
+        id: $('mcpId').value.trim(),
+        name: $('mcpName').value.trim() || $('mcpId').value.trim(),
+        impl: $('mcpImpl').value.trim(),
+        source: $('mcpSource').value.trim(),
+        scope: $('mcpScope').value.trim(),
+        state: $('mcpState').value
+      });
+      if (!r.ok) { toast(r.error || '登记失败'); return false; }
+      await reload();
+      toast('能力已登记');
+      return true;
+    });
+}
+
+// ---------- 配置导入导出 ----------
+function downloadJson(filename, obj) {
+  const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+async function doExportConfig() {
+  const r = await window.api.exportConfig({});
+  if (!r.ok) { toast(r.error || '导出失败'); return; }
+  downloadJson('ai-dispatch-config-' + Date.now() + '.json', r.bundle);
+  toast('配置包已导出（不含任何密钥）');
+}
+
+function doImportConfig() {
+  const inp = document.createElement('input');
+  inp.type = 'file';
+  inp.accept = '.json,application/json';
+  inp.onchange = async () => {
+    const f = inp.files && inp.files[0];
+    if (!f) return;
+    try {
+      const bundle = JSON.parse(await f.text());
+      const r = await window.api.importConfig(bundle, 'merge');
+      if (!r.ok) { toast(r.error || '导入失败'); return; }
+      await reload();
+      toast('配置已导入' + (r.warnings && r.warnings.length ? '（有 ' + r.warnings.length + ' 条提醒）' : ''));
+    } catch (e) {
+      toast('配置文件解析失败');
+    }
+  };
+  inp.click();
+}
+
+async function doBackup() {
+  const r = await window.api.backup({});
+  if (r.ok) toast('备份已创建：' + r.name);
+  else toast(r.error || '备份失败');
+}
+
+// ---------- 运行环境信息 ----------
+async function loadSystemInfo() {
+  const r = await window.api.systemInfo();
+  if (!r.ok) return;
+  const i = r.info;
+  const el = $('sysInfo');
+  if (!el) return;
+  const rows = [
+    ['软件版本', i.version + (i.isPackaged ? '（安装版）' : '（开发版）')],
+    ['操作系统', i.platform + ' ' + i.arch + ' / ' + i.release],
+    ['主机名', i.hostname],
+    ['内存', i.freeMemMB + ' MB 可用 / ' + i.totalMemMB + ' MB'],
+    ['CPU 核心', i.cpus + ' 核'],
+    ['数据目录', i.paths.dataDir],
+    ['程序目录', i.paths.appDir]
+  ];
+  el.innerHTML = rows.map(([k, v]) =>
+    '<span class="k">' + esc(k) + '</span><span class="v mono">' + esc(v) + '</span>').join('');
+}
+
+// ---------- 弹窗 ----------
+function showModal(title, bodyHtml, okText, onOk, afterShow) {
+  $('mTitle').textContent = title;
+  $('mSub').textContent = '';
+  $('mBody').innerHTML = bodyHtml;
+  $('mOk').textContent = okText || '确定';
+  $('modalMask').classList.add('show');
+  // 交接弹窗额外加「复制 / 打开客户端」按钮
+  const oldCopy = $('mBody').querySelector('.mcopy');
+  if (oldCopy) oldCopy.remove();
+  const oldOpen = $('mBody').querySelector('.mopen');
+  if (oldOpen) oldOpen.remove();
+  if (onOk && bodyHtml.indexOf('mPrompt') >= 0) {
+    const bar = document.createElement('div');
+    bar.className = 'row';
+    bar.style.marginTop = '10px';
+    bar.innerHTML = '<button class="btn mcopy">复制提示词</button>' +
+      '<button class="btn mopen">打开客户端</button>';
+    $('mBody').appendChild(bar);
+  }
+  $('mOk').onclick = async () => {
+    if (!onOk) { closeModal(); return; }
+    const res = await onOk();
+    if (res !== false) closeModal();
+  };
+  $('mCancel').onclick = closeModal;
+  if (afterShow) afterShow($('mBody'));
+}
+function closeModal() { $('modalMask').classList.remove('show'); }
+$('modalMask').onclick = e => { if (e.target === $('modalMask')) closeModal(); };
+
+// ---------- 窗口与主题 ----------
+$('winClose').onclick = () => window.api.hide();
+$('winMin').onclick = () => window.api.fold();
+$('winMax').onclick = () => window.api.maximize();
+$('foldBtn').onclick = () => window.api.fold();
+$('cExpand').onclick = () => window.api.expand();
+$('cPin').onclick = async () => {
+  const r = await window.api.pin();
+  $('cPin').textContent = (r && r.pinned) ? '置顶' : '取消置顶';
+};
+
+let themeIdx = 0;
+const themeOrder = ['system', 'light', 'dark'];
+const themeName = { system: '跟随系统', light: '浅色', dark: '深色' };
+
+function setTheme(t) {
+  if (themeOrder.indexOf(t) < 0) t = 'system';
+  if (t === 'system') delete document.documentElement.dataset.force;
+  else document.documentElement.dataset.force = t;
+  localStorage.setItem('nb-theme', t);
+  themeIdx = themeOrder.indexOf(t);
+  $('themeBtn').textContent = '外观：' + themeName[t];
+  document.querySelectorAll('[data-theme]').forEach(x =>
+    x.classList.toggle('active', x.dataset.theme === t));
+}
+$('themeBtn').onclick = () => {
+  const t = themeOrder[(themeIdx + 1) % 3];
+  setTheme(t);
+};
+
+$('btnProbe').onclick = async () => {
+  toast('正在探测接入通道…');
+  await window.api.probe();
+  await reload();
+  toast('探测完成');
+};
+
+$('btnNewTask').onclick = () => {
+  const all = DATA.members || [];
+  const members = all.filter(m => m.enabled !== false);
+  const pool = members.length ? members : all;
+  showModal('新建任务',
+    '<label class="field">任务标题</label><input type="text" id="nTitle">' +
+    '<label class="field">设备编号</label><input type="text" id="nDevice" placeholder="如 EQ-2024-001">' +
+    '<label class="field">负责人</label><select id="nOwner">' +
+    pool.map(m => `<option>${esc(m.name)}</option>`).join('') + '</select>' +
+    '<div id="nOwnerHint" class="hint" style="margin:-2px 0 8px"></div>' +
+    '<label class="field">预期交付物</label><input type="text" id="nExpect">' +
+    '<label class="field">依据（标准版本与条款，或文件名与页码）</label><input type="text" id="nBasis">',
+    '创建',
+    async () => {
+      const owner = $('nOwner').value;
+      const om = member(owner);
+      const title = $('nTitle').value.trim();
+      const expect = $('nExpect').value.trim();
+      const basis = $('nBasis').value.trim();
+      // 任务分配规则：命中「不适合」关键词时拦截，要求改派其他成员
+      const hit = ruleHit(om, [title, $('nDevice').value.trim(), expect, basis].join(' '));
+      if (hit) {
+        toast('该任务涉及「' + hit + '」，不适合派给 ' + owner + '，请改派其他成员');
+        return false;
+      }
+      const r = await window.api.createTask({
+        title: title,
+        device: $('nDevice').value.trim(),
+        owner: owner,
+        expect: expect,
+        basis: basis
+      });
+      if (!r.ok) { toast(r.error || '创建失败'); return false; }
+      await reload();
+      toast('任务已创建 ' + r.task.id);
+      return true;
+    },
+    modal => {
+      const sel = modal.querySelector('#nOwner');
+      const hint = modal.querySelector('#nOwnerHint');
+      if (!sel || !hint) return;
+      const upd = () => {
+        const m = member(sel.value);
+        const rt = ruleText(m);
+        hint.textContent = rt ? ('任务分配规则 · ' + rt) : '';
+      };
+      sel.addEventListener('change', upd);
+      upd();
+    });
+};
+
+// ---------- 主进程事件 ----------
+window.api.onFolded(v => {
+  document.body.classList.toggle('folded', v);
+  renderCompact();
+});
+window.api.onMemberUpdate(m => {
+  const i = (DATA.members || []).findIndex(x => x.name === m.name);
+  if (i >= 0) DATA.members[i] = m;
+  renderCompact();
+  const el = document.getElementById('el-' + m.name);
+  if (el) el.textContent = fmtDur(m.elapsed);
+});
+window.api.onProbeDone(() => { reload(); });
+
+// ---------- 主题覆盖（变量定义统一在 styles.css） ----------
+// 选择「浅色」时即使系统是深色也强制使用浅色变量，反之亦然；由 styles.css 的
+// html[data-force="light"] / html[data-force="dark"] 规则负责。
+
+// ---------- 载入与计时 ----------
+async function reload() {
+  const d = await window.api.load();
+  DATA.members = d.members;
+  DATA.adapters = d.adapters || [];
+  DATA.projects = d.projects;
+  DATA.history = d.history;
+  DATA.agents = d.agents || {};
+  DATA.mcp = d.mcp || { capabilities: [] };
+  DATA.access = d.access;
+  DATA.conn = d.conn;
+  DATA.connSource = d.connSource;
+  DATA.task = d.task;
+  DATA.memberType = d.memberType;
+  DATA.agentState = d.agentState;
+  DATA.permission = d.permission;
+  DATA.permissionScope = d.permissionScope;
+  DATA.currentProjectId = d.currentProjectId;
+  if (!window.wbMember && DATA.adapters.length) window.wbMember = DATA.adapters[0].displayName;
+  memberMap = DATA.agents;
+  render();
+}
+
+(async function init() {
+  const saved = localStorage.getItem('nb-theme');
+  if (saved) setTheme(saved);
+  // 导航一次性绑定
+  document.querySelectorAll('.nav-item').forEach(el => el.addEventListener('click', () => {
+    page = el.dataset.page;
+    render();
+  }));
+  await reload();
+  // 每秒刷新计时
+  setInterval(() => {
+    (DATA.members || []).forEach(m => {
+      if (m.startedAt) m.elapsed = Date.now() - m.startedAt;
+      const e1 = document.getElementById('el-' + m.name);
+      const e2 = document.getElementById('el2-' + m.name);
+      const e3 = document.getElementById('cel-' + m.name);
+      if (e1) e1.textContent = fmtDur(m.elapsed);
+      if (e2) e2.textContent = fmtDur(m.elapsed);
+      if (e3) e3.textContent = fmtDur(m.elapsed);
+    });
+  }, 1000);
+})();

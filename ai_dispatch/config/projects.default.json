@@ -1,0 +1,182 @@
+{
+  "_说明": "默认项目配置。新增项目建议在界面「设置 → 项目」创建，或复制此文件的 projects 数组结构。",
+  "projects": [
+    {
+      "id": "sample-project",
+      "name": "示例项目",
+      "root": "projects/示例项目",
+      "sourceDir": "projects/示例项目/01_原件_只读",
+      "outputDir": "projects/示例项目/02_输出_可写",
+      "handoffDir": "projects/示例项目/03_交接记录",
+      "pendingDir": "projects/示例项目/04_待确认",
+      "standards": [
+        "UL",
+        "NFPA",
+        "NEC",
+        "ETL"
+      ],
+      "tasks": [
+        {
+          "id": "T-001",
+          "device": "设备编号待补",
+          "title": "PDF 拆分与目录提取",
+          "owner": "Antigravity",
+          "input": [
+            "01_原件_只读/（待放入原始 PDF）"
+          ],
+          "expect": "拆分后的 PDF 分册 + 目录清单",
+          "basis": "原始资料文件名与页码",
+          "output": "",
+          "review": "待确认",
+          "status": "idle",
+          "startedAt": null,
+          "updatedAt": null,
+          "log": ""
+        },
+        {
+          "id": "T-002",
+          "device": "设备编号待补",
+          "title": "OCR 与可检索文本抽取",
+          "owner": "Antigravity",
+          "input": [
+            "01_原件_只读/（待放入扫描件）"
+          ],
+          "expect": "OCR 文本 + 置信度标记",
+          "basis": "原始资料文件名与页码",
+          "output": "",
+          "review": "待确认",
+          "status": "idle",
+          "startedAt": null,
+          "updatedAt": null,
+          "log": ""
+        },
+        {
+          "id": "T-003",
+          "device": "设备编号待补",
+          "title": "设备资料目录编制",
+          "owner": "WorkBuddy",
+          "input": [
+            "T-001 输出",
+            "T-002 输出"
+          ],
+          "expect": "设备资料目录（Office）",
+          "basis": "原始资料文件名与页码",
+          "output": "",
+          "review": "待确认",
+          "status": "idle",
+          "startedAt": null,
+          "updatedAt": null,
+          "log": ""
+        },
+        {
+          "id": "T-004",
+          "device": "设备编号待补",
+          "title": "送审图册制作",
+          "owner": "WorkBuddy",
+          "input": [
+            "T-001 输出",
+            "T-003 输出"
+          ],
+          "expect": "送审图册（Office）",
+          "basis": "原始资料文件名与页码；UL/NFPA/NEC/ETL 版本与条款",
+          "output": "",
+          "review": "待确认",
+          "status": "idle",
+          "startedAt": null,
+          "updatedAt": null,
+          "log": ""
+        },
+        {
+          "id": "T-005",
+          "device": "设备编号待补",
+          "title": "缺项表编制",
+          "owner": "WorkBuddy",
+          "input": [
+            "T-003 输出"
+          ],
+          "expect": "缺项表（Office）",
+          "basis": "原始资料文件名与页码",
+          "output": "",
+          "review": "待确认",
+          "status": "idle",
+          "startedAt": null,
+          "updatedAt": null,
+          "log": ""
+        },
+        {
+          "id": "T-006",
+          "device": "设备编号待补",
+          "title": "原始资料与送审稿独立复核",
+          "owner": "Gemini",
+          "input": [
+            "01_原件_只读/（待放入原始 PDF）",
+            "T-004 输出"
+          ],
+          "expect": "型号、参数、版本、页码不一致的问题清单",
+          "basis": "原始资料文件名与页码",
+          "output": "",
+          "review": "待确认",
+          "status": "idle",
+          "startedAt": null,
+          "updatedAt": null,
+          "log": ""
+        },
+        {
+          "id": "T-007",
+          "device": "设备编号待补",
+          "title": "技术审查与问题汇总",
+          "owner": "GPT",
+          "input": [
+            "T-005 输出",
+            "T-006 输出"
+          ],
+          "expect": "审查清单、问题汇总、待确认事项",
+          "basis": "原始资料文件名与页码；UL/NFPA/NEC/ETL 版本与条款",
+          "output": "",
+          "review": "待确认",
+          "status": "idle",
+          "startedAt": null,
+          "updatedAt": null,
+          "log": ""
+        },
+        {
+          "id": "T-008",
+          "device": "设备编号待补",
+          "title": "术语统一与繁体中文校对",
+          "owner": "豆包",
+          "input": [
+            "T-004 输出",
+            "T-005 输出"
+          ],
+          "expect": "术语统一表、繁体中文校对稿",
+          "basis": "原始资料文件名与页码",
+          "output": "",
+          "review": "待确认",
+          "status": "idle",
+          "startedAt": null,
+          "updatedAt": null,
+          "log": ""
+        },
+        {
+          "id": "T-009",
+          "device": "设备编号待补",
+          "title": "现场培训说明与培训 PPT",
+          "owner": "WorkBuddy",
+          "input": [
+            "T-003 输出",
+            "T-005 输出",
+            "T-008 输出"
+          ],
+          "expect": "培训说明、培训 PPT",
+          "basis": "原始资料文件名与页码",
+          "output": "",
+          "review": "待确认",
+          "status": "idle",
+          "startedAt": null,
+          "updatedAt": null,
+          "log": ""
+        }
+      ]
+    }
+  ]
+}

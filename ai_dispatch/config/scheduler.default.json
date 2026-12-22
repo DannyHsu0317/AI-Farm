@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "coordinator": "GPT",
+  "parallelLimit": 2,
+  "autoRecommend": true,
+  "rulesDoc": "调度打分顺序：任务类型匹配 > 专业领域/能力标签/适合任务匹配 > 调度优先级 > 当前负载低者优先。已停用、命中不适合规则、并发已满、月度 Token 额度用尽或超过全局并行上限的 Agent 不参与自动推荐；任何自动推荐都需要用户确认后才会写入负责人。"
+}

@@ -1,0 +1,201 @@
+// 任务调度模块：任务的创建、更新、状态流转与派发
+//
+// 任务记录字段（需求规定，缺一不可）：
+//   设备编号、负责人、输入文件、预期交付物、依据页码、结果路径、审核状态
+//
+// 状态流转规则：
+//   空闲 → 等待交接（已派发但未收到反馈）
+//   等待交接 → 运行中（仅在收到真实执行反馈后）
+//   运行中 → 已完成 / 失败
+//   等待人工确认 → 已完成（人工审核通过）
+'use strict';
+
+const { TASK, zhStatus } = require('./config');
+
+/** 任务字段模板 —— 新建任务时的默认值 */
+function taskTemplate(id, owner) {
+  return {
+    id,
+    device: '设备编号待补',
+    title: '未命名任务',
+    owner: owner || '',
+    input: [],
+    expect: '',
+    basis: '',
+    output: '',
+    review: '待确认',
+    status: TASK.IDLE,
+    // AI Farm 2.0：任务类型 / 父子任务 / 依赖（旧数据缺省自动兼容）
+    taskType: '',
+    parentTaskId: '',
+    dependsOn: [],
+    assignedAt: null,
+    startedAt: null,
+    finishedAt: null,
+    failReason: '',
+    authRecord: '',
+    retryCount: 0,
+    updatedAt: null,
+    log: ''
+  };
+}
+
+/** 生成下一个任务编号：T-001, T-002 ... */
+function nextTaskId(tasks) {
+  let max = 0;
+  for (const t of tasks) {
+    const m = /^T-(\d+)$/.exec(t.id || '');
+    if (m) max = Math.max(max, parseInt(m[1], 10));
+  }
+  return 'T-' + String(max + 1).padStart(3, '0');
+}
+
+/** 查找任务 */
+function findTask(project, taskId) {
+  if (!project || !Array.isArray(project.tasks)) return null;
+  return project.tasks.find(t => t.id === taskId) || null;
+}
+
+/**
+ * 校验任务是否可以派发。
+ * 返回 { ok, errors[] } —— 缺关键信息时给出明确提示，不静默放行。
+ */
+function validateForDispatch(task, memberName) {
+  const errors = [];
+  if (!task) { errors.push('任务不存在'); return { ok: false, errors }; }
+  if (!task.title) errors.push('缺少任务标题');
+  if (!task.owner) errors.push('缺少负责人');
+  if (memberName && task.owner !== memberName) {
+    errors.push(`负责人为 ${task.owner}，与派发对象 ${memberName} 不一致`);
+  }
+  if (!task.expect) errors.push('缺少预期交付物');
+  if (!task.basis) errors.push('缺少依据（标准版本条款，或原始资料文件名与页码）');
+  return { ok: errors.length === 0, errors };
+}
+
+/**
+ * 更新任务（唯一写入口）。
+ * patch 只允许覆盖白名单字段，避免渲染进程写入任意键。
+ */
+const PATCHABLE = new Set([
+  'device', 'title', 'owner', 'input', 'expect', 'basis',
+  'output', 'review', 'status', 'assignedAt', 'startedAt', 'finishedAt',
+  'failReason', 'authRecord', 'updatedAt', 'log',
+  'taskType', 'parentTaskId', 'dependsOn'
+]);
+
+function applyPatch(task, patch) {
+  for (const key of Object.keys(patch || {})) {
+    if (!PATCHABLE.has(key)) continue;
+    if (key === 'status') {
+      task.status = zhStatus(patch.status);
+    } else {
+      task[key] = patch[key];
+    }
+  }
+  // 结束时间 / 返工清理：只在调用方未显式指定时自动维护
+  const p = patch || {};
+  if ('status' in p) {
+    const st = zhStatus(p.status);
+    if ((st === TASK.DONE || st === TASK.FAILED || st === TASK.CANCELLED) && !('finishedAt' in p) && !task.finishedAt) {
+      task.finishedAt = Date.now();
+    }
+    if ((st === TASK.HANDOFF || st === TASK.RUNNING) && !('finishedAt' in p)) {
+      task.finishedAt = null;
+    }
+  }
+  task.updatedAt = Date.now();
+  return task;
+}
+
+/**
+ * 状态流转合法性检查。
+ * 用于避免出现「失败 → 运行中」这类不合逻辑的跳变。
+ */
+const ALLOWED_TRANSITIONS = {
+  [TASK.IDLE]: [TASK.HANDOFF, TASK.RUNNING, TASK.FAILED, TASK.CANCELLED],
+  [TASK.HANDOFF]: [TASK.RUNNING, TASK.DONE, TASK.FAILED, TASK.CONFIRM, TASK.CANCELLED],
+  [TASK.RUNNING]: [TASK.DONE, TASK.FAILED, TASK.CONFIRM, TASK.CANCELLED],
+  [TASK.CONFIRM]: [TASK.DONE, TASK.FAILED, TASK.CANCELLED],
+  [TASK.DONE]: [TASK.HANDOFF, TASK.RUNNING],
+  [TASK.FAILED]: [TASK.HANDOFF, TASK.RUNNING],
+  [TASK.CANCELLED]: [TASK.HANDOFF, TASK.RUNNING]
+};
+
+function canTransition(from, to) {
+  const f = zhStatus(from), t = zhStatus(to);
+  if (f === t) return true;
+  return (ALLOWED_TRANSITIONS[f] || []).includes(t);
+}
+
+/** 按负责人归集任务 */
+function tasksByOwner(tasks) {
+  const map = {};
+  for (const t of tasks || []) {
+    const k = t.owner || '未分配';
+    (map[k] = map[k] || []).push(t);
+  }
+  return map;
+}
+
+/** 统计各状态任务数 */
+function summarize(tasks) {
+  const s = { total: (tasks || []).length, running: 0, handoff: 0, done: 0, failed: 0, confirm: 0, cancelled: 0 };
+  for (const t of tasks || []) {
+    const st = zhStatus(t.status);
+    if (st === TASK.RUNNING) s.running++;
+    else if (st === TASK.HANDOFF) s.handoff++;
+    else if (st === TASK.DONE) s.done++;
+    else if (st === TASK.FAILED) s.failed++;
+    else if (st === TASK.CONFIRM) s.confirm++;
+    else if (st === TASK.CANCELLED) s.cancelled++;
+  }
+  return s;
+}
+
+/**
+ * 子任务依赖是否就绪：dependsOn 中的任务必须全部为「已完成」。
+ * 返回 { ok, pending: [未就绪任务编号] }，用于派发前的服务端检查。
+ */
+function dependenciesReady(task, allTasks) {
+  const deps = Array.isArray(task && task.dependsOn) ? task.dependsOn.filter(Boolean) : [];
+  if (!deps.length) return { ok: true, pending: [] };
+  const list = allTasks || [];
+  const pending = [];
+  for (const depId of deps) {
+    const dep = list.find(t => t.id === depId);
+    if (!dep || zhStatus(dep.status) !== TASK.DONE) pending.push(depId);
+  }
+  return { ok: pending.length === 0, pending };
+}
+
+/**
+ * 生成交接提示词。
+ * 内容必须包含：项目、任务、设备编号、负责人、预期交付物、输入文件、
+ * 依据要求、涉及标准、工作目录约束。
+ */
+function buildPrompt(task, memberName, project) {
+  const std = (project.standards || []).join('、');
+  const lines = [];
+  lines.push('【项目】' + project.name);
+  lines.push('【任务】' + task.title + '（' + task.id + '）');
+  lines.push('【设备编号】' + (task.device || '待补'));
+  lines.push('【负责人】' + memberName);
+  lines.push('【预期交付物】' + (task.expect || ''));
+  if ((task.input || []).length) lines.push('【输入文件】\n- ' + task.input.join('\n- '));
+  if (task.basis) lines.push('【依据要求】' + task.basis);
+  if (std) {
+    lines.push('【涉及标准】' + std +
+      '：技术结论须注明标准版本及条款，或原始资料的文件名与页码；无依据的标注「待确认」。');
+  }
+  lines.push('【工作目录】原件只读，产物写入输出目录（02_输出_可写）。');
+  lines.push('');
+  lines.push('请执行上述任务并返回结果与产物路径。');
+  return lines.join('\n');
+}
+
+module.exports = {
+  taskTemplate, nextTaskId, findTask, validateForDispatch,
+  applyPatch, canTransition, tasksByOwner, summarize, buildPrompt,
+  dependenciesReady
+};

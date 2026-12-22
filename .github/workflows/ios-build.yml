@@ -1,0 +1,163 @@
+name: iOS Build (AI Farm Monitor)
+
+# 触发：手动运行，或 ios/ 目录有改动时自动运行
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios-build.yml'
+
+jobs:
+  build:
+    runs-on: macos-14        # Apple Silicon，自带 Xcode 15.x
+    timeout-minutes: 40
+    # 把"是否配置了签名 Secrets"映射成 env（secrets 上下文不能直接用于步骤 if）
+    env:
+      HAS_SIGNING: ${{ secrets.APPLE_P12_BASE64 != '' && secrets.APPLE_PROFILE_BASE64 != '' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Select Xcode
+        run: |
+          ls /Applications | grep -i xcode || true
+          xcodebuild -version
+          xcode-select -p
+
+      # 同步工程文件并做静态自检（与 Windows 上同一套脚本）
+      - name: Regenerate project & static check
+        run: |
+          node ios/tools/gen-xcodeproj.js
+          node ios/tools/check_swift.js
+
+      # 1) 无签名构建：验证代码可编译，产出 unsigned IPA（不能直接装机，
+      #    但可交给 Windows 上的 Sideloadly / 爱思助手用个人 Apple ID 重签安装）
+      - name: Build (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild -project ios/AIFarmMonitor/AIFarmMonitor.xcodeproj \
+            -scheme AIFarmMonitor \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/AIFarmMonitor.xcarchive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            archive | tail -30
+          mkdir -p build/Payload
+          cp -R build/AIFarmMonitor.xcarchive/Products/Applications/AIFarmMonitor.app build/Payload/
+          cd build && zip -qry AIFarmMonitor-unsigned.ipa Payload && cd ..
+          ls -la build/*.ipa
+
+      # 2) 正式签名（可选）：配置仓库 Secrets 后自动启用
+      #    APPLE_P12_BASE64          证书+私钥（base64，见 CI.md 用 openssl 制作）
+      #    APPLE_P12_PASSWORD        上述 p12 的导出密码
+      #    APPLE_PROFILE_BASE64      Ad Hoc / Development 描述文件 .mobileprovision（base64）
+      #    APPLE_TEAM_ID             10 位 Team ID
+      - name: Build (signed, optional)
+        id: signed
+        if: ${{ env.HAS_SIGNING == 'true' }}
+        env:
+          P12_B64: ${{ secrets.APPLE_P12_BASE64 }}
+          P12_PASS: ${{ secrets.APPLE_P12_PASSWORD }}
+          PP_B64: ${{ secrets.APPLE_PROFILE_BASE64 }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -o pipefail
+          echo "$P12_B64" | base64 --decode > build/cert.p12
+          echo "$PP_B64" | base64 --decode > build/profile.mobileprovision
+
+          # 读取描述文件的名称与 Bundle ID
+          security cms -D -i build/profile.mobileprovision > build/profile.plist
+          PP_NAME=$(/usr/libexec/PlistBuddy -c 'Print :Name' build/profile.plist)
+          PP_BUNDLE=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' build/profile.plist | sed 's/^[A-Z0-9]*\.//')
+          echo "Profile: $PP_NAME  BundleID: $PP_BUNDLE  Team: $TEAM_ID"
+
+          # 临时钥匙串
+          KC_PASS=$(openssl rand -hex 16)
+          security create-keychain -p "$KC_PASS" build.keychain
+          security set-keychain-settings -t 3600 build.keychain
+          security unlock-keychain -p "$KC_PASS" build.keychain
+          security import build/cert.p12 -k build.keychain -P "$P12_PASS" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" build.keychain
+          security list-keychains -d user -s build.keychain login.keychain
+
+          # 安装描述文件
+          PP_DIR="$HOME/Library/MobileDevice/Provisioning Profiles"
+          mkdir -p "$PP_DIR"
+          UUID=$(/usr/libexec/PlistBuddy -c 'Print :UUID' build/profile.plist)
+          cp build/profile.mobileprovision "$PP_DIR/$UUID.mobileprovision"
+
+          # 校验 Bundle ID 与描述文件一致
+          if [ "$PP_BUNDLE" != "com.aifarm.monitor" ]; then
+            echo "::warning::描述文件的 Bundle ID ($PP_BUNDLE) 与工程 (com.aifarm.monitor) 不一致，如失败请修改 Config/Shared.xcconfig 或重新生成描述文件"
+          fi
+
+          # 导出选项（Ad Hoc / 手动匹配描述文件）
+          cat > build/ExportOptions.plist << EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>ad-hoc</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>teamID</key><string>$TEAM_ID</string>
+            <key>stripSwiftSymbols</key><true/>
+            <key>compileBitcode</key><false/>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>com.aifarm.monitor</key><string>$PP_NAME</string>
+            </dict>
+          </dict>
+          </plist>
+          EOF
+
+          xcodebuild -project ios/AIFarmMonitor/AIFarmMonitor.xcodeproj \
+            -scheme AIFarmMonitor \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/AIFarmMonitor-signed.xcarchive \
+            DEVELOPMENT_TEAM=$TEAM_ID \
+            archive | tail -30
+
+          xcodebuild -exportArchive \
+            -archivePath build/AIFarmMonitor-signed.xcarchive \
+            -exportPath build/export \
+            -exportOptionsPlist build/ExportOptions.plist | tail -30
+          ls -la build/export/*.ipa
+
+      - name: Cleanup keychain
+        if: always()
+        run: |
+          security delete-keychain build.keychain 2>/dev/null || true
+          security list-keychains -d user -s login.keychain 2>/dev/null || true
+
+      # 产物：无论签名与否都上传，可在 Actions 页面下载
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: AIFarmMonitor-unsigned-ipa
+          path: build/AIFarmMonitor-unsigned.ipa
+          if-no-files-found: error
+
+      - name: Upload signed IPA
+        if: ${{ env.HAS_SIGNING == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: AIFarmMonitor-signed-ipa
+          path: build/export/*.ipa
+          if-no-files-found: warn
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: |
+            ios/AIFarmMonitor.xcodeproj
+            !ios/AIFarmMonitor/AIFarmMonitor/Resources

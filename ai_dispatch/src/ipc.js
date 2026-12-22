@@ -1,0 +1,1453 @@
+// IPC 注册层：渲染进程与主进程之间的全部接口
+//
+// 约定：
+//   1. 所有文件操作经由 src/core/bridge.js，渲染进程不得直接碰文件系统
+//   2. 所有数据写操作统一走 project.js / config.js，日志统一走 logger.js
+//   3. 返回值统一为 { ok, ... } 或 { ok:false, error }，错误一律给中文可读信息
+'use strict';
+
+const { ipcMain, shell, dialog } = require('electron');
+const fs = require('fs');
+const path = require('path');
+
+const config = require('./core/config');
+const paths = require('./paths');
+const logger = require('./core/logger');
+const members = require('./core/members');
+const tasks = require('./core/tasks');
+const results = require('./core/results');
+const bridge = require('./core/bridge');
+const mcpMod = require('./core/mcp');
+const agentsMod = require('./core/agents');
+const modelsMod = require('./core/models');
+const schedulerMod = require('./core/scheduler');
+const platformsMod = require('./core/platforms');
+const ai = require('./core/ai');
+const project = require('./project');
+const appMain = require('./main');
+
+/** 当前项目 ID（界面切换项目时更新） */
+let currentProjectId = null;
+/** 项目数据缓存：保证「改对象 → 存盘」作用于同一份数据 */
+let projectsCache = null;
+
+/** 取当前项目对象（带缓存，返回的是可安全修改的引用） */
+function currentProject() {
+  if (!projectsCache) projectsCache = project.loadProjects();
+  const proj = currentProjectId
+    ? projectsCache.projects.find(p => p.id === currentProjectId)
+    : (projectsCache.projects[0] || null);
+  return proj;
+}
+
+/** 取项目数据（带缓存） */
+function currentProjects() {
+  if (!projectsCache) projectsCache = project.loadProjects();
+  return projectsCache;
+}
+
+/** 保存项目数据（写缓存的那一份，保证修改被持久化） */
+function saveProjects() {
+  if (!projectsCache) projectsCache = project.loadProjects();
+  project.saveProjects(projectsCache);
+}
+
+/** 广播给渲染进程 */
+function broadcast(channel, payload) {
+  const w = appMain.win;
+  if (w && !w.isDestroyed()) w.webContents.send(channel, payload);
+}
+
+/** 统一错误响应 */
+function fail(msg) { return { ok: false, error: msg }; }
+
+/** 成员名称合法性：非空、≤40 字、不能以 _ 开头（保留给内部字段）、不含路径/控制字符 */
+function validateMemberName(raw) {
+  const name = String(raw == null ? '' : raw).trim();
+  if (!name) return { ok: false, error: 'Agent 名称不能为空' };
+  if (name.length > 40) return { ok: false, error: 'Agent 名称不能超过 40 个字符' };
+  if (name.charAt(0) === '_') return { ok: false, error: 'Agent 名称不能以下划线开头' };
+  if (/[\u0000-\u001f\u007f\\/:*?"<>|]/.test(name)) return { ok: false, error: 'Agent 名称不能包含路径或特殊字符' };
+  return { ok: true, name };
+}
+
+/** 将表单里的连接字段整理为成员连接结构（选模型服务商时自动补全缺失的地址/模型/密钥变量名） */
+function mergeConnection(base, input) {
+  const b = base || {};
+  const i = input || {};
+  const c = {
+    mode: (i.mode || b.mode || 'manual') === 'api' ? 'api' : 'manual',
+    access: b.access,
+    conn: b.conn,
+    source: b.source,
+    detail: b.detail,
+    client: i.client !== undefined ? String(i.client || '').trim() : (b.client || ''),
+    url: i.url !== undefined ? String(i.url || '').trim() : (b.url || ''),
+    model: i.model !== undefined ? String(i.model || '').trim() : (b.model || ''),
+    env: i.env !== undefined ? String(i.env || '').trim() : (b.env || ''),
+    providerId: i.providerId !== undefined ? String(i.providerId || '').trim() : (b.providerId || '')
+  };
+  if (c.providerId) {
+    const ctx = paths.context();
+    const loaded = modelsMod.loadModels(ctx.userDataDir, appMain.ROOT);
+    const pr = modelsMod.findProvider(loaded.registry, c.providerId);
+    if (pr) {
+      if (!c.url) c.url = pr.baseUrl || '';
+      if (!c.model) c.model = pr.defaultModel || '';
+      if (!c.env) c.env = pr.apiKeyEnv || '';
+    }
+  }
+  return c;
+}
+
+/** 清洗自定义头像：只允许内置相对路径或受限大小的 data:image，不允许任意 URL/路径穿越 */
+function sanitizeAvatar(raw) {
+  const v = String(raw == null ? '' : raw).trim();
+  if (!v) return '';
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(v)) {
+    return v.length <= 420000 ? v : '';
+  }
+  if (/^[A-Za-z0-9_-][A-Za-z0-9_./-]*$/.test(v) && v.indexOf('..') < 0 && !/^\//.test(v)) return v;
+  return '';
+}
+
+/** 成员视图（自动附带最新运行态与统计） */
+function memberViewOf(name, ms) {
+  const ps = currentProjects();
+  hydrateRuntime(ps, ms);
+  const stats = memberStats(ps);
+  const current = currentProject();
+  const records = results.recordsByOwner((current && current.tasks) || []);
+  return members.memberView(name, ms[name], {
+    taskHistory: logger.taskHistoryByMember(),
+    records: records[name] || [],
+    stats: stats
+  });
+}
+
+/** 是否为默认成员配置中预置的 Agent（用于删除/改名后的墓碑记录） */
+function isDefaultMember(name) {
+  const seed = config.readJSON(path.join(appMain.ROOT, 'config', 'members.default.json'), {});
+  return Object.prototype.hasOwnProperty.call(seed, name) && name.charAt(0) !== '_';
+}
+
+/**
+ * 用任务级持久状态回填成员运行态。
+ * 应用重启后内存态为空，若不回填，成员卡片会全部显示「空闲」，
+ * 与任务清单里的「等待交接 / 等待人工确认」不一致。
+ * 规则：取该成员最近更新的一条任务；若它仍在进行中（等待交接/运行中/等待人工确认/失败）则回填，
+ * 否则保持空闲。内存态里已有当前任务的成员不覆盖（内存态更新）。
+ */
+function hydrateRuntime(ps, ms) {
+  const active = [config.TASK.HANDOFF, config.TASK.RUNNING, config.TASK.CONFIRM, config.TASK.FAILED];
+  for (const name of Object.keys(ms)) {
+    const r = members.rt(name);
+    if (r.taskId) continue;
+    let latest = null;
+    for (const p of (ps && ps.projects) || []) {
+      for (const t of p.tasks || []) {
+        if (t.owner !== name) continue;
+        if (!latest || (t.updatedAt || 0) > (latest.updatedAt || 0)) latest = t;
+      }
+    }
+    if (!latest || !active.includes(latest.status)) continue;
+    r.status = latest.status;
+    r.taskId = latest.id;
+    r.taskTitle = latest.title || '';
+    r.startedAt = latest.startedAt || latest.updatedAt || null;
+    r.updatedAt = latest.updatedAt || null;
+    r.log = latest.log || '';
+  }
+}
+
+/**
+ * 按成员汇总任务统计：已完成数量、最近执行时间。
+ * 数据来自项目任务记录（不依赖内存态，重启后仍准确）。
+ */
+function memberStats(ps) {
+  const map = {};
+  for (const p of (ps && ps.projects) || []) {
+    for (const t of p.tasks || []) {
+      const k = t.owner;
+      if (!k) continue;
+      const s = map[k] = map[k] || { completed: 0, lastRunAt: null };
+      if (config.zhStatus(t.status) === config.TASK.DONE) s.completed++;
+      const ts = t.finishedAt || t.updatedAt || t.startedAt || 0;
+      if (ts && ts > (s.lastRunAt || 0)) s.lastRunAt = ts;
+    }
+  }
+  return map;
+}
+
+// ============ 接入通道探测 ============
+
+/**
+ * 探测全部成员的接入通道。
+ * 探测结果写回成员配置，但不改变「已收到的执行反馈」类运行态。
+ */
+async function probeAll() {
+  const ms = project.loadMembers();
+  const names = Object.keys(ms);
+
+  // WorkBuddy 走官方 CLI 通道（真实探测）
+  const wb = await members.probeWorkBuddy(ms['WorkBuddy'] && ms['WorkBuddy'].connection.client);
+  if (ms['WorkBuddy']) {
+    ms['WorkBuddy'].connection.conn = wb.conn;
+    ms['WorkBuddy'].connection.source = wb.source;
+    ms['WorkBuddy'].connection.detail = wb.detail;
+    // 探测到 CLI 但未授权时仍是手动交接；只有真实可派发才算官方接口
+    ms['WorkBuddy'].connection.access = wb.conn === config.CONN.OK
+      ? config.ACCESS.API : config.ACCESS.MANUAL;
+  }
+
+  // 其余成员按配置判定
+  for (const n of names) {
+    if (n === 'WorkBuddy') continue;
+    ms[n].connection = members.classifyMember(ms[n]);
+  }
+  project.saveMembers(ms);
+  broadcast('probe:done', null);
+  logger.record('接入探测', '已完成 ' + names.length + ' 个成员的通道探测',
+    { level: logger.LEVEL.INFO });
+  return true;
+}
+
+// ============ 数据读取 ============
+
+ipcMain.handle('data:load', () => {
+  const ms = project.loadMembers();
+  const ps = (projectsCache = projectsCache || project.loadProjects());
+  const mcp = mcpMod.load(paths.context().files.mcp);
+
+  // 任务状态中文化（兼容英文旧值）
+  for (const p of ps.projects || []) {
+    for (const t of p.tasks || []) t.status = config.zhStatus(t.status);
+  }
+
+  const history = logger.taskHistoryByMember();
+  const current = currentProject();
+  hydrateRuntime(ps, ms);
+  const records = results.recordsByOwner(
+    (current && current.tasks) || []
+  );
+  const stats = memberStats(ps);
+
+  const list = Object.keys(ms).map(n =>
+    members.memberView(n, ms[n], { taskHistory: history, records: records[n] || [], stats: stats }));
+
+  return {
+    members: list,
+    adapters: buildAdapters(),
+    projects: ps,
+    history: logger.allEvents(),
+    agents: ms,
+    mcp: mcp,
+    access: config.ACCESS,
+    conn: config.CONN,
+    connSource: config.CONN_SOURCE,
+    task: config.TASK,
+    memberType: config.MEMBER_TYPE,
+    agentState: config.AGENT_STATE,
+    permission: config.PERMISSION,
+    permissionScope: config.PERMISSION_SCOPE,
+    scheduler: schedulerMod.loadScheduler(paths.context().userDataDir, appMain.ROOT).settings,
+    platforms: platformsMod.loadPlatforms(paths.context().userDataDir, appMain.ROOT).adapters,
+    currentProjectId: current ? current.id : null
+  };
+});
+
+// ============ 接入探测 ============
+
+ipcMain.handle('probe:all', async () => {
+  await probeAll();
+  return { ok: true };
+});
+
+// ============ 配置写入 ============
+
+ipcMain.handle('members:save', (e, m) => {
+  project.saveMembers(m);
+  logger.record('保存成员配置', '共 ' + Object.keys(m || {}).filter(k => k.charAt(0) !== '_').length + ' 名成员',
+    { level: logger.LEVEL.ACTION });
+  return { ok: true };
+});
+
+/** 新增 Agent（名称/ID 唯一，数量不固定为 6） */
+ipcMain.handle('member:create', (e, spec) => {
+  const s = spec || {};
+  const vn = validateMemberName(s.name);
+  if (!vn.ok) return fail(vn.error);
+  const ms = project.loadMembers();
+  if (ms[vn.name]) return fail('已存在同名 Agent：' + vn.name);
+  const id = String(s.id || '').trim() || ('agent_' + Date.now().toString(36));
+  if (!/^[A-Za-z0-9_-]{1,40}$/.test(id)) return fail('Agent ID 仅支持字母、数字、下划线和连字符（1-40 位）');
+  if (Object.values(ms).some(x => x.id === id)) return fail('Agent ID 已存在：' + id);
+
+  const conn = mergeConnection({
+    mode: 'manual', access: config.ACCESS.MANUAL, conn: config.CONN.UNVERIFIED,
+    source: config.CONN_SOURCE.MANUAL, detail: ''
+  }, s.connection || {});
+  const raw = Object.assign({}, s, {
+    name: vn.name,
+    id: id,
+    avatar: sanitizeAvatar(s.avatar),
+    enabled: s.enabled !== false,
+    role: s.role || s.duty || '',
+    duty: s.duty || s.role || '',
+    platform: s.platform || '',
+    schedulingPriority: s.schedulingPriority,
+    maxConcurrency: s.maxConcurrency,
+    costLimit: s.costLimit,
+    specialties: Array.isArray(s.specialties) ? s.specialties : [],
+    taskTypes: Array.isArray(s.taskTypes) ? s.taskTypes : [],
+    connection: conn
+  });
+  const m = config.normalizeMember(raw, vn.name);
+  m.connection = members.classifyMember(m);
+  ms[vn.name] = m;
+  project.saveMembers(ms);
+  logger.record('新增 Agent', vn.name + '（' + id + '）', { member: vn.name, level: logger.LEVEL.ACTION });
+  return { ok: true, name: vn.name, id: id, member: memberViewOf(vn.name, ms) };
+});
+
+/** 编辑 Agent（支持改名、头像、角色、连接方式、模型服务商、任务分配规则等） */
+ipcMain.handle('member:update', (e, payload) => {
+  const { name, patch } = payload || {};
+  const p = patch || {};
+  const ms = project.loadMembers();
+  const cur = ms[name];
+  if (!cur) return fail('成员不存在：' + name);
+  const vn = validateMemberName(p.name !== undefined ? p.name : name);
+  if (!vn.ok) return fail(vn.error);
+  const newName = vn.name;
+  let deleted = project.loadDeletedMembers();
+
+  if (newName !== name) {
+    if (ms[newName]) return fail('已存在同名 Agent：' + newName);
+    // 改名：任务负责人一并迁移，运行态跟随；旧名记为墓碑，防止默认配置把旧成员补回
+    for (const proj of currentProjects().projects || []) {
+      for (const t of proj.tasks || []) {
+        if (t.owner === name) t.owner = newName;
+      }
+    }
+    saveProjects();
+    members.renameRuntime(name, newName);
+    delete ms[name];
+    if (isDefaultMember(name) && !deleted.includes(name)) deleted.push(name);
+    deleted = deleted.filter(n => n !== newName);
+    cur.name = newName;
+    ms[newName] = cur;
+  }
+  const target = ms[newName];
+  const arrays = ['capabilities', 'specialties', 'taskTypes', 'suitableFor', 'notSuitableFor', 'tools', 'deliverables'];
+  for (const k of ['type', 'role', 'duty', 'permission', 'enabled', 'platform']) {
+    if (p[k] !== undefined) target[k] = String(p[k] == null ? '' : p[k]).trim();
+  }
+  for (const k of ['schedulingPriority', 'maxConcurrency']) {
+    if (p[k] !== undefined) target[k] = p[k];
+  }
+  if (p.costLimit !== undefined) target.costLimit = config.normalizeCostLimit(p.costLimit);
+  if (p.role !== undefined && p.duty === undefined) target.duty = p.role || '';
+  if (p.duty !== undefined && p.role === undefined) target.role = p.duty || '';
+  for (const k of arrays) {
+    if (Array.isArray(p[k])) target[k] = p[k].map(String).map(x => x.trim()).filter(Boolean);
+  }
+  if (p.id !== undefined) {
+    const nid = String(p.id || '').trim();
+    if (nid && !/^[A-Za-z0-9_-]{1,40}$/.test(nid)) return fail('Agent ID 仅支持字母、数字、下划线和连字符（1-40 位）');
+    if (nid && Object.keys(ms).some(k => k !== newName && ms[k].id === nid)) return fail('Agent ID 已存在：' + nid);
+    target.id = nid;
+  }
+  if (p.avatar !== undefined) target.avatar = sanitizeAvatar(p.avatar);
+  if (p.connection !== undefined) {
+    target.connection = mergeConnection(target.connection, p.connection);
+  }
+  if (p.mode !== undefined && (!p.connection || p.connection.mode === undefined)) {
+    target.connection.mode = p.mode === 'api' ? 'api' : 'manual';
+  }
+  const normalized = config.normalizeMember(target, newName);
+  normalized.name = newName;
+  // 接入方式与连接状态始终由配置重新推导，不手工指定
+  normalized.connection = members.classifyMember(normalized, normalized.connection);
+  // 保留运行时证据但清空过期的探测详情？classifyMember 会按配置重算，不伪造可用。
+  ms[newName] = normalized;
+  project.saveMembers(ms, deleted);
+  logger.record('编辑 Agent', newName + (newName !== name ? '（原名 ' + name + '）' : ''),
+    { member: newName, level: logger.LEVEL.ACTION });
+  return { ok: true, name: newName, renamed: newName !== name, member: memberViewOf(newName, ms) };
+});
+
+/** 删除 Agent（进行中任务需先处理；默认 Agent 删除后不会被升级逻辑补回） */
+ipcMain.handle('member:delete', (e, payload) => {
+  const name = String((payload && payload.name) || '');
+  const ms = project.loadMembers();
+  if (!ms[name]) return fail('成员不存在：' + name);
+  const active = [];
+  for (const proj of currentProjects().projects || []) {
+    for (const t of proj.tasks || []) {
+      if (t.owner === name && ['等待交接', '运行中', '等待人工确认'].includes(config.zhStatus(t.status))) {
+        active.push(t.id);
+      }
+    }
+  }
+  if (active.length) return fail('该 Agent 还有进行中的任务（' + active.join('、') + '），请先完成、取消或改派后再删除');
+  delete ms[name];
+  members.clearRuntime(name);
+  let deleted = project.loadDeletedMembers();
+  if (!deleted.includes(name)) deleted.push(name);
+  project.saveMembers(ms, deleted);
+  logger.record('删除 Agent', name, { member: name, level: logger.LEVEL.ACTION });
+  return { ok: true, name: name };
+});
+
+/** 选择本地图片作为自定义头像（仅读取图片为 data URL，不复制/不改写源文件） */
+ipcMain.handle('member:pickAvatar', async () => {
+  try {
+    const r = await dialog.showOpenDialog(appMain.win || null, {
+      title: '选择 Agent 头像',
+      properties: ['openFile'],
+      filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }]
+    });
+    if (r.canceled || !r.filePaths || !r.filePaths[0]) return { ok: false, canceled: true };
+    const file = r.filePaths[0];
+    const st = fs.statSync(file);
+    if (st.size > 300 * 1024) return fail('头像图片不能超过 300 KB（请先压缩）');
+    const ext = path.extname(file).slice(1).toLowerCase();
+    const mime = ext === 'jpg' ? 'jpeg' : ext;
+    if (!['png', 'jpeg', 'webp', 'gif'].includes(mime)) return fail('仅支持 PNG / JPG / WEBP / GIF 图片');
+    const dataUrl = 'data:image/' + mime + ';base64,' + fs.readFileSync(file).toString('base64');
+    return { ok: true, dataUrl: dataUrl, name: path.basename(file) };
+  } catch (err) {
+    return fail('选择头像失败：' + String(err.message || err).slice(0, 120));
+  }
+});
+
+ipcMain.handle('projects:save', (e, p) => {
+  projectsCache = p;
+  project.saveProjects(p);
+  return { ok: true };
+});
+
+ipcMain.handle('mcp:save', (e, m) => {
+  mcpMod.save(paths.context().files.mcp, m);
+  return { ok: true };
+});
+
+ipcMain.handle('project:select', (e, id) => {
+  const ps = currentProjects();
+  const proj = ps.projects.find(p => p.id === id);
+  if (!proj) return fail('项目不存在');
+  currentProjectId = id;
+  logger.record('切换项目', proj.name, { projectId: id, level: logger.LEVEL.ACTION });
+  return { ok: true, projectId: id };
+});
+
+ipcMain.handle('project:create', (e, spec) => {
+  const r = project.createProject(spec);
+  if (r.ok) {
+    // 新建项目写盘后同步缓存，避免下一次 data:load 读到旧缓存
+    projectsCache = project.loadProjects();
+    currentProjectId = r.project.id;
+  }
+  return r;
+});
+
+ipcMain.handle('project:delete', (e, id) => {
+  const r = project.deleteProject(id);
+  if (r.ok) {
+    projectsCache = project.loadProjects();
+    if (currentProjectId === id) currentProjectId = null;
+  }
+  return r;
+});
+
+// ============ 任务操作 ============
+
+ipcMain.handle('task:update', (e, payload) => {
+  const { taskId, patch } = payload || {};
+  const proj = currentProject();
+  if (!proj) return fail('没有当前项目');
+  const task = tasks.findTask(proj, taskId);
+  if (!task) return fail('任务不存在');
+  // 服务端状态机校验：非法流转直接拒绝（含已取消）
+  if (patch && 'status' in patch) {
+    const from = config.zhStatus(task.status);
+    const to = config.zhStatus(patch.status);
+    if (from !== to && !tasks.canTransition(from, to)) {
+      return fail('状态流转不合法：' + from + ' → ' + to);
+    }
+    // 派发 / 开始执行前检查依赖：dependsOn 中的任务必须全部已完成
+    if (to === config.TASK.HANDOFF || to === config.TASK.RUNNING) {
+      const dep = tasks.dependenciesReady(task, proj.tasks || []);
+      if (!dep.ok) return fail('依赖未就绪：' + dep.pending.join('、') + ' 需先完成');
+    }
+  }
+  // 改派负责人时校验目标 Agent 存在且未停用
+  if (patch && patch.owner !== undefined) {
+    const ms = project.loadMembers();
+    const om = ms[patch.owner];
+    if (!om) return fail('负责人不存在：' + patch.owner);
+    if (om.enabled === false) return fail('该 Agent 已停用，无法接收任务：' + patch.owner);
+  }
+  tasks.applyPatch(task, patch);
+  saveProjects();
+  logger.record('更新任务', taskId + '：' + Object.keys(patch || {}).join(','),
+    { taskId, member: task.owner, level: logger.LEVEL.ACTION });
+  return { ok: true, task };
+});
+
+// ============ 智能调度中心（规则引擎 + 调度配置） ============
+
+/** 汇总当前调度上下文（成员、全部任务、本月 Token 用量、调度配置） */
+function schedulerBundle() {
+  const ctx = paths.context();
+  const loaded = schedulerMod.loadScheduler(ctx.userDataDir, appMain.ROOT);
+  const ms = project.loadMembers();
+  const usage = modelsMod.usageSummary(ctx.userDataDir);
+  const sc = schedulerMod.buildContext(ms, allTasksFlat(), usage, loaded.settings);
+  return { loaded: loaded, ms: ms, ctx: sc, usage: usage };
+}
+
+ipcMain.handle('scheduler:get', () => {
+  const b = schedulerBundle();
+  return { ok: true, settings: b.loaded.settings, source: b.loaded.source, context: b.ctx };
+});
+
+ipcMain.handle('scheduler:save', (e, patch) => {
+  const p = patch || {};
+  const ctx = paths.context();
+  const ms = project.loadMembers();
+  const cur = schedulerMod.loadScheduler(ctx.userDataDir, appMain.ROOT).settings;
+  if (p.coordinator !== undefined) {
+    const c = String(p.coordinator || '').trim();
+    if (c && !ms[c]) return fail('总调度官必须是已存在的 Agent：' + c);
+  }
+  if (p.parallelLimit !== undefined) {
+    const n = Number(p.parallelLimit);
+    if (!Number.isFinite(n) || n < 1 || n > 20) return fail('全局并行上限需在 1–20 之间');
+  }
+  const saved = schedulerMod.saveScheduler(ctx.userDataDir, {
+    coordinator: p.coordinator !== undefined ? String(p.coordinator || '').trim() : cur.coordinator,
+    parallelLimit: p.parallelLimit !== undefined ? Number(p.parallelLimit) : cur.parallelLimit,
+    autoRecommend: p.autoRecommend !== undefined ? p.autoRecommend !== false : cur.autoRecommend
+  }, appMain.ROOT);
+  logger.record('保存调度配置', '总调度官=' + saved.settings.coordinator + ' · 并行上限=' + saved.settings.parallelLimit,
+    { level: logger.LEVEL.ACTION });
+  return { ok: true, settings: saved.settings, source: 'user' };
+});
+
+/** 规则推荐：返回可解释的打分与是否可参与调度（不自动写负责人） */
+ipcMain.handle('scheduler:recommend', (e, payload) => {
+  const p = payload || {};
+  const b = schedulerBundle();
+  const proj = currentProject();
+  let task = p.task || null;
+  if (!task && p.taskId && proj) task = tasks.findTask(proj, p.taskId);
+  if (!task) return fail('缺少待推荐的任务');
+  if (!task.status) task.status = config.TASK.IDLE;
+  const results = schedulerMod.recommend(b.ms, task, b.ctx).map(r => {
+    const m = b.ms[r.name] || {};
+    return Object.assign({}, r, {
+      role: m.role || m.duty || '',
+      type: m.type || '',
+      platform: m.platform || '',
+      connection: m.connection && m.connection.access || config.ACCESS.NONE,
+      priority: m.schedulingPriority || 5
+    });
+  });
+  return { ok: true, settings: b.loaded.settings, results: results };
+});
+
+ipcMain.handle('platforms:list', () => {
+  const ctx = paths.context();
+  const loaded = platformsMod.loadPlatforms(ctx.userDataDir, appMain.ROOT);
+  return { ok: true, source: loaded.source, adapters: loaded.adapters };
+});
+
+ipcMain.handle('platforms:add', (e, raw) => {
+  const ctx = paths.context();
+  const r = platformsMod.addPlatform(ctx.userDataDir, appMain.ROOT, raw);
+  if (r.ok) logger.record('新增平台适配器配置', r.adapter.id + ' · ' + r.adapter.connectionType, { level: logger.LEVEL.ACTION });
+  return r;
+});
+
+// ============ 任务拆解 / 转交 / 重试 / 结果汇总 ============
+
+ipcMain.handle('task:split', (e, payload) => {
+  const proj = currentProject();
+  if (!proj) return fail('没有当前项目');
+  const p = payload || {};
+  const parent = tasks.findTask(proj, p.parentTaskId);
+  if (!parent) return fail('父任务不存在：' + (p.parentTaskId || ''));
+  const rawSteps = Array.isArray(p.steps) ? p.steps : [];
+  if (!rawSteps.length) return fail('至少填写一个子任务');
+  if (rawSteps.length > 20) return fail('单次最多拆解 20 个子任务');
+  const mode = p.mode === 'parallel' ? 'parallel' : 'serial';
+  const b = schedulerBundle();
+  const ms = b.ms;
+  const children = [];
+
+  for (let i = 0; i < rawSteps.length; i++) {
+    const raw = typeof rawSteps[i] === 'string' ? { title: rawSteps[i] } : (rawSteps[i] || {});
+    const title = String(raw.title || '').trim();
+    if (!title) return fail('第 ' + (i + 1) + ' 个子任务缺少标题');
+    const expect = String(raw.expect || parent.expect || '待补充').trim();
+    const basis = String(raw.basis || parent.basis || '待补充').trim();
+    const taskType = String(raw.taskType || '').trim().slice(0, 40);
+    const probeTask = { title: title, device: parent.device || '', expect: expect, basis: basis, taskType: taskType, status: config.TASK.IDLE };
+    const text = [title, parent.device || '', expect, basis, taskType].join(' ');
+    let owner = String(raw.owner || '').trim();
+    if (owner) {
+      const om = ms[owner];
+      if (!om) return fail('子任务「' + title + '」的负责人不存在：' + owner);
+      if (om.enabled === false) return fail('子任务「' + title + '」的负责人已停用：' + owner);
+      const hit = members.assignmentRuleHit(om, text);
+      if (hit) return fail('子任务「' + title + '」命中 ' + owner + ' 的不适合规则：' + hit);
+    } else {
+      const best = schedulerMod.pickBest(ms, probeTask, b.ctx);
+      if (!best) return fail('子任务「' + title + '」找不到可用 Agent（可能全部停用/满载/命中规则），请手动指派');
+      owner = best.name;
+    }
+    children.push({ title, owner, expect, basis, taskType, parentTaskId: parent.id });
+  }
+
+  let aggregateOwner = '';
+  if (p.aggregate === true) {
+    const coord = b.loaded.settings.coordinator;
+    const prefer = (coord && ms[coord] && ms[coord].enabled !== false) ? coord
+      : (ms[parent.owner] && ms[parent.owner].enabled !== false ? parent.owner : '');
+    aggregateOwner = prefer;
+    if (!aggregateOwner) {
+      const first = Object.values(ms).find(m => m.enabled !== false);
+      aggregateOwner = first ? first.name : '';
+    }
+    if (!aggregateOwner) return fail('没有可承接汇总任务的可用 Agent');
+  }
+
+  const created = [];
+  let prevId = '';
+  for (const c of children) {
+    const id = tasks.nextTaskId(proj.tasks);
+    const t = tasks.taskTemplate(id, c.owner);
+    t.title = c.title;
+    t.device = parent.device || t.device;
+    t.expect = c.expect;
+    t.basis = c.basis;
+    t.taskType = c.taskType;
+    t.parentTaskId = parent.id;
+    t.dependsOn = (mode === 'serial' && prevId) ? [prevId] : [];
+    proj.tasks.push(t);
+    created.push(t);
+    prevId = id;
+  }
+  let aggregateTask = null;
+  if (p.aggregate === true) {
+    const id = tasks.nextTaskId(proj.tasks);
+    aggregateTask = tasks.taskTemplate(id, aggregateOwner);
+    aggregateTask.title = '汇总：' + (parent.title || '项目任务');
+    aggregateTask.device = parent.device || aggregateTask.device;
+    aggregateTask.expect = parent.expect || '汇总全部子任务结果与待确认事项';
+    aggregateTask.basis = parent.basis || '各子任务结果';
+    aggregateTask.taskType = 'analyze';
+    aggregateTask.parentTaskId = parent.id;
+    aggregateTask.dependsOn = created.map(t => t.id);
+    proj.tasks.push(aggregateTask);
+  }
+  saveProjects();
+  logger.record('任务拆解',
+    parent.id + ' → ' + created.map(t => t.id + ':' + t.owner).join('、') + (aggregateTask ? '；汇总 ' + aggregateTask.id + ':' + aggregateOwner : ''),
+    { taskId: parent.id, member: parent.owner, projectId: proj.id, level: logger.LEVEL.ACTION });
+  return {
+    ok: true, mode: mode,
+    tasks: created.map(t => ({ id: t.id, title: t.title, owner: t.owner, dependsOn: t.dependsOn })),
+    aggregate: aggregateTask ? { id: aggregateTask.id, owner: aggregateTask.owner, dependsOn: aggregateTask.dependsOn } : null
+  };
+});
+
+ipcMain.handle('task:transfer', (e, payload) => {
+  const proj = currentProject();
+  if (!proj) return fail('没有当前项目');
+  const { taskId, to, reason } = payload || {};
+  const task = tasks.findTask(proj, taskId);
+  if (!task) return fail('任务不存在：' + (taskId || ''));
+  const ms = project.loadMembers();
+  const from = task.owner;
+  const target = String(to || '').trim();
+  const om = ms[target];
+  if (!om) return fail('目标 Agent 不存在：' + target);
+  if (om.enabled === false) return fail('目标 Agent 已停用：' + target);
+  if (target === from) return fail('目标 Agent 与当前负责人相同');
+  const hit = members.assignmentRuleHit(om, [task.title || '', task.device || '', task.expect || '', task.basis || ''].join(' '));
+  if (hit) return fail('任务分配规则拦截：该任务涉及「' + hit + '」，不适合转交给 ' + target);
+  const wasActive = [config.TASK.HANDOFF, config.TASK.RUNNING, config.TASK.CONFIRM].includes(config.zhStatus(task.status));
+  const patch = { owner: target };
+  if (wasActive) {
+    patch.status = config.TASK.IDLE;
+    patch.finishedAt = null;
+    patch.failReason = '';
+  }
+  tasks.applyPatch(task, patch);
+  saveProjects();
+  logger.record('转交任务', task.id + '：' + from + ' → ' + target + (reason ? '（' + String(reason).slice(0, 120) + '）' : ''),
+    { taskId: task.id, member: target, projectId: proj.id, level: logger.LEVEL.ACTION });
+  return { ok: true, task: task, from: from, to: target, resetStatus: wasActive };
+});
+
+ipcMain.handle('task:retry', (e, payload) => {
+  const proj = currentProject();
+  if (!proj) return fail('没有当前项目');
+  const taskId = payload && payload.taskId;
+  const task = tasks.findTask(proj, taskId);
+  if (!task) return fail('任务不存在');
+  const st = config.zhStatus(task.status);
+  if (st !== config.TASK.FAILED && st !== config.TASK.CANCELLED) return fail('只有「失败」或「已取消」的任务可以重试');
+  tasks.applyPatch(task, { status: config.TASK.IDLE, finishedAt: null, failReason: '' });
+  task.retryCount = (task.retryCount || 0) + 1;
+  saveProjects();
+  logger.record('重试任务', task.id + '（第 ' + task.retryCount + ' 次重试）', { taskId: task.id, member: task.owner, projectId: proj.id, level: logger.LEVEL.ACTION });
+  return { ok: true, task: task };
+});
+
+ipcMain.handle('project:aggregate', (e) => {
+  const proj = currentProject();
+  if (!proj) return fail('没有当前项目');
+  const list = proj.tasks || [];
+  const sum = tasks.summarize(list);
+  const lines = [];
+  lines.push('# 项目结果汇总 · ' + proj.name);
+  lines.push('');
+  lines.push('- 生成时间：' + new Date().toISOString());
+  lines.push('- 任务总数：' + sum.total + '（运行中 ' + sum.running + ' / 等待交接 ' + sum.handoff + ' / 待确认 ' + sum.confirm + ' / 已完成 ' + sum.done + ' / 失败 ' + sum.failed + ' / 已取消 ' + sum.cancelled + '）');
+  lines.push('');
+  lines.push('| 编号 | 任务 | 类型 | 负责人 | 状态 | 审核 | 依赖 | 产物路径 |');
+  lines.push('| --- | --- | --- | --- | --- | --- | --- | --- |');
+  for (const t of list) {
+    lines.push('| ' + [t.id, t.title, t.taskType || '—', t.owner, t.status, t.review || '—',
+      (t.dependsOn || []).join('、') || '—', t.output || '—'].map(x => String(x || '').replace(/\|/g, '/').replace(/\n/g, ' ')).join(' | ') + ' |');
+  }
+  lines.push('');
+  lines.push('## 待确认与失败事项');
+  lines.push('');
+  const pending = list.filter(t => t.review === '待确认' || t.status === '失败' || t.status === '等待人工确认');
+  if (!pending.length) lines.push('- 无');
+  for (const t of pending) {
+    lines.push('- ' + t.id + ' ' + (t.title || '') + '：状态 ' + t.status + '，审核 ' + (t.review || '待确认') + (t.failReason ? '，原因：' + t.failReason : ''));
+  }
+  lines.push('');
+  lines.push('> 本汇总由调度台按任务记录只读生成，写入 02_输出_可写，不修改任务与原始资料。');
+  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+  const rel = '项目结果汇总_' + stamp + '.md';
+  try {
+    const abs = path.resolve(paths.context().baseDir, proj.outputDir, rel);
+    const target = bridge.writeFile(proj, abs, lines.join('\n'));
+    logger.record('结果汇总', proj.id + ' → ' + rel, { projectId: proj.id, level: logger.LEVEL.ACTION });
+    return { ok: true, file: rel, path: paths.relative(paths.context().baseDir, target), count: list.length };
+  } catch (err) {
+    return fail('汇总生成失败：' + String(err.message || err).slice(0, 160));
+  }
+});
+
+ipcMain.handle('task:create', (e, spec) => {
+  const proj = currentProject();
+  if (!proj) return fail('没有当前项目');
+  const s = spec || {};
+  const ms = project.loadMembers();
+  const om = ms[s.owner];
+  if (!om) return fail('负责人不存在：' + (s.owner || '（未填写）'));
+  if (om.enabled === false) return fail('该 Agent 已停用，无法创建任务：' + s.owner);
+  // 自定义任务分配规则：命中「不适合派发」关键词时服务端强制拦截
+  const hit = members.assignmentRuleHit(om, [s.title || '', s.device || '', s.expect || '', s.basis || ''].join(' '));
+  if (hit) return fail('任务分配规则拦截：该任务涉及「' + hit + '」，不适合派给 ' + s.owner);
+  const id = tasks.nextTaskId(proj.tasks);
+  const t = tasks.taskTemplate(id, s.owner);
+  if (s.title) t.title = s.title;
+  if (s.device) t.device = s.device;
+  if (s.expect) t.expect = s.expect;
+  if (s.basis) t.basis = s.basis;
+  if (Array.isArray(s.input)) t.input = s.input;
+  // AI Farm 2.0：任务类型 / 父子任务 / 依赖
+  if (s.taskType) t.taskType = String(s.taskType).slice(0, 40);
+  if (s.parentTaskId) t.parentTaskId = String(s.parentTaskId);
+  if (Array.isArray(s.dependsOn)) t.dependsOn = s.dependsOn.filter(x => x && x !== id).slice(0, 20);
+  proj.tasks.push(t);
+  saveProjects();
+  logger.record('创建任务', id + ' ' + t.title, { taskId: id, member: t.owner, level: logger.LEVEL.ACTION });
+  return { ok: true, task: t };
+});
+
+ipcMain.handle('task:delete', (e, taskId) => {
+  const proj = currentProject();
+  if (!proj) return fail('没有当前项目');
+  const idx = proj.tasks.findIndex(t => t.id === taskId);
+  if (idx < 0) return fail('任务不存在');
+  const [removed] = proj.tasks.splice(idx, 1);
+  saveProjects();
+  // 被删任务若是某成员当前任务，同步把该成员运行态清回空闲
+  if (removed.owner) {
+    const r = members.rt(removed.owner);
+    if (r.taskId === taskId) {
+      r.taskId = null; r.taskTitle = ''; r.status = config.TASK.IDLE;
+      r.startedAt = null; r.updatedAt = Date.now(); r.log = '';
+      const m = project.loadMembers()[removed.owner];
+      if (m) broadcast('member:update', members.memberView(removed.owner, m));
+    }
+  }
+  logger.record('删除任务', taskId, { taskId, level: logger.LEVEL.ACTION });
+  return { ok: true, removed: removed.id };
+});
+
+// ============ 交接与执行 ============
+
+ipcMain.handle('handoff:prompt', (e, payload) => {
+  const { taskId, member: memberName } = payload || {};
+  const proj = currentProject();
+  if (!proj) return fail('没有当前项目');
+  const task = tasks.findTask(proj, taskId);
+  if (!task) return fail('任务不存在');
+  const om = project.loadMembers()[memberName];
+  if (!om) return fail('成员不存在：' + memberName);
+  if (om.enabled === false) return fail('该 Agent 已停用，无法派发：' + memberName);
+
+  const v = tasks.validateForDispatch(task, memberName);
+  if (!v.ok) return fail('任务信息不完整：' + v.errors.join('；'));
+
+  const prompt = tasks.buildPrompt(task, memberName, proj);
+
+  // 记录交接日志到 03_交接记录
+  try {
+    const dir = path.resolve(paths.context().baseDir, proj.handoffDir);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    const fname = task.id + '_' + memberName + '_' + Date.now() + '.md';
+    fs.writeFileSync(path.join(dir, fname), prompt, 'utf8');
+    logger.record('生成交接', task.id + ' → ' + memberName,
+      { taskId, member: memberName, projectId: proj.id, level: logger.LEVEL.ACTION });
+    return { ok: true, prompt, file: path.join(proj.handoffDir, fname), warnings: v.errors };
+  } catch (err) {
+    return { ok: true, prompt, file: '', warnings: v.errors };
+  }
+});
+
+ipcMain.handle('handoff:mark', (e, payload) => {
+  const { taskId, member: memberName } = payload || {};
+  const proj = currentProject();
+  const task = proj && tasks.findTask(proj, taskId);
+  if (!task) return fail('任务不存在');
+  const ms = project.loadMembers();
+  const om = ms[memberName];
+  if (!om) return fail('成员不存在：' + memberName);
+  if (om.enabled === false) return fail('该 Agent 已停用，无法派发：' + memberName);
+  // 依赖检查：dependsOn 中的任务必须全部已完成，否则拒绝派发
+  const dep = tasks.dependenciesReady(task, proj.tasks || []);
+  if (!dep.ok) return fail('依赖未就绪：' + dep.pending.join('、') + ' 需先完成');
+  // 派发瞬间只能置「等待交接」，不是「运行中」
+  members.markHandoff(memberName, taskId, task.title);
+  tasks.applyPatch(task, {
+    status: config.TASK.HANDOFF,
+    assignedAt: task.assignedAt || Date.now(),
+    startedAt: Date.now()
+  });
+  saveProjects();
+  const after = project.loadMembers()[memberName];
+  if (after) broadcast('member:update', members.memberView(memberName, after));
+  return { ok: true, status: task.status };
+});
+
+/**
+ * 官方接口派发。
+ * 未授权时如实返回失败原因，不伪装成功，不产生虚假进度。
+ */
+ipcMain.handle('member:dispatch', async (e, payload) => {
+  const { taskId, member: memberName } = payload || {};
+  const proj = currentProject();
+  const task = proj && tasks.findTask(proj, taskId);
+  if (!task) return fail('任务不存在');
+  const ms = project.loadMembers();
+  const m = ms[memberName];
+  if (!m) return fail('成员不存在：' + memberName);
+  if (m.enabled === false) return fail('该 Agent 已停用，无法派发：' + memberName);
+  // 依赖检查：前置任务未完成时拒绝派发
+  const dep = tasks.dependenciesReady(task, proj.tasks || []);
+  if (!dep.ok) return fail('依赖未就绪：' + dep.pending.join('、') + ' 需先完成');
+
+  const prompt = payload.prompt || tasks.buildPrompt(task, memberName, proj);
+
+  // 先置「等待交接」——尚未收到执行反馈
+  members.markHandoff(memberName, taskId, task.title);
+  tasks.applyPatch(task, {
+    status: config.TASK.HANDOFF,
+    assignedAt: task.assignedAt || Date.now(),
+    startedAt: Date.now()
+  });
+  broadcast('member:update', members.memberView(memberName, m));
+
+  try {
+    const out = await ai.dispatchViaCli(members.runCli, prompt, {});
+    // 收到真实结果 → 才允许置为已完成
+    members.markDone(memberName, (out.raw || '').slice(0, 2000));
+    tasks.applyPatch(task, { status: config.TASK.DONE, finishedAt: Date.now() });
+    saveProjects();
+    logger.record('执行结果 ' + memberName, (out.raw || '').slice(0, 500),
+      { taskId, member: memberName, projectId: proj.id, level: logger.LEVEL.INFO });
+    broadcast('member:update', members.memberView(memberName, project.loadMembers()[memberName]));
+    return { ok: true, result: out.raw, payload: out.payload };
+  } catch (err) {
+    const code = err.code || '';
+    const reason = code === 'AUTH_REQUIRED'
+      ? 'CLI 未授权：需在终端执行 codebuddy /login 或配置 API Key'
+      : code === 'UNSUPPORTED'
+        ? '桌面端内置 CLI 不支持该接口'
+        : ('派发失败：' + (err.message || err)).slice(0, 200);
+    members.markFailed(memberName, reason);
+    tasks.applyPatch(task, { status: config.TASK.FAILED, failReason: reason, finishedAt: Date.now() });
+    saveProjects();
+    logger.record('派发失败 ' + memberName, reason,
+      { taskId, member: memberName, level: logger.LEVEL.ERROR });
+    broadcast('member:update', members.memberView(memberName, project.loadMembers()[memberName]));
+    return fail(reason);
+  }
+});
+
+// ============ 结果回收与审核 ============
+
+ipcMain.handle('result:import', (e, payload) => {
+  const { taskId, member: memberName, content, outputPath, authRecord } = payload || {};
+  const proj = currentProject();
+  if (!proj) return fail('没有当前项目');
+  const task = tasks.findTask(proj, taskId);
+  if (!task) return fail('任务不存在');
+
+  // 若指定了产物路径，同时写入输出目录（受权限边界约束）
+  if (outputPath) {
+    const rel = outputPath.replace(/^02_输出_可写\//, '').replace(/^02_输出_可写\\/, '');
+    const abs = path.resolve(paths.context().baseDir, proj.outputDir, rel);
+    try {
+      bridge.writeFile(proj, abs, content);
+    } catch (err) {
+      return fail(err.message);
+    }
+  }
+
+  const r = results.importResult(proj, task, memberName, content, outputPath,
+    paths.context().baseDir);
+  if (!r.ok) return fail(r.error);
+  // 授权记录：由用户填写（如「已确认在 Muse 端发送邮件」「未涉及敏感操作」）
+  if (authRecord) tasks.applyPatch(task, { authRecord: String(authRecord).slice(0, 500) });
+  saveProjects();
+  members.markConfirm(memberName);
+  logger.record('导入结果 ' + memberName, String(content || '').slice(0, 300),
+    { taskId, member: memberName, projectId: proj.id, level: logger.LEVEL.INFO });
+  const after = project.loadMembers()[memberName];
+  if (after) broadcast('member:update', members.memberView(memberName, after));
+  return { ok: true, file: r.file, status: r.status };
+});
+
+ipcMain.handle('result:review', (e, payload) => {
+  const { taskId, verdict } = payload || {};
+  const proj = currentProject();
+  if (!proj) return fail('没有当前项目');
+  const task = tasks.findTask(proj, taskId);
+  if (!task) return fail('任务不存在');
+  const r = results.applyReview(task, verdict);
+  if (!r.ok) return fail(r.error);
+  saveProjects();
+  // 审核结果同步到成员运行态：通过 → 已完成；退回 → 回到等待交接
+  if (verdict === results.REVIEW.APPROVED) {
+    members.markDone(task.owner, '审核通过，任务已完成');
+  } else if (verdict === results.REVIEW.RETURNED) {
+    members.markHandoff(task.owner, task.id, task.title);
+  }
+  logger.record('审核 ' + taskId, verdict,
+    { taskId, member: task.owner, projectId: proj.id, level: logger.LEVEL.ACTION });
+  const after = project.loadMembers()[task.owner];
+  if (after) broadcast('member:update', members.memberView(task.owner, after));
+  return { ok: true, review: r.review, status: r.status };
+});
+
+// ============ 文件与目录（经由本机能力接口） ============
+
+ipcMain.handle('file:write', (e, payload) => {
+  const { relPath, content } = payload || {};
+  const proj = currentProject();
+  if (!proj) return fail('没有当前项目');
+  try {
+    const abs = path.resolve(paths.context().baseDir, proj.outputDir, relPath || '');
+    const target = bridge.writeFile(proj, abs, content);
+    return { ok: true, path: paths.relative(paths.context().baseDir, target) };
+  } catch (err) {
+    return fail(err.message);
+  }
+});
+
+ipcMain.handle('file:list', (e, payload) => {
+  const { which } = payload || {};
+  const proj = currentProject();
+  if (!proj) return fail('没有当前项目');
+  const map = {
+    source: proj.sourceDir, output: proj.outputDir,
+    handoff: proj.handoffDir, pending: proj.pendingDir
+  };
+  const dir = path.resolve(paths.context().baseDir, map[which] || proj.outputDir);
+  return {
+    ok: true,
+    items: bridge.listDir(dir),
+    dir: paths.relative(paths.context().baseDir, dir)
+  };
+});
+
+ipcMain.handle('folder:open', (e, payload) => {
+  const { which } = payload || {};
+  const proj = currentProject();
+  if (!proj) return fail('没有当前项目');
+  const map = {
+    source: proj.sourceDir, output: proj.outputDir,
+    handoff: proj.handoffDir, pending: proj.pendingDir
+  };
+  const abs = path.resolve(paths.context().baseDir, map[which] || proj.outputDir);
+  if (!fs.existsSync(abs)) fs.mkdirSync(abs, { recursive: true });
+  shell.openPath(abs);
+  logger.record('打开目录', which, { projectId: proj.id, level: logger.LEVEL.ACTION });
+  return { ok: true, dir: paths.relative(paths.context().baseDir, abs) };
+});
+
+// ============ 客户端启动 ============
+
+ipcMain.handle('client:open', (e, payload) => {
+  const { client } = payload || {};
+  const r = bridge.launchClient(client);
+  if (r.ok) {
+    logger.record('启动客户端', client, { level: logger.LEVEL.ACTION });
+  }
+  return r;
+});
+
+/**
+ * 打开网页端入口（仅 https）。
+ * 只负责在系统默认浏览器里打开地址；打开网页不等于连接成功，也不代表已登录。
+ */
+ipcMain.handle('web:open', (e, payload) => {
+  const url = String((payload && payload.url) || '').trim();
+  if (!/^https:\/\//i.test(url)) return fail('仅支持打开 https 网页入口');
+  try {
+    shell.openExternal(url);
+  } catch (err) {
+    return fail('打开网页入口失败：' + String(err.message || err).slice(0, 120));
+  }
+  logger.record('打开网页入口', url, { level: logger.LEVEL.ACTION });
+  return { ok: true, note: '已在浏览器打开网页入口；调度台无法验证登录状态，不代表已连接' };
+});
+
+ipcMain.handle('client:detect', () => {
+  return { ok: true, found: bridge.detectClients() };
+});
+
+// ============ MCP 管理 ============
+
+ipcMain.handle('mcp:register', (e, cap) => {
+  const r = mcpMod.register(paths.context().files.mcp, cap);
+  if (r.ok) logger.record('登记 MCP 能力', cap.name || cap.id, { level: logger.LEVEL.ACTION });
+  return r;
+});
+
+ipcMain.handle('mcp:update', (e, payload) => {
+  const { id, patch } = payload || {};
+  const r = mcpMod.update(paths.context().files.mcp, id, patch);
+  if (r.ok) logger.record('更新 MCP 能力', id, { level: logger.LEVEL.ACTION });
+  return r;
+});
+
+ipcMain.handle('mcp:reset', () => {
+  mcpMod.resetToDefault(paths.context().files.mcp);
+  logger.record('恢复默认 MCP 清单', '', { level: logger.LEVEL.ACTION });
+  return { ok: true };
+});
+
+// ============ 配置导入导出与备份 ============
+
+ipcMain.handle('config:export', (e, opts) => {
+  const o = opts || {};
+  const bundle = config.exportBundle({
+    members: project.loadMembers(),
+    mcp: mcpMod.load(paths.context().files.mcp),
+    projects: currentProjects()
+  }, o);
+  return { ok: true, bundle };
+});
+
+ipcMain.handle('config:import', (e, payload) => {
+  const { bundle, mode } = payload || {};
+  const v = config.validateBundle(bundle);
+  if (!v.ok) return fail('配置包校验失败：' + v.errors.join('；'));
+  const cur = {
+    members: project.loadMembers(),
+    projects: currentProjects(),
+    mcp: mcpMod.load(paths.context().files.mcp)
+  };
+  const next = config.importBundle(bundle, cur, mode || 'merge');
+  project.saveMembers(next.members);
+  project.saveProjects(next.projects);
+  mcpMod.save(paths.context().files.mcp, next.mcp);
+  // 同步内存缓存，保证导入结果立即可见且不会被旧缓存覆盖
+  projectsCache = next.projects;
+  if (currentProjectId && !(next.projects.projects || []).some(p => p.id === currentProjectId)) {
+    currentProjectId = null;
+  }
+  logger.record('导入配置', '模式：' + (mode || 'merge') +
+    '，成员 ' + Object.keys(next.members).length + ' 名',
+    { level: logger.LEVEL.ACTION });
+  return { ok: true, warnings: v.warnings };
+});
+
+ipcMain.handle('config:resetMembers', () => {
+  const seed = config.readJSON(path.join(appMain.ROOT, 'config', 'members.default.json'), {});
+  const m = {};
+  for (const k of Object.keys(seed)) {
+    if (k.charAt(0) === '_') continue; // 跳过 _说明 / _字段说明
+    m[k] = config.normalizeMember(seed[k], k);
+  }
+  project.saveMembers(m);
+  logger.record('恢复默认成员配置', Object.keys(m).length + ' 名成员', { level: logger.LEVEL.ACTION });
+  return { ok: true, count: Object.keys(m).length };
+});
+
+ipcMain.handle('config:resetProjects', () => {
+  const seed = config.readJSON(path.join(appMain.ROOT, 'config', 'projects.default.json'), { projects: [] });
+  project.saveProjects(seed);
+  // 清空缓存，下次读取时从磁盘重新载入默认项目
+  projectsCache = null;
+  currentProjectId = null;
+  logger.record('恢复默认项目配置', '', { level: logger.LEVEL.ACTION });
+  return { ok: true };
+});
+
+ipcMain.handle('config:backup', (e, opts) => {
+  const o = opts || {};
+  const ps = currentProjects();
+  const data = {
+    format: 'ai-dispatch-backup',
+    formatVersion: 1,
+    createdAt: new Date().toISOString(),
+    members: project.loadMembers(),
+    projects: ps,
+    mcp: mcpMod.load(paths.context().files.mcp),
+    history: logger.exportEvents()
+  };
+  try {
+    const dir = path.join(paths.context().userDataDir, 'backups');
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    const fname = 'backup-' + Date.now() + '.json';
+    fs.writeFileSync(path.join(dir, fname), JSON.stringify(data, null, 2), 'utf8');
+    logger.record('创建备份', fname, { level: logger.LEVEL.ACTION });
+    return { ok: true, file: path.join(dir, fname), name: fname };
+  } catch (err) {
+    return fail(err.message);
+  }
+});
+
+ipcMain.handle('config:backupList', () => {
+  const dir = path.join(paths.context().userDataDir, 'backups');
+  try {
+    const items = fs.existsSync(dir)
+      ? fs.readdirSync(dir).filter(f => f.endsWith('.json')).map(f => {
+        const st = fs.statSync(path.join(dir, f));
+        return { name: f, size: st.size, mtime: st.mtimeMs };
+      }).sort((a, b) => b.mtime - a.mtime)
+      : [];
+    return { ok: true, items };
+  } catch (err) {
+    return { ok: true, items: [] };
+  }
+});
+
+// ============ AI 调用 ============
+
+ipcMain.handle('ask', async (e, name, prompt) => {
+  const ms = project.loadMembers();
+  const m = ms[name];
+  if (!m) return fail('成员不存在：' + name);
+  const a = Object.assign({}, m.connection, { name });
+  try {
+    const out = await ai.ask(a, prompt);
+    logger.record('AI 调用 ' + name, String(out || '').slice(0, 300),
+      { member: name, level: logger.LEVEL.INFO });
+    return { ok: true, content: out };
+  } catch (err) {
+    logger.record('AI 调用失败 ' + name, err.message,
+      { member: name, level: logger.LEVEL.ERROR });
+    return fail(err.message);
+  }
+});
+
+// ============ 系统信息 ============
+
+ipcMain.handle('system:info', () => {
+  const info = bridge.systemInfo();
+  info.paths = {
+    appDir: appMain.ROOT,
+    userDataDir: paths.context().userDataDir,
+    dataDir: paths.context().dataDir,
+    baseDir: paths.context().baseDir
+  };
+  info.version = require(path.join(appMain.ROOT, 'package.json')).version;
+  info.isPackaged = require('electron').app.isPackaged;
+  return { ok: true, info };
+});
+
+// ============ 窗口控制 ============
+
+ipcMain.handle('win:fold', () => {
+  const r = appMain.foldWindow();
+  return r || { ok: false };
+});
+ipcMain.handle('win:expand', () => { appMain.expandWindow(); return { ok: true }; });
+ipcMain.handle('win:pin', () => ({ ok: true, pinned: appMain.togglePin() }));
+ipcMain.handle('win:hide', () => { if (appMain.win) appMain.win.hide(); return { ok: true }; });
+ipcMain.handle('win:maximize', () => {
+  const w = appMain.win;
+  if (!w) return { ok: false };
+  if (w.isMaximized()) w.unmaximize(); else w.maximize();
+  return { ok: true };
+});
+ipcMain.handle('win:quit', () => {
+  require('electron').app.quit();
+  return { ok: true };
+});
+ipcMain.handle('win:state', () => ({
+  ok: true, folded: appMain.folded, pinned: appMain.pinned
+}));
+
+// ============ 统一 Agent Adapter 与模型服务（AI Farm 2.0） ============
+
+/** 模型探针结果缓存（内存态；真实探测后才写入，绝不伪造） */
+const modelProbes = { providers: {}, members: {} };
+
+/** 汇总全部项目的任务为扁平列表（附项目信息，状态中文化） */
+function allTasksFlat() {
+  const ps = currentProjects();
+  const out = [];
+  for (const p of (ps && ps.projects) || []) {
+    for (const t of p.tasks || []) {
+      out.push(Object.assign({}, t, {
+        projectId: p.id,
+        projectName: p.name,
+        status: config.zhStatus(t.status)
+      }));
+    }
+  }
+  return out;
+}
+
+/** 组装统一 Agent Adapter 视图（桌面工作台 / 监控 API / iOS 三端共用） */
+function buildAdapters() {
+  const ms = project.loadMembers();
+  const ps = currentProjects();
+  hydrateRuntime(ps, ms);
+  const stats = memberStats(ps);
+  const history = logger.taskHistoryByMember();
+  const cur = currentProject();
+  const records = results.recordsByOwner((cur && cur.tasks) || []);
+  const all = allTasksFlat();
+  return Object.keys(ms).map(n => agentsMod.buildAgentView(n, ms[n], {
+    stats: stats,
+    tasks: all,
+    taskHistory: history,
+    records: records[n] || [],
+    modelProbe: modelProbes.members[n] || null,
+    runtime: Object.assign({}, members.rt(n), {
+      agentState: members.agentStateOf(ms[n].connection, members.rt(n))
+    })
+  }));
+}
+
+ipcMain.handle('agents:adapter', () => buildAdapters());
+
+ipcMain.handle('models:list', () => {
+  const ctx = paths.context();
+  const loaded = modelsMod.loadModels(ctx.userDataDir, appMain.ROOT);
+  return {
+    schemaVersion: loaded.registry.schemaVersion,
+    source: loaded.source,
+    providers: loaded.registry.providers.map(p =>
+      modelsMod.providerView(p, modelProbes.providers[p.id] || null)),
+    usage: modelsMod.usageSummary(ctx.userDataDir),
+    recent: modelsMod.readUsage(ctx.userDataDir, 50)
+  };
+});
+
+/**
+ * 真实探测：模型服务商 + API 直连成员。
+ * 无密钥的服务商返回「未配置密钥」，绝不伪造可用。
+ */
+ipcMain.handle('models:probe', async () => {
+  const ctx = paths.context();
+  const loaded = modelsMod.loadModels(ctx.userDataDir, appMain.ROOT);
+  for (const p of loaded.registry.providers) {
+    modelProbes.providers[p.id] = await modelsMod.probeProvider(p, ctx.userDataDir);
+  }
+  const ms = project.loadMembers();
+  for (const n of Object.keys(ms)) {
+    const c = ms[n].connection;
+    if (c.mode !== 'api' || !c.url || !c.model) continue;
+    modelProbes.members[n] = await modelsMod.probeProvider({
+      id: 'member:' + n,
+      name: n,
+      baseUrl: c.url,
+      apiKeyEnv: c.env || '',
+      defaultModel: c.model,
+      capabilities: [],
+      timeoutMs: 20000,
+      retry: { maxAttempts: 1, backoffMs: 0 },
+      usageTracking: true,
+      enabled: true
+    }, ctx.userDataDir);
+  }
+  logger.record('模型探测', '已探测模型服务商与成员接口可用性', { level: logger.LEVEL.ACTION });
+  return { ok: true, providers: modelProbes.providers, members: modelProbes.members };
+});
+
+/**
+ * 统一模型调用。
+ * 工具（tools）仅透传给模型；返回的 toolCalls 一律交回调度中心 / 人工审批，
+ * 本层与渲染层都不会自动执行任何工具。
+ */
+ipcMain.handle('models:call', async (e, params) => {
+  const ctx = paths.context();
+  const loaded = modelsMod.loadModels(ctx.userDataDir, appMain.ROOT);
+  const p = params || {};
+  let provider = null;
+  let providerId = p.providerId || '';
+  if (p.memberName) {
+    const ms = project.loadMembers();
+    const m = ms[p.memberName];
+    if (!m) return fail('成员不存在：' + p.memberName);
+    if (m.enabled === false) return fail('该 Agent 已停用：' + p.memberName);
+    const c = m.connection;
+    if (c.mode !== 'api') {
+      return fail('该成员不是 API 直连模式（' + (c.access || '手动交接') + '），无法通过模型层调用');
+    }
+    // 成本与用量限制：月度 Token 上限阻断；单次调用上限截断 maxTokens
+    const cl = m.costLimit || {};
+    const usage = modelsMod.usageSummary(ctx.userDataDir);
+    const usedMonthly = (usage.monthlyTokensByMember || {})[p.memberName] || 0;
+    if (cl.monthlyTokens > 0 && usedMonthly >= cl.monthlyTokens) {
+      return fail('该 Agent 本月 Token 额度已用尽（' + usedMonthly + '/' + cl.monthlyTokens + '），已阻止调用');
+    }
+    if (cl.maxTokensPerCall > 0 && (!Number.isFinite(p.maxTokens) || p.maxTokens > cl.maxTokensPerCall)) {
+      p.maxTokens = cl.maxTokensPerCall;
+    }
+    providerId = 'member:' + p.memberName;
+    provider = modelsMod.normalizeProvider({
+      id: providerId,
+      name: p.memberName + '（成员接口）',
+      baseUrl: c.url,
+      apiKeyEnv: c.env || '',
+      defaultModel: c.model,
+      capabilities: ['chat', 'function-calling'],
+      timeoutMs: 60000,
+      retry: { maxAttempts: 1, backoffMs: 0 },
+      usageTracking: true,
+      enabled: true
+    });
+  } else {
+    provider = modelsMod.findProvider(loaded.registry, providerId);
+    if (!provider) return fail('未登记的模型服务商：' + providerId);
+    if (!provider.enabled) return fail('该模型服务商未启用，请先在「模型服务」页启用');
+  }
+  const toolNames = (Array.isArray(p.tools) ? p.tools : [])
+    .map(t => (t && t.function && t.function.name) || (t && t.name) || '')
+    .filter(Boolean);
+  logger.record('模型调用',
+    (provider.name || providerId) + ' · ' + (p.modelOverride || provider.defaultModel) +
+    (toolNames.length ? ' · 请求工具 ' + toolNames.join('/') : ''),
+    { level: logger.LEVEL.ACTION });
+  const r = await modelsMod.callModel({ providers: [provider] }, ctx.userDataDir, {
+    providerId: provider.id,
+    messages: Array.isArray(p.messages) && p.messages.length
+      ? p.messages
+      : [{ role: 'user', content: String(p.prompt || '') }],
+    tools: Array.isArray(p.tools) ? p.tools : undefined,
+    temperature: p.temperature,
+    maxTokens: p.maxTokens,
+    modelOverride: p.modelOverride,
+    responseFormat: p.responseFormat,
+    member: p.memberName || ''
+  });
+  if (r.ok && Array.isArray(r.toolCalls) && r.toolCalls.length) {
+    logger.record('工具调用请求（待审批）',
+      '模型请求调用工具：' + r.toolCalls.map(t => t.name).join(', ') + '，尚未执行',
+      { level: logger.LEVEL.WARN });
+  }
+  return r;
+});
+
+ipcMain.handle('models:save', (e, patch) => {
+  const ctx = paths.context();
+  const p = patch || {};
+  const loaded = modelsMod.loadModels(ctx.userDataDir, appMain.ROOT);
+  const registry = loaded.registry;
+  const id = String(p.id || '').trim();
+
+  // 删除自定义/默认模型服务商；被 Agent 引用时拒绝删除，避免悬空配置
+  if (p.delete === true) {
+    if (!id) return fail('缺少服务商 ID');
+    const idx = registry.providers.findIndex(x => x.id === id);
+    if (idx < 0) return fail('未登记的模型服务商：' + id);
+    const ms = project.loadMembers();
+    const refs = Object.values(ms).filter(m => m.connection && m.connection.providerId === id).map(m => m.name);
+    if (refs.length) return fail('仍有 Agent 使用该模型服务商（' + refs.join('、') + '），请先修改这些 Agent 的连接方式');
+    registry.providers.splice(idx, 1);
+    modelsMod.saveModels(ctx.userDataDir, registry);
+    delete modelProbes.providers[id];
+    logger.record('删除模型服务商', id, { level: logger.LEVEL.ACTION });
+    return { ok: true, source: 'user', file: path.join(ctx.userDataDir, 'models.json') };
+  }
+
+  const existing = modelsMod.findProvider(registry, id);
+  const isCreate = !existing;
+
+  if (isCreate) {
+    if (!p.create) return fail('未登记的模型服务商');
+    if (registry.providers.some(x => x.id === id)) return fail('服务商 ID 已存在：' + id);
+  }
+
+  // 构造候选配置并校验（只保存字段，不接受/不落盘任何密钥值）
+  const base = existing || {};
+  const candidate = modelsMod.normalizeProvider(Object.assign({}, base, {
+    id: id,
+    name: p.name !== undefined ? p.name : base.name,
+    baseUrl: p.baseUrl !== undefined ? p.baseUrl : base.baseUrl,
+    apiKeyEnv: p.apiKeyEnv !== undefined ? p.apiKeyEnv : base.apiKeyEnv,
+    defaultModel: p.defaultModel !== undefined ? p.defaultModel : base.defaultModel,
+    models: p.models !== undefined ? p.models : base.models,
+    capabilities: p.capabilities !== undefined ? p.capabilities : base.capabilities,
+    timeoutMs: p.timeoutMs !== undefined ? Number(p.timeoutMs) : base.timeoutMs,
+    retry: p.retry !== undefined ? p.retry : (p.maxAttempts !== undefined || p.backoffMs !== undefined
+      ? Object.assign({}, base.retry, {
+        maxAttempts: p.maxAttempts !== undefined ? Number(p.maxAttempts) : (base.retry && base.retry.maxAttempts),
+        backoffMs: p.backoffMs !== undefined ? Number(p.backoffMs) : (base.retry && base.retry.backoffMs)
+      })
+      : base.retry),
+    usageTracking: p.usageTracking !== undefined ? p.usageTracking !== false : base.usageTracking,
+    enabled: p.enabled !== undefined ? p.enabled === true : base.enabled === true,
+    note: p.note !== undefined ? p.note : base.note
+  }));
+  const v = modelsMod.validateProvider(candidate);
+  if (!v.ok) return fail('模型服务商配置不合法：' + v.errors.join('；'));
+
+  if (isCreate) registry.providers.push(candidate);
+  else registry.providers[registry.providers.findIndex(x => x.id === id)] = candidate;
+  modelsMod.saveModels(ctx.userDataDir, registry);
+  logger.record(isCreate ? '新增模型服务商' : '保存模型服务商配置',
+    candidate.id + ' · enabled=' + candidate.enabled + ' · model=' + candidate.defaultModel,
+    { level: logger.LEVEL.ACTION });
+  return { ok: true, created: isCreate, source: 'user', file: path.join(ctx.userDataDir, 'models.json') };
+});
+
+ipcMain.handle('models:usage', () => {
+  const ctx = paths.context();
+  return {
+    summary: modelsMod.usageSummary(ctx.userDataDir),
+    recent: modelsMod.readUsage(ctx.userDataDir, 50)
+  };
+});
+
+module.exports = { probeAll, broadcast, currentProject };

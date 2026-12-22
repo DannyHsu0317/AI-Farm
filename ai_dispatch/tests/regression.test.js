@@ -1,0 +1,559 @@
+const {evalJS}=require('./cdp.js');
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+(async()=>{
+  let pass=0, fail=0;
+  const ok=(n,c,x)=>{ if(c){pass++;console.log('  OK  '+n);} else {fail++;console.log('  FAIL '+n+(x!==undefined?' :: '+JSON.stringify(x):''));} };
+
+  console.log('--- 1. 导航跳转 ---');
+  const pages=['home','members','workbench','dispatch','running','review','history','mcp','models','library','settings'];
+  for(const p of pages){
+    await evalJS(`document.querySelector('.nav-item[data-page="${p}"]').click()`);
+    await sleep(400);
+    const c=await evalJS(`document.querySelector('.crumb b').innerText`);
+    const has=await evalJS(`document.getElementById('content').innerHTML.length>200`);
+    ok('跳转 '+p+' ('+c+')', has===true, c);
+  }
+
+  console.log('--- 2. 任务创建 ---');
+  await evalJS(`document.querySelector('.nav-item[data-page="home"]').click()`);
+  await sleep(400);
+  const before=await evalJS(`(async()=>{var d=await window.api.load();return d.projects.projects[0].tasks.length;})()`);
+  const cr=await evalJS(`(async()=>{
+    var r=await window.api.createTask({title:'回归测试任务',device:'EQ-TEST-01',owner:'GPT',expect:'测试交付物',basis:'回归测试依据'});
+    return JSON.stringify(r.ok?{id:r.task.id,st:r.task.status,rv:r.task.review}:r);
+  })()`);
+  const crj=JSON.parse(cr);
+  ok('创建任务成功', !!crj.id && crj.st==='空闲', cr);
+  ok('新任务字段完整', crj.st==='空闲' && crj.rv==='待确认', crj);
+  const after=await evalJS(`(async()=>{var d=await window.api.load();return d.projects.projects[0].tasks.length;})()`);
+  ok('任务数+1', after===before+1, before+'->'+after);
+
+  console.log('--- 3. 任务更新 ---');
+  const ur=await evalJS(`(async()=>{
+    var d=await window.api.load(); var t=d.projects.projects[0].tasks.find(function(x){return x.id==='${crj.id}';});
+    var r=await window.api.updateTask(d.currentProjectId, t.id, {device:'EQ-TEST-02', basis:'新依据'});
+    return JSON.stringify(r.ok?{dev:r.task.device,b:r.task.basis}:r);
+  })()`);
+  const urj=JSON.parse(ur);
+  ok('更新任务字段', urj.dev==='EQ-TEST-02' && urj.b==='新依据', ur);
+
+  console.log('--- 4. 交接提示词 ---');
+  const hr=await evalJS(`(async()=>{
+    var d=await window.api.load();
+    var r=await window.api.handoffPrompt(d.currentProjectId,'T-001','Antigravity');
+    return JSON.stringify(r.ok?{len:r.prompt.length, hasDevice:r.prompt.indexOf('设备编号')>=0, hasStd:r.prompt.indexOf('UL')>=0, file:!!r.file}:r);
+  })()`);
+  const hrj=JSON.parse(hr);
+  ok('交接提示词生成', hrj.len>100, hrj);
+  ok('提示词含设备编号字段', hrj.hasDevice===true);
+  ok('提示词含标准要求', hrj.hasStd===true);
+  ok('提示词落盘到交接记录', hrj.file===true);
+
+  console.log('--- 5. 交接状态流转（不得直接置运行中）---');
+  const mr=await evalJS(`(async()=>{
+    var d=await window.api.load();
+    var r=await window.api.markHandoff(d.currentProjectId,'T-001','Antigravity');
+    var d2=await window.api.load();
+    var t=d2.projects.projects[0].tasks.find(function(x){return x.id==='T-001';});
+    return JSON.stringify({ok:r.ok, st:t.status, running:t.status==='运行中'});
+  })()`);
+  const mrj=JSON.parse(mr);
+  ok('派发后状态为等待交接', mrj.st==='等待交接', mrj);
+  ok('派发后不是运行中', mrj.running===false);
+
+  console.log('--- 6. 结果回收 ---');
+  const ir=await evalJS(`(async()=>{
+    var d=await window.api.load();
+    var r=await window.api.importResult(d.currentProjectId,'T-001','Antigravity','回归测试回传内容','');
+    var d2=await window.api.load();
+    var t=d2.projects.projects[0].tasks.find(function(x){return x.id==='T-001';});
+    return JSON.stringify({ok:r.ok, st:t.status, file:!!r.file});
+  })()`);
+  const irj=JSON.parse(ir);
+  ok('结果导入成功', irj.ok===true, ir);
+  ok('导入后状态=等待人工确认', irj.st==='等待人工确认', irj);
+  ok('结果落盘', irj.file===true);
+
+  console.log('--- 7. 审核流转 ---');
+  const rr=await evalJS(`(async()=>{
+    var d=await window.api.load();
+    var r=await window.api.review(d.currentProjectId,'T-001','已确认');
+    var d2=await window.api.load();
+    var t=d2.projects.projects[0].tasks.find(function(x){return x.id==='T-001';});
+    return JSON.stringify({ok:r.ok, rv:t.review, st:t.status});
+  })()`);
+  const rrj=JSON.parse(rr);
+  ok('审核通过→已确认', rrj.rv==='已确认', rr);
+  ok('审核通过→任务已完成', rrj.st==='已完成', rrj);
+  const mAfterReview=await evalJS(`(async()=>{var d=await window.api.load();var m=d.members.find(function(x){return x.name==='Antigravity';});return JSON.stringify({status:m.status, taskId:m.taskId});})()`);
+  const marj=JSON.parse(mAfterReview);
+  ok('审核通过后成员运行态同步为已完成', marj.status==='已完成', mAfterReview);
+  ok('成员卡片保留刚完成的任务编号', marj.taskId==='T-001', mAfterReview);
+
+  console.log('--- 8. 权限边界（拒绝写原件）---');
+  const pr=await evalJS(`(async()=>{
+    var d=await window.api.load();
+    var r=await window.api.writeOutput(d.currentProjectId,'../../evil.txt','x');
+    return JSON.stringify(r);
+  })()`);
+  ok('越界写入被拒绝', JSON.parse(pr).ok===false, pr);
+
+  console.log('--- 9. 配置导入导出 ---');
+  const er=await evalJS(`(async()=>{
+    var r=await window.api.exportConfig({});
+    var cnt=r.bundle?r.bundle.members.length:0;
+    var hasSecret=JSON.stringify(r.bundle).indexOf('sk-')>=0;
+    return JSON.stringify({ok:r.ok,cnt:cnt,hasSecret:hasSecret});
+  })()`);
+  const erj=JSON.parse(er);
+  ok('导出配置包', erj.ok===true && erj.cnt===6, er);
+  ok('导出不含密钥', erj.hasSecret===false);
+
+  console.log('--- 10. 备份 ---');
+  const br=await evalJS(`(async()=>{var r=await window.api.backup({});return JSON.stringify({ok:r.ok,name:r.name});})()`);
+  const brj=JSON.parse(br);
+  ok('创建备份', brj.ok===true && !!brj.name, br);
+
+  console.log('--- 11. MCP 登记 ---');
+  await evalJS(`(async()=>{
+    var d=await window.api.load();
+    var caps=(d.mcp&&d.mcp.capabilities)||[];
+    var f=caps.filter(function(c){return c.id!=='regress-test';});
+    if(f.length!==caps.length) await window.api.saveMcp({capabilities:f});
+    return 'cleaned';
+  })()`);
+  const mr2=await evalJS(`(async()=>{
+    var r=await window.api.registerMcp({id:'regress-test',name:'回归测试能力',impl:'test',source:'测试',scope:'本地',state:'待验证'});
+    var r2=await window.api.registerMcp({id:'regress-test',name:'重复',impl:'x'});
+    return JSON.stringify({first:r.ok, dup:r2.ok, dupErr:r2.error});
+  })()`);
+  const mr2j=JSON.parse(mr2);
+  ok('登记新能力', mr2j.first===true, mr2);
+  ok('重复 id 被拒绝', mr2j.dup===false);
+
+  console.log('--- 12. 清理测试数据 ---');
+  const cl=await evalJS(`(async()=>{
+    var d=await window.api.load();
+    var r=await window.api.deleteTask('${crj.id}');
+    var d2=await window.api.load();
+    return JSON.stringify({ok:r.ok, n:d2.projects.projects[0].tasks.length});
+  })()`);
+  ok('删除测试任务', JSON.parse(cl).ok===true, cl);
+
+  // 后续用例需要数据目录基准路径（用于 Node 侧核对落盘文件）
+  const sysInfo=JSON.parse(await evalJS(`(async()=>{var r=await window.api.systemInfo();return JSON.stringify(r.info.paths);})()`));
+  const fs=require('fs'); const path=require('path');
+
+  console.log('--- 13. 真实文件写入（输出目录边界）---');
+  const fw=await evalJS(`(async()=>{var d=await window.api.load();var r=await window.api.writeOutput(d.currentProjectId,'regress/write-test.txt','边界写入测试');return JSON.stringify(r);})()`);
+  const fwj=JSON.parse(fw);
+  ok('输出目录写入成功', fwj.ok===true, fw);
+  const written=path.join(sysInfo.baseDir,'projects','示例项目','02_输出_可写','regress','write-test.txt');
+  ok('文件真实落盘且内容正确', fs.existsSync(written) && fs.readFileSync(written,'utf8')==='边界写入测试', written);
+  const fb=await evalJS(`(async()=>{var d=await window.api.load();var r=await window.api.writeOutput(d.currentProjectId,'../01_原件_只读/evil.txt','x');return JSON.stringify(r);})()`);
+  ok('借输出目录越界写原件被拒绝', JSON.parse(fb).ok===false, fb);
+  try { fs.unlinkSync(written); fs.rmdirSync(path.dirname(written)); } catch(e) {}
+
+  console.log('--- 14. 项目新建/删除（缓存同步）---');
+  const pc=await evalJS(`(async()=>{
+    var r=await window.api.createProject({name:'回归测试项目', description:'自动化测试临时项目'});
+    var d=await window.api.load();
+    var has=d.projects.projects.some(function(p){return p.id===(r.project&&r.project.id);});
+    var cur=d.currentProjectId===(r.project&&r.project.id);
+    await window.api.selectProject('sample-project');
+    var del=await window.api.deleteProject(r.project.id);
+    var d2=await window.api.load();
+    return JSON.stringify({ok:r.ok, id:r.project&&r.project.id, has:has, cur:cur, del:del.ok, count:d2.projects.projects.length, cur2:d2.currentProjectId});
+  })()`);
+  const pcj=JSON.parse(pc);
+  ok('新建项目立即可见（缓存同步）', pcj.ok===true && pcj.has===true && pcj.cur===true, pc);
+  ok('删除项目后列表恢复', pcj.del===true && pcj.count===1 && pcj.cur2==='sample-project', pc);
+  try { fs.rmSync(path.join(sysInfo.baseDir,'projects','回归测试项目'), { recursive: true, force: true }); } catch(e) {}
+
+  console.log('--- 15. 导入配置包（缓存同步）---');
+  const im=await evalJS(`(async()=>{
+    var e=await window.api.exportConfig({});
+    var base=(await window.api.load()).projects.projects[0].tasks.length;
+    var c=await window.api.createTask({title:'导入前临时任务',device:'EQ-TMP',owner:'GPT',expect:'x',basis:'y'});
+    var before=(await window.api.load()).projects.projects[0].tasks.length;
+    var imp=await window.api.importConfig(e.bundle,'replace');
+    var d=await window.api.load();
+    return JSON.stringify({exp:e.ok, created:c.ok, base:base, before:before, imp:imp.ok, after:d.projects.projects[0].tasks.length, hasTmp:d.projects.projects[0].tasks.some(function(t){return t.id===c.task.id;})});
+  })()`);
+  const imj=JSON.parse(im);
+  ok('导入配置包成功', imj.exp===true && imj.created===true && imj.imp===true, im);
+  ok('导入后缓存与磁盘一致（临时任务被还原）', imj.before===imj.base+1 && imj.after===imj.base && imj.hasTmp===false, im);
+
+  console.log('--- 16. 接入探测接口 ---');
+  const pb=await evalJS(`(async()=>{
+    var r=await window.api.probe();
+    var d=await window.api.load();
+    var wb=d.members.find(function(x){return x.name==='WorkBuddy';});
+    return JSON.stringify({ok:r.ok, src:wb.connSource, detail:wb.connDetail});
+  })()`);
+  const pbj=JSON.parse(pb);
+  ok('重新探测接口可用', pbj.ok===true, pb);
+  ok('探测来源保持真实探测', pbj.src==='真实探测', pb);
+
+  console.log('--- 17. 外观三态切换 ---');
+  const th=await evalJS(`(function(){
+    setTheme('dark'); var d=getComputedStyle(document.body).backgroundColor;
+    setTheme('light'); var l=getComputedStyle(document.body).backgroundColor;
+    setTheme('system'); var s=getComputedStyle(document.body).backgroundColor;
+    return JSON.stringify({d:d,l:l,s:s,force:document.documentElement.dataset.force||''});
+  })()`);
+  const thj=JSON.parse(th);
+  ok('强制深色生效', thj.d==='rgb(29, 28, 25)', thj);
+  ok('强制浅色生效（不受系统深色影响）', thj.l==='rgb(253, 251, 246)', thj);
+  ok('恢复跟随系统后清除强制标记', thj.force==='', thj);
+
+  console.log('--- 18. Meta Muse 成员（外部 AI Agent）---');
+  const mm1=await evalJS(`(async()=>{
+    var d=await window.api.load();
+    var m=d.members.find(function(x){return x.name==='Meta Muse';});
+    if(!m) return JSON.stringify({found:false});
+    return JSON.stringify({found:true, id:m.id, type:m.type, access:m.access, conn:m.conn, state:m.agentState,
+      caps:m.capabilities.length, cap0:m.capabilities[0], web:m.webUrl, avatar:m.avatar, enabled:m.enabled,
+      completed:m.completedCount, hasRule:(m.suitableFor||[]).length>0 && (m.notSuitableFor||[]).length>0,
+      total:d.members.length});
+  })()`);
+  const mmj=JSON.parse(mm1);
+  ok('成员列表含 Meta Muse', mmj.found===true, mm1);
+  ok('Meta Muse 类型为外部 AI Agent', mmj.type==='外部 AI Agent' && mmj.id==='meta_muse', mm1);
+  ok('Meta Muse 接入方式为手动交接', mmj.access==='手动交接', mm1);
+  ok('Meta Muse 连接状态为未验证（不伪造在线）', mmj.conn==='未验证' && mmj.state==='未连接', mm1);
+  ok('Meta Muse 能力标签五项', mmj.caps===5 && mmj.cap0==='浏览器', mm1);
+  ok('Meta Muse 网页入口与头像', mmj.web==='https://muse.ai' && mmj.avatar==='members/meta_muse.png', mm1);
+  ok('Meta Muse 分配规则已加载', mmj.hasRule===true, mm1);
+  ok('成员总数为 6', mmj.total===6, mm1);
+
+  console.log('--- 19. Meta Muse 任务全流程（手动交接 + 授权记录）---');
+  const flow=await evalJS(`(async()=>{
+    var d=await window.api.load();
+    var c=await window.api.createTask({title:'供应商比价调研',device:'EQ-MUSE',owner:'Meta Muse',expect:'比价清单',basis:'公开报价'});
+    if(!c.ok) return JSON.stringify(c);
+    var id=c.task.id;
+    var p=await window.api.handoffPrompt(d.currentProjectId,id,'Meta Muse');
+    var h=await window.api.markHandoff(d.currentProjectId,id,'Meta Muse');
+    var d2=await window.api.load();
+    var t=d2.projects.projects[0].tasks.find(function(x){return x.id===id;});
+    var mid={st:t.status, assigned:!!t.assignedAt, started:!!t.startedAt};
+    var imp=await window.api.importResult(d.currentProjectId,id,'Meta Muse','比价结果','','未涉及敏感操作');
+    var d3=await window.api.load();
+    var t3=d3.projects.projects[0].tasks.find(function(x){return x.id===id;});
+    var mid2={st:t3.status, fin:!!t3.finishedAt, auth:t3.authRecord};
+    var rv=await window.api.review(d.currentProjectId,id,'已确认');
+    var d4=await window.api.load();
+    var t4=d4.projects.projects[0].tasks.find(function(x){return x.id===id;});
+    var m4=d4.members.find(function(x){return x.name==='Meta Muse';});
+    var del=await window.api.deleteTask(id);
+    return JSON.stringify({ok:c.ok,id:id,promptOk:p.ok,hasOwner:p.prompt&&p.prompt.indexOf('Meta Muse')>=0,
+      handoffOk:h.ok, mid:mid, impOk:imp.ok, mid2:mid2, rv:rv.ok, final:t4.status, review:t4.review,
+      completed:m4.completedCount, state:m4.agentState, delOk:del.ok});
+  })()`);
+  const fj=JSON.parse(flow);
+  ok('Muse 任务创建成功', fj.ok===true, flow);
+  ok('Muse 交接提示词生成', fj.promptOk===true && fj.hasOwner===true, flow);
+  ok('Muse 派发后为等待交接并记录派发时间', fj.mid && fj.mid.st==='等待交接' && fj.mid.assigned===true && fj.mid.started===true, flow);
+  ok('Muse 结果导入进入等待人工确认', fj.impOk===true && fj.mid2 && fj.mid2.st==='等待人工确认', flow);
+  ok('导入结果记录结束时间与授权记录', fj.mid2 && fj.mid2.fin===true && fj.mid2.auth==='未涉及敏感操作', flow);
+  ok('Muse 审核通过→已完成', fj.rv===true && fj.final==='已完成' && fj.review==='已确认', flow);
+  ok('Muse 已完成数+1 且状态仍为未连接', fj.completed>=1 && fj.state==='未连接', flow);
+  ok('清理测试任务', fj.delOk===true, flow);
+
+  console.log('--- 20. Meta Muse 分配规则与入口校验 ---');
+  const rules=await evalJS(`(function(){
+    var m=member('Meta Muse');
+    return JSON.stringify({
+      hitP: ruleHit(m,'Windows 本机操作：清理本地缓存'),
+      hitP2: ruleHit(m,'PLC 程序调试'),
+      hitSrc: ruleHit(m,'修改本地源码并重新打包'),
+      hitOk: ruleHit(m,'整理供应商报价并比价'),
+      ruleShown: (ruleText(m)||'').indexOf('不适合')>=0
+    });
+  })()`);
+  const rj=JSON.parse(rules);
+  ok('规则命中 Windows 本机任务', !!rj.hitP, rules);
+  ok('规则命中 PLC 任务', !!rj.hitP2, rules);
+  ok('规则命中本地源码任务', !!rj.hitSrc, rules);
+  ok('规则不误伤比价调研任务', rj.hitOk==='', rules);
+  ok('规则文本可用于提示', rj.ruleShown===true, rules);
+  const wb=await evalJS(`(async()=>{var r=await window.api.openWeb('http://example.com');return JSON.stringify(r);})()`);
+  ok('网页入口拒绝非 https 地址', JSON.parse(wb).ok===false, wb);
+
+  console.log('--- 21. Meta Muse 启用/停用 ---');
+  const tg=await evalJS(`(async()=>{
+    var d=await window.api.load();
+    var agents=Object.assign({}, d.agents);
+    agents['Meta Muse']=Object.assign({}, agents['Meta Muse'], {enabled:false});
+    await window.api.saveMembers(agents);
+    await window.api.probe();
+    var d2=await window.api.load();
+    var m2=d2.members.find(function(x){return x.name==='Meta Muse';});
+    var offEnabled=m2.enabled;
+    agents=Object.assign({}, d2.agents);
+    agents['Meta Muse']=Object.assign({}, agents['Meta Muse'], {enabled:true});
+    await window.api.saveMembers(agents);
+    await window.api.probe();
+    var d3=await window.api.load();
+    var m3=d3.members.find(function(x){return x.name==='Meta Muse';});
+    return JSON.stringify({off:offEnabled, on:m3.enabled, state:m3.agentState, conn:m3.conn});
+  })()`);
+  const tj=JSON.parse(tg);
+  ok('停用 Meta Muse 生效', tj.off===false, tg);
+  ok('重新启用 Meta Muse', tj.on===true, tg);
+  ok('停用/启用不改变未连接状态', tj.state==='未连接' && tj.conn==='未验证', tg);
+
+  console.log('--- 22. 统一 Agent Adapter（AI Farm 2.0） ---');
+  const ad=await evalJS(`(async()=>{
+    var d=await window.api.load();
+    var a=await window.api.agentsAdapter();
+    var muse=a.find(function(x){return x.displayName==='Meta Muse';});
+    var gpt=a.find(function(x){return x.displayName==='GPT';});
+    return JSON.stringify({
+      count:a.length, schema:muse&&muse.schemaVersion,
+      museModel:muse&&muse.modelStatus, museEnv:muse&&muse.executionEnvironmentStatus,
+      museConnType:muse&&muse.connectionType, museId:muse&&muse.agentId,
+      gptScope:gpt&&gpt.permissionScope, gptUsage:gpt&&gpt.usageStatistics?gpt.usageStatistics.total:-1,
+      threeKeys:!!(muse&&'modelStatus' in muse&&'connectionStatus' in muse&&'executionEnvironmentStatus' in muse)
+    });
+  })()`);
+  const adj=JSON.parse(ad);
+  ok('adapter 覆盖 6 名成员', adj.count===6, ad);
+  ok('adapter schemaVersion=2', adj.schema===2, ad);
+  ok('三态状态字段齐备（模型/连接/执行环境）', adj.threeKeys===true, ad);
+  ok('Meta Muse 执行环境=外部平台（事实标注）', adj.museEnv==='外部平台', ad);
+  ok('Meta Muse agentId=meta_muse', adj.museId==='meta_muse', ad);
+  ok('GPT 权限范围含 EXECUTE（可编辑）', JSON.stringify(adj.gptScope||[]).indexOf('EXECUTE')>=0, ad);
+  ok('adapter 使用统计来自任务记录', adj.gptUsage>=0, ad);
+
+  console.log('--- 23. 成员工作台页面 ---');
+  await evalJS(`document.querySelector('.nav-item[data-page="workbench"]').click()`);
+  await sleep(400);
+  const wbHtml=await evalJS(`document.getElementById('content').innerHTML`);
+  ok('工作台渲染（含专属操作/当前与排队/实时日志）', wbHtml.includes('专属操作') && wbHtml.includes('当前与排队') && wbHtml.includes('实时执行日志'), wbHtml.length);
+  ok('未接入按钮如实标注', wbHtml.includes('nabadge') && wbHtml.includes('未接入'), '');
+  const naBtns=await evalJS(`document.querySelectorAll('#content .btn.na').length`);
+  ok('GPT 工作台含未接入按钮（自动拆解/交叉验证）', naBtns>=2, naBtns);
+  await evalJS(`document.querySelector('#content [data-na]').click()`);
+  await sleep(200);
+  const naModal=await evalJS(`document.getElementById('mBody').innerText`);
+  ok('未接入按钮弹窗说明原因', naModal.indexOf('未接入')>=0 || naModal.indexOf('等待')>=0 || naModal.indexOf('未实现')>=0, naModal.slice(0,80));
+  await evalJS(`document.getElementById('mCancel').click()`);
+  const wbSwitch=await evalJS(`(function(){
+    var b=document.querySelector('#content [data-wb="Meta Muse"]');
+    if(!b) return 'no-btn';
+    b.click(); return 'ok';
+  })()`);
+  await sleep(300);
+  const wbTitle=await evalJS(`document.querySelector('#content .page-head h1').innerText`);
+  ok('工作台成员切换', wbSwitch==='ok' && wbTitle.indexOf('Meta Muse')>=0, wbTitle);
+
+  console.log('--- 24. 任务取消与依赖检查 ---');
+  const cd=await evalJS(`(async()=>{
+    var r1=await window.api.createTask({title:'取消测试任务',device:'EQ-TEST-01',owner:'GPT',expect:'x',basis:'y'});
+    var id1=r1.task.id;
+    var c1=await window.api.updateTask('',id1,{status:'已取消'});
+    var t1=c1.task;
+    // 依赖测试：B 依赖 A（A 当前非已完成）→ 派发被拒
+    var r2=await window.api.createTask({title:'依赖测试任务',device:'EQ-TEST-01',owner:'GPT',expect:'x',basis:'y',dependsOn:[id1],parentTaskId:id1,taskType:'analyze'});
+    var id2=r2.task.id;
+    var d=await window.api.updateTask('',id2,{status:'等待交接'});
+    // 取消的任务可重新派发：已取消 → 等待交接 → 已完成
+    await window.api.updateTask('',id1,{status:'等待交接'});
+    var fin=await window.api.updateTask('',id1,{status:'已完成'});
+    var d2=await window.api.updateTask('',id2,{status:'等待交接'});
+    // 非法流转演示：等待交接 → 已取消（合法）→ 等待人工确认（非法）
+    await window.api.updateTask('',id2,{status:'已取消'});
+    var ill=await window.api.updateTask('',id2,{status:'等待人工确认'});
+    // 清理：删除本节创建的测试任务，保持基线数据稳定
+    await window.api.deleteTask(id1);
+    await window.api.deleteTask(id2);
+    return JSON.stringify({
+      cancel:t1.status, cancelledAt:!!t1.finishedAt,
+      depBlocked:(d||{}).error||'', depOk:(d2||{}).ok===true,
+      reDispatchOk:(fin||{}).ok===true && fin.task.status==='已完成',
+      parent:(r2.task||{}).parentTaskId, type:(r2.task||{}).taskType,
+      illegalBlocked:(ill||{}).error||''
+    });
+  })()`);
+  const cdj=JSON.parse(cd);
+  ok('任务可取消且自动写结束时间', cdj.cancel==='已取消' && cdj.cancelledAt===true, cd);
+  ok('依赖未就绪时拒绝派发（服务端强制）', cdj.depBlocked.indexOf('依赖未就绪')>=0, cd);
+  ok('取消后重新派发并完成，依赖放行', cdj.reDispatchOk===true && cdj.depOk===true, cd);
+  ok('父子任务与任务类型写入', cdj.parent && cdj.parent.indexOf('T-')===0 && cdj.type==='analyze', cd);
+  ok('非法流转被拒绝（已取消→等待人工确认 不允许）', (cdj.illegalBlocked||'').indexOf('状态流转不合法')>=0, cd);
+
+  console.log('--- 25. 模型服务（Model Provider 层） ---');
+  const ml=await evalJS(`(async()=>{
+    var r=await window.api.modelsList();
+    var glm=r.providers.find(function(p){return p.id==='glm';});
+    var c1=await window.api.modelsCall({providerId:'glm',prompt:'x'});
+    var c2=await window.api.modelsCall({providerId:'__none__',prompt:'x'});
+    var sv=await window.api.modelsSave({id:'glm',enabled:true});
+    var r2=await window.api.modelsList();
+    var glm2=r2.providers.find(function(p){return p.id==='glm';});
+    var c3=await window.api.modelsCall({providerId:'glm',prompt:'x'});
+    await window.api.modelsSave({id:'glm',enabled:false});
+    var pr=await window.api.modelsProbe();
+    return JSON.stringify({
+      count:r.providers.length, glmEnv:glm&&glm.apiKeyEnv, glmStatus:glm&&glm.modelStatus,
+      disErr:c1.error||'', unknownErr:c2.error||'',
+      saveOk:sv.ok, enabledAfter:glm2&&glm2.enabled,
+      enabledErr:c3.error||'', probeOk:pr.ok,
+      glmProbe:pr.providers&&pr.providers.glm&&pr.providers.glm.status
+    });
+  })()`);
+  const mlj=JSON.parse(ml);
+  ok('模型注册表含 4 个服务商', mlj.count===4, ml);
+  ok('GLM 密钥走环境变量名（ZHIPUAI_API_KEY）', mlj.glmEnv==='ZHIPUAI_API_KEY', ml);
+  ok('未启用时调用被拒绝（不伪造）', mlj.disErr.indexOf('未启用')>=0, ml);
+  ok('未登记服务商被拒绝', mlj.unknownErr.indexOf('未登记')>=0, ml);
+  ok('启用开关真实生效', mlj.saveOk===true && mlj.enabledAfter===true, ml);
+  ok('启用但无密钥时调用如实报「未配置密钥」', mlj.enabledErr.indexOf('未配置密钥')>=0, ml);
+  ok('探针无密钥返回未配置密钥（不发起网络请求）', mlj.probeOk===true && mlj.glmProbe==='未配置密钥', ml);
+  const mu=await evalJS(`(async()=>{
+    var u=await window.api.modelsUsage();
+    return JSON.stringify({calls:u.summary.calls, hasLog:u.recent.length>0});
+  })()`);
+  const muj=JSON.parse(mu);
+  ok('调用/探测产生用量与审计日志', muj.calls>0 && muj.hasLog===true, mu);
+
+  console.log('--- 26. 模型服务页面 ---');
+  await evalJS(`document.querySelector('.nav-item[data-page="models"]').click()`);
+  await sleep(600);
+  const mpHtml=await evalJS(`document.getElementById('content').innerHTML`);
+  ok('模型服务页渲染（含 Provider 卡片与用量）', mpHtml.includes('模型服务') && mpHtml.includes('智谱 GLM') && mpHtml.includes('Token 用量'), mpHtml.length);
+  ok('成员接口状态表（三态分离展示）', mpHtml.includes('成员接口状态') && mpHtml.includes('执行环境'), '');
+
+  console.log('--- 27. 动态 Agent / 自定义模型服务商 / 调度中心 ---');
+  const dyn = await evalJS(`(async()=>{
+    var out = {};
+    // 1) 新增自定义 Agent（数量不再固定为 6）
+    var c = await window.api.createMember({
+      name:'回归测试Agent', id:'reg_agent', platform:'回归测试平台', type:'执行', duty:'回归测试调度',
+      specialties:['回归测试','资料整理'], capabilities:['资料整理'], taskTypes:['analyze'],
+      suitableFor:['回归'], notSuitableFor:['禁止派发关键词'], permission:'只读',
+      avatar:'members/doubao.png', schedulingPriority:8, maxConcurrency:2,
+      costLimit:{monthlyTokens:50000, maxTokensPerCall:200},
+      connection:{mode:'manual', client:'', url:'https://example.com', model:'', env:''}
+    });
+    out.createOk = c.ok; out.created = c.name; out.createdId = c.id;
+    var d1 = await window.api.load();
+    out.afterCreate = d1.members.length;
+    var mm = d1.members.find(function(m){return m.name==='回归测试Agent';});
+    out.createdAccess = mm && mm.access; out.createdUnverified = mm && mm.conn;
+
+    // 2) 编辑：头像 / 专业 / 优先级 / 改名
+    var u = await window.api.updateMember('回归测试Agent', {
+      name:'回归测试AgentB', avatar:'data:image/png;base64,iVBORw0KGgo=', duty:'回归改名测试',
+      schedulingPriority:9, maxConcurrency:1, taskTypes:['analyze','review'],
+      costLimit:{monthlyTokens:100, maxTokensPerCall:50}
+    });
+    out.updateOk = u.ok; out.renamed = u.renamed; out.updatedName = u.name;
+    var d2 = await window.api.load();
+    out.oldGone = !d2.members.some(function(m){return m.name==='回归测试Agent';});
+    var mb = d2.members.find(function(m){return m.name==='回归测试AgentB';});
+    out.newAvatar = mb && mb.avatar.indexOf('data:image/png')===0;
+    out.adaptersAfter = d2.adapters.length;
+
+    // 3) 自定义模型服务商：新增 / 校验 / 删除
+    var p1 = await window.api.modelsSave({ id:'reg_llm', create:true, name:'回归网关', baseUrl:'https://api.example.com/v1/chat/completions',
+      apiKeyEnv:'REG_LLM_API_KEY', defaultModel:'test-model', models:['test-model'], capabilities:['chat'], enabled:false });
+    out.providerCreateOk = p1.ok;
+    var pBad = await window.api.modelsSave({ id:'reg_bad', create:true, name:'坏配置', baseUrl:'http://api.example.com/v1', defaultModel:'m' });
+    out.providerBadRejected = pBad.ok === false;
+    var ml1 = await window.api.modelsList();
+    out.providerCountAfter = ml1.providers.length;
+    out.customProviderListed = ml1.providers.some(function(p){return p.id==='reg_llm' && p.apiKeyEnv==='REG_LLM_API_KEY';});
+
+    // 4) 调度推荐（规则打分）与分配规则服务端拦截
+    var t1 = await window.api.createTask({ title:'回归测试 资料整理任务', device:'EQ-TEST-01', owner:'回归测试AgentB', expect:'x', basis:'y', taskType:'analyze' });
+    out.taskCreateOk = t1.ok;
+    var rec = await window.api.schedulerRecommend({ taskId: t1.task.id });
+    var mine = rec.results && rec.results.find(function(r){return r.name==='回归测试AgentB';});
+    out.recEligible = mine && mine.eligible; out.recScore = mine && mine.score; out.recReasons = mine && mine.reasons.join('；');
+    var blocked = await window.api.createTask({ title:'包含禁止派发关键词的任务', device:'EQ', owner:'回归测试AgentB', expect:'x', basis:'y' });
+    out.ruleBlocked = blocked.ok === false;
+    await window.api.deleteTask(t1.task.id);
+
+    // 5) 任务拆解（串行 + 汇总指派总调度官）
+    var parent = await window.api.createTask({ title:'回归拆解父任务', device:'EQ-TEST-01', owner:'GPT', expect:'父交付', basis:'父依据' });
+    var sp = await window.api.splitTask({ parentTaskId: parent.task.id, mode:'serial', aggregate:true,
+      steps:[{title:'子任务一', owner:'Gemini', taskType:'analyze'},{title:'子任务二', owner:'', taskType:'write'}] });
+    out.splitOk = sp.ok; out.splitCount = sp.tasks && sp.tasks.length;
+    out.serialDep = sp.tasks && sp.tasks[1] && sp.tasks[1].dependsOn && sp.tasks[1].dependsOn[0]===sp.tasks[0].id;
+    out.autoOwner = sp.tasks && sp.tasks[1] && sp.tasks[1].owner;
+    out.aggOwner = sp.aggregate && sp.aggregate.owner;
+    out.aggDeps = sp.aggregate && sp.aggregate.dependsOn && sp.aggregate.dependsOn.length === 2;
+    if (sp.ok) {
+      for (var st of sp.tasks) await window.api.deleteTask(st.id);
+      if (sp.aggregate) await window.api.deleteTask(sp.aggregate.id);
+    }
+
+    // 6) 任务转交 / 失败重试 / 结果汇总
+    var tt = await window.api.createTask({ title:'回归转交任务', device:'EQ-TEST-01', owner:'GPT', expect:'x', basis:'y' });
+    var tr = await window.api.transferTask({ taskId: tt.task.id, to:'回归测试AgentB', reason:'回归测试' });
+    out.transferOk = tr.ok && tr.to==='回归测试AgentB';
+    await window.api.updateTask('', tt.task.id, { status:'失败' });
+    var rt = await window.api.retryTask({ taskId: tt.task.id });
+    out.retryOk = rt.ok && rt.task.status==='空闲' && rt.task.retryCount===1;
+    await window.api.deleteTask(tt.task.id);
+    await window.api.deleteTask(parent.task.id);
+    var ag = await window.api.aggregateProject();
+    out.aggregateOk = ag.ok; out.aggregateFile = ag.file || '';
+
+    // 7) 调度配置保存/读取并恢复
+    var sch = await window.api.schedulerSave({ coordinator:'GPT', parallelLimit:3, autoRecommend:false });
+    var sch2 = await window.api.schedulerGet();
+    out.schOk = sch.ok && sch2.settings.parallelLimit===3 && sch2.settings.autoRecommend===false;
+    await window.api.schedulerSave({ coordinator:'GPT', parallelLimit:2, autoRecommend:true });
+
+    return JSON.stringify(out);
+  })()`);
+  const dj = JSON.parse(dyn);
+  ok('新增自定义 Agent 成功且成员数变为 7', dj.createOk===true && dj.afterCreate===7 && dj.createdId==='reg_agent', dyn);
+  ok('自定义 Agent 手动网页入口如实标记未验证', dj.createdAccess==='手动交接' && dj.createdUnverified==='未验证', dyn);
+  ok('编辑 Agent 支持改名与自定义头像', dj.updateOk===true && dj.renamed===true && dj.newAvatar===true, dyn);
+  // 直接读取用户数据文件确认调度字段真实落盘
+  const nfs=require('fs'), npath=require('path');
+  const membersRaw=JSON.parse(nfs.readFileSync(npath.join(process.env.APPDATA,'AI 调度台-开发','data','members.json'),'utf8'));
+  const savedB=(membersRaw.members||membersRaw)['回归测试AgentB']||{};
+  ok('编辑后的优先级/并发/成本限制/专业领域字段落盘', savedB.schedulingPriority===9 && savedB.maxConcurrency===1 && savedB.costLimit && savedB.costLimit.monthlyTokens===100 && Array.isArray(savedB.specialties) && savedB.specialties.includes('回归测试'), savedB);
+  ok('改名后旧名移除、Adapter 数量同步更新', dj.oldGone===true && dj.adaptersAfter===7, dyn);
+  ok('新增自定义模型服务商成功（列表 5 个）', dj.providerCreateOk===true && dj.providerCountAfter===5 && dj.customProviderListed===true, dyn);
+  ok('非法模型服务商配置被拒绝', dj.providerBadRejected===true, dyn);
+  ok('调度中心推荐可用且给出打分依据', dj.recEligible===true && typeof dj.recScore==='number' && dj.recScore>0 && dj.recReasons.length>0, dyn);
+  ok('任务分配规则服务端拦截命中', dj.ruleBlocked===true, dyn);
+  ok('任务拆解：串行依赖 + 自动推荐负责人 + 总调度官汇总', dj.splitOk===true && dj.splitCount===2 && dj.serialDep===true && !!dj.autoOwner && dj.aggOwner==='GPT' && dj.aggDeps===true, dyn);
+  ok('任务转交生效', dj.transferOk===true, dyn);
+  ok('失败任务可重试并累计 retryCount', dj.retryOk===true, dyn);
+  ok('项目结果汇总生成到输出目录', dj.aggregateOk===true && /项目结果汇总_.*\.md$/.test(dj.aggregateFile||''), dyn);
+  ok('调度配置保存与读取生效（并恢复默认）', dj.schOk===true, dyn);
+  const clean=JSON.parse(await evalJS(`(async()=>{
+    var pd = await window.api.modelsSave({ id:'reg_llm', delete:true });
+    var dm = await window.api.deleteMember('回归测试AgentB');
+    var d3 = await window.api.load();
+    var ml3 = await window.api.modelsList();
+    return JSON.stringify({providerDeleteOk:pd.ok, deleteOk:dm.ok, finalMembers:d3.members.length, finalProviders:ml3.providers.length});
+  })()`));
+  ok('删除自定义服务商与 Agent 后恢复 4 服务商 / 6 成员', clean.providerDeleteOk===true && clean.deleteOk===true && clean.finalMembers===6 && clean.finalProviders===4, clean);
+
+  console.log('--- 28. 动态 Agent 页面入口 ---');
+  await evalJS(`document.querySelector('.nav-item[data-page="members"]').click()`);
+  await sleep(500);
+  const memHtml = await evalJS(`document.getElementById('content').innerHTML`);
+  ok('成员管理页含「新增 Agent」与「删除」入口', memHtml.includes('新增 Agent') && memHtml.includes('data-act="delete"'), '');
+  await evalJS(`document.querySelector('.nav-item[data-page="models"]').click()`);
+  await sleep(500);
+  const modHtml = await evalJS(`document.getElementById('content').innerHTML`);
+  ok('模型服务页含「新增模型服务商 / 编辑 / 删除」入口', modHtml.includes('新增模型服务商') && modHtml.includes('data-mp="edit"') && modHtml.includes('data-mp="delete"'), '');
+  await evalJS(`document.querySelector('.nav-item[data-page="settings"]').click()`);
+  await sleep(500);
+  const setHtml = await evalJS(`document.getElementById('content').innerHTML`);
+  ok('设置页含调度中心配置（总调度官 / 并行上限）', setHtml.includes('调度中心') && setHtml.includes('schCoordinator') && setHtml.includes('schParallelLimit'), '');
+
+  console.log('');
+  console.log('回归结果: '+pass+' 通过, '+fail+' 失败');
+  process.exit(fail?1:0);
+})().catch(e=>{console.error('ERR',e.message);process.exit(1);});

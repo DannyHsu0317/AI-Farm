@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "adapters": [
+    {
+      "id": "openai-compatible-api",
+      "name": "OpenAI 兼容 API",
+      "connectionType": "api",
+      "description": "通过 OpenAI Chat Completions 兼容 HTTP 接口调用；密钥只从环境变量读取。可直连探测、调用与派发结果解析，tool_calls 仅上报待人工审批。",
+      "fields": ["baseUrl", "apiKeyEnv", "defaultModel"],
+      "suitableFor": ["文本分析", "文案生成", "结构化输出"],
+      "limits": "仅实现 OpenAI Chat Completions 协议；非兼容协议需新增适配器代码。"
+    },
+    {
+      "id": "workbuddy-cli",
+      "name": "WorkBuddy 桌面客户端（CLI 探测）",
+      "connectionType": "manual-client",
+      "description": "探测本机 WorkBuddy.exe / 官方 CLI 是否存在与授权；未取得可派发接口时按手动交接处理。",
+      "fields": ["client"],
+      "suitableFor": ["本机文件与 Office 文档处理（手动交接）"],
+      "limits": "进程存在不等于已授权；不会虚构自动执行。"
+    },
+    {
+      "id": "local-client",
+      "name": "本机客户端（手动交接）",
+      "connectionType": "manual-client",
+      "description": "调度台只负责按配置路径启动客户端并生成交接提示词，结果由人工导入。",
+      "fields": ["client"],
+      "suitableFor": ["带有桌面客户端的 AI 平台"],
+      "limits": "不读取客户端内部状态，不自动控制界面。"
+    },
+    {
+      "id": "web-manual",
+      "name": "网页端（手动交接）",
+      "connectionType": "manual-web",
+      "description": "只打开 https 网页入口；调度台无法验证登录或代为操作。",
+      "fields": ["url"],
+      "suitableFor": ["仅提供网页入口的 AI 平台"],
+      "limits": "连接状态恒为未验证；敏感操作须人工确认。"
+    },
+    {
+      "id": "manual",
+      "name": "纯手动交接",
+      "connectionType": "manual",
+      "description": "仅维护成员、能力标签、分配规则与任务记录，全部交接由人工完成。",
+      "fields": [],
+      "suitableFor": ["任何暂未开放接口的平台"],
+      "limits": "无自动连接能力，如实显示未配置/未验证。"
+    }
+  ]
+}

@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI 调度台</title>
+<link rel="stylesheet" href="src/renderer/styles.css">
+</head>
+<body>
+<div class="titlebar">
+  <div class="traffic">
+    <button class="dot close" id="winClose" title="关闭到托盘">×</button>
+    <button class="dot min" id="winMin" title="折叠小框">−</button>
+    <button class="dot max" id="winMax" title="最大化">⤢</button>
+  </div>
+  <div class="brand"><img src="assets/naiwa/app_icon.png" alt="">AI 调度台</div>
+  <div class="spacer"></div>
+  <button class="tb-btn" id="themeBtn">外观：跟随系统</button>
+  <button class="tb-btn" id="foldBtn">折叠小框</button>
+</div>
+
+<div class="app">
+  <aside class="sidebar">
+    <div class="side-user">
+      <div class="avatar"><img src="assets/naiwa/compact.png" alt=""></div>
+      <div>
+        <div class="nm" id="sideProject">AI 调度台</div>
+        <div class="hint" style="font-size:var(--fs-xs)">本地调度台</div>
+      </div>
+    </div>
+    <div class="nav-label"><img src="assets/naiwa/dashboard.png" alt="">工作台</div>
+    <div class="nav-item active" data-page="home"><img class="navic" src="assets/naiwa/dashboard.png" alt="">首页任务清单<span class="badge" id="navTaskCount">0</span></div>
+    <div class="nav-item" data-page="dispatch"><img class="navic" src="assets/naiwa/dispatch.png" alt="">派发区</div>
+    <div class="nav-item" data-page="running"><img class="navic" src="assets/naiwa/running.png" alt="">运行区</div>
+    <div class="nav-label"><img src="assets/naiwa/members.png" alt="">Agent 协作</div>
+    <div class="nav-item" data-page="members"><img class="navic" src="assets/naiwa/members.png" alt="">成员管理<span class="badge" id="navMemberCount">0</span></div>
+    <div class="nav-item" data-page="workbench"><img class="navic" src="assets/naiwa/review.png" alt="">成员工作台</div>
+    <div class="nav-item" data-page="review"><img class="navic" src="assets/naiwa/review.png" alt="">审核区</div>
+    <div class="nav-item" data-page="history"><img class="navic" src="assets/naiwa/history.png" alt="">历史记录</div>
+    <div class="nav-label"><img src="assets/naiwa/library.png" alt="">资源</div>
+    <div class="nav-item" data-page="mcp"><img class="navic" src="assets/naiwa/mcp.png" alt="">MCP 工具</div>
+    <div class="nav-item" data-page="models"><img class="navic" src="assets/naiwa/mcp.png" alt="">模型服务</div>
+    <div class="nav-item" data-page="library"><img class="navic" src="assets/naiwa/library.png" alt="">项目资料库</div>
+    <div class="nav-label"><img src="assets/naiwa/settings.png" alt="">系统</div>
+    <div class="nav-item" data-page="settings"><img class="navic" src="assets/naiwa/settings.png" alt="">设置</div>
+    <div class="foot"><span class="dotst" style="background:var(--olive)"></span><span id="sideStatus">就绪 · 本地运行</span></div>
+  </aside>
+
+  <div class="main">
+    <div class="topbar">
+      <div class="crumb" id="crumb">工作台 / <b>首页任务清单</b></div>
+      <div class="spacer"></div>
+      <button class="btn ghost sm" id="btnProbe">重新探测接入</button>
+      <button class="btn primary sm" id="btnNewTask">新建任务</button>
+    </div>
+    <div class="content" id="content"></div>
+  </div>
+</div>
+
+<div class="compact" id="compact">
+  <div class="ops"><button id="cPin">置顶</button><button id="cExpand">展开</button></div>
+  <div class="ch"><img src="assets/naiwa/compact.png" alt=""><div class="ct" id="cTitle">AI 调度台</div></div>
+  <div class="clist" id="cList"></div>
+</div>
+
+<div class="modal-mask" id="modalMask">
+  <div class="modal">
+    <h3 id="mTitle">标题</h3>
+    <div class="sub" id="mSub"></div>
+    <div id="mBody"></div>
+    <div class="actions"><button class="btn" id="mCancel">取消</button><button class="btn primary" id="mOk">确定</button></div>
+  </div>
+</div>
+
+<script src="src/renderer/components.js"></script>
+<script src="src/renderer/pages.js"></script>
+<script src="src/renderer/app.js"></script>
+</body>
+</html>

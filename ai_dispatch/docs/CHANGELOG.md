@@ -1,0 +1,445 @@
+# CHANGELOG
+
+本文件记录 AI 调度台每个版本的新增功能、修改内容、问题修复与已知限制。
+只记录**真实发生**的变更，不包含计划中的内容。
+
+版本号遵循语义化版本：`主版本.次版本.修订号`。
+
+---
+
+## v1.9.0 · 2026-12-22
+
+**主题：GitHub 交付准备 + 开放式多 AI 平台增量（动态 Agent / 模型服务商 CRUD / 智能调度中心 / 平台适配器目录 / AI 自主安装）**
+
+### 新增
+
+- **动态 Agent 管理**：新增 `member:create / update / delete / pickAvatar` IPC 与 preload；成员数量不再固定为 6。支持新增、编辑、改名、删除、启用/停用；自定义名称、头像（内置或 ≤300KB 本地图片 data URL）、平台、角色职责、专业领域 `specialties`、能力标签、任务类型 `taskTypes`、适合/不适合规则、权限、接入方式、调度优先级 `schedulingPriority`、最大并发 `maxConcurrency`、Token 成本限制 `costLimit`、模型服务商绑定 `providerId`。改名迁移任务负责人；有进行中任务的成员拒绝删除；删除默认成员记入墓碑 `_deleted`，默认配置不会补回。默认 6 个成员作为示例保留并补齐新字段。
+- **自定义模型服务商**：`models:save` 支持新增/编辑/删除用户 Provider；`validateProvider` 校验 https（本机回环 http 例外）、ID 格式、拒绝疑似密钥值且不回显；用户 `providers: []` 不再回退默认；被 Agent 引用的服务商拒绝删除。`models:call` 应用成员月度 Token 上限拦截与单次 `maxTokens` 截断，用量新增 `byMember/monthlyTokensByMember`。
+- **智能调度中心**：新增 `src/core/scheduler.js` + `config/scheduler.default.json`；规则打分推荐（任务类型/专业领域/能力标签/适合任务/优先级/总调度官/当前负载），排除停用、命中不适合规则、并发已满、月度 Token 超限、全局并行上限满；新增 `scheduler:get/save/recommend` IPC 与设置页「调度中心」卡片。
+- **任务协作能力**：`task:split`（串行链式依赖/并行、可自动推荐负责人、可为总调度官生成汇总子任务）、`task:transfer`（校验目标/启用/分配规则，活动任务重置空闲）、`task:retry`（失败/取消→空闲并累加 `retryCount`）、`project:aggregate`（只读生成项目结果汇总 Markdown 到 `02_输出_可写`）；派发区 UI 增加智能分配/新建任务/拆解/转交/重试/汇总入口；`assignmentRuleHit` 服务端强制校验。
+- **开放式平台适配器目录**：新增 `src/core/platforms.js` + `config/platforms.default.json`（openai-compatible-api / workbuddy-cli / local-client / web-manual / manual），只允许真实 `connectionType`，未知协议拒绝；支持用户级 `%APPDATA%\AI 调度台(-开发)\platforms.json` 扩展与 `platforms:list/add` IPC。
+- **AI 自主安装脚本**：新增 `scripts/ai-bootstrap.js`（`check` / `template` / `init`，支持 `--input|--stdin`、`--dry-run`、`--force`、`--mode dev|installed`、`--user-data-dir`），可校验环境、生成成员/模型/调度配置与 `scheduling-plan.md`、不写密钥、已有配置默认拒绝覆盖、`--force` 备份。
+- **文档与交付入口**：根 `README.md`、`AGENTS.md`、`INSTALL_AI.md`、`QUICKSTART.md`；`docs/COLLEAGUE_GUIDE.md`、`docs/FIRST_RUN_SETUP.md`、`docs/AI_HANDOFF_GUIDE.md`、`docs/GIT_WORKFLOW.md`、`docs/OPEN_SOURCE_CHECKLIST.md`、`docs/ADAPTER_DEV.md`；更新 `docs/handover/` 全套交接文档。
+- **CI**：新增 `.github/workflows/desktop-ci.yml`（windows-latest 自动跑 core/monitor/Swift 静态检查，手动触发打包并上传产物）。
+- **脚本**：`package.json` 版本 1.9.0，新增 `bootstrap:check/template`、`test/test:core/test:monitor/test:swift/gen:xcodeproj`。
+
+### 修改 / 清理
+
+- 隐私脱敏：工作区 19 个文件 48 处真实内网 IP/主机名/用户名替换为 `<TAILSCALE_IP>` / `<LAN_IP>` / `<HOSTNAME>` / `<USER>` 占位符；`tests/monitor.test.js` 改用合成测试 IP。
+- 移除遗留运行数据 `ai_dispatch/agents.json`、`ai_dispatch/projects.json` 及 `main.js` 从根目录复制旧数据的迁移逻辑；取消跟踪 `.miora` 与 `.workbuddy/`；`.gitignore` 增补 `*.miora`、`.workbuddy/`。
+- 测试：core 新增动态 Agent/调度/平台目录/bootstrap 用例（182 通过）；regression 新增第 27–28 组（117 通过）；monitor 131 通过；responsive 17 通过；Swift 静态检查 0 错误。
+
+### 已知限制
+
+- 自动拆解/自动派发在未配置可用模型与密钥时不会自动调用模型，只做规则推荐与人工确认；模型真实调用链路因无 API Key 未做真实验证。
+- 平台适配器支持配置扩展与既有手动/CLI/API 路径，未对无公开接口的平台虚构自动控制能力；WorkBuddy 桌面/截图/脚本等仍未接入。
+- Git 历史仍含早期脱敏前文本；LICENSE、奶蛙素材授权、署名与远程推送待项目所有者确认。未经确认不 push、不公开。
+
+---
+## v1.8.0 · 2026-12-22
+
+**主题：AI Farm 2.0 —— 统一 Agent Adapter / 六个独立工作台 / 模型服务层 / 版本化监控 API**
+
+### 新增
+
+- **统一 Agent Adapter 层 `src/core/agents.js`**（schemaVersion=2）：
+  统一数据结构（agent_id / displayName / provider / capabilities / connection_type /
+  connection_status / model_status / execution_environment_status / available_tools /
+  supported_task_types / current_task / heartbeat_at / last_error / usage_statistics /
+  permission_scope）；**三态状态分离**——模型服务（平台内建 / 未配置 / 未探测 / 探针结果）、
+  平台连接（access+conn）、执行环境（模型接口 / 本机客户端 / 外部平台 / 人工交接），
+  全部按配置与任务记录事实推导，不伪造在线
+- **权限体系**：`PERMISSION_SCOPE`（READ / ANALYZE / EXECUTE / APPROVE），
+  由成员 permission（只读 / 可编辑 / 管理员）推导，`hasScope()` 供服务端检查
+- **任务模型扩展**：状态新增「已取消」（含流转规则：运行中 / 等待交接 / 等待人工确认 /
+  空闲 → 已取消；已取消 → 等待交接 / 运行中）；`taskType`、`parentTaskId`、`dependsOn`
+  进入 PATCHABLE 白名单；`dependenciesReady()` 派发前依赖检查；
+  `task:update` 服务端强制状态机校验（非法流转拒绝），`handoff:mark` / `member:dispatch`
+  派发前强制依赖检查
+- **六个独立成员工作台**（新页面「成员工作台」）：14 类信息区块（头像形象 / 岗位职责 /
+  能力模块 / 接入工具 / 当前任务 / 排队任务 / 历史任务 / 实时日志 / 运行状态 / 最近心跳 /
+  失败记录 / 使用统计 / 权限授权 / 最近成果）+ 三态状态横幅；
+  每个成员专属按钮 **全部真实接线或如实标注**：ChatGPT（新建/智能分配/指定执行/并行管理/
+  协作关系/审核/返工/最终报告/决策记录/调度日志）、WorkBuddy（文件浏览器/文件信息/开发环境/
+  Native Bridge 状态/执行日志；桌面状态·窗口列表·截图·脚本执行等标注**未接入**）、
+  Gemini（导出分析报告；图片/视频/OCR 等标注未接入）、Antigravity（创建开发任务/项目结构/报告），
+  豆包（资料整理/工作报告/导出文档；写作类等待模型密钥）、Meta Muse（打开浏览器/新建长期任务/
+  待跟进/执行轨迹/待人工审批/授权记录；邮箱/日历/网页任务等标注未接入）
+- **模型服务层 `src/core/models.js` + `config/models.default.json`**：
+  Model Provider 注册表（glm / deepseek / openai / gemini 官方地址，`apiKeyEnv` 只存
+  环境变量名）；真实探针（未配置密钥 / 密钥无效 / 连接失败 / 限流 / 可用）；统一调用
+  （超时 / 重试 / Function Calling 透传——tool_calls 只上报待审批，绝不自动执行）；
+  Token 用量与调用日志 `data/model-usage.json`；新页面「模型服务」含启用开关 / 默认模型
+  修改 / 探测 / 调用测试 / 用量统计；业务逻辑不写死模型名
+- **版本化监控 API `/api/v1/monitor/*`**：overview / agents / agents/{id} /
+  agents/{id}/capabilities / tasks / tasks/{id} / logs / history / system / results / file；
+  响应统一附带 `apiVersion / schemaVersion(2) / minimumClientVersion / featureFlags /
+  serverVersion`；旧 `/api/monitor/*` 保持兼容不注入版本字段；WS hello 携带相同版本信息
+- **监控 store**：`adapters()` / `agentById()` 统一 Adapter 视图；v1 agents 附带
+  adapter + modelStatus + executionEnvironmentStatus + connectionType + permissionScope
+
+### 变更
+
+- `data:load` 返回 `adapters`（工作台/渲染层共用）；preload 新增 `agentsAdapter` /
+  `modelsList` / `modelsProbe` / `modelsCall` / `modelsSave` / `modelsUsage`
+- 回归测试扩展至 **99 项**（新增 22–26 节：adapter / 工作台 / 取消与依赖 / 模型层 / 模型页）；
+  core 测试 **143 项**；monitor 测试 **131 项**（新增 14 节 v1 API）；
+  iOS 契约校验 **44 项**（v1 + hello 协商）
+- 安装包 v1.8.0（NSIS + 便携版）；`resources/monitor-src` 同步包含 agents / models 模块
+
+### 已知限制
+
+- 模型服务商**默认未启用、本机未配置密钥**：探针如实返回「未配置密钥」，
+  工作台的模型依赖按钮如实标注「未接入」；配置环境变量（如 `ZHIPUAI_API_KEY`）并启用后可用
+- WorkBuddy 的桌面状态 / 窗口列表 / 截图 / 脚本执行等 Native Bridge 能力未实现，标注未接入
+- iOS 编译 / 签名 / 真机运行仍**未验证**（无 Xcode 环境），见 `ios/AIFarmMonitor/README.md`
+
+---
+
+## v1.7.0 · 2026-12-22
+
+**主题：AI Farm Monitor 只读监控服务（Windows 端）+ iOS 原生监控端**
+
+### 新增
+
+- **只读监控服务 `src/monitor/`**（零新依赖，Node 内置 http/https/tls + 手写 RFC6455 WS）：
+  - REST：`GET /api/monitor/{overview,agents,tasks,tasks/{id},logs,history,system,results,file}`
+  - WebSocket：`/ws/monitor`（hello + 全量 snapshot + overview/agent/task/log/system 增量事件
+    + heartbeat/pong/resync；45s 无消息 4001 断开）
+  - 鉴权：`Authorization: Bearer <token>` / `X-Monitor-Token` / `?token=`（常量时间比较），
+    单 IP 20 次/分钟失败限流
+  - 只读强制：非 GET → 405；文件预览仅限项目输出 / 交接 / 待确认目录，拒绝绝对路径、
+    `..` 穿越、符号链接逃逸、原件目录
+  - TLS 默认开启，缺证书直接拒绝启动（`NO_CERT`），绝不把明文伪装成加密；
+    `scripts/monitor-cert.js` 生成自签名证书（SAN 含 Tailscale IP / 局域网 IP / 主机名）
+  - 数据新鲜度：`dataUpdatedAt`（数据文件 mtime + 心跳 + 事件），>120s 标记 `stale`；
+    农场状态四态：ok / degraded / dispatch_stopped / stale（调度停止 + 过期组合标注）
+  - 日志合并去重（事件流 + 运行日志 3 秒窗口），`before` 游标倒序翻页 + `since` 增量
+  - 访问日志 `monitor/access.log`（JSON 行，token 清洗），服务器日志 `monitor/server.log`
+  - Electron 主进程每 5s 写心跳 `data/monitor-heartbeat.json`，退出清理；
+    调度停止时回退 tasklist 进程检测
+  - CLI：`node src/monitor/server.js [--user-data-dir|--config|--port|--bind|--cert|--key|
+    --insecure|--init|--print-token|--version]`
+- **开机自启**：`scripts/monitor-autostart.ps1`（startup 模式 VBS / task 模式计划任务，
+  UTF-8 BOM + Unicode VBS 支持中文路径）；`start-monitor.bat` 快捷启动
+- **iOS 原生端**（`ios/AIFarmMonitor/`，SwiftUI，iOS 16+）：农场总览 / Agent 成员 / 任务监控 /
+  实时日志 / 结果与历史 / 系统健康 / 设置；WS 自动重连（指数退避 + 心跳看门狗）；
+  Keychain 令牌存储；证书信任引导；奶蛙家族头像与状态形象；完整 Xcode 工程与构建文档
+- **测试**：`tests/monitor.test.js` 117 项（TLS/鉴权/8 接口/WS 全场景/四态/心跳/访问日志）；
+  iOS 契约校验 35 项（真实数据 + Tailscale 实测）
+- `start-monitor.bat`、`package.json` 打包清单与 `extraResources: monitor-src`
+
+### 实测（v1.7.0 / v1.8.0 均验证）
+
+- `https://<TAILSCALE_IP>:8443` 与局域网 `<LAN_IP>:8443` 真实返回 200
+- WSS 握手 101 → hello（v1.8.0 含 schemaVersion/featureFlags）→ snapshot
+- 调度台运行时 `farm=ok`、心跳 5s 内、`stale=false`；停止时如实显示 `dispatch_stopped`
+
+## v1.6.0 · 2026-12-22
+
+**主题：新增第 6 名成员 Meta Muse（外部 AI Agent）**
+
+### 新增
+
+- **第 6 名成员 Meta Muse**（id `meta_muse`，类型「外部 AI Agent」）：
+  角色「长期事务执行员 / 跨应用事务助理」，能力标签 浏览器 / 事务管理 / 资料整理 /
+  日程 / 长期任务；权限只读；头像 `assets/naiwa/members/meta_muse.png`
+  （512×512 透明 PNG，奶蛙 + 耳机 + 手机/平板 + 蓝色文件夹 + 工牌）
+- **外部 AI Agent 接入判定**：网页入口（`https://`）识别为「手动交接」，
+  连接状态恒为「未验证」，来源「手动交接」；`webEntryOf()` 只认 `manual` 模式下的
+  https 地址，`http://` 不识别为网页入口
+- **展示状态 `AGENT_STATE` + `agentStateOf()`**：未连接 / 在线 / 执行中 / 等待授权 /
+  执行失败 / 异常；连接失败→异常，未验证→未连接，不伪造在线
+- **成员配置新字段**：`id`、`capabilities`、`suitableFor`、`notSuitableFor`；
+  `normalizeMember` / `denormalizeMember` / `upgradeMembers` 全链路保留，旧配置自动补齐
+- **成员卡片增强**：类型徽标、能力标签、已完成任务数、最近执行时间、分配规则说明、
+  「打开网页入口」按钮、停用 / 启用开关（停用不改连接状态）
+- **任务记录新字段**：`assignedAt`（派发时间）、`finishedAt`（结束时间）、
+  `failReason`（失败原因）、`authRecord`（授权记录），模板与 `PATCHABLE` 白名单同步
+- **分配规则校验**：新建任务时按 `notSuitableFor` 拦截（`ruleHit` / `ruleText`），
+  命中则弹窗保持打开并提示改派；负责人下拉只列已启用成员
+- **新 IPC `web:open`**：仅接受 `https://` 外链，经 `shell.openExternal` 打开，
+  返回「不代表已连接」的提示；`http` / 其它协议拒绝
+- **成员统计 `memberStats`**：按负责人统计已完成数量与最近执行时间
+- **文档**：新增 `docs/15_MetaMuse接入可行性报告.md`、`docs/16_外部Agent接入接口说明.md`；
+  `docs/00`–`14` 全部同步到 v1.6.0
+- **测试**：单元测试 +45 项（14 配置与字段 / 18 接入判定与展示状态 / 13 任务记录），
+  回归 +25 项（第 18–21 组），合计 199 项（112 / 70 / 17）
+
+### 修改
+
+- **折叠悬浮窗高度随成员数自适应**：6 名成员时 380×212 → **380×246**，
+  每多 1 名成员 +34px（`foldWindow` 取配置成员数、默认配置数、5 三者最大值）
+- 任务派发写入 `assignedAt` / `startedAt`；完成或失败自动写 `finishedAt`；
+  返工回到「等待交接」时清空 `finishedAt`
+- 导入结果支持授权记录 `authRecord`（截断 500 字）
+- 代码规模：应用源码 4425 行（IPC 40 个，preload 40 API + 3 事件订阅），测试 655 行
+
+### 已知限制
+
+- **Meta Muse 无公开官方接口 / OAuth / MCP**（调研结论见 `docs/15`），只能走手动交接；
+  调度台无法验证 muse.ai 登录状态，连接状态恒为「未验证」、展示状态恒为「未连接」
+- 外部 Agent 的「已完成任务」来自调度台内已审核任务数，不代表 Muse 内部执行统计
+- 停用成员只影响新建任务时的下拉与规则校验，不删除其历史任务
+
+---
+
+## v1.5.0 · 2026-12-22
+
+**主题：项目整理、代码规范化、完整归档**
+
+### 新增
+
+- **docs/ 完整文档目录（16 份）**：项目总览、功能说明、系统架构、代码结构说明、
+  AI 成员配置指南、任务调度与交接机制、MCP 工具管理指南、Windows 本机能力接口说明、
+  安装与部署手册、用户操作手册、数据备份与迁移、故障排查手册、测试与验收报告、
+  后续开发指南、快速上手指南、CHANGELOG。全部基于真实代码编写。
+- **logs/ 开发日志目录（5 类）**：development / testing / errors / configuration / release
+- **templates/ 团队模板集（10 套）**：成员配置、角色职责、项目创建、任务分配、
+  结果验收、MCP 登记、权限配置、故障记录、开发日志、版本更新
+- **src/core/bridge.js —— Windows 本机能力接口**：把文件读写、目录列举、客户端启动、
+  系统信息、客户端探测集中收口，权限边界有唯一执行点
+- **成员配置标准化**：新增 `type`（成员类型）、`permission`（权限等级）、
+  `tools`（可用工具）、`avatar`（头像）、`enabled` 开关
+- **连接来源三态分离**：`connSource` 字段区分「真实探测 / 手动交接 / 模拟测试」，
+  在界面上用角标显示，避免与连接状态混淆
+- **配置包导入导出**：设置页可导出/导入 JSON 配置包，支持 merge / replace / append
+  三种合并模式；导出**不含任何密钥**
+- **完整备份功能**：一键生成含成员+项目+MCP+历史的快照
+- **恢复默认**：成员、项目、MCP 清单均可一键恢复
+- **配置与源码分离**：默认配置移到 `config/`，运行配置在 `%APPDATA%\AI 调度台\data\`
+- **路径占位符**：`${HOME}` `${APP}` `${USERDATA}` 等，配置不再写死绝对路径
+- **自动升级旧配置**：`upgradeMembers()` 保留用户改过的值，补齐新增字段
+- **运行环境信息页**：设置页显示版本、操作系统、内存、CPU、数据目录
+- **成员任务历史**：卡片新增「任务历史」按钮
+- **MCP 能力登记界面**：可新增能力、更新、恢复默认，重复 id 会被拒绝
+- **项目切换**：项目资料库页可切换当前项目
+- **本机客户端探测弹窗**：设置页「成员接入 → 探测本机客户端」，列出 Antigravity /
+  Gemini / WorkBuddy 的真实可执行文件路径（`detectClients` 支持 C–Z 盘安装位置）
+- **`probe:all` 接口**：右上角「重新探测接入」与成员保存后统一走真实探测
+- **命令行备份工具**：`scripts/export-backup.js`（导出默认配置快照到 `backup/`）、
+  `scripts/restore-backup.js`（校验后先快照再恢复）
+- **重启后运行态恢复**：`ipc.js` 的 `hydrateRuntime` 从成员最近一条未完结任务恢复卡片状态
+- **tests/ 测试体系**：单元测试 67 项 + 集成回归 45 项 + 视觉一致性 17 项（共 129 项）
+
+### 修改
+
+- **代码结构重组**：1457 行单体代码拆成 17 个模块（4123 行，含 `index.html`）
+  - 主进程：`src/main.js`（窗口/托盘）、`src/ipc.js`（39 个接口）、
+    `src/project.js`、`src/paths.js`
+  - 业务模块：`src/core/` 下 config / members / tasks / results / logger / mcp / bridge / ai
+  - 渲染进程：`src/renderer/` 下 styles.css / components.js / pages.js / app.js
+  - 入口 `main.js` 精简到 12 行
+- **渲染进程拆分为组件 / 页面 / 逻辑三层**，消除重复的成员卡片与状态标签代码
+- **样式从 index.html 抽到独立 CSS 文件**，统一用 CSS 变量管理配色与字号层级
+- **数据路径改为用户数据目录**的 `data/` 子目录；开发态用 `AI 调度台-开发`
+  独立目录，与安装版互不干扰
+- **依赖方向单向无环**，`src/core/` 不依赖窗口 API，因此可脱离 Electron 单元测试
+
+### 修复
+
+- **任务创建后不落盘**（严重）：`project.saveProjects(project.loadProjects())`
+  导致「改旧对象、存新对象」，共 8 处。改用 `projectsCache` 统一管理
+- **`currentProject` 函数被当变量使用**导致启动即崩（空指针）
+- **`ROOT` 路径层级错误**（指向 `src/` 而非程序根），导致 preload、package.json
+  加载路径全错
+- **开发态与安装版共用 userData**：互相抢单实例锁、互相覆盖数据
+- **硬编码绝对路径**：WorkBuddy CLI 路径、Node 路径、三个成员的客户端路径，
+  全部改为动态探测或占位符
+- **成员配置缺结构化字段**：旧配置迁移后 type/permission/tools/avatar 为空
+- **`connSource` 保存后丢失**（复测发现）：`denormalizeMember` 没写回 `connSource`，
+  重启后「真实探测」变回「手动交接」；已补齐，并兼容旧配置缺字段时回退「手动交接」
+- **安装版权限边界基准目录错误**（复测发现）：`bridge` 用 `path.resolve()` 以
+  `process.cwd()` 为基准，安装版下项目目录判断失效；新增 `resolveProjectDir` /
+  `resolveClientPath`，统一以 `paths.context().baseDir` 和占位符展开为准
+- **「重新探测接入」按钮无效**（复测发现）：渲染层调用了不存在的 `window.api.wbProbe`；
+  新增 `probe:all` IPC 与 `window.api.probe()`，保存成员后也自动重新探测
+- **强制浅色在系统深色下不生效**（复测发现）：`app.js` 注入的
+  `html[data-force="light"]{color-scheme:light}` 覆盖了样式表；已移除注入，
+  深色变量限定在 `:root:not([data-force="light"])` 与 `html[data-force="dark"]`
+- **缓存不同步**（复测发现）：新建/删除项目、导入配置包、恢复默认项目后
+  `projectsCache` 未更新，界面仍显示旧数据；四处均已同步并补回归断言
+- **WorkBuddy CLI 探测失败**（复测发现，三个原因）：
+  ① 只查 `%LOCALAPPDATA%`，装在 D 盘找不到 → 增加环境变量与 C–Z 盘扫描；
+  ② 找不到独立 Node 时回退到 Electron 自带 Node v18，被 CLI 拒绝（需 ≥18.20.8）
+  → 优先用 WorkBuddy 自带 Node（`~/.workbuddy-ai/binaries/node`）；
+  ③ 宿主注入的 `NODE_OPTIONS` 污染 CLI 输出 → 启动子进程时删除该变量
+- **导出配置包密钥清洗不足**（复测发现）：`env` 里直接写了疑似密钥值、或 `url`
+  内嵌账密时会原样导出；新增 `looksLikeSecret()` / `stripUrlCredentials()`，
+  导出时清洗并在 `warnings` 里提示
+- **导入配置包会改动传入的 projects 对象**（复测发现）：`importBundle` 直接改
+  调用方的 `projects.projects`，已改为拷贝后合并
+- **打包缺少成员头像与状态图标**（复测发现）：`build.files` 逐个列 PNG，
+  漏了 `members/` 与 `status/`；改为通配 `assets/naiwa/*.png` 等三组
+- **重启后成员运行态丢失**（复测发现）：已加 `hydrateRuntime`，见新增
+- **设置页标题行按钮被挤压**（复测发现）：`.sec-title` 缺弹性占位，已加 `.spacer`
+- **弹窗内长文本不换行、未转义**（复测发现）：结果/日志弹窗统一包 `.workspace` + `esc()`
+
+### 清理
+
+- `app.py`（早期 Tkinter 原型）→ `legacy/tkinter-prototype/`
+- 旧版 `core.js` / `app.js` / `preload.js` → `legacy/old-config/`
+- `agents.seed.json` / `projects.seed.json` → 迁到 `config/*.default.json`
+- `__pycache__/`、`icon.miora` → 清理
+
+**所有归档前都做了引用检查**（grep 全项目），确认无引用才移动，且保留在
+`legacy/` 目录可回退。**未删除任何历史数据。**
+
+### 已知限制
+
+- `permission` 权限等级目前是**声明性字段**，仅展示，**未在文件写入路径上
+  按成员强制校验**（文件边界目前按目录）
+- 界面不能新建成员（需改配置文件）
+- 界面不能删除任务（接口已有，为防误删未放按钮）
+- 界面不能编辑已有 MCP 能力（需改 `data/mcp.json`）
+- 官方接口派发的成功路径未实测（CLI 未授权）
+- 未在第二台 Windows 机器上验证过部署
+
+---
+
+## v1.4.0 · 2026-12-22
+
+**主题：桌面与任务栏图标修复**
+
+### 修复
+
+- **exe 内嵌图标未替换**：打包配置 `win.signAndEditExecutable = false`
+  （v1.0 为绕开 winCodeSign 在受限账号下的符号链接解压失败而设）导致
+  electron-builder 跳过 rcedit，exe 里留的是 Electron 默认图标。
+  托盘图标是运行时从 PNG 加载所以正常，但**桌面快捷方式与任务栏按钮都取自
+  exe 资源**，因此显示错误。
+  新增 `scripts/afterPack.js` 打包钩子，在 pack 完成后手动调 rcedit 注入图标。
+
+### 新增
+
+- `scripts/afterPack.js` 打包钩子
+
+### 验证
+
+- 字节级比对：修复前 exe 匹配奶娃图标 0/7，修复后 7/7
+- 渲染级：`ExtractIconEx` 从修复后的 exe 实际提取渲染，确认是奶娃
+- 窗口级：运行中窗口 `WM_GETICON` 取句柄渲染，确认任务栏按钮图标是奶娃
+
+### 已知限制
+
+- 图标替换后需重启 explorer 清图标缓存才立即生效
+
+---
+
+## v1.3.1 · 2026-12-22
+
+**主题：单实例锁**
+
+### 修复
+
+- **重复启动会开两个实例**：两个进程共用同一 `userData` 目录，产生
+  `Unable to move the cache` / `Unable to create cache` /
+  `Gpu Cache Creation failed: -2` 报错
+- 新增 `app.requestSingleInstanceLock()`，拿不到锁的进程立即退出；
+  已运行实例通过 `second-instance` 事件被唤醒（折叠时先展开再聚焦）
+
+### 验证
+
+- 连续双击桌面快捷方式 3 次，窗口始终只有 1 个
+
+---
+
+## v1.3.0 · 2026-12-22
+
+**主题：视觉比例优化 + 卸载旧安装版**
+
+### 修改
+
+- **奶蛙图标放大**：素材重新裁切，主体占画布从 52%-79% 提到 **95%**，
+  长边贴边、短边居中，角色比例不变形
+- **字号层级上调**：主标题 19→24px、分区 13.5→17px、侧栏 12.5→14px、
+  成员名 13.5→15px、正文 12→14px、统计数字 23→30px
+- **图标尺寸上调**：导航 19→30px、成员头像 40→64px、页面头 30→40px、
+  折叠窗头像 18→40px、折叠窗行内表情 14→27px
+- **卡片尺寸加大**：padding 14→18/20px、min-height 250px、网格改自适应
+- **折叠小窗 340×148 → 380×212**，内部角色真正放大
+- **选中态改为低饱和橄榄绿 + 左侧色条**（原来用饱和蓝 + `brightness(1.35)`
+  导致奶娃图标过曝发白）
+- **重新生成 3 张有背景残留的素材**（豆包坐黄色桌子、成员探头带门板、
+  首页插画带椅子）
+
+### 卸载
+
+- 卸载 v1.0.0 旧安装版（实际装在 **D 盘** `D:\Users\...\Programs\ai-dispatch-studio`）。
+  NSIS 卸载器执行后残留 207MB，因 8 个进程占用；停进程后彻底清除。
+  **保留** `%APPDATA%\AI 调度台\` 的配置与历史
+
+---
+
+## v1.2.0 · 2026-12-22
+
+**主题：奶娃主题视觉素材包**
+
+### 新增
+
+- **26 张奶娃素材**（主图 1 + 功能分区 9 + hero/compact 2 + 成员头像 5 +
+  状态表情 9），统一 PNG 透明背景
+- **素材来源与授权清单** `source_manifest.xlsx`（3 个工作表）
+- **素材包 ZIP** `奶娃主题素材包-v1.2.zip`
+
+### 素材说明
+
+- 桌面端与 iOS 使用奶蛙主题视觉图片资源（`ai_dispatch/assets/naiwa/` 与 `ios/AIFarmMonitor/.../Assets.xcassets`）。
+- 素材原始合集与来源清单不随发行仓库分发；授权合规性待项目所有者确认，详见 `docs/OPEN_SOURCE_CHECKLIST.md`。
+
+---
+
+## v1.1.0 · 2026-12-22
+
+**主题：按示例项目需求改版**
+
+### 新增
+
+- **5 名固定成员**（GPT / WorkBuddy / Gemini / Antigravity / 豆包），含职责与交付物
+- **首个项目「示例项目」**，9 项任务，每项记录设备编号、负责人、
+  输入文件、预期交付物、依据页码、结果路径、审核状态
+- **成员运行状态展示**：接入方式 / 连接状态 / 任务状态 / 当前任务 / 开始时间 /
+  已用时 / 最近更新 / 结果与日志入口
+- **工作目录权限边界**：原件只读，输出可写；仅开放项目目录
+- **手动交接完整链路**：生成提示词 → 一键复制 → 打开客户端 → 导入结果
+- **七个分区**：首页 / 派发 / 运行 / 成员 / 审核 / 历史 / 设置
+
+### WorkBuddy 接入实测结论
+
+| 验证项 | 结果 |
+|---|---|
+| CLI 版本 | 2.185.0（桌面端 5.13.2 内置） |
+| 派发任务 | **未通** —— `Authentication required`，桌面端登录态不共享给 CLI |
+| daemon HTTP API | **不可用** —— `No mapping found`，桌面端内置 lite bundle |
+| 额外授权 | **需要** —— 终端 `codebuddy /login` 或 `CODEBUDDY_API_KEY` |
+
+未授权时界面显示「未验证」，不显示虚假进度。
+
+---
+
+## v1.0.0 · 2026-12-22
+
+**主题：改为 Electron + 打包为可安装程序**
+
+### 新增
+
+- **Electron 重写**，替代早期 Tkinter 原型
+- **macOS 风格界面**：红黄绿三点、无边框、浅灰侧栏 + 暖白内容区、
+  蓝色仅用于选中项与主按钮、深浅主题跟随系统
+- **折叠小窗**：同一窗口缩成桌面小框，默认置顶、可拖动、可取消置顶、
+  点击展开恢复原尺寸位置，折叠期间任务继续运行
+- **系统托盘驻留**：关闭按钮隐藏到托盘
+- **Windows 安装包 + 便携版**（electron-builder，NSIS 中文界面）
+- **奶蛙侧脸应用图标**
+
+### 已知遗留
+
+- `win.signAndEditExecutable = false`（为绕开 winCodeSign 符号链接解压失败），
+  导致 exe 内嵌图标未替换 —— **v1.4.0 已修复**
+
+---
+
+## 更早的记录
+
+v1.0.0 之前是 Python/Tkinter 原型，已归档在 `legacy/tkinter-prototype/app.py`。
+该原型的功能与界面已被 v1.1.0 完全覆盖，仅作历史保留。

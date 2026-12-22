@@ -1,0 +1,305 @@
+{
+  "_说明": "默认成员配置。新增成员只需在此增加一个条目并重启（或在设置中导入配置包）。",
+  "_字段说明": {
+    "name": "成员名称（唯一标识）",
+    "id": "成员标识（可选，如 meta_muse，用于外部 Agent 对接）",
+    "type": "成员类型：总指挥 / 执行 / 审查 / 文案 / 外部 AI Agent",
+    "role": "角色描述",
+    "duty": "职责简述（界面卡片显示）",
+    "deliverables": "本项目交付物清单",
+    "capabilities": "能力标签（界面卡片显示，如 浏览器 / 事务管理 / 资料整理 / 日程 / 长期任务）",
+    "suitableFor": "适合派发的任务类型（派单校验提示用）",
+    "notSuitableFor": "不适合派发的任务类型（命中关键词时派单会被拦截）",
+    "permission": "权限等级：只读 / 可编辑 / 管理员",
+    "tools": "可使用的工具（对应 MCP 能力 id）",
+    "avatar": "头像图片相对路径（assets/naiwa/ 下）",
+    "enabled": "是否启用",
+    "connection": {
+      "mode": "manual 手动交接 / api 官方接口",
+      "client": "客户端可执行文件路径，支持 ${HOME} 等占位符",
+      "url": "OpenAI 兼容接口地址（仅 https 或本机回环）；manual 模式下填 https 地址视为网页端入口",
+      "model": "模型名称",
+      "env": "密钥的环境变量名（只存变量名，绝不存密钥本身）"
+    },
+    "platform": "平台/渠道说明（展示用，如 OpenAI 兼容 API、WorkBuddy 桌面客户端、网页端）",
+    "specialties": "专业领域标签（调度打分用）",
+    "taskTypes": "可承接的任务类型（analyze / execute / write / develop / review / research / approve）",
+    "schedulingPriority": "调度优先级 1-10（越高越优先）",
+    "maxConcurrency": "最大并发任务数（1-20，调度中心据此判断是否满载）",
+    "costLimit": "成本与用量限制：monthlyTokens 月度 Token 上限（0=不限），maxTokensPerCall 单次调用上限（0=默认）"
+  },
+  "GPT": {
+    "name": "GPT",
+    "type": "总指挥",
+    "role": "拆分任务、技术审查、汇总验收",
+    "duty": "拆分任务、技术审查、汇总验收",
+    "deliverables": [
+      "审查清单",
+      "问题汇总",
+      "待确认事项"
+    ],
+    "permission": "管理员",
+    "tools": [
+      "search"
+    ],
+    "avatar": "members/gpt.png",
+    "enabled": true,
+    "connection": {
+      "mode": "manual",
+      "client": "",
+      "url": "",
+      "model": "",
+      "env": ""
+    },
+    "platform": "手动交接（模型接口可选）",
+    "specialties": [
+      "任务拆分",
+      "技术审查",
+      "标准合规",
+      "汇总验收"
+    ],
+    "taskTypes": [
+      "analyze",
+      "review",
+      "approve"
+    ],
+    "schedulingPriority": 9,
+    "maxConcurrency": 3,
+    "costLimit": {
+      "monthlyTokens": 0,
+      "maxTokensPerCall": 0
+    }
+  },
+  "WorkBuddy": {
+    "name": "WorkBuddy",
+    "type": "执行",
+    "role": "文件归档、Office 文档制作",
+    "duty": "文件归档、Office 文档制作",
+    "deliverables": [
+      "设备资料目录",
+      "送审图册",
+      "缺项表",
+      "培训 PPT"
+    ],
+    "permission": "可编辑",
+    "tools": [
+      "file",
+      "pdf",
+      "office",
+      "xmind",
+      "image"
+    ],
+    "avatar": "members/workbuddy.png",
+    "enabled": true,
+    "connection": {
+      "mode": "manual",
+      "client": "${HOME}\\AppData\\Local\\Programs\\WorkBuddy\\WorkBuddy.exe",
+      "url": "",
+      "model": "",
+      "env": ""
+    },
+    "platform": "WorkBuddy 桌面客户端",
+    "specialties": [
+      "文件归档",
+      "Office 文档",
+      "送审图册"
+    ],
+    "taskTypes": [
+      "execute",
+      "write",
+      "develop"
+    ],
+    "schedulingPriority": 7,
+    "maxConcurrency": 1,
+    "costLimit": {
+      "monthlyTokens": 0,
+      "maxTokensPerCall": 0
+    }
+  },
+  "Gemini": {
+    "name": "Gemini",
+    "type": "审查",
+    "role": "独立复核原始资料与送审稿",
+    "duty": "独立复核原始资料与送审稿",
+    "deliverables": [
+      "型号、参数、版本、页码不一致的问题清单"
+    ],
+    "permission": "只读",
+    "tools": [
+      "search"
+    ],
+    "avatar": "members/gemini.png",
+    "enabled": true,
+    "connection": {
+      "mode": "manual",
+      "client": "${HOME}\\AppData\\Local\\Google\\Gemini\\app-1.29.2\\Gemini.exe",
+      "url": "",
+      "model": "",
+      "env": ""
+    },
+    "platform": "Gemini 桌面客户端",
+    "specialties": [
+      "独立复核",
+      "资料核对",
+      "参数审阅"
+    ],
+    "taskTypes": [
+      "review",
+      "analyze"
+    ],
+    "schedulingPriority": 6,
+    "maxConcurrency": 1,
+    "costLimit": {
+      "monthlyTokens": 0,
+      "maxTokensPerCall": 0
+    }
+  },
+  "Antigravity": {
+    "name": "Antigravity",
+    "type": "执行",
+    "role": "批量处理与工具开发",
+    "duty": "批量处理与工具开发",
+    "deliverables": [
+      "PDF 拆分",
+      "OCR",
+      "目录提取",
+      "版本比对工具"
+    ],
+    "permission": "可编辑",
+    "tools": [
+      "pdf",
+      "file",
+      "office"
+    ],
+    "avatar": "members/antigravity.png",
+    "enabled": true,
+    "connection": {
+      "mode": "manual",
+      "client": "${HOME}\\AppData\\Local\\Programs\\antigravity\\Antigravity.exe",
+      "url": "",
+      "model": "",
+      "env": ""
+    },
+    "platform": "Antigravity 桌面客户端",
+    "specialties": [
+      "代码执行",
+      "批量处理",
+      "自动化"
+    ],
+    "taskTypes": [
+      "execute",
+      "develop"
+    ],
+    "schedulingPriority": 7,
+    "maxConcurrency": 1,
+    "costLimit": {
+      "monthlyTokens": 0,
+      "maxTokensPerCall": 0
+    }
+  },
+  "豆包": {
+    "name": "豆包",
+    "type": "文案",
+    "role": "中文校对、现场培训说明",
+    "duty": "中文校对、现场培训说明",
+    "deliverables": [
+      "术语统一表",
+      "繁体中文校对稿",
+      "培训说明"
+    ],
+    "permission": "只读",
+    "tools": [
+      "file",
+      "office"
+    ],
+    "avatar": "members/doubao.png",
+    "enabled": true,
+    "connection": {
+      "mode": "manual",
+      "client": "",
+      "url": "",
+      "model": "",
+      "env": ""
+    },
+    "platform": "豆包（手动交接）",
+    "specialties": [
+      "文案撰写",
+      "资料整理",
+      "汇报材料"
+    ],
+    "taskTypes": [
+      "write",
+      "analyze"
+    ],
+    "schedulingPriority": 5,
+    "maxConcurrency": 1,
+    "costLimit": {
+      "monthlyTokens": 0,
+      "maxTokensPerCall": 0
+    }
+  },
+  "Meta Muse": {
+    "name": "Meta Muse",
+    "id": "meta_muse",
+    "type": "外部 AI Agent",
+    "role": "长期事务执行员 / 跨应用事务助理",
+    "duty": "网页调研、供应商信息与比价、邮件与日程、长期跟踪与周期任务、跨应用事务",
+    "deliverables": [
+      "调研对比表",
+      "供应商与比价清单",
+      "跟进记录",
+      "周期任务报告"
+    ],
+    "permission": "只读",
+    "tools": [
+      "search"
+    ],
+    "capabilities": [
+      "浏览器",
+      "事务管理",
+      "资料整理",
+      "日程",
+      "长期任务"
+    ],
+    "suitableFor": [
+      "网页调研",
+      "供应商信息",
+      "比价",
+      "邮件与日程",
+      "长期跟踪",
+      "周期性任务",
+      "跨应用事务"
+    ],
+    "notSuitableFor": [
+      "Windows 本机操作",
+      "PLC",
+      "电气设计",
+      "硬件访问",
+      "本地源码修改"
+    ],
+    "avatar": "members/meta_muse.png",
+    "enabled": true,
+    "connection": {
+      "mode": "manual",
+      "client": "",
+      "url": "https://muse.ai",
+      "model": "",
+      "env": ""
+    },
+    "platform": "Meta Muse 网页端",
+    "specialties": [
+      "网页资料调研",
+      "公开信息检索"
+    ],
+    "taskTypes": [
+      "analyze",
+      "research"
+    ],
+    "schedulingPriority": 3,
+    "maxConcurrency": 1,
+    "costLimit": {
+      "monthlyTokens": 0,
+      "maxTokensPerCall": 0
+    }
+  }
+}

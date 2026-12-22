@@ -1,0 +1,68 @@
+# PROJECT_CONTEXT · AI Farm 项目背景
+
+> 交接文件 · 更新于 2026-12-22（v1.9.0）· 依据实际代码核实
+> 仓库根：`AI-Farm`；Windows 子项目 `ai_dispatch/`；iOS 子项目 `ios/AIFarmMonitor/`
+
+## 一、项目目标
+
+开放式多 AI 协作平台：任何用户都可以自行安装、配置成员与模型、扩展平台并调度协作；**Windows 负责执行与调度，iPhone 只读监督**。
+
+- Windows 桌面端（Electron）：动态 Agent 管理、规则化智能调度、任务派发/拆解/转交/重试/汇总、手动交接与结果审核、模型服务商、本机能力（Native Bridge）中心。
+- Windows 后台只读监控服务：HTTPS REST + WebSocket，供远程监督。
+- iOS 原生 App：通过 Tailscale 等私有网络**只读**查看状态，不能控制。
+- AI 安装与接力：`AGENTS.md`、`INSTALL_AI.md`、`QUICKSTART.md`、`scripts/ai-bootstrap.js`、`docs/handover/`。
+
+## 二、当前版本与发展历程
+
+- **v1.9.0**（2026-12-22）：动态 Agent + 自定义模型服务商 + 智能调度中心 + 平台适配器目录 + AI 自主安装脚本 + 隐私脱敏 + 开源交付文档；本地已提交，未推送 GitHub。
+- v1.8.0：统一 Agent Adapter、六个成员工作台、模型服务层、`/api/v1/monitor/*` 版本化 API、任务取消/依赖。
+- v1.7.0：只读监控服务 + iOS 工程骨架 + 证书/自启脚本。
+- v1.6.0：新增第 6 名成员 Meta Muse、分配规则、工作台折叠窗。
+- v1.5.0：基线整理与缺陷修复。
+
+详细见 `ai_dispatch/docs/CHANGELOG.md` 与 `docs/handover/DEVELOPMENT_LOG.md`。
+
+## 三、Windows 桌面端与 iOS 的关系
+
+- 共享同一数据事实源：Windows 用户数据目录（成员/项目任务/事件流/日志）。
+- iOS 无独立业务逻辑：数据来自监控 REST 快照 + WSS 增量；只读边界由服务端强制（仅 GET，非 GET 405，文件预览白名单），iOS 无控制入口。
+- `schemaVersion`（当前 2）与 `featureFlags` 做版本协商。
+
+## 四、成员模型（v1.9.0 起不再固定 6 个）
+
+- 默认 6 个示例成员（`config/members.default.json`）：GPT（总指挥）、WorkBuddy（执行）、Gemini（审查）、Antigravity（执行）、豆包（文案）、Meta Muse（外部 AI Agent）。
+- 用户可新增/编辑/删除/启用停用任意数量 Agent；每个 Agent 可独立配置名称、头像、平台、角色、专业领域、能力标签、任务类型、适合/不适合规则、权限、连接方式、调度优先级、并发上限、月度/单次 Token 限制、模型服务商绑定。
+- 默认 6 个成员当前均为手动交接配置（无 API Key/url/model）；删除后由墓碑记录防止被默认配置补回；有进行中任务的成员拒绝删除。
+- 平台/模型扩展说明见 `docs/ADAPTER_DEV.md`，成员详情见 `AGENT_GUIDE.md`。
+
+## 五、技术栈
+
+| 层 | 技术 |
+| --- | --- |
+| Windows 桌面端 | Electron 28.3.3 + 原生 JavaScript/CSS（CommonJS），运行期零第三方依赖 |
+| 监控后台 | Node 内置模块 + 手写 RFC6455 WebSocket 子集 |
+| iOS | Swift 5 + SwiftUI（iOS 16+），零第三方依赖 |
+| 测试 | 纯 Node 断言 + CDP 连接真实 Electron 实例 |
+| 构建 | electron-builder 24（NSIS + 便携版）；iOS 用 GitHub Actions（macos-14 + Xcode） |
+
+## 六、开发/运行环境
+
+- Node.js 22.x、npm 10.x；Windows 10/11；监控测试需 OpenSSL（Git 自带）。
+- 安装版用户数据：`%APPDATA%\AI 调度台\`；开发版：`%APPDATA%\AI 调度台-开发\`；均不在仓库内。
+- 用户数据文件：`data/members.json`、`data/projects.json`、`data/history.json`、`data/mcp.json`、`data/model-usage.json`、`models.json`、`scheduler.json`、`scheduling-plan.md`、`platforms.json`（可选用户扩展）、`logs/`、`monitor/`、`projects/`、`backups/`。
+- 本机无 macOS/Xcode；本轮未重新打包安装版。
+
+## 七、核心设计原则（新 AI 必须遵守）
+
+1. 先检查再修改；先保留再扩展——不重写、不另起项目。
+2. 一切状态按事实推导——未探测写"未探测"，未接入写"未接入"，绝不伪造在线/成功。
+3. 只读边界在服务端。
+4. 所有按钮必须有真实功能；未实现必须标注"未接入"并说明原因。
+5. 统一数据、双端展示：新能力先进 `src/core`，再经 Adapter/监控 API 输出。
+6. 密钥不入库：只存环境变量名。
+7. 高风险操作需授权 + 审计；服务端强制校验（状态机、分配规则、Token 限额、Provider 校验）。
+8. 平台接入按实际开放接口实现，不虚构自动控制能力。
+
+## 八、公开前待确认
+
+LICENSE、奶蛙素材授权、署名/`appId`、Git 历史重写、backup/legacy 去留、GitHub 仓库与可见性——详见 `docs/OPEN_SOURCE_CHECKLIST.md`。

@@ -1,0 +1,106 @@
+# KNOWN_ISSUES · 已知问题与未验证清单
+
+> 交接文件 · 状态标签：OPEN（待处理）/ IN_PROGRESS / VERIFIED（已验证无问题）/ BLOCKED（受外部条件阻塞）
+> 原则：所有"未实现/未验证"均为事实陈述，交接文档不把它们写成已完成。
+
+## 一、已知 Bug / 缺陷
+
+| # | 问题 | 状态 | 说明 |
+|---|---|---|---|
+| 1 | `docs/18_AI Farm 2.0 项目审查报告与实施计划.md` 中 GPT 成员描述为"官方接口、有 url+model"，与实际配置不符（6 名成员全部 mode=manual、无 API 配置） | OPEN | 文档级不一致，已在本交接 AGENT_GUIDE 中修正；建议后续修订 docs/18 |
+| 2 | 回归测试个别基线断言曾是硬编码（任务数 10/9），已改为相对断言 | VERIFIED | 2026-12-22 修复并复测 99 项全过 |
+| 3 | PowerShell 5.1 控制台显示中文 .ps1 输出乱码（代码页问题，脚本本身已用 UTF-8 BOM 可正常执行） | OPEN | 仅影响观感；可在脚本内加 `chcp 65001` 或忽略 |
+| 4 | 安装器升级时若旧实例未退出会静默跳过 asar 覆盖（文件锁） | VERIFIED | 已知行为；DELIVERY.md §六写了规避步骤；属 NSIS 特性非 Bug |
+
+## 二、尚未接入的功能（工作台已如实标注"未接入"）
+
+| # | 功能 | 状态 | 阻塞点 |
+|---|---|---|---|
+| 1 | WorkBuddy：桌面状态/窗口列表/前台窗口/任务栏/系统托盘/屏幕截图 | OPEN | Native Bridge 无此能力，需专项实现 + 权限设计 |
+| 2 | WorkBuddy：PowerShell/Python 脚本执行、服务状态、部署状态 | OPEN | 高风险操作，需授权检查 + 白名单 + 审计的完整设计 |
+| 3 | Antigravity：方案设计/代码生成修改/测试执行/Bug 调试/代码审查/Git 差异与提交/构建 | OPEN | 平台无公开 API；Git 集成未实现 |
+| 4 | 豆包：写作/润色/翻译/纪要/总结/行动事项/繁简/术语/说明书 | BLOCKED | 需要模型服务密钥（配置后自动解锁） |
+| 5 | Meta Muse：网页任务/资料搜集/浏览器会话/已授权应用/邮箱/日历/监测/变化报告 | BLOCKED | 平台无公开官方 API/OAuth/MCP（调研 docs/15），接不了 |
+| 6 | ChatGPT：自动拆解任务、交叉验证 | BLOCKED | 需要模型服务密钥（≥2 个可用接口才能交叉验证） |
+| 7 | Gemini：图片/视频/OCR/PDF/图纸/缺陷/差异/图片生成 | BLOCKED | 需要具备 vision 的 Provider + 密钥 |
+| 8 | iOS APNs 远程推送 | OPEN | 本期定位前台实时优先；需付费开发者账号 + 服务端通知 |
+
+## 三、尚未验证的功能
+
+| # | 事项 | 状态 | 说明 |
+|---|---|---|---|
+| 1 | iOS xcodebuild 真实编译 | OPEN | CI 工作流已写好但从未运行；首跑可能暴露编译错误 |
+| 2 | iOS 真机安装/运行/界面渲染/明暗主题/启动图 | OPEN | 依赖 #1 |
+| 3 | iPhone 侧证书信任链 + Tailscale 连通 | OPEN | server.cer 已在 Windows 端生成并实测（Windows 侧 TLS 正常），iPhone 侧未做 |
+| 4 | 监控服务长期运行稳定性 / 断网重连长时表现 | OPEN | 短时冒烟通过；7×24 未观察 |
+| 5 | monitor-autostart.ps1 -Mode task（计划任务） | OPEN | 需要管理员权限，未实测；startup 模式 status 已验证 |
+| 6 | Electron 主进程崩溃后心跳清理 | OPEN | 正常退出路径已测；强杀后心跳残留（监控端按 stale 处理，属设计行为） |
+
+## 四、需要真实 API Key 才能验证的功能
+
+| # | 功能 | 状态 | 需要什么 |
+|---|---|---|---|
+| 1 | 模型探针网络路径（可用/密钥无效/限流分支） | BLOCKED | 任一 Provider 的 API Key（环境变量，如 ZHIPUAI_API_KEY） |
+| 2 | callModel 完整链路（content/tool_calls/用量统计） | BLOCKED | 同上 |
+| 3 | Function Calling → 调度中心审批链 | BLOCKED | 支持 function-calling 的 Provider + Key |
+| 4 | 工作台"等待模型密钥"按钮解锁（自动拆解/交叉验证/豆包写作类） | BLOCKED | 同 #1 |
+
+## 五、iOS 云构建与签名（全部未执行）
+
+| # | 事项 | 状态 |
+|---|---|---|
+| 1 | GitHub 仓库创建与首次 push | OPEN（本地 git 已就绪，无 remote） |
+| 2 | Actions 首次构建（unsigned IPA） | OPEN |
+| 3 | Apple 开发者账号 / p12 / 描述文件 / Secrets 配置 | OPEN（可选，走免费签可跳过） |
+| 4 | signed IPA 出包与真机安装 | OPEN |
+| 5 | TestFlight 分发 | OPEN |
+
+## 六、Windows Native Bridge 能力边界（已实现 = 全部）
+
+- 已实现：项目白名单目录内文件读写（assertWritable）、目录列举、启动成员客户端、
+  systemInfo、本机客户端探测（detectClients）。
+- 其余本机能力（窗口/截图/脚本/服务）**均未实现**，且脚本执行类在设计上就要求
+  "授权检查 + 白名单 + 审计"三件套齐全后才能开放——不要绕过这个约束直接加能力。
+
+## 七、Meta Muse 接口限制
+
+- 无公开官方 API / OAuth / 官方 MCP Server（2026-12 调研结论，docs/15）；
+  自定义 MCP 方向为 Muse→外部，不能反向派单。
+- 展示状态恒为"未连接"是**设计行为**，不是 Bug；不要试图"修复"成在线。
+- 敏感操作（邮件/下单/表单/付款）必须人工逐次批准 + authRecord 留痕。
+
+## 八、其他潜在风险
+
+| # | 风险 | 状态 | 缓解 |
+|---|---|---|---|
+| 1 | 现有文档（CHANGELOG/docs/17/DELIVERY/logs）含真实内网 IP 与主机名，公开仓库前必须脱敏 | OPEN | 见 SECURITY.md §7 |
+| 2 | 监控令牌/证书在用户数据目录，若误把 %APPDATA% 内容拷入仓库会泄漏 | OPEN | .gitignore 已排除 *.p12/*.key/*.cer；发布前再人工扫一遍 |
+| 3 | Windows 主机断电/休眠 → iOS 端显示离线（设计行为），但无推送提醒 | OPEN | APNs 未实现 |
+| 4 | 监控服务与桌面端共享用户数据文件，极端并发下 JSON 读写依赖原子写（tmp+rename） | VERIFIED | 原子写已实现；监控端只读 |
+| 5 | 免费签名 7 天过期导致 iOS App 失效 | OPEN | 用户教育（CI.md 已写明）或转付费路线 |
+| 6 | GLM 等 Provider 的接口参数随官方文档变化 | OPEN | models.js 只实现 OpenAI 兼容协议；接入新 Provider 前按官方文档核对 |
+
+---
+
+## 九、v1.9.0 状态更新（2026-12-22，优先于上文旧条目）
+
+### 已解决 / 已改善
+- 公开化准备：工作区文档/日志/旧配置/测试夹具已做占位符脱敏；`.gitignore` 已排除产物、运行数据、密钥证书、个人助手记忆 `.workbuddy/` 与 `*.miora`；已移除跟踪的旧运行数据 `agents.json`、`projects.json`、`.miora`、`.workbuddy/`。
+- 文档入口与交接：已建立 `README.md`、`AGENTS.md`、`INSTALL_AI.md`、`QUICKSTART.md` 及 `docs/*` 六份指南，交接包更新到 v1.9.0。
+- 动态 Agent / Provider / 调度中心 / 平台目录 / `ai-bootstrap.js` 已实现并有测试（core 182 / regression 117 / monitor 131 / responsive 17）。
+- 回归测试基线断言改为相对断言并新增第 27–28 组；docs/18 的历史描述仍保留原文档，以本交接与 `AGENT_GUIDE.md` 为准。
+
+### 仍 OPEN / BLOCKED（公开或交付前必须处理）
+| # | 事项 | 状态 | 说明 |
+| --- | --- | --- | --- |
+| 1 | 旧发行历史与脱敏 | 已处理（发行版） | 干净发行仓库使用全新 Git 历史，仅含脱敏 v1.9.0 初始提交；原始仓库及旧历史保留在独立目录，不推送 |
+| 2 | GitHub 上传 | OPEN（待用户登录/授权） | 仓库名建议 `AI-Farm`，首次必须 Private；未公开 |
+| 3 | LICENSE 未选定；奶蛙素材授权/替换；`package.json` author/appId 待确认 | OPEN（待用户确认） | 见 `docs/OPEN_SOURCE_CHECKLIST.md`；本轮未擅自决定 |
+| 4 | iOS xcodebuild 云构建与真机 | OPEN / BLOCKED | 工作流存在但未首跑、无 Secrets；本机无 macOS |
+| 5 | 模型真实 API 调用（探针/调用/Token 限额/自动拆解） | BLOCKED | 无真实 API Key；无密钥路径已测且如实报错 |
+| 6 | 自动派发 / 外部平台自动控制 | 未实现 / 设计边界 | 当前为规则推荐 + 手动确认 + 已有手动/CLI/API 路径；平台适配器目录不虚构控制能力；WorkBuddy 桌面/截图/脚本仍"未接入"；APNs 未实现 |
+| 7 | UI 响应式视觉回归与 CDP 集成 | VERIFIED | v1.9.0 重跑 regression 117、responsive 17 全过 |
+| 8 | `api_contract_check.js`（44 项） | OPEN | 需真实监控服务运行；v1.9.0 本轮未重跑 |
+| 9 | 安装版 asar / 重新打包 v1.9.0 | OPEN | 本轮仅改代码与文档，未执行 `npm run dist`，本机安装版仍为 v1.8.0 |
+| 10 | `ai_dispatch/backup/*.json`、`legacy/*` 是否随公开仓库保留 | OPEN（待用户确认） | 当前内容已脱敏/无真实密钥，仍建议公开前复核 |
+| 11 | `.workbuddy/memory`、`legacy/old-config` 去向 | 已处理跟踪（.workbuddy 不再入库） | `.workbuddy` 本机保留并忽略；`legacy` 已脱敏保留，待确认是否公开 |

@@ -1,0 +1,463 @@
+#!/usr/bin/env node
+/**
+ * AI Farm Monitor · iOS 数据契约校验
+ * 用真实的 Windows 监控服务（真实用户数据目录 + 真实 TLS 证书）启动一个临时实例，
+ * 逐一请求 iOS 端会调用的全部接口与 WebSocket，校验 iOS Codable 模型要求的字段是否存在、类型是否匹配。
+ * 只读：仅发起 GET 与 WebSocket 订阅，不修改任何业务数据。
+ * 用法：node ios/tools/api_contract_check.js
+ *       （可用环境变量 AIFARM_USER_DATA 指定用户数据目录，默认 %APPDATA%\AI 调度台）
+ */
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const https = require('https');
+const tls = require('tls');
+const crypto = require('crypto');
+
+const TOOLS = __dirname;
+const IOS_DIR = path.dirname(TOOLS);
+const PROJ = path.dirname(IOS_DIR);
+const APP_DIR = path.join(PROJ, 'ai_dispatch');
+const { createMonitorServer } = require(path.join(APP_DIR, 'src', 'monitor', 'server.js'));
+const { encodeFrame, decodeFrames } = require(path.join(APP_DIR, 'src', 'monitor', 'ws.js'));
+
+const USER_DATA = process.env.AIFARM_USER_DATA || path.join(process.env.APPDATA || '', 'AI 调度台');
+
+let pass = 0, fail = 0;
+const failures = [];
+function check(name, cond, extra) {
+  if (cond) { pass++; console.log('  OK   ' + name); }
+  else {
+    fail++;
+    const info = extra === undefined ? '' : ' :: ' + (typeof extra === 'string' ? extra : JSON.stringify(extra)).slice(0, 240);
+    failures.push(name + info);
+    console.log('  FAIL ' + name + info);
+  }
+}
+function section(t) { console.log('\n--- ' + t + ' ---'); }
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+const isStr = v => typeof v === 'string';
+const isNum = v => typeof v === 'number' && Number.isFinite(v);
+const isBool = v => typeof v === 'boolean';
+const isArr = v => Array.isArray(v);
+const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+const isStrArr = v => isArr(v) && v.every(isStr);
+function nullable(v, fn) { return v === null || v === undefined || fn(v); }
+
+// 字段规格：'string' | 'number' | 'bool' | 'array' | 'object'，以及数组元素规格
+function validateObject(prefix, obj, spec) {
+  const bad = [];
+  if (!isObj(obj)) return [prefix + ' 不是对象'];
+  for (const key of Object.keys(spec)) {
+    const rule = spec[key];
+    const optional = rule.endsWith('?');
+    const type = optional ? rule.slice(0, -1) : rule;
+    const v = obj[key];
+    if (v === undefined) {
+      if (!optional) bad.push(prefix + '.' + key + ' 缺失');
+      continue;
+    }
+    if (v === null) {
+      if (!optional) bad.push(prefix + '.' + key + ' 为 null');
+      continue;
+    }
+    if (type === 'string' && !isStr(v)) bad.push(prefix + '.' + key + ' 应为 string，实际 ' + typeof v);
+    else if (type === 'number' && !isNum(v)) bad.push(prefix + '.' + key + ' 应为 number，实际 ' + JSON.stringify(v));
+    else if (type === 'bool' && !isBool(v)) bad.push(prefix + '.' + key + ' 应为 bool，实际 ' + JSON.stringify(v));
+    else if (type === 'array' && !isArr(v)) bad.push(prefix + '.' + key + ' 应为 array');
+    else if (type === 'object' && !isObj(v)) bad.push(prefix + '.' + key + ' 应为 object');
+    else if (type === 'strarr' && !isStrArr(v)) bad.push(prefix + '.' + key + ' 应为 string[]');
+  }
+  return bad;
+}
+
+const SPEC = {
+  overview: {
+    serverTime: 'number?', farm: 'object', host: 'object', dispatch: 'object',
+    agents: 'object', tasks: 'object', agentsBrief: 'array?', dataUpdatedAt: 'number?',
+    dataAgeSec: 'number?', stale: 'bool', staleThresholdSec: 'number?'
+  },
+  farm: { code: 'string', label: 'string', reasons: 'strarr?' },
+  host: { online: 'bool', hostname: 'string?', platform: 'string?', tailscaleIPs: 'strarr?' },
+  dispatch: { running: 'bool', source: 'string?', heartbeatAt: 'number?', heartbeatAgeSec: 'number?', heartbeatFresh: 'bool?', pid: 'number?', version: 'string?', note: 'string?' },
+  agentCounts: { total: 'number', online: 'number', executing: 'number', waitingAuth: 'number', unconnected: 'number', error: 'number', disabled: 'number?' },
+  taskCounts: { total: 'number', executing: 'number?', queued: 'number?', pendingReview: 'number?', todayCompleted: 'number?', failed: 'number?', idle: 'number?', running: 'number?', handoff: 'number?', confirm: 'number?' },
+  agentBrief: { name: 'string', agentState: 'string', avatar: 'string?', currentTaskId: 'string?', lastHeartbeat: 'number?' },
+  agent: {
+    name: 'string', type: 'string?', role: 'string?', duty: 'string?', avatar: 'string?', enabled: 'bool?', permission: 'string?',
+    capabilities: 'strarr?', suitableFor: 'strarr?', notSuitableFor: 'strarr?', tools: 'strarr?', deliverables: 'strarr?',
+    access: 'string?', conn: 'string?', connSource: 'string?', connDetail: 'string?', webUrl: 'string?',
+    agentState: 'string?', taskStatus: 'string?', currentTask: 'object?',
+    lastHeartbeat: 'number?', lastHeartbeatSource: 'string?', lastHeartbeatAgeSec: 'number?',
+    heartbeatApplicable: 'bool?', heartbeatStale: 'bool?', heartbeatThresholdSec: 'number?',
+    lastCompletedTask: 'object?', lastError: 'object?', completedCount: 'number?', lastRunAt: 'number?', updatedAt: 'number?'
+  },
+  currentTask: { id: 'string', title: 'string?', status: 'string?', startedAt: 'number?', elapsedSec: 'number?' },
+  completedTask: { id: 'string', title: 'string?', projectId: 'string?', finishedAt: 'number?' },
+  agentError: { taskId: 'string', title: 'string?', projectId: 'string?', failReason: 'string?', at: 'number?' },
+  agentsResp: { ok: 'bool?', serverTime: 'number?', items: 'array', counts: 'object' },
+  task: {
+    id: 'string', projectId: 'string?', projectName: 'string?', title: 'string?', device: 'string?', owner: 'string?',
+    status: 'string', stage: 'string?', progress: 'object?', review: 'string?', assignedAt: 'number?', startedAt: 'number?',
+    updatedAt: 'number?', finishedAt: 'number?', failReason: 'string?', hasOutput: 'bool?', outputPreview: 'string?',
+    outputTruncated: 'bool?', elapsedSec: 'number?'
+  },
+  progress: { percent: 'number', label: 'string?', basis: 'string?' },
+  tasksResp: { ok: 'bool?', serverTime: 'number?', items: 'array', page: 'number', pageSize: 'number', total: 'number', totalPages: 'number', counts: 'object?' },
+  taskDetail: {
+    id: 'string', projectId: 'string?', projectName: 'string?', title: 'string?', device: 'string?', owner: 'string?',
+    status: 'string', stage: 'string?', progress: 'object?', review: 'string?', assignedAt: 'number?', startedAt: 'number?',
+    updatedAt: 'number?', finishedAt: 'number?', failReason: 'string?', hasOutput: 'bool?', outputPreview: 'string?',
+    output: 'string?', log: 'string?', authRecord: 'string?', input: 'strarr?', expect: 'string?', basis: 'string?',
+    project: 'object?', finalResult: 'object?', handoffs: 'array?', handoffChain: 'array?', logs: 'array?', files: 'array?'
+  },
+  projectRef: { id: 'string?', name: 'string?', root: 'string?' },
+  finalResult: { status: 'string?', review: 'string?', outputPath: 'string?', authRecord: 'string?', failReason: 'string?', finishedAt: 'number?', log: 'string?', resultFiles: 'array?', latestResult: 'object?' },
+  latestResult: { name: 'string?', rel: 'string?', size: 'number?', content: 'string?', truncated: 'bool?' },
+  handoffStep: { at: 'number?', type: 'string?', agent: 'string?', content: 'string?' },
+  handoffEvent: { at: 'number?', type: 'string?', member: 'string?', content: 'string?' },
+  taskLog: { at: 'number?', type: 'string?', level: 'string?', member: 'string?', content: 'string?' },
+  projectFile: { name: 'string', rel: 'string', size: 'number?', mtime: 'number?', previewable: 'bool?', matchedBy: 'string?' },
+  logsResp: { ok: 'bool?', serverTime: 'number?', items: 'array', order: 'string?', total: 'number?', nextSince: 'number?', nextBefore: 'number?', hasMore: 'bool?', sources: 'strarr?' },
+  logEntry: { id: 'string', ts: 'number', iso: 'string?', level: 'string?', category: 'string?', agent: 'string?', taskId: 'string?', projectId: 'string?', message: 'string?', source: 'string?' },
+  historyResp: { ok: 'bool?', items: 'array', page: 'number', pageSize: 'number', total: 'number', totalPages: 'number', types: 'strarr?' },
+  historyEntry: { id: 'string', at: 'number?', iso: 'string?', type: 'string?', content: 'string?', level: 'string?', member: 'string?', taskId: 'string?', projectId: 'string?' },
+  resultsResp: { ok: 'bool?', items: 'array', page: 'number', pageSize: 'number', total: 'number', totalPages: 'number', counts: 'object?' },
+  resultItem: { taskId: 'string', projectId: 'string?', projectName: 'string?', title: 'string?', owner: 'string?', status: 'string?', review: 'string?', finishedAt: 'number?', updatedAt: 'number?', output: 'string?', outputTruncated: 'bool?', authRecord: 'string?', failReason: 'string?', files: 'array?', resultPreview: 'object?', readOnly: 'bool?' },
+  resultCounts: { done: 'number', failed: 'number', withOutput: 'number' },
+  filePreview: { ok: 'bool?', name: 'string?', rel: 'string?', size: 'number?', mtime: 'number?', readOnly: 'bool?', previewable: 'bool?', reason: 'string?', mime: 'string?', content: 'string?', truncated: 'bool?', error: 'string?' },
+  system: {
+    serverTime: 'number?', hostname: 'string?', platform: 'string?', osRelease: 'string?', arch: 'string?', hostOnline: 'bool?',
+    uptimeSec: 'number?', processUptimeSec: 'number?', dispatch: 'object?', tailscale: 'object?', network: 'object?',
+    cpu: 'object?', memory: 'object?', disk: 'object?', agents: 'array?', dataUpdatedAt: 'number?', dataAgeSec: 'number?',
+    stale: 'bool?', staleThresholdSec: 'number?', tls: 'object?'
+  },
+  tailscale: { available: 'bool?', ok: 'bool?', backendState: 'string?', hostName: 'string?', dnsName: 'string?', ips: 'strarr?', online: 'bool?', peersOnline: 'number?', peersTotal: 'number?', note: 'string?' },
+  network: { interfaces: 'array?', boundAddresses: 'strarr?' },
+  netIface: { name: 'string', address: 'string', kind: 'string?' },
+  cpu: { model: 'string?', cores: 'number?', usagePercent: 'number?', loadavg: 'array?', note: 'string?' },
+  memory: { totalBytes: 'number?', freeBytes: 'number?', usedBytes: 'number?', usedPercent: 'number?' },
+  disk: { path: 'string?', totalBytes: 'number?', freeBytes: 'number?', usedPercent: 'number?' },
+  agentHealth: { name: 'string', agentState: 'string?', conn: 'string?', lastHeartbeat: 'number?', heartbeatStale: 'bool?', currentTaskId: 'string?' },
+  tls: { enabled: 'bool?' },
+  snapshot: { serverTime: 'number?', overview: 'object', agents: 'array', agentCounts: 'object?', tasks: 'object', system: 'object' },
+  taskListBlock: { items: 'array', total: 'number', counts: 'object?', truncated: 'bool?' }
+};
+
+function getJson(port, token, urlPath) {
+  return new Promise((resolve, reject) => {
+    const req = https.request({
+      host: '127.0.0.1', port: port, path: urlPath, method: 'GET',
+      rejectUnauthorized: false,
+      headers: { Authorization: 'Bearer ' + token, Accept: 'application/json', 'User-Agent': 'AIFarmMonitor-iOS' }
+    }, res => {
+      const chunks = [];
+      res.on('data', c => chunks.push(c));
+      res.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
+        let json = null;
+        try { json = JSON.parse(text); } catch (e) { /* ignore */ }
+        resolve({ status: res.statusCode, json: json, text: text, headers: res.headers });
+      });
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+function wsConnect(port, urlPath, token) {
+  return new Promise((resolve, reject) => {
+    const socket = tls.connect({ host: '127.0.0.1', port: port, rejectUnauthorized: false });
+    const state = { upgraded: false, buf: Buffer.alloc(0), messages: [] };
+    const onConnect = () => {
+      const key = crypto.randomBytes(16).toString('base64');
+      socket.write('GET ' + urlPath + ' HTTP/1.1\r\nHost: 127.0.0.1:' + port +
+        '\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ' + key +
+        '\r\nSec-WebSocket-Version: 13\r\nAuthorization: Bearer ' + token +
+        '\r\nUser-Agent: AIFarmMonitor-iOS\r\n\r\n');
+    };
+    socket.on('secureConnect', onConnect);
+    const client = {
+      state: state,
+      send: obj => socket.write(encodeFrame(0x1, JSON.stringify(obj))),
+      close: () => { try { socket.end(); } catch (e) { /* ignore */ } },
+      waitFor: async (pred, timeoutMs) => {
+        const deadline = Date.now() + (timeoutMs || 4000);
+        while (Date.now() < deadline) {
+          const hit = state.messages.find(pred);
+          if (hit) return hit;
+          await sleep(25);
+        }
+        return null;
+      }
+    };
+    socket.on('data', chunk => {
+      state.buf = Buffer.concat([state.buf, chunk]);
+      if (!state.upgraded) {
+        const idx = state.buf.indexOf('\r\n\r\n');
+        if (idx < 0) return;
+        const head = state.buf.slice(0, idx).toString('utf8');
+        state.buf = state.buf.slice(idx + 4);
+        if (!/^HTTP\/1\.1 101/.test(head)) { socket.destroy(); reject(new Error('ws rejected: ' + head.split('\r\n')[0])); return; }
+        state.upgraded = true;
+        resolve(client);
+      }
+      try {
+        const r = decodeFrames(state.buf);
+        state.buf = r.rest;
+        for (const f of r.frames) {
+          if (f.opcode === 0x1) { try { state.messages.push(JSON.parse(f.payload.toString('utf8'))); } catch (e) { /* ignore */ } }
+          else if (f.opcode === 0x9) socket.write(encodeFrame(0xA, f.payload));
+        }
+      } catch (e) { /* ignore */ }
+    });
+    socket.on('error', e => { if (!state.upgraded) reject(e); });
+  });
+}
+
+async function main() {
+  console.log('用户数据目录：' + USER_DATA);
+  if (!fs.existsSync(path.join(USER_DATA, 'data', 'members.json'))) {
+    console.error('未找到真实数据目录（data/members.json），无法进行契约校验');
+    process.exit(2);
+  }
+  const server = await createMonitorServer({ userDataDir: USER_DATA, appDir: APP_DIR, port: 0, bindList: ['127.0.0.1'], processCheck: false, pollMs: 400 });
+  const port = server.addresses[0].port;
+  const token = server.token;
+  console.log('临时监控服务：https://127.0.0.1:' + port + '（TLS=' + server.protocol + '）');
+
+  try {
+    // 1. overview
+    section('1. GET /api/monitor/overview');
+    let r = await getJson(port, token, '/api/monitor/overview');
+    check('HTTP 200', r.status === 200, r.status);
+    let bad = validateObject('overview', r.json, SPEC.overview)
+      .concat(validateObject('overview.farm', r.json.farm, SPEC.farm))
+      .concat(validateObject('overview.host', r.json.host, SPEC.host))
+      .concat(validateObject('overview.dispatch', r.json.dispatch, SPEC.dispatch))
+      .concat(validateObject('overview.agents', r.json.agents, SPEC.agentCounts))
+      .concat(validateObject('overview.tasks', r.json.tasks, { total: 'number', executing: 'number', queued: 'number', pendingReview: 'number', todayCompleted: 'number', failed: 'number', idle: 'number?' }));
+    if (isArr(r.json.agentsBrief)) r.json.agentsBrief.forEach((a, i) => bad.push(...validateObject('agentsBrief[' + i + ']', a, SPEC.agentBrief)));
+    check('iOS Overview 模型字段全部匹配', bad.length === 0, bad);
+    console.log('       农场状态：' + r.json.farm.code + ' / ' + r.json.farm.label + '，stale=' + r.json.stale + '，数据年龄=' + r.json.dataAgeSec + 's');
+
+    // 2. agents
+    section('2. GET /api/monitor/agents');
+    r = await getJson(port, token, '/api/monitor/agents');
+    check('HTTP 200', r.status === 200, r.status);
+    bad = validateObject('agents', r.json, SPEC.agentsResp).concat(validateObject('counts', r.json.counts, SPEC.agentCounts));
+    r.json.items.forEach((a, i) => {
+      bad.push(...validateObject('items[' + i + ']', a, SPEC.agent));
+      if (a.currentTask) bad.push(...validateObject('items[' + i + '].currentTask', a.currentTask, SPEC.currentTask));
+      if (a.lastCompletedTask) bad.push(...validateObject('items[' + i + '].lastCompletedTask', a.lastCompletedTask, SPEC.completedTask));
+      if (a.lastError) bad.push(...validateObject('items[' + i + '].lastError', a.lastError, SPEC.agentError));
+    });
+    check('iOS Agent 模型字段全部匹配（' + r.json.items.length + ' 位成员）', bad.length === 0, bad);
+    const names = r.json.items.map(a => a.name);
+    check('包含 6 位成员（ChatGPT/GPT、WorkBuddy、Gemini、Antigravity、豆包、Meta Muse）',
+      names.length === 6 && names.indexOf('Meta Muse') >= 0 && names.indexOf('WorkBuddy') >= 0 && names.indexOf('豆包') >= 0, names);
+
+    // 3. tasks
+    section('3. GET /api/monitor/tasks');
+    r = await getJson(port, token, '/api/monitor/tasks?page=1&pageSize=20');
+    check('HTTP 200', r.status === 200, r.status);
+    bad = validateObject('tasks', r.json, SPEC.tasksResp);
+    if (r.json.counts) bad.push(...validateObject('tasks.counts', r.json.counts, SPEC.taskCounts));
+    r.json.items.forEach((t, i) => {
+      bad.push(...validateObject('items[' + i + ']', t, SPEC.task));
+      if (t.progress) bad.push(...validateObject('items[' + i + '].progress', t.progress, SPEC.progress));
+    });
+    check('iOS FarmTask / TasksResponse 模型字段全部匹配（共 ' + r.json.total + ' 个任务）', bad.length === 0, bad);
+
+    // 3b. filters
+    r = await getJson(port, token, '/api/monitor/tasks?status=' + encodeURIComponent('已完成') + '&page=1&pageSize=5');
+    check('按状态筛选可用（已完成 ' + r.json.total + ' 个）', r.status === 200 && r.json.items.every(t => t.status === '已完成'));
+    r = await getJson(port, token, '/api/monitor/tasks?q=T-001');
+    check('关键字搜索可用', r.status === 200 && isArr(r.json.items));
+
+    // 4. task detail
+    section('4. GET /api/monitor/tasks/{id}');
+    const firstId = (r.json.items[0] && r.json.items[0].id) || 'T-001';
+    r = await getJson(port, token, '/api/monitor/tasks/' + encodeURIComponent(firstId));
+    check('HTTP 200（' + firstId + '）', r.status === 200, r.status);
+    bad = validateObject('taskDetail', r.json, SPEC.taskDetail);
+    if (r.json.project) bad.push(...validateObject('taskDetail.project', r.json.project, SPEC.projectRef));
+    if (r.json.finalResult) {
+      bad.push(...validateObject('taskDetail.finalResult', r.json.finalResult, SPEC.finalResult));
+      if (r.json.finalResult.latestResult) bad.push(...validateObject('taskDetail.finalResult.latestResult', r.json.finalResult.latestResult, SPEC.latestResult));
+      (r.json.finalResult.resultFiles || []).forEach((f, i) => bad.push(...validateObject('resultFiles[' + i + ']', f, SPEC.projectFile)));
+    }
+    (r.json.handoffChain || []).forEach((h, i) => bad.push(...validateObject('handoffChain[' + i + ']', h, SPEC.handoffStep)));
+    (r.json.handoffs || []).forEach((h, i) => bad.push(...validateObject('handoffs[' + i + ']', h, SPEC.handoffEvent)));
+    (r.json.logs || []).forEach((h, i) => bad.push(...validateObject('logs[' + i + ']', h, SPEC.taskLog)));
+    (r.json.files || []).forEach((f, i) => bad.push(...validateObject('files[' + i + ']', f, SPEC.projectFile)));
+    check('iOS TaskDetail 模型字段全部匹配（交接链 ' + (r.json.handoffChain || []).length + ' 步，文件 ' + (r.json.files || []).length + ' 个）', bad.length === 0, bad);
+    const detail = r.json;
+    r = await getJson(port, token, '/api/monitor/tasks/__not_exist__');
+    check('不存在的任务返回 404 且带中文错误', r.status === 404 && r.json && isStr(r.json.error));
+
+    // 5. logs
+    section('5. GET /api/monitor/logs');
+    r = await getJson(port, token, '/api/monitor/logs?limit=10');
+    check('HTTP 200', r.status === 200, r.status);
+    bad = validateObject('logs', r.json, SPEC.logsResp);
+    r.json.items.forEach((e, i) => bad.push(...validateObject('logs.items[' + i + ']', e, SPEC.logEntry)));
+    check('iOS LogsResponse / LogEntry 模型字段全部匹配（返回 ' + r.json.items.length + ' 条，order=' + r.json.order + '）', bad.length === 0, bad);
+    check('默认倒序且给出 nextBefore 游标', r.json.order === 'desc' && (r.json.items.length === 0 || isNum(r.json.nextBefore)));
+    if (isNum(r.json.nextBefore)) {
+      const r2 = await getJson(port, token, '/api/monitor/logs?limit=10&before=' + r.json.nextBefore);
+      check('before 游标翻页可用（更早 ' + r2.json.items.length + ' 条）', r2.status === 200 && r2.json.items.every(e => e.ts < r.json.nextBefore));
+    }
+    const rSince = await getJson(port, token, '/api/monitor/logs?limit=10&since=0');
+    check('since 增量模式返回升序与 nextSince', rSince.status === 200 && rSince.json.order === 'asc' && isNum(rSince.json.nextSince));
+    const rAgent = await getJson(port, token, '/api/monitor/logs?limit=10&agent=' + encodeURIComponent('WorkBuddy'));
+    check('按成员筛选可用', rAgent.status === 200 && rAgent.json.items.every(e => e.agent === 'WorkBuddy'));
+
+    // 6. history
+    section('6. GET /api/monitor/history');
+    r = await getJson(port, token, '/api/monitor/history?page=1&pageSize=30');
+    check('HTTP 200', r.status === 200, r.status);
+    bad = validateObject('history', r.json, SPEC.historyResp);
+    r.json.items.forEach((e, i) => bad.push(...validateObject('history.items[' + i + ']', e, SPEC.historyEntry)));
+    check('iOS HistoryResponse / HistoryEntry 模型字段全部匹配（共 ' + r.json.total + ' 条）', bad.length === 0, bad);
+    if (r.json.types && r.json.types.length) {
+      const rType = await getJson(port, token, '/api/monitor/history?type=' + encodeURIComponent(r.json.types[0]));
+      check('按类型筛选可用（' + r.json.types[0] + ' ' + rType.json.total + ' 条）', rType.status === 200 && rType.json.items.every(e => e.type === r.json.types[0]));
+    }
+
+    // 7. results + file preview
+    section('7. GET /api/monitor/results 与 /api/monitor/file');
+    r = await getJson(port, token, '/api/monitor/results?page=1&pageSize=15');
+    check('HTTP 200', r.status === 200, r.status);
+    bad = validateObject('results', r.json, SPEC.resultsResp);
+    if (r.json.counts) bad.push(...validateObject('results.counts', r.json.counts, SPEC.resultCounts));
+    r.json.items.forEach((it, i) => {
+      bad.push(...validateObject('results.items[' + i + ']', it, SPEC.resultItem));
+      if (it.resultPreview) bad.push(...validateObject('results.items[' + i + '].resultPreview', it.resultPreview, SPEC.latestResult));
+      (it.files || []).forEach((f, j) => bad.push(...validateObject('results.items[' + i + '].files[' + j + ']', f, SPEC.projectFile)));
+    });
+    check('iOS ResultsResponse / ResultItem 模型字段全部匹配（共 ' + r.json.total + ' 条结果）', bad.length === 0, bad);
+
+    // 找一个可预览文件
+    let previewTarget = null;
+    for (const it of r.json.items) {
+      for (const f of (it.files || [])) {
+        if (f.previewable && it.projectId) { previewTarget = { projectId: it.projectId, rel: f.rel }; break; }
+      }
+      if (previewTarget) break;
+    }
+    if (!previewTarget && detail.files) {
+      for (const f of detail.files) {
+        if (f.previewable && (detail.projectId || (detail.project && detail.project.id))) { previewTarget = { projectId: detail.projectId || detail.project.id, rel: f.rel }; break; }
+      }
+    }
+    if (previewTarget) {
+      r = await getJson(port, token, '/api/monitor/file?projectId=' + encodeURIComponent(previewTarget.projectId) + '&rel=' + encodeURIComponent(previewTarget.rel));
+      bad = validateObject('filePreview', r.json, SPEC.filePreview);
+      check('iOS FilePreview 模型字段全部匹配（' + previewTarget.rel + '，' + (r.json.size || 0) + ' 字节）', r.status === 200 && bad.length === 0 && r.json.readOnly === true, bad);
+    } else {
+      console.log('  SKIP 真实数据中没有可预览的结果文件，跳过文件预览校验');
+    }
+    r = await getJson(port, token, '/api/monitor/file?projectId=' + encodeURIComponent((detail.projectId || (detail.project && detail.project.id) || 'sample-project')) + '&rel=' + encodeURIComponent('../data/members.json'));
+    check('路径穿越被拒绝（403，带中文原因）', r.status === 403 && r.json && isStr(r.json.error), r.status);
+    r = await getJson(port, token, '/api/monitor/file?projectId=' + encodeURIComponent((detail.projectId || (detail.project && detail.project.id) || 'sample-project')) + '&rel=' + encodeURIComponent('01_原件_只读/x.txt'));
+    check('原件目录被拒绝（403）', r.status === 403, r.status);
+
+    // 8. system
+    section('8. GET /api/monitor/system');
+    r = await getJson(port, token, '/api/monitor/system');
+    check('HTTP 200', r.status === 200, r.status);
+    bad = validateObject('system', r.json, SPEC.system);
+    if (r.json.dispatch) bad.push(...validateObject('system.dispatch', r.json.dispatch, SPEC.dispatch));
+    if (r.json.tailscale) bad.push(...validateObject('system.tailscale', r.json.tailscale, SPEC.tailscale));
+    if (r.json.network) {
+      bad.push(...validateObject('system.network', r.json.network, SPEC.network));
+      (r.json.network.interfaces || []).forEach((n, i) => bad.push(...validateObject('interfaces[' + i + ']', n, SPEC.netIface)));
+    }
+    if (r.json.cpu) bad.push(...validateObject('system.cpu', r.json.cpu, SPEC.cpu));
+    if (r.json.memory) bad.push(...validateObject('system.memory', r.json.memory, SPEC.memory));
+    if (r.json.disk) bad.push(...validateObject('system.disk', r.json.disk, SPEC.disk));
+    if (r.json.tls) bad.push(...validateObject('system.tls', r.json.tls, SPEC.tls));
+    (r.json.agents || []).forEach((a, i) => bad.push(...validateObject('system.agents[' + i + ']', a, SPEC.agentHealth)));
+    check('iOS SystemHealth 模型字段全部匹配（Tailscale available=' + (r.json.tailscale && r.json.tailscale.available) + '，CPU ' + (r.json.cpu && r.json.cpu.usagePercent) + '%）', bad.length === 0, bad);
+
+    // 9. auth & read-only
+    section('9. 鉴权与只读约束');
+    r = await getJson(port, 'wrong-token', '/api/monitor/overview');
+    check('错误令牌返回 401', r.status === 401, r.status);
+    r = await getJson(port, token, '/api/monitor/not-exist');
+    check('未知路径返回 404', r.status === 404, r.status);
+
+    // 9b. v1 版本化 API（AI Farm 2.0：统一 Adapter / capabilities / 版本信息）
+    section('9b. /api/v1/monitor/*（统一 Agent Adapter，schemaVersion=2）');
+    r = await getJson(port, token, '/api/v1/monitor/overview');
+    check('v1 overview 200 且带版本信息', r.status === 200 && r.json.apiVersion === 'v1' && r.json.schemaVersion === 2 && isObj(r.json.featureFlags), r.status);
+    r = await getJson(port, token, '/api/v1/monitor/agents');
+    check('v1 agents 200 且成员附带三态状态', r.status === 200 && r.json.items.length === 6
+      && r.json.items.every(a => isStr(a.modelStatus) && isStr(a.executionEnvironmentStatus) && isStr(a.connectionType)),
+      r.status);
+    const vMuse = r.json.items.find(a => a.name === 'Meta Muse');
+    check('v1 Meta Muse：外部平台执行 + adapter.agentId=meta_muse + 权限范围',
+      !!vMuse && vMuse.executionEnvironmentStatus === '外部平台' && vMuse.adapter && vMuse.adapter.agentId === 'meta_muse'
+      && Array.isArray(vMuse.permissionScope) && vMuse.provider !== undefined, vMuse && { env: vMuse.executionEnvironmentStatus, p: vMuse.provider });
+    r = await getJson(port, token, '/api/v1/monitor/agents/' + encodeURIComponent('Meta Muse'));
+    check('v1 agents/{name} 返回完整 adapter（含 usageStatistics）', r.status === 200 && r.json.displayName === 'Meta Muse'
+      && isObj(r.json.usageStatistics) && isStr(r.json.connectionStatus), r.status);
+    r = await getJson(port, token, '/api/v1/monitor/agents/meta_muse/capabilities');
+    check('v1 capabilities 返回能力集合', r.status === 200 && Array.isArray(r.json.capabilities) && Array.isArray(r.json.permissionScope)
+      && isStr(r.json.modelStatus) && isStr(r.json.executionEnvironmentStatus), r.status);
+    r = await getJson(port, token, '/api/v1/monitor/agents/__nobody__');
+    check('v1 不存在的成员 404', r.status === 404, r.status);
+    r = await getJson(port, token, '/api/v1/monitor/tasks?page=1&pageSize=5');
+    check('v1 tasks 200', r.status === 200 && r.json.apiVersion === 'v1', r.status);
+    r = await getJson(port, token, '/api/monitor/overview');
+    check('旧路径不注入版本字段（向后兼容 iOS 1.x）', r.status === 200 && r.json.apiVersion === undefined, r.status);
+
+    // 10. WebSocket
+    section('10. WebSocket /ws/monitor（iOS 客户端握手与快照解析）');
+    const ws = await wsConnect(port, '/ws/monitor', token);
+    const hello = await ws.waitFor(m => m.type === 'hello');
+    check('收到 hello（protocol=' + (hello && hello.protocol) + '，tls=' + (hello && hello.tls) + '）', !!hello && hello.protocol === 1 && isBool(hello.tls));
+    check('hello 携带 schemaVersion / featureFlags / minimumClientVersion（iOS 兼容性协商）',
+      !!hello && hello.schemaVersion === 2 && isObj(hello.featureFlags) && hello.featureFlags.agentsAdapter === true && isStr(hello.minimumClientVersion),
+      hello && { sv: hello.schemaVersion, ff: hello.featureFlags && hello.featureFlags.agentsAdapter, mcv: hello.minimumClientVersion });
+    const snapMsg = await ws.waitFor(m => m.type === 'snapshot');
+    check('收到 snapshot', !!snapMsg && isObj(snapMsg.data));
+    if (snapMsg) {
+      bad = validateObject('snapshot', snapMsg.data, SPEC.snapshot)
+        .concat(validateObject('snapshot.overview', snapMsg.data.overview, SPEC.overview))
+        .concat(validateObject('snapshot.overview.farm', snapMsg.data.overview.farm, SPEC.farm))
+        .concat(validateObject('snapshot.overview.host', snapMsg.data.overview.host, SPEC.host))
+        .concat(validateObject('snapshot.overview.dispatch', snapMsg.data.overview.dispatch, SPEC.dispatch))
+        .concat(validateObject('snapshot.overview.agents', snapMsg.data.overview.agents, SPEC.agentCounts))
+        .concat(validateObject('snapshot.agentCounts', snapMsg.data.agentCounts, SPEC.agentCounts))
+        .concat(validateObject('snapshot.tasks', snapMsg.data.tasks, SPEC.taskListBlock))
+        .concat(validateObject('snapshot.system', snapMsg.data.system, SPEC.system));
+      snapMsg.data.agents.forEach((a, i) => bad.push(...validateObject('snapshot.agents[' + i + ']', a, SPEC.agent)));
+      snapMsg.data.tasks.items.forEach((t, i) => bad.push(...validateObject('snapshot.tasks.items[' + i + ']', t, SPEC.task)));
+      if (snapMsg.data.tasks.counts) bad.push(...validateObject('snapshot.tasks.counts', snapMsg.data.tasks.counts, SPEC.taskCounts));
+      check('iOS SnapshotData 模型字段全部匹配（' + snapMsg.data.agents.length + ' 成员 / ' + snapMsg.data.tasks.items.length + ' 任务）', bad.length === 0, bad);
+    }
+    ws.send({ type: 'ping', ts: 12345 });
+    const pong = await ws.waitFor(m => m.type === 'pong');
+    check('ping → pong（echo=' + (pong && pong.echo) + '）', !!pong && pong.echo === 12345);
+    ws.send({ type: 'resync' });
+    const snap2 = await ws.waitFor(m => m.type === 'snapshot' && m !== snapMsg);
+    check('resync → 重新下发 hello + snapshot', !!snap2 && isObj(snap2.data));
+    const hb = await ws.waitFor(m => m.type === 'heartbeat', ((hello && hello.heartbeatIntervalMs) || 15000) + 3000);
+    check('服务端周期心跳（heartbeat 帧，间隔 ' + ((hello && hello.heartbeatIntervalMs) || 15000) + 'ms）', !!hb);
+    ws.close();
+  } finally {
+    await server.close();
+  }
+
+  console.log('\n========================================');
+  console.log('契约校验结果：' + pass + ' 通过，' + fail + ' 失败');
+  if (fail) { console.log('失败项：'); failures.forEach(f => console.log('  - ' + f)); }
+  console.log('========================================');
+  process.exit(fail ? 1 : 0);
+}
+
+main().catch(e => { console.error('契约校验异常：', e); process.exit(3); });

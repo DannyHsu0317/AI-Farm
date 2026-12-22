@@ -1,0 +1,91 @@
+# AGENTS.md · 所有 AI 开发助手的统一入口
+
+本文件面向任何平台、任何模型的 AI 开发助手（Codex / Claude / Gemini / WorkBuddy / 豆包 / Cursor 等）。不依赖某个特定平台或厂商。开始改代码前，请按顺序读完本文件与交接包。
+
+## 1. 开工前必读（按顺序）
+
+1. 本文件 `AGENTS.md`；
+2. `docs/handover/HANDOVER.md`（接力入口、当前状态、高危区）；
+3. `docs/handover/` 其余文件：
+   `ARCHITECTURE.md`、`PROJECT_CONTEXT.md`、`AGENT_GUIDE.md`、`DEVELOPMENT_LOG.md`、`DECISIONS.md`、`KNOWN_ISSUES.md`、`SECURITY.md`、`BUILD_GUIDE.md`、`NEXT_AI_PROMPT.md`；
+4. `docs/AI_HANDOFF_GUIDE.md`（接力流程）、`docs/GIT_WORKFLOW.md`（分支规范）、`docs/ADAPTER_DEV.md`（扩展开发）；
+5. 需要安装/初始化时读 `INSTALL_AI.md` 与 `QUICKSTART.md`。
+
+> 不要只信文档：先核对 `git status` / `git log -3`、`ai_dispatch/package.json` 版本与实际代码，再动手。
+
+## 2. 项目架构（一句话）
+
+Windows Electron 桌面端（`ai_dispatch/`）是唯一的执行与调度中心；核心业务在 `src/core/`，IPC 在 `src/ipc.js`（白名单经 `src/preload.js`）；只读监控服务 `src/monitor/` 独立读取用户数据目录；iOS（`ios/AIFarmMonitor/`）通过 HTTPS/WSS 只读展示。详见 `docs/handover/ARCHITECTURE.md`。
+
+```
+渲染层 src/renderer/ ── preload 白名单 ── src/ipc.js ── src/core/*
+                                                     ├─ config.js     配置标准化 / 墓碑 / 密钥校验
+                                                     ├─ members.js    成员视图 / 运行态 / 分配规则
+                                                     ├─ tasks.js      任务状态机 / 依赖
+                                                     ├─ agents.js     统一 Agent Adapter (schemaVersion=2)
+                                                     ├─ models.js     Model Provider / 探针 / 用量 / Token 限额
+                                                     ├─ scheduler.js  规则打分推荐 / 调度配置
+                                                     ├─ platforms.js  平台适配器目录
+                                                     ├─ results/logger/bridge/mcp/ai
+                                                     └─ 用户数据：%APPDATA%\AI 调度台(-开发)\
+```
+
+## 3. 当前进度（v1.9.0，2026-12-22）
+
+- 已实现：动态 Agent 增删改启停与自定义字段；自定义模型服务商 CRUD；规则化智能调度中心（推荐 / 拆解 / 转交 / 重试 / 汇总）；平台适配器目录与用户级扩展；`ai-bootstrap.js` 安装初始化；隐私占位符脱敏；交接入口文档；`desktop-ci.yml`。
+- 测试基线：core 182 / monitor 131 / regression 117 / responsive 17 / check_swift 0 错误。
+- 部分实现 / 受外部条件阻塞：模型真实调用（无 API Key）、自动拆解与自动派发（需配置可用模型并启用）、iOS 真机编译签名。
+- 未实现：WorkBuddy 桌面窗口/截图/脚本执行、APNs 推送；不要伪造这些状态。
+
+## 4. 开发规范
+
+1. **增量修改、不推倒重写**：保留 Windows 桌面端、iOS 监控端、奶蛙视觉、任务/成员/结果/历史功能。
+2. **状态按事实**：未接入、未探测、未验证必须如实显示；禁止装饰性假按钮、假在线、假成功。
+3. **密钥不入库**：Provider 与成员配置只存环境变量名（`apiKeyEnv` / `env`），不存密钥值；不提交 `%APPDATA%` 数据、`.env`、证书、日志、构建产物。
+4. **服务端校验**：任务状态机、依赖、分配规则、Token 限额、Provider 校验必须在 IPC/核心层强制，不能只靠 UI。
+5. **安全边界**：监控服务只读（仅 GET），`models:call` 不自动执行 `tool_calls`，`preload.js` 是渲染层唯一出口；不要放宽。
+6. **新增字段兼容**：改成员/任务/Adapter 字段要同步 `normalize / denormalize / upgradeMembers`、默认配置、渲染层、测试，并保证 iOS `Models.swift` 兼容解码。
+7. **平台适配不虚构能力**：新平台若没有公开接口，只能标注手动交接或"未接入"；不得凭配置文件声称可自动控制。
+8. **不改本机用户真实数据**：测试用开发目录 `%APPDATA%\AI 调度台-开发` 或临时目录；不删除 `%APPDATA%\AI 调度台`。
+
+## 5. 测试方法（提交前必须执行）
+
+```powershell
+cd ai_dispatch
+node tests/core.test.js                       # 182 项，无需应用
+$env:OPENSSL_BIN="<PortableGit>\usr\bin\openssl.exe"; node tests/monitor.test.js   # 131 项
+npm start -- --remote-debugging-port=19230    # 启动开发实例（另开终端）
+node tests/regression.test.js                 # 117 项，CDP 19230
+node tests/responsive.test.js                 # 17 项，CDP 19230
+cd ..; node ios/tools/check_swift.js          # Swift 静态自检
+node ios/tools/gen-xcodeproj.js               # 增删 Swift 文件后必须重跑
+node ai_dispatch/scripts/ai-bootstrap.js check
+```
+
+- 测试数字只增不减；新增功能要同步补测试。
+- 集成测试会创建并删除临时任务、读写开发用户数据目录，属预期。
+- 改完代码后可 `node --check` 检查语法；不要只跑静态检查就宣称运行通过。
+
+## 6. 历史决策、已知问题与未完成项
+
+- 重要决策见 `docs/handover/DECISIONS.md`（Windows 执行中心、iOS 只读、Tailscale、统一 Adapter、Provider 解耦、数据在仓库外、手动交接优先、不伪造能力）。
+- 已知问题见 `docs/handover/KNOWN_ISSUES.md`；未完成项包括：iOS 云构建首跑与真机、真实模型 API 调用验证、Native Bridge 高危能力、APNs、Git 历史脱敏/重写决定、LICENSE 与素材授权。
+- 历史敏感项：早期 Git 提交含真实内网 IP/路径（当前工作树已脱敏），公开前需用户拍板是否重建历史；不要擅自 push 或公开。
+
+## 7. 每次开发结束后的必做动作
+
+1. 跑完全部相关测试，记录实际数字；
+2. 更新开发日志：`docs/handover/DEVELOPMENT_LOG.md`；
+3. 更新交接状态：`docs/handover/HANDOVER.md`（版本、Git、测试基线、待办）及受影响的 `KNOWN_ISSUES.md` / `DECISIONS.md` / `ARCHITECTURE.md`；
+4. 更新 `ai_dispatch/docs/CHANGELOG.md`（只写真实变更）；
+5. 如改动版本号，同步 `ai_dispatch/package.json` 与 `package-lock.json`；
+6. 跑隐私扫描（无真实 IP/密钥/Token/证书/个人数据），在本地分支 `git commit`；
+7. 在回复中列出：实际测试结果、改动文件、遗留问题、需要用户确认的事项。未经确认不 push、不公开。
+
+## 8. 高危区（不要随意改）
+
+- `src/core/tasks.js` 状态机与白名单、`src/core/agents.js` 三态契约、`src/core/models.js` 的 `tool_calls` 不自动执行；
+- `src/monitor/server.js` 只读语义与鉴权、文件预览白名单；
+- `src/preload.js` 白名单；
+- iOS `Models.swift` 旧字段兼容；
+- 用户真实数据目录 `%APPDATA%\AI 调度台`。

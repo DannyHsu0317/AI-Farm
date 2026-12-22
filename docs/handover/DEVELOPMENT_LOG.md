@@ -1,0 +1,172 @@
+# DEVELOPMENT_LOG · 完整开发日志
+
+> 交接文件 · 依据 git 历史（commit `1cbf1bc`）与当日开发记录整理
+> 每个阶段的文件清单均已与仓库实际路径核对
+
+---
+
+## v1.6.0（2026-12-22，交接起点之前的原始版本）
+
+**主题：新增第 6 名成员 Meta Muse（外部 AI Agent）**
+
+- 成员配置新字段：`id / capabilities / suitableFor / notSuitableFor`，
+  `config.js` 的 `normalizeMember / denormalizeMember / upgradeMembers` 全链路兼容旧配置。
+- 展示状态 `AGENT_STATE`（未连接/在线/执行中/等待授权/执行失败/异常）+ `agentStateOf()`：
+  按事实推导，绝不伪造在线。Meta Muse 无公开 API，恒为"未连接"。
+- 任务记录新字段：`assignedAt / finishedAt / failReason / authRecord`。
+- 分配规则（适合/不适合 + 新建任务拦截）、网页入口（仅 https）。
+- 文件：`src/core/{config,members,tasks}.js`、`src/ipc.js`、`src/preload.js`、
+  `src/main.js`（折叠窗）、`src/renderer/{app,components,pages,styles}.*`、
+  `config/members.default.json`、`assets/naiwa/members/meta_muse.png`。
+- 测试基线：单元 112 + 集成 70 + 视觉 17 = 199。
+
+## v1.7.0（2026-12-22）
+
+**主题：只读监控服务 + iOS 原生端骨架**
+
+**为什么做**：任务书要求"Windows 执行、iPhone 只读监督"。选择在现有 Electron 项目内
+新增独立监控服务（而不是把 Electron 暴露到网络），是因为：a) 不依赖 Electron 就能跑
+（Node 单进程，可开机自启）；b) 从进程层面保证只读（服务代码里根本没有写接口）；
+c) 用户数据目录只读访问，避免与桌面端写锁冲突。
+
+**新增模块与文件**：
+- `src/monitor/config.js` —— 监控配置（令牌自动生成、TLS 加载、bind 解析）
+- `src/monitor/ws.js` —— 手写 RFC6455 帧（encode/decode），不引第三方库
+- `src/monitor/store.js` —— 只读数据访问层：复用 `src/core` 的语义读成员/项目/历史，
+  生成 overview/agents/tasks/logs/history/results/system 视图；数据新鲜度四态判定
+- `src/monitor/server.js` —— HTTPS/WSS 服务：Bearer 令牌（常量时间比较）、失败限流、
+  只读强制（非 GET 405）、文件预览（白名单目录 + realpath 防穿越）
+- `src/monitor/heartbeat.js` —— 供 Electron 主进程写心跳文件（5s）
+- `scripts/monitor-cert.js` —— 自签名证书（SAN 含 Tailscale/LAN IP/主机名），缺证书拒绝启动
+- `scripts/monitor-autostart.ps1` —— 开机自启（startup 模式 VBS / task 模式计划任务）
+- `start-monitor.bat` —— 免安装启动（自动找 Node）
+- `main.js / ipc.js` —— 集成心跳写入（启动写、5s 刷、退出清理）
+- **iOS 工程** `ios/AIFarmMonitor/`：SwiftUI 19 文件（6 页面 + 详情 + 预览 + 设置）、
+  Assets.xcassets（AppIcon/头像/状态形象）、Info.plist、Config/*.xcconfig、
+  ExportOptions-*.plist、README.md；`ios/tools/` 三个工具
+  （`gen-xcodeproj.js` 手写 pbxproj 生成器、`build_assets.py` 资源生成、`check_swift.js` 静态自检）
+- `package.json` —— 打包清单加入 monitor 相关文件；`extraResources: monitor-src/`
+
+**技术决策**：iOS 端不做证书绕过（依赖系统安装并信任 server.cer）；
+监控 TLS 缺证书直接拒绝启动，绝不回退明文。
+
+**测试**：新增 `tests/monitor.test.js` 117 项（真实 HTTP/HTTPS/WS）；iOS 契约校验 35 项。
+
+**遗留**：iOS 未编译（无 Xcode）；自启脚本 task 模式未实测。
+
+## v1.8.0（2026-12-22，AI Farm 2.0，当前版本）
+
+**主题：统一 Agent Adapter · 六个成员工作台 · 模型服务层 · 版本化 API**
+
+### 阶段 1 项目审查
+- 新增 `ai_dispatch/docs/18_AI Farm 2.0 项目审查报告与实施计划.md`。
+- **修正**：该文档对 GPT 的接入描述（"官方接口，有 url+model"）与实际默认配置不符——
+  实际上 6 名成员默认全部 `mode=manual`、无任何 API 配置。以本交接 AGENT_GUIDE 为准。
+
+### 阶段 2 统一数据架构
+- **新增 `src/core/agents.js`**：统一 Agent Adapter（schemaVersion=2）。
+  设计原因：三种状态不能合并成一个"在线"——模型服务可用性、平台连接、执行环境
+  各自独立判定（`modelStatusOf / connectionTypeOf / executionEnvironmentStatusOf`），
+  权限范围 `permissionScopeOf` 由 permission（只读/可编辑/管理员）推导出
+  READ/ANALYZE/EXECUTE/APPROVE。
+- `src/core/config.js`：TASK 增加 `CANCELLED`；新增 `PERMISSION_SCOPE`。
+- `src/core/tasks.js`：`taskType / parentTaskId / dependsOn` 进 PATCHABLE 白名单；
+  `dependenciesReady()` 依赖检查；取消状态流转规则。
+- `src/ipc.js`：`task:update` 服务端强制状态机校验；`handoff:mark` / `member:dispatch`
+  派发前强制依赖检查——**放在服务端而不是 UI，是防止渲染层绕过**。
+
+### 阶段 3 六个成员工作台
+- `src/renderer/pages.js`：`renderWorkbench()`（14 类信息区块）+ `WB_BUTTONS` 按钮表
+  （`kind:'real'` 真实功能 / `kind:'na'` 未接入 + 原因文案）；`renderModels()`。
+- `src/renderer/app.js`：工作台动作（智能分配/并行管理/协作关系/返工/报告生成/
+  决策记录/授权记录/跟进/轨迹/成员切换）+ 模型页交互；`DATA.adapters`。
+- `index.html`：导航新增两页；`styles.css`：`.btn.na` + `.nabadge`（灰色虚线 + 未接入徽标）。
+- 设计原因：任务书禁止"装饰性假按钮"——所有未实现能力必须可见、可点击、如实说明原因。
+
+### 阶段 4 版本化监控 API
+- `src/monitor/server.js`：`/api/v1/monitor/*` 路由（复用旧实现，响应注入
+  `apiVersion/schemaVersion/featureFlags`）；`agents/{id}` 与 `agents/{id}/capabilities`；
+  WS hello 附版本信息；旧路径保持兼容（不注入版本字段）。
+- `src/monitor/store.js`：`adapters()` / `agentById()`（引用 `src/core/agents.js`，
+  安装包内 `resources/monitor-src/core/` 同步包含）。
+- `tests/monitor.test.js`：新增第 14 节 14 项。
+
+### 阶段 5 iOS 同步升级
+- `ios/AIFarmMonitor/Models/Models.swift`：`AgentAdapter / UsageStatistics /
+  CapabilitiesResponse / FeatureFlags`；`Agent` 增加三态字段；`FarmTask` 增加
+  taskType/parentTaskId/dependsOn；`TaskCounts` 自定义解码兼容两种统计命名
+  （summarize 原始命名 vs overview 归一化命名——这是踩坑点）。
+- `Services/APIClient.swift`：`getV1`（`/api/v1/monitor` 前缀）+ `agentDetailV1 / capabilities`。
+- `App/FarmStore.swift`：hello 解析 schemaVersion/featureFlags。
+- `Views/*`：三态状态展示、已取消状态、成员详情权限范围、任务详情父子/依赖行。
+- `ios/tools/gen-xcodeproj.js` 重新生成 pbxproj；`check_swift.js` 0 错误；
+  `api_contract_check.js` 扩到 44 项（v1 + hello 协商 + 旧路径兼容断言）。
+
+### 阶段 6 模型服务层
+- **新增 `src/core/models.js` + `config/models.default.json`**：
+  Provider 注册表（glm/deepseek/openai/gemini 官方地址，`apiKeyEnv` 只存环境变量名）；
+  `probeProvider`（无密钥→"未配置密钥"，不发网络请求；401/403→"密钥无效"）；
+  `callModel`（超时/重试/OpenAI 兼容协议）；用量审计 `data/model-usage.json`；
+  **Function Calling 只透传 tools、只上报 tool_calls，绝不自动执行**——
+  执行权归调度中心/人工，这是安全边界。
+- `src/ipc.js`：`models:list/probe/call/save/usage`；`agents:adapter`。
+- `src/preload.js`：对应 6 个白名单方法。
+- 设计原因：模型可切换（业务不写死模型名）；GLM 是开发辅助模型不是第 7 个 Agent；
+  密钥只存环境变量名与既有成员配置（env 字段）约定一致。
+
+### 阶段 7 双端联调（真实环境实测）
+- 安装版 1.8.0 启动 → 心跳文件 → 监控服务 →
+  `https://<TAILSCALE_IP>:8443` v1 REST 200（farm=ok / dispatch.running=true / stale=false）；
+  WSS 握手 101 → hello（schemaVersion=2）→ snapshot。
+
+### 阶段 8 打包交付
+- 版本 1.8.0；electron-builder 重新打包；静默安装并核验 asar；
+  归档 zip、配置备份 v1.8.0、docs/17、CHANGELOG/README.txt/DELIVERY/tests/README 更新。
+- 踩坑记录：NSIS 升级需先退应用（自启会锁 exe/asar 导致覆盖跳过）；
+  旧卸载注册表项损坏会 exit=2；PowerShell 5.1 中文 .ps1 需 UTF-8 BOM、VBS 需 Unicode 编码；
+  回归测试基线断言改为相对比较，避免测试残留数据互相污染。
+
+## 测试结果（当前基线，全部实测通过）
+
+| 套件 | 数量 |
+| --- | --- |
+| core.test.js | 182（v1.9.0 更新；v1.8.0 为 143） |
+| regression.test.js（CDP 集成，28 组） | 117（v1.9.0 更新；v1.8.0 为 99） |
+| responsive.test.js | 17 |
+| monitor.test.js（含 v1 API） | 131 |
+| ios/tools/api_contract_check.js（契约） | 44（需监控服务运行，v1.9.0 本轮未重跑） |
+| ios/tools/check_swift.js（静态自检） | 0 错误 0 警告 |
+
+## v1.9.0（2026-12-22，开源交付准备与开放式多 AI 平台增量）
+
+**主题：动态 Agent · 自定义模型服务商 · 智能调度中心 · 平台适配器目录 · AI 自主安装 · 隐私脱敏 · 交付文档**
+
+**为什么做**：项目从个人专用六成员调度台升级为任何用户可自行安装、配置、扩展的开源协作平台；先完成 GitHub 交付准备，保留现有桌面端/iOS/奶奶视觉与任务、成员、结果、历史功能，不做推倒重写。
+
+**主要改动**：
+- 动态 Agent：`config.js` 新增 `providerId / specialties / taskTypes / platform / schedulingPriority / maxConcurrency / costLimit` 标准化与删除墓碑 `_deleted`；`project.js` 持久化墓碑；`ipc.js` 新增 `member:create/update/delete/pickAvatar`（改名迁移任务负责人、删除有活动任务拒绝、头像仅内置路径或 ≤300KB 受限 data URL）；`preload.js` 暴露；渲染层成员页/设置页新增新增/编辑/删除/启停 UI。`members.default.json` 六成员补齐新字段作为默认示例。
+- 模型服务商：`models.js` 空 `providers: []` 不再回退默认；新增 `validateProvider`（https/本机回环 http、`apiKeyEnv` 拒绝疑似密钥值且不回显、ID 校验）；`models:save` 支持新增/编辑/删除（被 Agent 引用拒绝删除）；`models:call` 强制成员月度 Token 限额与单次 `maxTokens` 截断；用量记录增加成员维度。渲染层「模型服务」支持 Provider 新增/编辑/删除，只填环境变量名。
+- 智能调度中心：新增 `src/core/scheduler.js` + `config/scheduler.default.json`；规则打分（任务类型/专业领域/能力标签/适合任务/优先级/总调度官/当前负载），排除停用、命中 `notSuitableFor`、并发已满、月度 Token 超限、全局并行上限满；新增 `scheduler:get/save/recommend` IPC 与设置页「调度中心」；派发区「智能分配」改为调用规则推荐。
+- 任务能力：`task:split`（串行链式依赖/并行、可自动推荐负责人、可为总调度官生成汇总子任务）、`task:transfer`（校验目标/规则，活动任务重置空闲）、`task:retry`（失败/取消→空闲并累加 `retryCount`）、`project:aggregate`（只读生成汇总 Markdown 到 `02_输出_可写`）；派发区 UI 增加汇总/拆解/转交/重试入口。
+- 平台扩展：新增 `src/core/platforms.js` + `config/platforms.default.json`（内置 openai-compatible-api / workbuddy-cli / local-client / web-manual / manual；只允许真实 `connectionType`，未知协议拒绝；支持用户级 `%APPDATA%\AI 调度台(-开发)\platforms.json`）；新增 `platforms:list/add` IPC 与 preload。
+- AI 自主安装：新增 `ai_dispatch/scripts/ai-bootstrap.js`（`check` / `template` / `init`，支持 `--input|--stdin`、`--dry-run`、`--force`、`--mode dev|installed`、`--user-data-dir`），校验环境、生成成员/服务商/调度配置与 `scheduling-plan.md`，不写密钥，已有配置默认拒绝覆盖，force 时备份。`package.json` 升 1.9.0 并增加 `bootstrap:*`、`test:*`、`swift`、`gen:xcodeproj` 脚本。
+- 隐私与清理：工作区 19 个文件 48 处真实内网 IP/主机名/用户名替换为占位符；测试监控 IP 改为测试专用地址；移除遗留运行数据 `ai_dispatch/agents.json`、`ai_dispatch/projects.json` 与 `main.js` 根目录迁移逻辑；取消跟踪 `.miora` 与 `.workbuddy/`；`.gitignore` 增补 `*.miora`、`.workbuddy/`。
+- CI：新增 `.github/workflows/desktop-ci.yml`（windows-latest 跑 core/monitor/Swift 静态检查，手动触发打包）；保留 `ios-build.yml`。
+- 文档：新增根 `README.md`、`AGENTS.md`、`INSTALL_AI.md`、`QUICKSTART.md` 与 `docs/{COLLEAGUE_GUIDE,FIRST_RUN_SETUP,AI_HANDOFF_GUIDE,GIT_WORKFLOW,OPEN_SOURCE_CHECKLIST,ADAPTER_DEV}.md`；更新本交接包与 `CHANGELOG.md`。
+- 测试：core 新增动态 Agent/调度/平台目录/bootstrap 用例（182 通过）；regression 新增第 27 组动态 Agent/Provider/调度/拆解/转交/重试/汇总与第 28 组页面入口（117 通过）；monitor 131 通过；responsive 17 通过；check_swift 0 错误。
+
+**未完成/待确认**：Git 历史早期提交仍含脱敏前真实内网地址文本（需所有者决定是否重建历史）；LICENSE、奶蛙素材公开授权、署名/appId 待确认；未推送 GitHub、未公开；iOS 云构建未首跑；无真实模型 Key，自动拆解/自动派发与模型网络调用未真实验证；未重新打包安装版。
+
+## 已知遗留问题
+
+见 `docs/handover/KNOWN_ISSUES.md`（iOS 编译/真机未验证、模型无密钥未验证、
+Native Bridge 能力未实现、Meta Muse 平台不可达、自启 task 模式未实测、
+docs/18 存在一处与实际配置不符的描述）。
+
+## v1.9.0 干净发行版本整理（2026-12-22）
+
+- 原始项目与原始 Git 历史完整保留、未修改；另建独立目录 `AI-Farm`，从工作区复制经筛选的 v1.9.0 源代码、iOS 工程、测试、配置默认值、运行所需奶蛙素材与文档入口。
+- 排除：个人用户数据、旧运行项目资料 `ai_dispatch/projects/`、旧备份 `ai_dispatch/backup/` 与 `legacy/`、运行日志 `ai_dispatch/logs/`、旧内部文档 `ai_dispatch/docs/00–18` / `DELIVERY.md` / `README.txt` / `ASSETS_DELIVERY.md`、`.workbuddy/`、构建产物、`dist/`、归档 zip、原始素材合集与来源清单。
+- 脱敏：文档路径统一为 `AI-Farm`，示例项目重命名为「示例项目」(`sample-project`)，移除文档中的组织标识/历史残留（`package.json` 的 author/appId 保留待所有者确认）；移除构建清单中对不随发行版分发的 README.txt / source_manifest.xlsx 的引用。
+- 使用全新 `git init` 建立独立仓库，分支 `main`，单一 v1.9.0 提交并打标签 `v1.9.0`；不继承旧历史。
+- 发行版本重新运行自动化测试（结果见 `HANDOVER.md`）；未配置真实模型 API Key，iOS 云构建与真机仍未验证。
