@@ -85,18 +85,23 @@ async function main() {
 
   console.log('\n--- 3. 云端队列 API 按成员权限过滤 ---');
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-farm-ws-test-'));
-  const token = 'ws-test-token-123456';
+  const crypto = require('crypto');
+  const admTok = 'adm-' + crypto.randomBytes(12).toString('hex');
+  const engTok = 'eng-' + crypto.randomBytes(12).toString('hex');
+  const accTok = 'acc-' + crypto.randomBytes(12).toString('hex');
+  const memberTokens = {};
+  memberTokens[engTok] = { memberId: 'husband', accessRole: 'member', workspace: 'engineering' };
+  memberTokens[accTok] = { memberId: 'wife', accessRole: 'member', workspace: 'accounting' };
   let srv = null;
   try {
-    srv = await createCloudServer({ token, dataDir: tmpDir, host: '127.0.0.1', port: 0, sweepMs: 60000 });
+    srv = await createCloudServer({ token: admTok, memberTokens, dataDir: tmpDir, host: '127.0.0.1', port: 0, sweepMs: 60000 });
     srv.queue.create({ title: '工程队列任务', workspace: 'engineering' });
     srv.queue.create({ title: '会计队列任务', workspace: 'accounting' });
     srv.queue.create({ title: '共享队列任务', workspace: 'shared' });
 
-    const h = { Authorization: 'Bearer ' + token };
-    const rAdmin = await getJson(srv.url + '/api/tasks?viewerRole=admin', h);
-    const rEng = await getJson(srv.url + '/api/tasks?viewerRole=member&viewerWorkspace=engineering', h);
-    const rAcc = await getJson(srv.url + '/api/tasks?viewerRole=member&viewerWorkspace=accounting', h);
+    const rAdmin = await getJson(srv.url + '/api/tasks', { Authorization: 'Bearer ' + admTok });
+    const rEng = await getJson(srv.url + '/api/tasks', { Authorization: 'Bearer ' + engTok });
+    const rAcc = await getJson(srv.url + '/api/tasks', { Authorization: 'Bearer ' + accTok });
     ok('队列 API: admin 看 3 条', rAdmin.status === 200 && rAdmin.json.tasks.length === 3);
     ok('队列 API: engineering member 看 2 条且无 accounting', rEng.json.tasks.length === 2 && !rEng.json.tasks.some(t => t.workspace === 'accounting'));
     ok('队列 API: accounting member 看 2 条且无 engineering', rAcc.json.tasks.length === 2 && !rAcc.json.tasks.some(t => t.workspace === 'engineering'));

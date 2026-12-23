@@ -13,7 +13,8 @@ async function main() {
     `  监听地址：${srv.url}`,
     `  数据目录：${srv.dataDir}`,
     `  队列文件：${srv.queueFile}`,
-    '  鉴权方式：Authorization: Bearer <AI_FARM_TOKEN>（令牌已从环境变量读取，不在日志中打印）',
+    `  已加载令牌身份数：${srv.principalCount}`,
+    '  鉴权方式：Authorization: Bearer <token>（按 AI_FARM_MEMBER_TOKENS / AI_FARM_TOKEN 识别身份，不打印令牌）',
     ''
   ].join('\n'));
 

@@ -6,7 +6,7 @@ const os = require('os');
 const path = require('path');
 const http = require('http');
 
-const { timingSafeTokenEqual, extractBearerToken } = require('../src/server/auth');
+const { timingSafeTokenEqual, extractBearerToken, parseMemberTokens } = require('../src/server/auth');
 const { TaskQueue, QUEUE_STATUS } = require('../src/server/queue');
 const { createCloudServer } = require('../src/server/server');
 
@@ -73,14 +73,24 @@ async function main() {
     console.log('\n--- 2. 未配置令牌拒绝启动 ---');
     let refused = false;
     const prevEnvToken = process.env.AI_FARM_TOKEN;
+    const prevMemberTokens = process.env.AI_FARM_MEMBER_TOKENS;
     delete process.env.AI_FARM_TOKEN;
+    delete process.env.AI_FARM_MEMBER_TOKENS;
     try {
-      await createCloudServer({ token: '', dataDir: tmpDir, port: 0 });
+      await createCloudServer({ token: '', memberTokens: '', dataDir: tmpDir, port: 0 });
     } catch (e) {
-      refused = /AI_FARM_TOKEN/.test(String(e.message || ''));
+      refused = /AI_FARM_MEMBER_TOKENS|AI_FARM_TOKEN/.test(String(e.message || ''));
+    }
+    let badJsonRefused = false;
+    try {
+      parseMemberTokens('{not-json', '');
+    } catch (e) {
+      badJsonRefused = /JSON/.test(String(e.message || ''));
     }
     if (prevEnvToken !== undefined) process.env.AI_FARM_TOKEN = prevEnvToken;
-    ok('无 AI_FARM_TOKEN 拒绝启动', refused);
+    if (prevMemberTokens !== undefined) process.env.AI_FARM_MEMBER_TOKENS = prevMemberTokens;
+    ok('无 AI_FARM_MEMBER_TOKENS/AI_FARM_TOKEN 拒绝启动', refused);
+    ok('非法 AI_FARM_MEMBER_TOKENS JSON 拒绝启动', badJsonRefused);
 
     console.log('\n--- 3. HTTP 接口鉴权 ---');
     srv = await createCloudServer({
@@ -266,6 +276,90 @@ async function main() {
     leaseQueue.start(lcan.id, { workerId: 'w3', leaseToken: lcl3.leaseToken });
     const lcanRes = leaseQueue.cancel(lcan.id, { reason: 'abort' });
     ok('running → cancelled 成功并清空租约', lcanRes.ok && lcanRes.task.status === 'cancelled' && lcanRes.task.leaseToken === null);
+
+    console.log('\n--- 7. 按成员令牌鉴权与工作区隔离（AI_FARM_MEMBER_TOKENS）---');
+    await srv.close();
+    const crypto = require('crypto');
+    const engTok = 'eng-' + crypto.randomBytes(12).toString('hex');
+    const accTok = 'acc-' + crypto.randomBytes(12).toString('hex');
+    const legacyTok = 'leg-' + crypto.randomBytes(12).toString('hex');
+    const memberMap = {};
+    memberMap[engTok] = { memberId: 'husband', accessRole: 'member', workspace: 'engineering' };
+    memberMap[accTok] = { memberId: 'wife', accessRole: 'member', workspace: 'accounting' };
+    const authDir = path.join(tmpDir, 'member-auth');
+    fs.mkdirSync(authDir, { recursive: true });
+    srv = await createCloudServer({
+      memberTokens: JSON.stringify(memberMap),
+      token: legacyTok,
+      dataDir: authDir,
+      host: '127.0.0.1',
+      port: 0,
+      sweepMs: 60000
+    });
+    const hEng = { Authorization: 'Bearer ' + engTok };
+    const hAcc = { Authorization: 'Bearer ' + accTok };
+    const hAdm = { Authorization: 'Bearer ' + legacyTok };
+
+    const hzEng = await request(srv.url + '/healthz', { headers: hEng });
+    ok('healthz 返回令牌识别出的成员身份', hzEng.status === 200 && hzEng.json.memberId === 'husband' && hzEng.json.workspace === 'engineering');
+
+    // 无令牌 401
+    const noTok = await request(srv.url + '/api/tasks');
+    ok('成员模式无令牌 → 401', noTok.status === 401);
+
+    // 成员创建任务强制落入自身工作区
+    const mEngCreate = await request(srv.url + '/api/tasks', {
+      method: 'POST', headers: hEng, body: { title: '工程BOM任务' }
+    });
+    ok('engineering member 创建任务强制 workspace=engineering 且记录 createdBy',
+      mEngCreate.status === 201 && mEngCreate.json.task.workspace === 'engineering' && mEngCreate.json.task.createdBy === 'husband');
+
+    // member 试图在其他工作区建任务 -> 403
+    const mEngCrossCreate = await request(srv.url + '/api/tasks', {
+      method: 'POST', headers: hEng, body: { title: '越权建会计任务', workspace: 'accounting' }
+    });
+    ok('member 跨工作区创建任务被拒（403）', mEngCrossCreate.status === 403);
+
+    // accounting member 建任务
+    const mAccCreate = await request(srv.url + '/api/tasks', {
+      method: 'POST', headers: hAcc, body: { title: '报销审核任务', workspace: 'accounting' }
+    });
+    ok('accounting member 正常建自身工作区任务', mAccCreate.status === 201 && mAccCreate.json.task.workspace === 'accounting');
+
+    // admin 可在任意工作区建任务
+    const admShared = await request(srv.url + '/api/tasks', {
+      method: 'POST', headers: hAdm, body: { title: '共享公告', workspace: 'shared' }
+    });
+    ok('AI_FARM_TOKEN 向后兼容 admin 可在任意工作区建任务', admShared.status === 201 && admShared.json.task.workspace === 'shared');
+
+    // 列表隔离
+    const engList = await request(srv.url + '/api/tasks', { headers: hEng });
+    const accList = await request(srv.url + '/api/tasks', { headers: hAcc });
+    const admList = await request(srv.url + '/api/tasks', { headers: hAdm });
+    ok('engineering member 仅看到 engineering + shared', engList.json.tasks.length === 2 && !engList.json.tasks.some(t => t.workspace === 'accounting'));
+    ok('accounting member 仅看到 accounting + shared', accList.json.tasks.length === 2 && !accList.json.tasks.some(t => t.workspace === 'engineering'));
+    ok('admin 可见全部 3 条任务', admList.json.tasks.length === 3);
+
+    // 伪造参数被拒（403）
+    const spoofRole = await request(srv.url + '/api/tasks?viewerRole=admin', { headers: hEng });
+    const spoofWs = await request(srv.url + '/api/tasks?viewerWorkspace=accounting', { headers: hEng });
+    const spoofFilter = await request(srv.url + '/api/tasks?workspace=accounting', { headers: hEng });
+    const spoofMember = await request(srv.url + '/api/tasks?memberId=wife', { headers: hEng });
+    ok('伪造 viewerRole=admin 被拒（403）', spoofRole.status === 403);
+    ok('伪造 viewerWorkspace=accounting 被拒（403）', spoofWs.status === 403);
+    ok('越权筛选 workspace=accounting 被拒（403）', spoofFilter.status === 403);
+    ok('伪造 memberId 被拒（403）', spoofMember.status === 403);
+
+    // 跨工作区单任务 GET/claim/cancel 被拒（403）
+    const accTaskId = mAccCreate.json.task.id;
+    const crossGet = await request(srv.url + `/api/tasks/${accTaskId}`, { headers: hEng });
+    const crossClaim = await request(srv.url + `/api/tasks/${accTaskId}/claim`, {
+      method: 'POST', headers: hEng, body: { workerId: 'eng-worker' }
+    });
+    const crossCancel = await request(srv.url + `/api/tasks/${accTaskId}/cancel`, {
+      method: 'POST', headers: hEng, body: { reason: 'no' }
+    });
+    ok('跨工作区 GET/claim/cancel 全部返回 403', crossGet.status === 403 && crossClaim.status === 403 && crossCancel.status === 403);
   } finally {
     if (srv) await srv.close();
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }

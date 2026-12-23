@@ -1,24 +1,29 @@
 // AI Farm Cloud Server · 纯 Node HTTP 任务队列服务
 //
-// 接口清单（全部要求 Authorization: Bearer <AI_FARM_TOKEN>）：
-//   GET  /healthz                  健康检查与队列统计
-//   POST /api/tasks                创建任务
-//   GET  /api/tasks                列表（支持 status / workspace / tier / workerId / owner）
-//   GET  /api/tasks/:id            查看单任务
-//   POST /api/tasks/claim          领取队首待处理任务
-//   POST /api/tasks/:id/claim      指定领取某个待处理任务
-//   POST /api/tasks/:id/start      标记任务开始执行（claimed -> running）
-//   POST /api/tasks/:id/heartbeat  租约续期
-//   POST /api/tasks/:id/result     回传结果（done / failed）
-//   POST /api/tasks/:id/cancel     取消任务
+// 鉴权（按令牌认人，服务端强制隔离）：
+//   - AI_FARM_MEMBER_TOKENS（JSON）：映射 <token> -> { memberId, accessRole, workspace }
+//   - AI_FARM_TOKEN（向后兼容）：映射为 admin 身份
+//   - 两者都未设置时拒绝启动
+//
+// 接口清单（全部要求 Authorization: Bearer <token>）：
+//   GET  /healthz                  健康检查与当前身份可见队列统计
+//   POST /api/tasks                创建任务（member 强制落入所属工作区；admin 可指定任意工作区）
+//   GET  /api/tasks                列表（按令牌身份过滤；member 伪造越权参数返回 403）
+//   GET  /api/tasks/:id            查看单任务（越权 403）
+//   POST /api/tasks/claim          领取队首待处理任务（按令牌可见范围）
+//   POST /api/tasks/:id/claim      指定领取某个待处理任务（越权 403）
+//   POST /api/tasks/:id/start      标记任务开始执行（claimed -> running，越权 403）
+//   POST /api/tasks/:id/heartbeat  租约续期（越权 403）
+//   POST /api/tasks/:id/result     回传结果（done / failed，越权 403）
+//   POST /api/tasks/:id/cancel     取消任务（越权 403）
 'use strict';
 
 const http = require('http');
 const path = require('path');
 
 const bridge = require('../core/bridge');
-const { canAccessWorkspace } = require('../core/workspaces');
-const { verifyBearerRequest } = require('./auth');
+const { canAccessWorkspace, normalizeAccessRole, normalizeWorkspace } = require('../core/workspaces');
+const { parseMemberTokens, authenticateRequest } = require('./auth');
 const { TaskQueue } = require('./queue');
 
 const MAX_BODY_BYTES = 1024 * 1024; // 1 MB
@@ -48,6 +53,7 @@ function readJsonBody(req) {
       if (size > MAX_BODY_BYTES) {
         aborted = true;
         reject(Object.assign(new Error('请求体超过 1 MB 上限'), { status: 413 }));
+        req.destroy();
         return;
       }
       chunks.push(chunk);
@@ -67,7 +73,7 @@ function readJsonBody(req) {
       }
     });
     req.on('error', err => {
-      if (!aborted) reject(Object.assign(err, { status: 400 }));
+      if (!aborted) reject(Object.assign(new Error('请求读取失败'), { status: 400 }));
     });
   });
 }
@@ -77,9 +83,36 @@ function decodeSegment(seg) {
 }
 
 /**
+ * 校验非 admin 调用者是否伪造了与令牌身份不一致的查询参数或工作区参数。
+ * 拒绝则返回 { ok: false, error }。
+ */
+function checkQueryIdentity(principal, q) {
+  if (principal.accessRole === 'admin') return { ok: true };
+
+  const vr = q.get('viewerRole');
+  if (vr !== null && vr !== '' && normalizeAccessRole(vr) !== principal.accessRole) {
+    return { ok: false, error: 'Forbidden: viewerRole 与令牌身份不一致' };
+  }
+  const vw = q.get('viewerWorkspace');
+  if (vw !== null && vw !== '' && normalizeWorkspace(vw) !== principal.workspace) {
+    return { ok: false, error: 'Forbidden: viewerWorkspace 与令牌所属工作区不一致' };
+  }
+  const qMember = q.get('memberId');
+  if (qMember !== null && qMember !== '' && String(qMember).trim() !== principal.memberId) {
+    return { ok: false, error: 'Forbidden: memberId 与令牌身份不一致' };
+  }
+  const ws = q.get('workspace');
+  if (ws !== null && ws !== '' && !canAccessWorkspace(principal, ws)) {
+    return { ok: false, error: 'Forbidden: 无权访问该工作区' };
+  }
+  return { ok: true };
+}
+
+/**
  * 创建并启动纯 Node HTTP 任务队列服务。
  * @param {object} [options]
- * @param {string} [options.token] 缺省读 process.env.AI_FARM_TOKEN；为空时拒绝启动
+ * @param {string|object} [options.memberTokens] 缺省读 process.env.AI_FARM_MEMBER_TOKENS
+ * @param {string} [options.token] 向后兼容的 admin 令牌，缺省读 process.env.AI_FARM_TOKEN
  * @param {string} [options.dataDir] 缺省走 bridge.resolveUserDataDir()
  * @param {string} [options.host] 缺省读 process.env.AI_FARM_HOST || '127.0.0.1'
  * @param {number} [options.port] 缺省读 process.env.AI_FARM_PORT || 8787
@@ -89,10 +122,9 @@ function decodeSegment(seg) {
  */
 async function createCloudServer(options) {
   const o = options || {};
-  const token = String(o.token !== undefined ? o.token : (process.env.AI_FARM_TOKEN || '')).trim();
-  if (!token) {
-    throw new Error('缺少访问令牌：请设置环境变量 AI_FARM_TOKEN');
-  }
+  const rawMemberTokens = o.memberTokens !== undefined ? o.memberTokens : process.env.AI_FARM_MEMBER_TOKENS;
+  const legacyToken = o.token !== undefined ? o.token : process.env.AI_FARM_TOKEN;
+  const tokenEntries = parseMemberTokens(rawMemberTokens, legacyToken);
 
   const dataDir = path.resolve(o.dataDir || bridge.resolveUserDataDir());
   const queueFile = o.queueFile ? path.resolve(o.queueFile) : path.join(dataDir, 'queue.json');
@@ -110,12 +142,18 @@ async function createCloudServer(options) {
     now: o.now
   });
 
+  function canViewTask(principal, task) {
+    return !!task && canAccessWorkspace(principal, task.workspace);
+  }
+
   const server = http.createServer(async (req, res) => {
     try {
-      const auth = verifyBearerRequest(req, token);
+      const auth = authenticateRequest(req, tokenEntries);
       if (!auth.ok) {
         return sendJson(res, 401, { ok: false, error: 'Unauthorized: 缺少或无效的 Bearer 令牌' });
       }
+      const principal = auth.principal;
+      const visiblePredicate = task => canViewTask(principal, task);
 
       let url = null;
       try { url = new URL(req.url, 'http://localhost'); } catch (e) {
@@ -132,7 +170,10 @@ async function createCloudServer(options) {
           status: 'ok',
           uptimeSec: Math.round((Date.now() - startedAt) / 1000),
           now: Date.now(),
-          queue: queue.stats()
+          memberId: principal.memberId,
+          accessRole: principal.accessRole,
+          workspace: principal.workspace,
+          queue: queue.stats(visiblePredicate)
         });
       }
 
@@ -140,32 +181,44 @@ async function createCloudServer(options) {
       if (pathname === '/api/tasks') {
         if (method === 'POST') {
           const body = await readJsonBody(req);
-          const created = queue.create(body);
+          if (principal.accessRole !== 'admin') {
+            if (body.createdBy && String(body.createdBy).trim() !== principal.memberId) {
+              return sendJson(res, 403, { ok: false, error: 'Forbidden: createdBy 与令牌身份不一致' });
+            }
+            if (body.memberId && String(body.memberId).trim() !== principal.memberId) {
+              return sendJson(res, 403, { ok: false, error: 'Forbidden: memberId 与令牌身份不一致' });
+            }
+            if (body.workspace !== undefined && body.workspace !== null && String(body.workspace).trim() !== '') {
+              const reqWs = normalizeWorkspace(body.workspace);
+              if (reqWs !== principal.workspace) {
+                return sendJson(res, 403, { ok: false, error: 'Forbidden: member 只能在所属工作区创建任务' });
+              }
+            }
+          }
+          const enforcedBody = Object.assign({}, body, {
+            createdBy: principal.memberId,
+            workspace: principal.accessRole === 'admin'
+              ? (body.workspace || 'shared')
+              : principal.workspace
+          });
+          const created = queue.create(enforcedBody);
           if (!created.ok) return sendJson(res, created.code || 400, { ok: false, error: created.error });
           return sendJson(res, 201, { ok: true, task: created.task });
         }
         if (method === 'GET') {
           const q = url.searchParams;
+          const idCheck = checkQueryIdentity(principal, q);
+          if (!idCheck.ok) return sendJson(res, 403, { ok: false, error: idCheck.error });
           const filter = {
             status: q.get('status') || '',
             workspace: q.get('workspace') || '',
             tier: q.get('tier') || '',
             workerId: q.get('workerId') || '',
-            owner: q.get('owner') || ''
+            owner: q.get('owner') || '',
+            predicate: visiblePredicate
           };
-          const viewerRole = q.get('viewerRole') || '';
-          const viewerWorkspace = q.get('viewerWorkspace') || '';
-          if (viewerRole || viewerWorkspace) {
-            const viewer = {
-              accessRole: viewerRole || 'member',
-              workspace: viewerWorkspace || 'shared'
-            };
-            filter.predicate = task => canAccessWorkspace(viewer, task && task.workspace);
-          } else if (typeof o.filterTasks === 'function') {
-            filter.predicate = o.filterTasks(q);
-          }
           const tasks = queue.list(filter);
-          return sendJson(res, 200, { ok: true, tasks, counts: queue.stats() });
+          return sendJson(res, 200, { ok: true, tasks, counts: queue.stats(visiblePredicate) });
         }
         return sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });
       }
@@ -174,11 +227,17 @@ async function createCloudServer(options) {
       if (pathname === '/api/tasks/claim') {
         if (method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });
         const body = await readJsonBody(req);
+        if (principal.accessRole !== 'admin' && body.workspace) {
+          if (!canAccessWorkspace(principal, body.workspace)) {
+            return sendJson(res, 403, { ok: false, error: 'Forbidden: 无权领取该工作区任务' });
+          }
+        }
         const claimed = queue.claim({
           workerId: body.workerId,
           leaseMs: body.leaseMs,
           workspace: body.workspace,
-          owner: body.owner
+          owner: body.owner,
+          predicate: visiblePredicate
         });
         if (!claimed.ok) return sendJson(res, claimed.code || 409, { ok: false, error: claimed.error });
         return sendJson(res, 200, { ok: true, task: claimed.task });
@@ -189,6 +248,11 @@ async function createCloudServer(options) {
       if (actionMatch) {
         if (method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });
         const id = decodeSegment(actionMatch[1]);
+        const existing = queue.get(id);
+        if (!existing) return sendJson(res, 404, { ok: false, error: `任务不存在：${id}` });
+        if (!canViewTask(principal, existing)) {
+          return sendJson(res, 403, { ok: false, error: 'Forbidden: 无权操作其他工作区的任务' });
+        }
         const action = actionMatch[2];
         const body = await readJsonBody(req);
         let r = null;
@@ -216,13 +280,17 @@ async function createCloudServer(options) {
         const id = decodeSegment(itemMatch[1]);
         const task = queue.get(id);
         if (!task) return sendJson(res, 404, { ok: false, error: `任务不存在：${id}` });
+        if (!canViewTask(principal, task)) {
+          return sendJson(res, 403, { ok: false, error: 'Forbidden: 无权访问其他工作区的任务' });
+        }
         return sendJson(res, 200, { ok: true, task });
       }
 
       return sendJson(res, 404, { ok: false, error: `接口不存在：${pathname}` });
     } catch (err) {
       const code = Number.isFinite(err && err.status) ? err.status : 500;
-      return sendJson(res, code, { ok: false, error: String((err && err.message) || err) });
+      const msg = code >= 500 ? '服务器内部错误' : String((err && err.message) || '请求失败');
+      return sendJson(res, code, { ok: false, error: msg });
     }
   });
 
@@ -261,6 +329,7 @@ async function createCloudServer(options) {
     url: `http://${host}:${actualPort}`,
     dataDir,
     queueFile,
+    principalCount: tokenEntries.length,
     close
   };
 }

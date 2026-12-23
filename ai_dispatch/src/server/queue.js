@@ -154,6 +154,7 @@ class TaskQueue {
       important: data.important === true,
       workspace: normalizeWorkspace(data.workspace),
       owner: String(data.owner || '').trim(),
+      createdBy: String(data.createdBy || '').trim(),
       templateId: String(data.templateId || '').trim(),
       payload: data.payload !== undefined ? data.payload : {},
       status: QUEUE_STATUS.PENDING,
@@ -237,6 +238,7 @@ class TaskQueue {
         if (t.status !== QUEUE_STATUS.PENDING) return false;
         if (o.workspace && (t.workspace || 'shared') !== String(o.workspace).trim().toLowerCase()) return false;
         if (o.owner && t.owner !== String(o.owner).trim()) return false;
+        if (typeof o.predicate === 'function' && !o.predicate(t)) return false;
         return true;
       });
       candidates.sort((a, b) => {
@@ -377,10 +379,13 @@ class TaskQueue {
     return { ok: true, task: this._clone(task) };
   }
 
-  stats() {
+  stats(predicate) {
     this.reclaimExpired();
+    const list = typeof predicate === 'function'
+      ? this.state.tasks.filter(predicate)
+      : this.state.tasks;
     const counts = {
-      total: this.state.tasks.length,
+      total: list.length,
       pending: 0,
       claimed: 0,
       running: 0,
@@ -388,7 +393,7 @@ class TaskQueue {
       failed: 0,
       cancelled: 0
     };
-    for (const t of this.state.tasks) {
+    for (const t of list) {
       if (Object.prototype.hasOwnProperty.call(counts, t.status)) counts[t.status] += 1;
     }
     return counts;

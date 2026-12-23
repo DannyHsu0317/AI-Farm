@@ -96,23 +96,29 @@ sudo chown -R aifarm:aifarm /var/lib/ai-farm
 sudo git clone https://github.com/DannyHsu0317/AI-Farm.git /opt/ai-farm
 ```
 
-### 2. 配置环境变量
+### 2. 配置环境变量与成员令牌（推荐按人签发）
 
-参考 `deploy/ai-farm.env.example`，生成随机令牌并写入 `/etc/ai-farm/ai-farm.env`：
+参考 `deploy/ai-farm.env.example`，为夫妻两人分别生成独立随机令牌，写入 `/etc/ai-farm/ai-farm.env`（不要把真实令牌写进仓库）：
 
 ```bash
 sudo cp /opt/ai-farm/deploy/ai-farm.env.example /etc/ai-farm/ai-farm.env
-TOKEN="$(openssl rand -hex 32)"
-sudo sed -i "s|replace-with-random-token|${TOKEN}|" /etc/ai-farm/ai-farm.env
+TOKEN_HUSBAND="$(openssl rand -hex 32)"
+TOKEN_WIFE="$(openssl rand -hex 32)"
+MEMBER_JSON="{\"${TOKEN_HUSBAND}\":{\"memberId\":\"husband\",\"accessRole\":\"admin\",\"workspace\":\"engineering\"},\"${TOKEN_WIFE}\":{\"memberId\":\"wife\",\"accessRole\":\"member\",\"workspace\":\"accounting\"}}"
+echo "AI_FARM_MEMBER_TOKENS=${MEMBER_JSON}" | sudo tee -a /etc/ai-farm/ai-farm.env > /dev/null
+sudo sed -i "s|^AI_FARM_TOKEN=.*|# AI_FARM_TOKEN=|" /etc/ai-farm/ai-farm.env
 sudo chown root:aifarm /etc/ai-farm/ai-farm.env
 sudo chmod 640 /etc/ai-farm/ai-farm.env
 ```
+
+> 服务端从 Bearer 令牌推导身份（SHA-256 + `crypto.timingSafeEqual` 全量比较）：`member` 只能看到和创建自己工作区（及 `shared`）的任务，伪造 `viewerRole`/`viewerWorkspace`/`workspace`/`memberId` 会被直接返回 `403`。`AI_FARM_TOKEN` 保留为单共享 `admin` 令牌向后兼容；两者至少设置其一。
 
 主要环境变量：
 
 | 变量名 | 必填 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `AI_FARM_TOKEN` | 是 | 无 | 所有 HTTP 接口（含 `/healthz`）的 Bearer 鉴权令牌 |
+| `AI_FARM_MEMBER_TOKENS` | 二选一 | 无 | JSON 对象：`<token> -> { memberId, accessRole, workspace }` |
+| `AI_FARM_TOKEN` | 二选一 | 无 | 向后兼容的 `admin` 共享令牌（全部接口包括 `/healthz` 均需 Bearer 鉴权） |
 | `AI_FARM_DATA_DIR` | 否 | `./data` | 数据目录，队列持久化为 `${AI_FARM_DATA_DIR}/queue.json` |
 | `AI_FARM_HOST` | 否 | `127.0.0.1` | 监听地址（建议仅监听回环，由 Caddy 终结 TLS） |
 | `AI_FARM_PORT` | 否 | `8787` | 监听端口 |
