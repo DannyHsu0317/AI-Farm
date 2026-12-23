@@ -18,7 +18,7 @@
 
 - 发行目录：`AI-Farm`（独立于原始开发目录，原始项目与原始 Git 历史完整保留未改动）
 - PR #1 `feat/cloud-ready` 已合并（merge `17cc1aa`，含修复 `94f7078`），远端分支已删；PR #2 `fix/desktop-regression` 已合并（补齐 build.files 白名单 15 个模块），`main` 最终 `c2ec29c`；`v1.9.0` 标签仍为 `3a15c8c` 未动
-- 分支保全：workflow-loop 改动在独立分支 `feat/workflow-loop`（`1d145f5`），待安全加固合并后 rebase 到新 main 单独开 PR
+- 分支保全：`feat/workflow-loop` 已 rebase 至最新 `main`（`5e6c1ff`），嫁接协作闭环、派发幂等台账与结果确认流（保留 `main` 全部安全边界、工作区鉴权与通用模板），待独立 PR 复核；已移除旧临时进度/会话文档。
 - 远程：`https://github.com/DannyHsu0317/AI-Farm.git`（公开仓库；协作走分支 + PR，不直推 main）
 - `.gitignore` 排除依赖、构建产物、运行数据、密钥证书、日志、个人助手记忆、旧备份
 

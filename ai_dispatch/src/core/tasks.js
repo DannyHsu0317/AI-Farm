@@ -11,6 +11,7 @@
 'use strict';
 
 const { TASK, zhStatus } = require('./config');
+const workflow = require('./workflow');
 
 /** 任务字段模板 —— 新建任务时的默认值 */
 function taskTemplate(id, owner) {
@@ -40,6 +41,11 @@ function taskTemplate(id, owner) {
     actualTier: '',
     estimatedCostUsd: 0,
     tokenUsage: null,
+    // 协作闭环：验收标准 / 执行方式 / 退回原因 / 审核轮次（旧数据缺省自动兼容）
+    acceptance: '',
+    execMode: '',
+    returnReason: '',
+    reviewCount: 0,
     assignedAt: null,
     startedAt: null,
     finishedAt: null,
@@ -94,7 +100,8 @@ const PATCHABLE = new Set([
   'failReason', 'authRecord', 'updatedAt', 'log',
   'taskType', 'parentTaskId', 'dependsOn',
   'workspace', 'templateId',
-  'modelTier', 'important', 'actualModel', 'actualProvider', 'actualTier', 'estimatedCostUsd', 'tokenUsage'
+  'modelTier', 'important', 'actualModel', 'actualProvider', 'actualTier', 'estimatedCostUsd', 'tokenUsage',
+  'acceptance', 'execMode', 'returnReason', 'reviewCount'
 ]);
 
 function applyPatch(task, patch) {
@@ -187,24 +194,8 @@ function dependenciesReady(task, allTasks) {
  * 内容必须包含：项目、任务、设备编号、负责人、预期交付物、输入文件、
  * 依据要求、涉及标准、工作目录约束。
  */
-function buildPrompt(task, memberName, project) {
-  const std = (project.standards || []).join('、');
-  const lines = [];
-  lines.push('【项目】' + project.name);
-  lines.push('【任务】' + task.title + '（' + task.id + '）');
-  lines.push('【设备编号】' + (task.device || '待补'));
-  lines.push('【负责人】' + memberName);
-  lines.push('【预期交付物】' + (task.expect || ''));
-  if ((task.input || []).length) lines.push('【输入文件】\n- ' + task.input.join('\n- '));
-  if (task.basis) lines.push('【依据要求】' + task.basis);
-  if (std) {
-    lines.push('【涉及标准】' + std +
-      '：技术结论须注明标准版本及条款，或原始资料的文件名与页码；无依据的标注「待确认」。');
-  }
-  lines.push('【工作目录】原件只读，产物写入输出目录（02_输出_可写）。');
-  lines.push('');
-  lines.push('请执行上述任务并返回结果与产物路径。');
-  return lines.join('\n');
+function buildPrompt(task, memberName, project, options) {
+  return workflow.assemblePrompt(task, memberName, project, options);
 }
 
 module.exports = {

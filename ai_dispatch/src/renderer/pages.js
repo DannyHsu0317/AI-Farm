@@ -26,6 +26,30 @@ function member(name) {
   return (DATA.members || []).find(m => m.name === name);
 }
 
+/** 当前任务的协作闭环视图（由主进程推导并持久化台账） */
+function workflowOf(taskId) {
+  return (DATA.workflow || []).find(w => w.taskId === taskId) || null;
+}
+
+/** 根据闭环下一步生成可点击按钮（无法自动推进时不伪造按钮） */
+function workflowAction(w) {
+  if (!w || !w.nextAction || w.nextAction === '—') return '';
+  const id = esc(w.taskId);
+  const map = {
+    '官方接口派发': ['api', '官方接口派发'],
+    '本地客户端执行': ['local', '本地客户端执行'],
+    '手动交接': ['handoff', '手动交接'],
+    '回收结果': ['handoff', '回收结果'],
+    '审核结果': ['review', '去审核'],
+    '重试': ['retry', '重试'],
+    '改派负责人': ['transfer', '改派'],
+    '项目汇总': ['aggregate', '汇总项目结果']
+  };
+  const hit = map[w.nextAction];
+  if (!hit || (w.nextAction === '官方接口派发' && !w.execReady)) return '';
+  return `<button class="btn sm" data-wf-action="${hit[0]}" data-task="${id}">${hit[1]}</button>`;
+}
+
 /** 统计 */
 function stats() {
   const ts = tasks();
@@ -67,7 +91,7 @@ function renderHome() {
         <tr data-task="${esc(t.id)}">
           <td class="mono">${esc(t.id)}</td>
           <td>${esc(t.device || '待补')}</td>
-          <td class="wrap">${esc(t.title)}</td>
+          <td class="wrap">${esc(t.title)}${t.acceptance ? `<div class="hint">验收：${esc(t.acceptance.slice(0, 80))}</div>` : ''}${t.returnReason ? `<div class="hint">退回：${esc(t.returnReason.slice(0, 80))}</div>` : ''}</td>
           <td>${esc(t.owner)}</td>
           <td class="wrap">${esc(t.expect || '—')}</td>
           <td class="wrap">${esc(t.basis || '—')}</td>
@@ -122,7 +146,10 @@ function renderDispatch() {
           <td class="mono">${esc(t.id)}${t.parentTaskId ? `<div class="hint">父 ${esc(t.parentTaskId)}</div>` : ''}</td>
           <td class="wrap">${esc(t.title)}${t.important ? ' <span class="hint">[重要]</span>' : ''}${(t.dependsOn || []).length ? `<div class="hint">依赖 ${esc(t.dependsOn.join('、'))}</div>` : ''}</td>
           <td>${esc(t.owner)}</td>
-          <td>${esc(t.taskType || '—')}<div class="hint">${esc(t.workspace || 'shared')} · ${esc(t.modelTier || 'cheap')}</div><div>${statusTag(t.status)}</div></td>
+          <td>${esc(t.taskType || '—')}<div class="hint">${esc(t.workspace || 'shared')} · ${esc(t.modelTier || 'cheap')}</div><div>${statusTag(t.status)}</div>${
+            (function(){ const w = workflowOf(t.id); return w && w.execMode
+              ? `<div class="hint">${esc(w.execMode)}${w.blocker ? ' · 阻塞：' + esc(w.blocker.slice(0, 40)) : ''}</div>` : ''; })()
+          }</td>
           <td class="wrap">${esc(t.expect || '—')}</td>
           <td class="wrap">${esc(t.basis || '—')}</td>
           <td style="white-space:nowrap">
@@ -144,13 +171,20 @@ function renderDispatch() {
 
 function renderRunning() {
   const ts = tasks().filter(t =>
-    ['运行中', '等待交接', '等待人工确认', '失败'].includes(t.status));
+    ['运行中', '等待交接', '等待人工确认', '失败', '已取消'].includes(t.status) ||
+    !!(workflowOf(t.id) && workflowOf(t.id).blocker));
   const active = (DATA.members || []).filter(m => m.status !== '空闲' || m.taskId);
+  const wfList = DATA.workflow || [];
+  const activeDispatches = wfList.filter(w => w.duplicateDispatchBlocked).length;
 
   const taskCards = ts.map(t => {
     const m = member(t.owner);
+    const w = workflowOf(t.id);
     const el = m && m.startedAt ? fmtDur(Date.now() - m.startedAt)
       : (t.updatedAt ? fmtDur(Date.now() - t.updatedAt) : '—');
+    const blocker = w && w.blocker ? w.blocker : '';
+    const next = w && w.nextAction && w.nextAction !== '—' ? w.nextAction : '';
+    const ret = t.returnReason ? '退回原因：' + t.returnReason : '';
     return `<div class="mcard">
       <div class="mh">
         <img class="mimg" src="${avatarOf(m || { name: t.owner })}" alt="">
@@ -165,10 +199,15 @@ function renderRunning() {
         <span class="hint">已用时</span><b>${el}</b>
       </div>
       <div class="kv">
+        <span class="k">当前负责人</span><span class="v">${esc(t.owner || '未分配')}</span>
+        <span class="k">执行方式</span><span class="v">${esc(w ? w.execMode : '手动交接')}</span>
+        <span class="k">闭环进度</span><span class="v">${w ? w.progress + '%' : '—'} · 下一步：${esc(next || '—')}</span>
         <span class="k">开始时间</span><span class="v">${fmtTime(t.startedAt || (m && m.startedAt))}</span>
         <span class="k">最近更新</span><span class="v">${fmtTime(t.updatedAt || (m && m.updatedAt))}</span>
         <span class="k">结果路径</span><span class="v">${esc(t.output || '—')}</span>
       </div>
+      ${(blocker || ret) ? `<div class="note" style="margin-top:7px">${blocker ? '阻塞：' + esc(blocker) : ''}${blocker && ret ? '<br>' : ''}${ret ? esc(ret) : ''}</div>` : ''}
+      ${workflowAction(w) ? `<div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap">${workflowAction(w)}</div>` : ''}
     </div>`;
   }).join('');
 
@@ -190,7 +229,7 @@ function renderRunning() {
   const all = taskCards + memberCards;
   return `
   <div class="page-head"><img src="${A}running.png" alt=""><div><h1>运行区</h1>
-    <div class="desc">只有收到实际执行反馈才显示运行中；无法获取状态时不做虚假进度</div></div></div>
+    <div class="desc">展示当前负责人、执行方式、闭环进度、阻塞原因与下一步操作；未回收的派发 ${activeDispatches} 项（不重复派发）。只有收到实际执行反馈才显示运行中。</div></div></div>
   ${all ? `<div class="grid g3">${all}</div>`
     : `<div class="card">${emptyBlock('status/idle.png', '当前没有进行中的任务', '在「派发区」选择任务开始交接')}</div>`}`;
 }
@@ -209,7 +248,7 @@ function renderReview() {
         <th>依据</th><th>审核状态</th><th>操作</th></tr></thead>
       <tbody>${ts.map(t => `<tr>
         <td class="mono">${esc(t.id)}</td>
-        <td class="wrap">${esc(t.title)}</td>
+        <td class="wrap">${esc(t.title)}${t.acceptance ? `<div class="hint">验收：${esc(t.acceptance.slice(0, 80))}</div>` : ''}${t.returnReason ? `<div class="hint">退回：${esc(t.returnReason.slice(0, 80))}</div>` : ''}</td>
         <td>${esc(t.owner)}</td>
         <td class="mono wrap">${esc(t.output || '—')}</td>
         <td class="wrap">${esc(t.basis || '—')}</td>

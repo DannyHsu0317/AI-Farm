@@ -3,7 +3,7 @@
 
 let DATA = {
   members: [], adapters: [], models: null, modelsLoaded: false,
-  projects: { projects: [] }, history: [], agents: {},
+  projects: { projects: [] }, history: [], agents: {}, workflow: [],
   mcp: { capabilities: [] }, currentProjectId: null
 };
 let page = 'home';
@@ -110,10 +110,40 @@ function bindPage() {
   document.querySelectorAll('[data-dispatch-api]').forEach(b =>
     b.addEventListener('click', () => doApiDispatch(b.dataset.dispatchApi)));
 
-  document.querySelectorAll('[data-review]').forEach(b => b.addEventListener('click', async () => {
-    const r = await window.api.review(proj().id, b.dataset.review, b.dataset.v);
-    if (r.ok) { await reload(); toast('审核状态已更新：' + b.dataset.v); }
-    else toast(r.error || '审核失败');
+  document.querySelectorAll('[data-review]').forEach(b => b.addEventListener('click', () => {
+    if (b.dataset.v === '退回') {
+      showModal('退回返工 · ' + b.dataset.review,
+        '<div class="hint">退回原因会写入任务记录，并随下一轮交接提示词一起带给负责人。</div>' +
+        '<label class="field">退回原因（验收缺口 / 返工要求）</label>' +
+        '<textarea id="rvReason" rows="3" placeholder="例如：缺少依据版本与页码，需补充对应条款">请按验收标准补充依据后重新提交</textarea>',
+        '确认退回', async () => {
+          const r = await window.api.review(proj().id, b.dataset.review, '退回', $('rvReason').value.trim());
+          if (!r.ok) { toast(r.error || '退回失败'); return false; }
+          await reload();
+          toast('已退回，等待返工');
+          return true;
+        });
+      return;
+    }
+    (async () => {
+      const r = await window.api.review(proj().id, b.dataset.review, b.dataset.v);
+      if (r.ok) { await reload(); toast('审核状态已更新：' + b.dataset.v); }
+      else toast(r.error || '审核失败');
+    })();
+  }));
+
+  document.querySelectorAll('[data-wf-action]').forEach(b => b.addEventListener('click', () => {
+    const id = b.dataset.task;
+    const act = b.dataset.wfAction;
+    if (act === 'handoff' || act === 'local' || act === 'api') {
+      if (act === 'api') doApiDispatch(id);
+      else doHandoff(id, act === 'local' ? '本地客户端执行' : '手动交接');
+    } else if (act === 'review') {
+      const nav = document.querySelector('.nav-item[data-page="review"]');
+      if (nav) nav.click();
+    } else if (act === 'retry') retryTask(id);
+    else if (act === 'transfer') transferTask(id);
+    else if (act === 'aggregate') aggregateProject();
   }));
 
   document.querySelectorAll('[data-folder]').forEach(b => b.addEventListener('click', async () => {
@@ -773,7 +803,10 @@ function taskDetail(t) {
     '负责人：' + t.owner,
     '输入文件：' + ((t.input || []).join('、') || '—'),
     '预期交付物：' + (t.expect || '—'),
+    '验收标准：' + (t.acceptance || '—'),
+    '执行方式：' + (t.execMode || '—'),
     '依据：' + (t.basis || '—'),
+    '退回原因：' + (t.returnReason || '—'),
     '结果路径：' + (t.output || '—'),
     '审核状态：' + (t.review || '待确认'),
     '任务状态：' + (t.status || '空闲'),
@@ -789,18 +822,24 @@ function taskDetail(t) {
 }
 
 // ---------- 手动交接 ----------
-async function doHandoff(taskId) {
+async function doHandoff(taskId, preferredMode) {
   const t = findTask(taskId);
   if (!t) return;
-  const r = await window.api.handoffPrompt(proj().id, taskId, t.owner);
+  const m = member(t.owner);
+  // 真实执行方式：本地客户端路径存在时可选「本地客户端执行」，否则为「手动交接」
+  const execMode = preferredMode || (!t.execMode
+    ? (m && m.client ? '本地客户端执行' : '手动交接')
+    : t.execMode);
+  const r = await window.api.handoffPrompt(proj().id, taskId, t.owner, execMode);
   if (!r.ok) { toast(r.error || '生成失败'); return; }
   const pv = $('promptView');
   if (pv) pv.textContent = r.prompt;
-  // 派发瞬间置「等待交接」，不是「运行中」
-  const mh = await window.api.markHandoff(proj().id, taskId, t.owner);
+  // 派发瞬间置「等待交接」，不是「运行中」；重复派发由服务端台账拦截
+  const mh = await window.api.markHandoff(proj().id, taskId, t.owner, execMode);
   if (!mh.ok) { toast(mh.error || '派发失败'); return; }
-
-  const m = member(t.owner);
+  if (mh.alreadyDispatched) {
+    toast('该任务已有未回收的派发记录，已复用原交接（不重复派发）');
+  }
   const ext = !!(m && m.type === '外部 AI Agent');
   const webOnly = !!(m && !m.client && m.webUrl);
   const extHint = ext
@@ -810,10 +849,11 @@ async function doHandoff(taskId) {
       '请复制提示词，打开入口后在对方应用内粘贴执行，再把结果带回导入。<br>' +
       '敏感操作（发送邮件、下单、提交重要表单、付款等）必须由本人在 ' + esc(t.owner) + ' 端逐次批准，并在此登记授权记录。</div>'
     : '';
-  showModal('手动交接 · ' + t.id,
+  showModal(execMode + ' · ' + t.id,
     extHint +
-    '<div class="hint" style="margin-bottom:8px">提示词已生成并保存到交接记录目录。复制后粘贴到 ' +
-    esc(t.owner) + '，把结果贴在下方导入。</div>' +
+    '<div class="hint" style="margin-bottom:8px">执行方式：<b>' + esc(execMode) +
+    '</b>。提示词（含任务目标、上下文、已有成果、验收标准）仅落盘到本机交接记录目录，不会自动外发敏感文件。' +
+    '复制后粘贴到 ' + esc(t.owner) + '，把结果带回导入并等待人工审核。</div>' +
     '<textarea id="mPrompt" rows="10" class="mono">' + esc(r.prompt) + '</textarea>' +
     '<label class="field">导入结果（粘贴 ' + esc(t.owner) + ' 的回复）</label>' +
     '<textarea id="mResult" rows="6"></textarea>' +
@@ -897,7 +937,7 @@ async function doApiDispatch(taskId) {
   toast('正在派发给 ' + t.owner + '…');
   const r = await window.api.dispatch(proj().id, taskId, t.owner, '');
   await reload();
-  if (r.ok) toast(t.owner + ' 已返回结果');
+  if (r.ok) toast(t.owner + ' 已返回结果，需人工审核后才能标记完成');
   else toast('派发失败：' + (r.error || '未知错误'));
 }
 
@@ -910,7 +950,7 @@ function splitTask(parentId) {
   const enabled = (DATA.members || []).filter(m => m.enabled !== false);
   const coord = (DATA.scheduler && DATA.scheduler.coordinator) || '';
   showModal('拆解任务 · ' + parentId + ' ' + p.title,
-    '<div class="hint">每行一个子任务，格式：<span class="mono">标题 | 负责人(留空自动推荐) | 任务类型(可选)</span>。<br>' +
+    '<div class="hint">每行一个子任务，格式：<span class="mono">标题 | 负责人(留空自动推荐) | 任务类型(可选) | 验收标准(可选)</span>。<br>' +
     '串行 = 后一个依赖前一个；并行 = 子任务互不依赖。汇总子任务会指派给总调度官（' + esc(coord || '未指定，回退父任务负责人') + '）并依赖全部子任务。</div>' +
     '<label class="field">执行方式</label><select id="spMode"><option value="serial">串行执行（链式依赖）</option><option value="parallel">并行执行（互不依赖）</option></select>' +
     '<label class="field">子任务列表</label>' +
@@ -922,7 +962,7 @@ function splitTask(parentId) {
       if (!raw.length) { toast('请至少填写一个子任务'); return false; }
       const steps = raw.map(line => {
         const parts = line.split('|').map(x => x.trim());
-        return { title: parts[0] || '', owner: parts[1] || '', taskType: parts[2] || '' };
+        return { title: parts[0] || '', owner: parts[1] || '', taskType: parts[2] || '', acceptance: parts[3] || '' };
       });
       const r = await window.api.splitTask({
         parentTaskId: parentId,
@@ -1460,6 +1500,7 @@ async function reload() {
   DATA.members = d.members;
   DATA.adapters = d.adapters || [];
   DATA.projects = d.projects;
+  DATA.workflow = d.workflow || [];
   DATA.history = d.history;
   DATA.agents = d.agents || {};
   DATA.mcp = d.mcp || { capabilities: [] };

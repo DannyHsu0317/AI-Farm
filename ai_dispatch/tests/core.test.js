@@ -587,5 +587,57 @@ if (prevDataDir === undefined) delete process.env.AI_FARM_DATA_DIR;
 else process.env.AI_FARM_DATA_DIR = prevDataDir;
 
 console.log('');
+console.log('--- 协作闭环：执行方式 / 交接上下文 / 工作台账 ---');
+const wf = require('../src/core/workflow');
+const wfProj = { id: 'p1', name: '闭环项目', standards: ['SPEC-A'],
+  tasks: [
+    { id: 'T-001', title: '资料检索', owner: 'A', status: '已完成', output: '02_输出_可写/清单.md', lastResult: '已找到 3 份资料' },
+    { id: 'T-002', title: '条目核对', owner: 'B', status: '等待人工确认', output: '02_输出_可写/核对.md' }
+  ] };
+const wfTask = { id: 'T-003', title: '撰写核查报告', owner: 'A', device: 'ITEM-1',
+  input: ['01_原件_只读/spec.pdf'], expect: '核查报告.md', basis: 'SPEC-A 现行版',
+  acceptance: '逐条列出标准版本与页码；无依据标待确认', taskType: 'write',
+  dependsOn: ['T-001', 'T-002'], returnReason: '上轮漏了页码', status: '空闲' };
+const manualMember = config.normalizeMember({ name: 'A', duty: '撰写' }, 'A');
+const localMember = config.normalizeMember({ name: 'B', duty: '本地', connection: { client: 'C:\\不存在\\client.exe' } }, 'B');
+const apiMember = config.normalizeMember({ name: 'C', duty: '接口', connection: { mode: 'api', url: 'https://api.example.com/v1', model: 'm' } }, 'C');
+
+const rManual = wf.resolveExecMode(wfTask, manualMember, wf.EXEC_MODE.MANUAL, { clientExists: false });
+ok('手动交接在无 API 时仍就绪', rManual.ready === true && rManual.mode === wf.EXEC_MODE.MANUAL);
+const rLocalMiss = wf.resolveExecMode(wfTask, localMember, wf.EXEC_MODE.LOCAL_CLIENT, { clientExists: false });
+ok('本地客户端路径不存在时给出阻塞原因', rLocalMiss.ready === false && /客户端路径/.test(rLocalMiss.blocker));
+const rLocalOk = wf.resolveExecMode(wfTask, localMember, wf.EXEC_MODE.LOCAL_CLIENT, { clientExists: true });
+ok('本地客户端存在时按本地客户端执行', rLocalOk.ready === true && rLocalOk.mode === wf.EXEC_MODE.LOCAL_CLIENT);
+const rApi = wf.resolveExecMode(wfTask, apiMember, wf.EXEC_MODE.API);
+ok('配置 API 但未探测可用时拒绝自动执行', rApi.ready === false && !rApi.apiReady && rApi.fallbackMode === wf.EXEC_MODE.MANUAL, JSON.stringify(rApi));
+const apiReadyMember = Object.assign({}, apiMember, { connection: Object.assign({}, apiMember.connection, { access: config.ACCESS.API, conn: config.CONN.OK }) });
+ok('仅连接状态=可用才允许官方接口自动执行', wf.resolveExecMode(wfTask, apiReadyMember, wf.EXEC_MODE.API).ready === true);
+
+const wfPrompt = wf.assemblePrompt(wfTask, 'A', wfProj, {
+  upstreamTasks: wfProj.tasks,
+  previousResults: ['第 1 轮结果：初稿缺页码'],
+  execMode: wf.EXEC_MODE.MANUAL
+});
+['任务 / 目标', '撰写核查报告', '必要上下文', '前置依赖', '已有成果', '已找到 3 份资料',
+  '初稿缺页码', '上轮漏了页码', '验收标准', '逐条列出标准版本与页码',
+  '不自动向外部平台发送敏感文件', '原件只读', '输出目录', '待确认']
+  .forEach(k => ok('交接提示词含「' + k + '」', wfPrompt.indexOf(k) >= 0, k));
+
+const ledgerFile = path.join(os.tmpdir(), 'ai-dispatch-ledger-' + process.pid + '.json');
+try { fs.unlinkSync(ledgerFile); } catch (e) {}
+const led = wf.loadLedger(ledgerFile);
+const d1 = wf.recordDispatch(led, { projectId: 'p1', taskId: 'T-003', member: 'A', execMode: wf.EXEC_MODE.MANUAL });
+const d2 = wf.recordDispatch(led, { projectId: 'p1', taskId: 'T-003', member: 'A', execMode: wf.EXEC_MODE.MANUAL });
+ok('派发台账阻止同一任务重复派发', d1.duplicate === false && d2.duplicate === true && led.entries.length === 1);
+wf.saveLedger(ledgerFile, led);
+const loadedLedger = wf.loadLedger(ledgerFile);
+ok('台账持久化可在重启后加载并识别未回收派发', !!wf.activeEntry(loadedLedger, 'p1', 'T-003') && loadedLedger.entries[0].attempt === 1);
+wf.updateEntry(loadedLedger, 'p1', 'T-003', { status: wf.LEDGER.AWAITING_REVIEW, resultPreview: '核查报告初稿', reviewVerdict: '退回' });
+wf.closeActive(loadedLedger, 'p1', 'T-003', wf.LEDGER.RETURNED, { reviewVerdict: '退回' });
+const d3 = wf.recordDispatch(loadedLedger, { projectId: 'p1', taskId: 'T-003', member: 'A', execMode: wf.EXEC_MODE.MANUAL });
+ok('审核退回后关闭在途派发并允许再次派发（轮次+1）', d3.duplicate === false && d3.entry.attempt === 2);
+try { fs.unlinkSync(ledgerFile); } catch (e) {}
+
+console.log('');
 console.log('结果: ' + pass + ' 通过, ' + fail + ' 失败');
 process.exit(fail? 1:0);

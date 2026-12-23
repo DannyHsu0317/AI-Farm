@@ -31,6 +31,7 @@ const raceMod = require('./core/race');
 const annotationsMod = require('./core/annotations');
 const taskWorkdirMod = require('./core/task-workdir');
 const netGuard = require('./core/net-guard');
+const workflow = require('./core/workflow');
 const ai = require('./core/ai');
 const project = require('./project');
 const appMain = require('./main');
@@ -110,6 +111,97 @@ function currentProjects() {
 function saveProjects() {
   if (!projectsCache) projectsCache = project.loadProjects();
   project.saveProjects(projectsCache);
+}
+
+// ============ 协作闭环：派发台账、工作区鉴权与工作流视图 ============
+
+function ledgerFile() {
+  return path.join(paths.context().userDataDir, 'dispatch-ledger.json');
+}
+
+function loadDispatchLedger() {
+  return workflow.loadLedger(ledgerFile());
+}
+
+function saveDispatchLedger(ledger) {
+  workflow.saveLedger(ledgerFile(), ledger);
+}
+
+function closeDispatch(projectId, taskId, status, extra) {
+  const ledger = loadDispatchLedger();
+  if (workflow.closeActive(ledger, projectId, taskId, status, extra)) saveDispatchLedger(ledger);
+}
+
+function resolveViewerFromPayload(payload) {
+  const p = payload || {};
+  const raw = p.viewer || ((p.viewerRole || p.viewerWorkspace) ? {
+    accessRole: p.viewerRole || 'member',
+    workspace: p.viewerWorkspace
+  } : null);
+  if (!raw) return { ok: true, viewer: null };
+  const rawWs = raw.workspace;
+  if (rawWs !== undefined && rawWs !== null && String(rawWs).trim() !== '') {
+    const parsedWs = workspacesMod.parseWorkspaceStrict(rawWs);
+    if (!parsedWs) return { ok: false, error: 'viewerWorkspace 无效，仅允许 engineering / accounting / shared' };
+    return { ok: true, viewer: { accessRole: workspacesMod.normalizeAccessRole(raw.accessRole), workspace: parsedWs } };
+  }
+  return { ok: true, viewer: { accessRole: workspacesMod.normalizeAccessRole(raw.accessRole), workspace: 'shared' } };
+}
+
+function assertTaskWorkspaceAccess(task, payload) {
+  const vr = resolveViewerFromPayload(payload);
+  if (!vr.ok) return vr;
+  if (!vr.viewer) return { ok: true, viewer: null };
+  if (!workspacesMod.canAccessWorkspace(vr.viewer, (task && task.workspace) || 'shared')) {
+    return { ok: false, error: '无权操作跨工作区任务' };
+  }
+  return { ok: true, viewer: vr.viewer };
+}
+
+function clientExistsOf(m) {
+  const c = (m && m.connection && m.connection.client) || '';
+  if (!c) return false;
+  try {
+    return fs.existsSync(members.resolveClient(c));
+  } catch (e) { return false; }
+}
+
+function execOptionsOf(m) {
+  return {
+    clientExists: clientExistsOf(m),
+    appDir: paths.context().appDir,
+    userDataDir: paths.context().userDataDir
+  };
+}
+
+function buildWorkflowList(proj, ms, ledger) {
+  if (!proj || !Array.isArray(proj.tasks)) return [];
+  const l = ledger || loadDispatchLedger();
+  const all = ms || project.loadMembers();
+  return proj.tasks.map(t => {
+    const m = all[t.owner] || null;
+    const active = workflow.activeEntry(l, proj.id, t.id);
+    return workflow.workflowView(t, proj, m, {
+      activeDispatch: active,
+      validation: tasks.validateForDispatch(t, t.owner),
+      depPending: tasks.dependenciesReady(t, proj.tasks).pending,
+      deliverable: results.checkDeliverable(t),
+      clientExists: clientExistsOf(m),
+      appDir: paths.context().appDir,
+      userDataDir: paths.context().userDataDir
+    });
+  });
+}
+
+function handoffOptionsOf(proj, task, memberName, ms, ledger, requestedMode) {
+  const m = (ms || project.loadMembers())[memberName] || null;
+  const l = ledger || loadDispatchLedger();
+  const exec = workflow.resolveExecMode(task, m, requestedMode, execOptionsOf(m));
+  return {
+    upstreamTasks: proj.tasks || [],
+    previousResults: workflow.priorResults(l, proj.id, task.id, 3),
+    execMode: exec.mode
+  };
 }
 
 /** 广播给渲染进程 */
@@ -317,8 +409,34 @@ ipc.handle('data:load', () => {
     permissionScope: config.PERMISSION_SCOPE,
     scheduler: schedulerMod.loadScheduler(paths.context().userDataDir, appMain.ROOT).settings,
     platforms: platformsMod.loadPlatforms(paths.context().userDataDir, appMain.ROOT).adapters,
+    workflow: current ? buildWorkflowList(current, ms) : [],
     currentProjectId: current ? current.id : null
   };
+});
+
+/** 协作闭环状态（走中央 sender 校验，支持按 viewer 工作区过滤） */
+ipc.handle('workflow:get', (e, payload) => {
+  const proj = currentProject();
+  if (!proj) return fail('没有当前项目');
+  const vr = resolveViewerFromPayload(payload);
+  if (!vr.ok) return fail(vr.error);
+  const ledger = loadDispatchLedger();
+  let list = buildWorkflowList(proj, project.loadMembers(), ledger);
+  const taskId = payload && payload.taskId;
+  if (taskId) list = list.filter(x => x.taskId === taskId);
+  if (vr.viewer && vr.viewer.accessRole !== 'admin') {
+    list = list.filter(w => {
+      const t = tasks.findTask(proj, w.taskId);
+      return t && workspacesMod.canAccessWorkspace(vr.viewer, t.workspace || 'shared');
+    });
+  }
+  const activeDispatches = ledger.entries.filter(x => {
+    if (x.status !== workflow.LEDGER.DISPATCHED) return false;
+    if (!vr.viewer || vr.viewer.accessRole === 'admin') return true;
+    const t = tasks.findTask(proj, x.taskId);
+    return t && workspacesMod.canAccessWorkspace(vr.viewer, t.workspace || 'shared');
+  });
+  return { ok: true, items: list, activeDispatches };
 });
 
 // ============ 接入探测 ============
@@ -660,6 +778,12 @@ ipc.handle('task:update', (e, payload) => {
   }
   tasks.applyPatch(task, patch);
   saveProjects();
+  if (patch && 'status' in patch) {
+    const to = config.zhStatus(patch.status);
+    if (to === config.TASK.DONE) closeDispatch(proj.id, taskId, workflow.LEDGER.DONE);
+    else if (to === config.TASK.FAILED) closeDispatch(proj.id, taskId, workflow.LEDGER.FAILED);
+    else if (to === config.TASK.CANCELLED) closeDispatch(proj.id, taskId, workflow.LEDGER.CANCELLED);
+  }
   logger.record('更新任务', taskId + '：' + Object.keys(patch || {}).join(','),
     { taskId, member: task.owner, workspace: task.workspace || '', level: logger.LEVEL.ACTION });
   return { ok: true, task };
@@ -763,8 +887,13 @@ ipc.handle('task:split', (e, payload) => {
     const expect = String(raw.expect || parent.expect || '待补充').trim();
     const basis = String(raw.basis || parent.basis || '待补充').trim();
     const taskType = String(raw.taskType || '').trim().slice(0, 40);
+    const acceptance = String(raw.acceptance || p.acceptance || parent.acceptance || '').trim().slice(0, 1000);
+    const input = Array.isArray(raw.input) ? raw.input.map(String).filter(Boolean).slice(0, 30)
+      : ((parent.input || []).slice(0, 30));
+    const execMode = workflow.normalizeExecMode(raw.execMode, '');
+    const dependsOn = Array.isArray(raw.dependsOn) ? raw.dependsOn.map(String).filter(Boolean).slice(0, 20) : [];
     const probeTask = { title: title, device: parent.device || '', expect: expect, basis: basis, taskType: taskType, status: config.TASK.IDLE };
-    const text = [title, parent.device || '', expect, basis, taskType].join(' ');
+    const text = [title, parent.device || '', expect, basis, taskType, acceptance].join(' ');
     let owner = String(raw.owner || '').trim();
     if (owner) {
       const om = ms[owner];
@@ -777,7 +906,7 @@ ipc.handle('task:split', (e, payload) => {
       if (!best) return fail('子任务「' + title + '」找不到可用 Agent（可能全部停用/满载/命中规则），请手动指派');
       owner = best.name;
     }
-    children.push({ title, owner, expect, basis, taskType, parentTaskId: parent.id });
+    children.push({ title, owner, expect, basis, taskType, acceptance, input, execMode, dependsOn, parentTaskId: parent.id });
   }
 
   let aggregateOwner = '';
@@ -857,6 +986,7 @@ ipc.handle('task:transfer', (e, payload) => {
   }
   tasks.applyPatch(task, patch);
   saveProjects();
+  closeDispatch(proj.id, task.id, workflow.LEDGER.CANCELLED, { note: '已改派给 ' + target });
   logger.record('转交任务', task.id + '：' + from + ' → ' + target + (reason ? '（' + String(reason).slice(0, 120) + '）' : ''),
     { taskId: task.id, member: target, projectId: proj.id, level: logger.LEVEL.ACTION });
   return { ok: true, task: task, from: from, to: target, resetStatus: wasActive };
@@ -873,6 +1003,7 @@ ipc.handle('task:retry', (e, payload) => {
   tasks.applyPatch(task, { status: config.TASK.IDLE, finishedAt: null, failReason: '' });
   task.retryCount = (task.retryCount || 0) + 1;
   saveProjects();
+  closeDispatch(proj.id, task.id, workflow.LEDGER.CANCELLED, { note: '重试归零' });
   logger.record('重试任务', task.id + '（第 ' + task.retryCount + ' 次重试）', { taskId: task.id, member: task.owner, projectId: proj.id, level: logger.LEVEL.ACTION });
   return { ok: true, task: task };
 });
@@ -888,11 +1019,16 @@ ipc.handle('project:aggregate', (e) => {
   lines.push('- 生成时间：' + new Date().toISOString());
   lines.push('- 任务总数：' + sum.total + '（运行中 ' + sum.running + ' / 等待交接 ' + sum.handoff + ' / 待确认 ' + sum.confirm + ' / 已完成 ' + sum.done + ' / 失败 ' + sum.failed + ' / 已取消 ' + sum.cancelled + '）');
   lines.push('');
-  lines.push('| 编号 | 任务 | 类型 | 负责人 | 状态 | 审核 | 依赖 | 产物路径 |');
-  lines.push('| --- | --- | --- | --- | --- | --- | --- | --- |');
+  const wfMap = Object.create(null);
+  for (const w of buildWorkflowList(proj, project.loadMembers())) wfMap[w.taskId] = w;
+  lines.push('| 编号 | 任务 | 类型 | 负责人 | 执行方式 | 状态 | 审核 | 依赖 | 产物路径 | 验收标准 | 阻塞 / 下一步 |');
+  lines.push('| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |');
   for (const t of list) {
-    lines.push('| ' + [t.id, t.title, t.taskType || '—', t.owner, t.status, t.review || '—',
-      (t.dependsOn || []).join('、') || '—', t.output || '—'].map(x => String(x || '').replace(/\|/g, '/').replace(/\n/g, ' ')).join(' | ') + ' |');
+    const w = wfMap[t.id] || {};
+    lines.push('| ' + [t.id, t.title, t.taskType || '—', t.owner, w.execMode || '—', t.status, t.review || '—',
+      (t.dependsOn || []).join('、') || '—', t.output || '—', t.acceptance || '—',
+      [w.blocker, w.nextAction].filter(Boolean).join(' / ') || '—']
+      .map(x => String(x || '').replace(/\|/g, '/').replace(/\n/g, ' ')).join(' | ') + ' |');
   }
   lines.push('');
   lines.push('## 待确认与失败事项');
@@ -965,6 +1101,8 @@ ipc.handle('task:create', (e, spec) => {
     t.modelTier = routerMod.normalizeTier(s.modelTier || 'cheap');
   }
   t.important = s.important === true;
+  if (s.acceptance) t.acceptance = String(s.acceptance).slice(0, 1000);
+  if (s.execMode) t.execMode = workflow.normalizeExecMode(s.execMode, '');
   proj.tasks.push(t);
   saveProjects();
   logger.record('创建任务', id + ' ' + t.title, { taskId: id, member: t.owner, workspace: t.workspace || '', level: logger.LEVEL.ACTION });
@@ -978,6 +1116,7 @@ ipc.handle('task:delete', (e, taskId) => {
   if (idx < 0) return fail('任务不存在');
   const [removed] = proj.tasks.splice(idx, 1);
   saveProjects();
+  closeDispatch(proj.id, taskId, workflow.LEDGER.CANCELLED, { note: '任务已删除' });
   // 被删任务若是某成员当前任务，同步把该成员运行态清回空闲
   if (removed.owner) {
     const r = members.rt(removed.owner);
@@ -995,23 +1134,33 @@ ipc.handle('task:delete', (e, taskId) => {
 // ============ 交接与执行 ============
 
 ipc.handle('handoff:prompt', (e, payload) => {
-  const { taskId, member: memberName } = payload || {};
+  const p = payload || {};
+  const taskId = p.taskId;
+  const memberName = p.member;
   const proj = currentProject();
   if (!proj) return fail('没有当前项目');
   const task = tasks.findTask(proj, taskId);
   if (!task) return fail('任务不存在');
-  const om = project.loadMembers()[memberName];
+  const access = assertTaskWorkspaceAccess(task, p);
+  if (!access.ok) return fail(access.error);
+  const ms = project.loadMembers();
+  const om = ms[memberName];
   if (!om) return fail('成员不存在：' + memberName);
   if (om.enabled === false) return fail('该 Agent 已停用，无法派发：' + memberName);
 
   const v = tasks.validateForDispatch(task, memberName);
   if (!v.ok) return fail('任务信息不完整：' + v.errors.join('；'));
 
-  const prompt = tasks.buildPrompt(task, memberName, proj);
+  const ledger = loadDispatchLedger();
+  const opts = handoffOptionsOf(proj, task, memberName, ms, ledger, p.execMode);
+  const prompt = tasks.buildPrompt(task, memberName, proj, opts);
 
-  // 记录交接日志到 03_交接记录（净化文件名组件 + 边界断言 + 独占创建）
+  // 交接内容只落盘到本机已校验的 03_交接记录（净化文件名组件 + 目录越界硬拦截 + 独占创建），绝不自动外发
+  const base = paths.context().baseDir;
+  const dirCheck = project.assertProjectDirsSafe(proj, base);
+  if (!dirCheck.ok) return fail('交接目录越界，已拒绝写入：' + dirCheck.errors.join('；'));
   try {
-    const dir = path.resolve(paths.context().baseDir, proj.handoffDir);
+    const dir = path.resolve(base, proj.handoffDir);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     const safeId = netGuard.sanitizeFileSegment(task.id, 'task');
     const safeMember = netGuard.sanitizeFileSegment(memberName, 'member');
@@ -1032,19 +1181,34 @@ ipc.handle('handoff:prompt', (e, payload) => {
         throw e;
       }
     }
-    logger.record('生成交接', task.id + ' → ' + memberName,
-      { taskId, member: memberName, projectId: proj.id, level: logger.LEVEL.ACTION });
-    return { ok: true, prompt, file: path.join(proj.handoffDir, fname), warnings: v.errors };
+    logger.record('生成交接', task.id + ' → ' + memberName + '（' + opts.execMode + '）',
+      { taskId, member: memberName, projectId: proj.id, workspace: task.workspace || 'shared', level: logger.LEVEL.ACTION });
+    return {
+      ok: true, prompt, file: path.join(proj.handoffDir, fname), warnings: v.errors,
+      execMode: opts.execMode,
+      context: {
+        hasPriorResults: opts.previousResults.length > 0,
+        hasAcceptance: !!task.acceptance
+      }
+    };
   } catch (err) {
-    return { ok: true, prompt, file: '', warnings: v.errors };
+    return fail('交接文件写入失败：' + String((err && err.message) || err).slice(0, 120));
   }
 });
 
+/**
+ * 手动交接 / 本地客户端执行：标记「等待交接」并写入派发台账。
+ * 幂等：同一任务已有未回收的派发记录时不重复派发、不重置计时。
+ */
 ipc.handle('handoff:mark', (e, payload) => {
-  const { taskId, member: memberName } = payload || {};
+  const p = payload || {};
+  const taskId = p.taskId;
+  const memberName = p.member;
   const proj = currentProject();
   const task = proj && tasks.findTask(proj, taskId);
   if (!task) return fail('任务不存在');
+  const access = assertTaskWorkspaceAccess(task, p);
+  if (!access.ok) return fail(access.error);
   const ms = project.loadMembers();
   const om = ms[memberName];
   if (!om) return fail('成员不存在：' + memberName);
@@ -1052,28 +1216,59 @@ ipc.handle('handoff:mark', (e, payload) => {
   // 依赖检查：dependsOn 中的任务必须全部已完成，否则拒绝派发
   const dep = tasks.dependenciesReady(task, proj.tasks || []);
   if (!dep.ok) return fail('依赖未就绪：' + dep.pending.join('、') + ' 需先完成');
+
+  const exec = workflow.resolveExecMode(task, om, p.execMode, execOptionsOf(om));
+  const ledger = loadDispatchLedger();
+  const active = workflow.activeEntry(ledger, proj.id, taskId);
+  if (active) {
+    if (active.member === memberName && active.execMode === exec.mode) {
+      return {
+        ok: true, alreadyDispatched: true, status: task.status,
+        execMode: exec.mode, attempt: active.attempt,
+        blocker: '已有未回收的派发记录，不重复派发', nextAction: workflow.NEXT.IMPORT_RESULT
+      };
+    }
+    return fail('该任务已有进行中的派发记录（' + active.member + ' / ' + active.execMode +
+      '），请先回收结果或取消后再改派，避免重复执行');
+  }
+  if (!exec.ready) return fail('执行方式不可用：' + exec.blocker);
+
+  const rec = workflow.recordDispatch(ledger, {
+    projectId: proj.id, taskId: taskId, member: memberName,
+    execMode: exec.mode, promptFile: p.promptFile || ''
+  });
+  saveDispatchLedger(ledger);
   // 派发瞬间只能置「等待交接」，不是「运行中」
   members.markHandoff(memberName, taskId, task.title);
   tasks.applyPatch(task, {
     status: config.TASK.HANDOFF,
+    execMode: exec.mode,
     assignedAt: task.assignedAt || Date.now(),
-    startedAt: Date.now()
+    startedAt: task.startedAt || Date.now()
   });
   saveProjects();
   const after = project.loadMembers()[memberName];
   if (after) broadcast('member:update', members.memberView(memberName, after));
-  return { ok: true, status: task.status };
+  return { ok: true, status: task.status, alreadyDispatched: false, execMode: exec.mode, attempt: rec.entry.attempt };
 });
 
 /**
- * 官方接口派发。
- * 未授权时如实返回失败原因，不伪装成功，不产生虚假进度。
+ * 官方接口派发（仅当成员连接状态 = 可用时执行）。
+ * 未授权时如实返回失败原因，不伪装成功，不产生虚假进度；
+ * 收到真实结果后进入「等待人工确认」，由人工审核后才能标记「已完成」。
  */
 ipc.handle('member:dispatch', async (e, payload) => {
-  const { taskId, member: memberName } = payload || {};
+  const p = payload || {};
+  const taskId = p.taskId;
+  const memberName = p.member;
   const proj = currentProject();
   const task = proj && tasks.findTask(proj, taskId);
   if (!task) return fail('任务不存在');
+  const access = assertTaskWorkspaceAccess(task, p);
+  if (!access.ok) return fail(access.error);
+  if (access.viewer && access.viewer.accessRole === 'member' && task.modelTier === 'review') {
+    return fail('普通成员无权派发 review 档位任务');
+  }
   const ms = project.loadMembers();
   const m = ms[memberName];
   if (!m) return fail('成员不存在：' + memberName);
@@ -1082,12 +1277,27 @@ ipc.handle('member:dispatch', async (e, payload) => {
   const dep = tasks.dependenciesReady(task, proj.tasks || []);
   if (!dep.ok) return fail('依赖未就绪：' + dep.pending.join('、') + ' 需先完成');
 
-  const prompt = payload.prompt || tasks.buildPrompt(task, memberName, proj);
+  const exec = workflow.resolveExecMode(task, m, workflow.EXEC_MODE.API, execOptionsOf(m));
+  if (!exec.ready) return fail('官方接口派发不可用：' + exec.blocker + '；请改用手动交接');
+
+  const ledger = loadDispatchLedger();
+  const active = workflow.activeEntry(ledger, proj.id, taskId);
+  if (active) return fail('该任务已有进行中的派发记录（' + active.member + ' / ' + active.execMode +
+    '），不重复派发；请先回收结果或取消后再试');
+
+  const opts = handoffOptionsOf(proj, task, memberName, ms, ledger, workflow.EXEC_MODE.API);
+  const prompt = p.prompt || tasks.buildPrompt(task, memberName, proj, opts);
+  workflow.recordDispatch(ledger, {
+    projectId: proj.id, taskId: taskId, member: memberName,
+    execMode: workflow.EXEC_MODE.API
+  });
+  saveDispatchLedger(ledger);
 
   // 先置「等待交接」——尚未收到执行反馈
   members.markHandoff(memberName, taskId, task.title);
   tasks.applyPatch(task, {
     status: config.TASK.HANDOFF,
+    execMode: workflow.EXEC_MODE.API,
     assignedAt: task.assignedAt || Date.now(),
     startedAt: Date.now()
   });
@@ -1102,16 +1312,26 @@ ipc.handle('member:dispatch', async (e, payload) => {
     const out = await ai.dispatchViaCli(members.runCli, prompt, {
       cwd: taskCwd,
       explicitPath: (m.connection && m.connection.client) || '',
-      allowEdits: payload.allowEdits === true
+      allowEdits: p.allowEdits === true
     });
-    // 收到真实结果 → 才允许置为已完成
-    members.markDone(memberName, (out.raw || '').slice(0, 2000));
-    tasks.applyPatch(task, { status: config.TASK.DONE, finishedAt: Date.now() });
+    // 收到真实结果 → 进入「等待人工确认」，人工审核后才允许置为「已完成」
+    const content = String((out && out.raw) || '');
+    const r = results.importResult(proj, task, memberName, content, '', paths.context().baseDir);
+    if (!r.ok) {
+      workflow.closeActive(ledger, proj.id, taskId, workflow.LEDGER.FAILED, { note: r.error });
+      saveDispatchLedger(ledger);
+      return fail(r.error);
+    }
+    workflow.updateEntry(ledger, proj.id, taskId, {
+      status: workflow.LEDGER.AWAITING_REVIEW, resultPreview: content.slice(0, 300), resultAt: Date.now()
+    });
+    saveDispatchLedger(ledger);
     saveProjects();
-    logger.record('执行结果 ' + memberName, (out.raw || '').slice(0, 500),
-      { taskId, member: memberName, projectId: proj.id, level: logger.LEVEL.INFO });
+    members.markConfirm(memberName);
+    logger.record('执行结果 ' + memberName, content.slice(0, 500),
+      { taskId, member: memberName, projectId: proj.id, workspace: task.workspace || 'shared', level: logger.LEVEL.INFO });
     broadcast('member:update', members.memberView(memberName, project.loadMembers()[memberName]));
-    return { ok: true, result: out.raw, payload: out.payload };
+    return { ok: true, result: content, payload: out && out.payload, status: task.status, needsReview: true };
   } catch (err) {
     const code = err.code || '';
     const reason = code === 'AUTH_REQUIRED'
@@ -1119,11 +1339,13 @@ ipc.handle('member:dispatch', async (e, payload) => {
       : code === 'UNSUPPORTED'
         ? '桌面端内置 CLI 不支持该接口'
         : ('派发失败：' + (err.message || err)).slice(0, 200);
+    workflow.closeActive(ledger, proj.id, taskId, workflow.LEDGER.FAILED, { note: reason });
+    saveDispatchLedger(ledger);
     members.markFailed(memberName, reason);
     tasks.applyPatch(task, { status: config.TASK.FAILED, failReason: reason, finishedAt: Date.now() });
     saveProjects();
     logger.record('派发失败 ' + memberName, reason,
-      { taskId, member: memberName, level: logger.LEVEL.ERROR });
+      { taskId, member: memberName, projectId: proj.id, workspace: task.workspace || 'shared', level: logger.LEVEL.ERROR });
     broadcast('member:update', members.memberView(memberName, project.loadMembers()[memberName]));
     return fail(reason);
   }
@@ -1132,11 +1354,16 @@ ipc.handle('member:dispatch', async (e, payload) => {
 // ============ 结果回收与审核 ============
 
 ipc.handle('result:import', (e, payload) => {
-  const { taskId, member: memberName, content, outputPath, authRecord } = payload || {};
+  const p = payload || {};
+  const { taskId, member: memberName, content, outputPath, authRecord } = p;
   const proj = currentProject();
   if (!proj) return fail('没有当前项目');
   const task = tasks.findTask(proj, taskId);
   if (!task) return fail('任务不存在');
+  const access = assertTaskWorkspaceAccess(task, p);
+  if (!access.ok) return fail(access.error);
+  const dirCheck = project.assertProjectDirsSafe(proj, paths.context().baseDir);
+  if (!dirCheck.ok) return fail('项目目录越界，已拒绝导入：' + dirCheck.errors.join('；'));
 
   // 若指定了产物路径，同时写入输出目录（受权限边界约束）
   if (outputPath) {
@@ -1152,37 +1379,60 @@ ipc.handle('result:import', (e, payload) => {
   const r = results.importResult(proj, task, memberName, content, outputPath,
     paths.context().baseDir);
   if (!r.ok) return fail(r.error);
-  // 授权记录：由用户填写（如「已确认在 Muse 端发送邮件」「未涉及敏感操作」）
   if (authRecord) tasks.applyPatch(task, { authRecord: String(authRecord).slice(0, 500) });
+  // 同步派发台账：结果回收后等待人工审核，防止重复派发
+  const ledger = loadDispatchLedger();
+  const active = workflow.activeEntry(ledger, proj.id, taskId);
+  if (!active) {
+    workflow.recordDispatch(ledger, {
+      projectId: proj.id, taskId: taskId, member: memberName,
+      execMode: task.execMode || workflow.EXEC_MODE.MANUAL
+    });
+  }
+  workflow.updateEntry(ledger, proj.id, taskId, {
+    status: workflow.LEDGER.AWAITING_REVIEW,
+    resultPreview: String(content || '').replace(/\s+/g, ' ').trim().slice(0, 300),
+    resultAt: Date.now()
+  });
+  saveDispatchLedger(ledger);
   saveProjects();
   members.markConfirm(memberName);
   logger.record('导入结果 ' + memberName, String(content || '').slice(0, 300),
-    { taskId, member: memberName, projectId: proj.id, level: logger.LEVEL.INFO });
+    { taskId, member: memberName, projectId: proj.id, workspace: task.workspace || 'shared', level: logger.LEVEL.INFO });
   const after = project.loadMembers()[memberName];
   if (after) broadcast('member:update', members.memberView(memberName, after));
   return { ok: true, file: r.file, status: r.status };
 });
 
 ipc.handle('result:review', (e, payload) => {
-  const { taskId, verdict } = payload || {};
+  const p = payload || {};
+  const taskId = p.taskId;
+  const verdict = p.verdict;
   const proj = currentProject();
   if (!proj) return fail('没有当前项目');
   const task = tasks.findTask(proj, taskId);
   if (!task) return fail('任务不存在');
-  const r = results.applyReview(task, verdict);
+  const access = assertTaskWorkspaceAccess(task, p);
+  if (!access.ok) return fail(access.error);
+  const r = results.applyReview(task, verdict, { reason: p.reason });
   if (!r.ok) return fail(r.error);
-  saveProjects();
-  // 审核结果同步到成员运行态：通过 → 已完成；退回 → 回到等待交接
+  const ledger = loadDispatchLedger();
+  // 审核结果同步到成员运行态与派发台账：通过 → 已完成；退回 → 回到等待交接（可再次派发）
   if (verdict === results.REVIEW.APPROVED) {
+    workflow.closeActive(ledger, proj.id, taskId, workflow.LEDGER.DONE, { reviewVerdict: verdict, reviewAt: Date.now() });
     members.markDone(task.owner, '审核通过，任务已完成');
   } else if (verdict === results.REVIEW.RETURNED) {
+    workflow.closeActive(ledger, proj.id, taskId, workflow.LEDGER.RETURNED,
+      { reviewVerdict: verdict, reviewAt: Date.now(), returnReason: task.returnReason });
     members.markHandoff(task.owner, task.id, task.title);
   }
-  logger.record('审核 ' + taskId, verdict,
-    { taskId, member: task.owner, projectId: proj.id, level: logger.LEVEL.ACTION });
+  saveDispatchLedger(ledger);
+  saveProjects();
+  logger.record('审核 ' + taskId, verdict + (task.returnReason ? '：' + task.returnReason : ''),
+    { taskId, member: task.owner, projectId: proj.id, workspace: task.workspace || 'shared', level: logger.LEVEL.ACTION });
   const after = project.loadMembers()[task.owner];
   if (after) broadcast('member:update', members.memberView(task.owner, after));
-  return { ok: true, review: r.review, status: r.status };
+  return { ok: true, review: r.review, status: r.status, returnReason: task.returnReason || '' };
 });
 
 // ============ 文件与目录（经由本机能力接口） ============
