@@ -420,6 +420,19 @@ const builtDef = bootstrap.buildFromAnswers(tplDef, {});
 ok('includeDefaultExamples 保留六个默认示例且不与自定义重名', builtDef.ok && Object.keys(builtDef.members).length >= 6 && !!builtDef.members['GPT'] && !!builtDef.members['调度官']);
 try { fs.rmSync(bootDir, { recursive: true, force: true }); } catch (e) {}
 
+sec22('云端化地基：bridge.js 去 Electron 依赖');
+const prevDataDir = process.env.AI_FARM_DATA_DIR;
+delete process.env.AI_FARM_DATA_DIR;
+const fallbackDir = bridge.resolveUserDataDir();
+const sysFallback = bridge.systemInfo();
+ok('纯 Node 环境可调用 bridge.systemInfo()', !!sysFallback && typeof sysFallback.platform === 'string');
+ok('未设置 AI_FARM_DATA_DIR 时回退到 cwd/data', fallbackDir === path.resolve(process.cwd(), 'data') && sysFallback.userDataDir === fallbackDir, fallbackDir);
+const customDataDir = path.join(os.tmpdir(), 'ai-farm-custom-data-' + process.pid);
+process.env.AI_FARM_DATA_DIR = customDataDir;
+ok('设置 AI_FARM_DATA_DIR 时优先读取环境变量', bridge.resolveUserDataDir() === path.resolve(customDataDir) && bridge.systemInfo().userDataDir === path.resolve(customDataDir));
+if (prevDataDir === undefined) delete process.env.AI_FARM_DATA_DIR;
+else process.env.AI_FARM_DATA_DIR = prevDataDir;
+
 console.log('');
 console.log('结果: ' + pass + ' 通过, ' + fail + ' 失败');
 process.exit(fail? 1:0);

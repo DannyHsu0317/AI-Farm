@@ -126,6 +126,26 @@ function launchClient(clientPath) {
   }
 }
 
+/**
+ * 解析用户数据目录（去 Electron 依赖）：
+ *   1. 优先读取环境变量 AI_FARM_DATA_DIR
+ *   2. Electron 环境下保持原行为（app.getPath('userData')）
+ *   3. 缺省回退到当前工作目录下的 data/
+ */
+function resolveUserDataDir() {
+  const envDir = String(process.env.AI_FARM_DATA_DIR || '').trim();
+  if (envDir) return path.resolve(envDir);
+  if (process.versions && process.versions.electron) {
+    try {
+      const electron = require('electron');
+      if (electron && electron.app && typeof electron.app.getPath === 'function') {
+        return electron.app.getPath('userData');
+      }
+    } catch (e) { /* 回退到默认目录 */ }
+  }
+  return path.resolve(process.cwd(), 'data');
+}
+
 /** 系统信息（用于设置页展示运行环境） */
 function systemInfo() {
   return {
@@ -136,7 +156,7 @@ function systemInfo() {
     totalMemMB: Math.round(os.totalmem() / 1024 / 1024),
     freeMemMB: Math.round(os.freemem() / 1024 / 1024),
     cpus: os.cpus().length,
-    userDataDir: require('electron').app.getPath('userData'),
+    userDataDir: resolveUserDataDir(),
     homeDir: os.homedir(),
     tempDir: os.tmpdir(),
     cwd: process.cwd()
@@ -211,5 +231,5 @@ module.exports = {
   writableRoots, isWritable, assertWritable, assertReadable,
   listDir, writeFile, readFile,
   launchClient, systemInfo, detectClients,
-  resolveProjectDir, resolveClientPath, expandPath
+  resolveProjectDir, resolveClientPath, resolveUserDataDir, expandPath
 };
