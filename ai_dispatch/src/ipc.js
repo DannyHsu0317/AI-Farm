@@ -22,6 +22,11 @@ const agentsMod = require('./core/agents');
 const modelsMod = require('./core/models');
 const schedulerMod = require('./core/scheduler');
 const platformsMod = require('./core/platforms');
+const workspacesMod = require('./core/workspaces');
+const templatesMod = require('./core/templates');
+const routerMod = require('./core/router');
+const raceMod = require('./core/race');
+const annotationsMod = require('./core/annotations');
 const ai = require('./core/ai');
 const project = require('./project');
 const appMain = require('./main');
@@ -769,6 +774,19 @@ ipcMain.handle('task:create', (e, spec) => {
   if (s.taskType) t.taskType = String(s.taskType).slice(0, 40);
   if (s.parentTaskId) t.parentTaskId = String(s.parentTaskId);
   if (Array.isArray(s.dependsOn)) t.dependsOn = s.dependsOn.filter(x => x && x !== id).slice(0, 20);
+  // 云端化扩展：模板 / 工作区 / 模型三档路由 / important
+  const tpl = s.templateId ? templatesMod.getTemplate(s.templateId) : null;
+  if (tpl) {
+    t.templateId = tpl.id;
+    t.workspace = workspacesMod.normalizeWorkspace(s.workspace || tpl.workspace);
+    t.modelTier = routerMod.normalizeTier(s.modelTier || tpl.defaultTier);
+    if (!t.expect && tpl.outputFormat) t.expect = tpl.outputFormat;
+  } else {
+    if (s.templateId) t.templateId = String(s.templateId).slice(0, 60);
+    t.workspace = workspacesMod.normalizeWorkspace(s.workspace || 'shared');
+    t.modelTier = routerMod.normalizeTier(s.modelTier || 'cheap');
+  }
+  t.important = s.important === true;
   proj.tasks.push(t);
   saveProjects();
   logger.record('创建任务', id + ' ' + t.title, { taskId: id, member: t.owner, level: logger.LEVEL.ACTION });
@@ -1448,6 +1466,95 @@ ipcMain.handle('models:usage', () => {
     summary: modelsMod.usageSummary(ctx.userDataDir),
     recent: modelsMod.readUsage(ctx.userDataDir, 50)
   };
+});
+
+// ============ 模板 / 工作区隔离 / 三档路由 / 赛马 / 逐段批注（IPC 数据通路） ============
+
+ipcMain.handle('templates:list', (e, viewer) => {
+  const v = (viewer && (viewer.accessRole || viewer.workspace)) ? viewer : null;
+  return { ok: true, templates: templatesMod.listTemplates(v) };
+});
+
+ipcMain.handle('templates:prompt', (e, payload) => {
+  const p = payload || {};
+  try {
+    const prompt = templatesMod.buildTemplatePrompt(p.templateId, p.context || {});
+    return { ok: true, prompt };
+  } catch (err) {
+    return fail(String(err.message || err));
+  }
+});
+
+ipcMain.handle('task:listByWorkspace', (e, payload) => {
+  const proj = currentProject();
+  if (!proj) return fail('没有当前项目');
+  const p = payload || {};
+  const list = Array.isArray(proj.tasks) ? proj.tasks : [];
+  if (p.viewerRole || p.viewerWorkspace) {
+    const filtered = workspacesMod.filterTasksForMember(list, {
+      accessRole: p.viewerRole || 'member',
+      workspace: p.viewerWorkspace || 'shared'
+    });
+    return { ok: true, tasks: filtered };
+  }
+  if (p.workspace && p.workspace !== '全部' && p.workspace !== 'all') {
+    const target = workspacesMod.normalizeWorkspace(p.workspace);
+    return { ok: true, tasks: list.filter(t => workspacesMod.normalizeWorkspace(t.workspace) === target) };
+  }
+  return { ok: true, tasks: list.slice() };
+});
+
+ipcMain.handle('models:route', async (e, payload) => {
+  const p = payload || {};
+  const ctx = paths.context();
+  const loaded = modelsMod.loadModels(ctx.userDataDir, appMain.ROOT);
+  const proj = currentProject();
+  const task = (p.taskId && proj) ? (tasks.findTask(proj, p.taskId) || { id: p.taskId }) : (p.task || {});
+  if (p.modelTier) task.modelTier = routerMod.normalizeTier(p.modelTier);
+  if (typeof p.important === 'boolean') task.important = p.important;
+  if (p.dryRun) {
+    return { ok: true, dryRun: true, chain: routerMod.planTierChain(task) };
+  }
+  const res = await routerMod.routeAndCall({
+    registry: loaded.registry,
+    userDataDir: ctx.userDataDir,
+    task,
+    messages: Array.isArray(p.messages) ? p.messages : []
+  });
+  if (p.taskId && proj && res.ok) saveProjects();
+  return res;
+});
+
+ipcMain.handle('models:race', async (e, payload) => {
+  const p = payload || {};
+  const ctx = paths.context();
+  const loaded = modelsMod.loadModels(ctx.userDataDir, appMain.ROOT);
+  const proj = currentProject();
+  const task = (p.taskId && proj) ? (tasks.findTask(proj, p.taskId) || { id: p.taskId }) : (p.task || {});
+  return raceMod.runDualModelRace({
+    registry: loaded.registry,
+    userDataDir: ctx.userDataDir,
+    task,
+    messages: Array.isArray(p.messages) ? p.messages : [],
+    candidates: Array.isArray(p.candidates) ? p.candidates : []
+  });
+});
+
+ipcMain.handle('task:annotate', (e, payload) => {
+  const p = payload || {};
+  const proj = currentProject();
+  const task = (p.taskId && proj) ? (tasks.findTask(proj, p.taskId) || {}) : (p.task || {});
+  const round = annotationsMod.createAnnotationRound({
+    round: p.round || 1,
+    previousResult: p.previousResult || '',
+    annotations: Array.isArray(p.annotations) ? p.annotations : []
+  });
+  const prompt = annotationsMod.buildRevisionPrompt({
+    task,
+    annotationRound: round,
+    summaryNote: p.summaryNote || ''
+  });
+  return { ok: true, round, prompt };
 });
 
 module.exports = { probeAll, broadcast, currentProject };

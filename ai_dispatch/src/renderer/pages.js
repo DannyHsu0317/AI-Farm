@@ -92,7 +92,8 @@ function renderMembers() {
 // ============ 派发区 ============
 
 function renderDispatch() {
-  const ts = tasks();
+  const wsFilter = window.dispatchWorkspaceFilter || 'all';
+  const ts = tasks().filter(t => wsFilter === 'all' || (t.workspace || 'shared') === wsFilter);
   const sc = DATA.scheduler || {};
   return `
   <div class="page-head"><img src="${A}dispatch.png" alt=""><div><h1>派发区</h1>
@@ -100,12 +101,18 @@ function renderDispatch() {
   <div class="card">
     <div class="sec-title"><img src="${A}dispatch.png" alt=""><h2>任务与调度</h2>
       <div class="spacer"></div>
+      <select id="dispatchWorkspaceFilter" style="width:auto;min-width:120px">
+        <option value="all"${wsFilter === 'all' ? ' selected' : ''}>全部工作区</option>
+        <option value="engineering"${wsFilter === 'engineering' ? ' selected' : ''}>engineering</option>
+        <option value="accounting"${wsFilter === 'accounting' ? ' selected' : ''}>accounting</option>
+        <option value="shared"${wsFilter === 'shared' ? ' selected' : ''}>shared</option>
+      </select>
       <button class="btn sm" id="btnAggregateProject">汇总项目结果</button>
       <button class="btn sm" id="btnRecommendAll">智能分配（调度中心）</button>
       <button class="btn sm primary" id="btnDispatchNewTask">新建任务</button>
     </div>
     <div class="tablewrap"><table>
-      <thead><tr><th>编号</th><th>任务</th><th>负责人</th><th>类型 / 状态</th>
+      <thead><tr><th>编号</th><th>任务</th><th>负责人</th><th>类型 / 工作区 / 档位</th>
         <th>预期交付物</th><th>依据</th><th>操作</th></tr></thead>
       <tbody>${ts.map(t => {
         const m = member(t.owner);
@@ -113,9 +120,9 @@ function renderDispatch() {
         const canRetry = ['失败', '已取消'].includes(t.status);
         return `<tr>
           <td class="mono">${esc(t.id)}${t.parentTaskId ? `<div class="hint">父 ${esc(t.parentTaskId)}</div>` : ''}</td>
-          <td class="wrap">${esc(t.title)}${(t.dependsOn || []).length ? `<div class="hint">依赖 ${esc(t.dependsOn.join('、'))}</div>` : ''}</td>
+          <td class="wrap">${esc(t.title)}${t.important ? ' <span class="hint">[重要]</span>' : ''}${(t.dependsOn || []).length ? `<div class="hint">依赖 ${esc(t.dependsOn.join('、'))}</div>` : ''}</td>
           <td>${esc(t.owner)}</td>
-          <td>${esc(t.taskType || '—')}<div>${statusTag(t.status)}</div></td>
+          <td>${esc(t.taskType || '—')}<div class="hint">${esc(t.workspace || 'shared')} · ${esc(t.modelTier || 'cheap')}</div><div>${statusTag(t.status)}</div></td>
           <td class="wrap">${esc(t.expect || '—')}</td>
           <td class="wrap">${esc(t.basis || '—')}</td>
           <td style="white-space:nowrap">
@@ -625,6 +632,17 @@ function renderModels() {
       </div>
     </div>`;
   }).join('')}
+
+  <div class="card">
+    <div class="sec-title"><img src="${A}history.png" alt=""><h2>本月各通道用量</h2>
+      <span class="hint" style="margin-left:auto">${esc(usage.month || '本月')} · ${usage.monthlyCalls || 0} 次 · ${usage.monthlyTotalTokens || 0} tokens · 估算 $${Number(usage.monthlyEstimatedCostUsd || 0).toFixed(4)}</span></div>
+    ${Object.keys(usage.monthlyByProvider || {}).length ? `<div class="tablewrap"><table><thead><tr><th>通道（Provider）</th><th>本月调用</th><th>本月 Tokens</th><th>失败</th><th>估算成本 (USD)</th></tr></thead>
+      <tbody>${Object.keys(usage.monthlyByProvider || {}).map(pid => {
+        const row = usage.monthlyByProvider[pid];
+        return `<tr><td class="mono">${esc(pid)}</td><td>${row.calls || 0}</td><td>${row.tokens || 0}</td><td>${row.failures || 0}</td><td>$${Number(row.estimatedCostUsd || 0).toFixed(4)}</td></tr>`;
+      }).join('')}</tbody></table></div>` : '<div class="hint">本月暂无模型通道调用记录。</div>'}
+    ${Object.keys(usage.monthlyByTier || {}).length ? `<div class="hint" style="margin-top:8px">按档位：${Object.keys(usage.monthlyByTier || {}).map(tr => `${esc(tr)} ${usage.monthlyByTier[tr].calls || 0} 次 / ${usage.monthlyByTier[tr].tokens || 0} tokens`).join(' · ')}</div>` : ''}
+  </div>
 
   <div class="card">
     <div class="sec-title"><img src="${A}history.png" alt=""><h2>Token 用量与调用日志</h2>

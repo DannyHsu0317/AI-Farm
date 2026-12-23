@@ -89,6 +89,14 @@ contextBridge.exposeInMainWorld('api', {
   modelsCall: params => ipcRenderer.invoke('models:call', params),
   modelsSave: patch => ipcRenderer.invoke('models:save', patch),
   modelsUsage: () => ipcRenderer.invoke('models:usage'),
+  modelsRoute: payload => ipcRenderer.invoke('models:route', payload),
+  modelsRace: payload => ipcRenderer.invoke('models:race', payload),
+
+  // 模板 / 工作区过滤 / 逐段批注
+  templatesList: viewer => ipcRenderer.invoke('templates:list', viewer),
+  templatesPrompt: payload => ipcRenderer.invoke('templates:prompt', payload),
+  tasksByWorkspace: payload => ipcRenderer.invoke('task:listByWorkspace', payload),
+  taskAnnotate: payload => ipcRenderer.invoke('task:annotate', payload),
 
   // 系统
   systemInfo: () => ipcRenderer.invoke('system:info'),

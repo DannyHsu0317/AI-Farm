@@ -74,6 +74,11 @@ function bindPage() {
 
   const btnDispatchNew = $('btnDispatchNewTask');
   if (btnDispatchNew) btnDispatchNew.addEventListener('click', () => $('btnNewTask').click());
+  const wsFilterSel = $('dispatchWorkspaceFilter');
+  if (wsFilterSel) wsFilterSel.addEventListener('change', () => {
+    window.dispatchWorkspaceFilter = wsFilterSel.value || 'all';
+    render();
+  });
   const btnAggregate = $('btnAggregateProject');
   if (btnAggregate) btnAggregate.addEventListener('click', aggregateProject);
   const btnRecommendAll = $('btnRecommendAll');
@@ -464,7 +469,10 @@ function wbNewTask(owner) {
     '<label class="field">设备编号</label><input type="text" id="wbTaskDevice" placeholder="设备编号待补">' +
     '<label class="field">预期交付物</label><input type="text" id="wbTaskExpect">' +
     '<label class="field">依据（标准条款 / 资料页码）</label><input type="text" id="wbTaskBasis">' +
-    '<label class="field">任务类型（可选：analyze / execute / write / develop）</label><input type="text" id="wbTaskType">',
+    '<label class="field">任务类型（可选：analyze / execute / write / develop）</label><input type="text" id="wbTaskType">' +
+    '<label class="field">工作区</label><select id="wbTaskWorkspace"><option value="shared">shared</option><option value="engineering">engineering</option><option value="accounting">accounting</option></select>' +
+    '<label class="field">模型档位</label><select id="wbTaskTier"><option value="cheap">cheap（缺省）</option><option value="main">main（主力）</option><option value="review">review（终审）</option></select>' +
+    '<label class="field"><input type="checkbox" id="wbTaskImportant"> 标记 important（允许使用 review 档位）</label>',
     '创建', async () => {
       const ownerName = $('wbTaskOwner').value;
       const spec = {
@@ -473,7 +481,10 @@ function wbNewTask(owner) {
         device: $('wbTaskDevice').value.trim(),
         expect: $('wbTaskExpect').value.trim(),
         basis: $('wbTaskBasis').value.trim(),
-        taskType: $('wbTaskType').value.trim()
+        taskType: $('wbTaskType').value.trim(),
+        workspace: $('wbTaskWorkspace') ? $('wbTaskWorkspace').value : 'shared',
+        modelTier: $('wbTaskTier') ? $('wbTaskTier').value : 'cheap',
+        important: !!($('wbTaskImportant') && $('wbTaskImportant').checked)
       };
       if (!spec.title || !spec.owner) { toast('标题与负责人必填'); return false; }
       const om = member(spec.owner);
@@ -1305,16 +1316,29 @@ $('btnProbe').onclick = async () => {
   toast('探测完成');
 };
 
-$('btnNewTask').onclick = () => {
+$('btnNewTask').onclick = async () => {
   const all = DATA.members || [];
   const members = all.filter(m => m.enabled !== false);
   const pool = members.length ? members : all;
+  let tplList = [];
+  if (window.api && typeof window.api.templatesList === 'function') {
+    try {
+      const tr = await window.api.templatesList();
+      if (tr && Array.isArray(tr.templates)) tplList = tr.templates;
+    } catch (e) { /* 模板加载失败不阻塞建任务 */ }
+  }
   showModal('新建任务',
+    '<label class="field">模板（可选）</label><select id="nTemplate"><option value="">不使用模板</option>' +
+    tplList.map(t => `<option value="${esc(t.id)}" data-ws="${esc(t.workspace)}" data-tier="${esc(t.defaultTier || 'cheap')}">${esc(t.name)}（${esc(t.workspace)}）</option>`).join('') +
+    '</select>' +
     '<label class="field">任务标题</label><input type="text" id="nTitle">' +
     '<label class="field">设备编号</label><input type="text" id="nDevice" placeholder="如 EQ-2024-001">' +
     '<label class="field">负责人</label><select id="nOwner">' +
     pool.map(m => `<option>${esc(m.name)}</option>`).join('') + '</select>' +
     '<div id="nOwnerHint" class="hint" style="margin:-2px 0 8px"></div>' +
+    '<label class="field">工作区</label><select id="nWorkspace"><option value="shared">shared</option><option value="engineering">engineering</option><option value="accounting">accounting</option></select>' +
+    '<label class="field">模型档位</label><select id="nTier"><option value="cheap">cheap（翻译/整理/初稿，缺省）</option><option value="main">main（日常主力）</option><option value="review">review（终审/疑难）</option></select>' +
+    '<label class="field"><input type="checkbox" id="nImportant"> 标记 important（允许直接或升级使用 review 档位）</label>' +
     '<label class="field">预期交付物</label><input type="text" id="nExpect">' +
     '<label class="field">依据（标准版本与条款，或文件名与页码）</label><input type="text" id="nBasis">',
     '创建',
@@ -1335,7 +1359,11 @@ $('btnNewTask').onclick = () => {
         device: $('nDevice').value.trim(),
         owner: owner,
         expect: expect,
-        basis: basis
+        basis: basis,
+        templateId: $('nTemplate') ? $('nTemplate').value : '',
+        workspace: $('nWorkspace') ? $('nWorkspace').value : 'shared',
+        modelTier: $('nTier') ? $('nTier').value : 'cheap',
+        important: !!($('nImportant') && $('nImportant').checked)
       });
       if (!r.ok) { toast(r.error || '创建失败'); return false; }
       await reload();
@@ -1345,14 +1373,26 @@ $('btnNewTask').onclick = () => {
     modal => {
       const sel = modal.querySelector('#nOwner');
       const hint = modal.querySelector('#nOwnerHint');
-      if (!sel || !hint) return;
-      const upd = () => {
-        const m = member(sel.value);
-        const rt = ruleText(m);
-        hint.textContent = rt ? ('任务分配规则 · ' + rt) : '';
-      };
-      sel.addEventListener('change', upd);
-      upd();
+      if (sel && hint) {
+        const upd = () => {
+          const m = member(sel.value);
+          const rt = ruleText(m);
+          hint.textContent = rt ? ('任务分配规则 · ' + rt) : '';
+        };
+        sel.addEventListener('change', upd);
+        upd();
+      }
+      const tplSel = modal.querySelector('#nTemplate');
+      if (tplSel) {
+        tplSel.addEventListener('change', () => {
+          const opt = tplSel.options[tplSel.selectedIndex];
+          if (!opt || !opt.value) return;
+          const ws = modal.querySelector('#nWorkspace');
+          const tr = modal.querySelector('#nTier');
+          if (ws && opt.dataset.ws) ws.value = opt.dataset.ws;
+          if (tr && opt.dataset.tier) tr.value = opt.dataset.tier;
+        });
+      }
     });
 };
 
