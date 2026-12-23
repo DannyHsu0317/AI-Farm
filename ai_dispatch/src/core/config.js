@@ -77,6 +77,19 @@ const PERMISSION = {
   ADMIN: '管理员'
 };
 
+/** 账户角色（双成员隔离，与中文职责描述 role 独立） */
+const ACCOUNT_ROLE = {
+  ADMIN: 'admin',
+  MEMBER: 'member'
+};
+
+/** 工作区（双成员隔离：工程 / 会计 / 共享） */
+const WORKSPACE = {
+  ENGINEERING: 'engineering',
+  ACCOUNTING: 'accounting',
+  SHARED: 'shared'
+};
+
 /** 统一权限体系（AI Farm 2.0）：READ / ANALYZE / EXECUTE / APPROVE，服务端统一检查 */
 const PERMISSION_SCOPE = {
   READ: 'READ',
@@ -192,6 +205,10 @@ function normalizeMember(raw, fallbackName) {
       providerId: conn.providerId || a.providerId || ''
     },
     permission: a.permission || PERMISSION.EDITOR,
+    accessRole: (a.accessRole === ACCOUNT_ROLE.ADMIN || a.accessRole === ACCOUNT_ROLE.MEMBER)
+      ? a.accessRole : ACCOUNT_ROLE.ADMIN,
+    workspace: (a.workspace === WORKSPACE.ENGINEERING || a.workspace === WORKSPACE.ACCOUNTING || a.workspace === WORKSPACE.SHARED)
+      ? a.workspace : WORKSPACE.SHARED,
     tools: Array.isArray(a.tools) ? a.tools : [],
     avatar: a.avatar || '',
     enabled: a.enabled !== false,
@@ -234,6 +251,8 @@ function denormalizeMember(m) {
     connSource: m.connection.source,
     connDetail: m.connection.detail,
     permission: m.permission,
+    accessRole: m.accessRole || ACCOUNT_ROLE.ADMIN,
+    workspace: m.workspace || WORKSPACE.SHARED,
     tools: m.tools,
     avatar: m.avatar,
     enabled: m.enabled
@@ -468,6 +487,8 @@ function upgradeMembers(members, defaults, deleted) {
       type: cur.type && cur.type !== MEMBER_TYPE.WORKER ? cur.type : (d.type || cur.type),
       permission: cur.permission && cur.permission !== PERMISSION.EDITOR
         ? cur.permission : (d.permission || cur.permission),
+      accessRole: cur.accessRole || d.accessRole || ACCOUNT_ROLE.ADMIN,
+      workspace: cur.workspace || d.workspace || WORKSPACE.SHARED,
       tools: (cur.tools && cur.tools.length) ? cur.tools : (d.tools || []),
       avatar: cur.avatar || d.avatar || '',
       deliverables: (cur.deliverables && cur.deliverables.length)
@@ -508,6 +529,7 @@ function upgradeMembers(members, defaults, deleted) {
 
 module.exports = {
   ACCESS, CONN, CONN_SOURCE, TASK, MEMBER_TYPE, AGENT_STATE, PERMISSION, PERMISSION_SCOPE, STATUS_ZH,
+  ACCOUNT_ROLE, WORKSPACE,
   zhStatus, expandPath, readJSON, writeJSON,
   normalizeMember, denormalizeMember, upgradeMembers, normalizeCostLimit,
   loadMembers, saveMembers, loadDeletedMemberNames, loadProjects, saveProjects, loadMcp, saveMcp,

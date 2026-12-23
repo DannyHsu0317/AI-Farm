@@ -17,6 +17,7 @@ const http = require('http');
 const path = require('path');
 
 const bridge = require('../core/bridge');
+const { canAccessWorkspace } = require('../core/workspaces');
 const { verifyBearerRequest } = require('./auth');
 const { TaskQueue } = require('./queue');
 
@@ -152,7 +153,15 @@ async function createCloudServer(options) {
             workerId: q.get('workerId') || '',
             owner: q.get('owner') || ''
           };
-          if (typeof o.filterTasks === 'function') {
+          const viewerRole = q.get('viewerRole') || '';
+          const viewerWorkspace = q.get('viewerWorkspace') || '';
+          if (viewerRole || viewerWorkspace) {
+            const viewer = {
+              accessRole: viewerRole || 'member',
+              workspace: viewerWorkspace || 'shared'
+            };
+            filter.predicate = task => canAccessWorkspace(viewer, task && task.workspace);
+          } else if (typeof o.filterTasks === 'function') {
             filter.predicate = o.filterTasks(q);
           }
           const tasks = queue.list(filter);

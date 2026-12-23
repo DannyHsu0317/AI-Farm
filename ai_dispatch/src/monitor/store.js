@@ -18,6 +18,7 @@ const members = require('../core/members');
 const tasksMod = require('../core/tasks');
 const agentsMod = require('../core/agents');
 const modelsMod = require('../core/models');
+const workspacesMod = require('../core/workspaces');
 
 const TEXT_EXTS = ['.txt', '.md', '.markdown', '.json', '.csv', '.log', '.xml', '.yml', '.yaml', '.html', '.htm', '.ini', '.tsv'];
 
@@ -478,6 +479,7 @@ class MonitorStore {
       title: t.title || '',
       device: t.device || '',
       owner: t.owner || '',
+      workspace: t.workspace || 'shared',
       status: t.status,
       stage: si.stage,
       progress: si.progress,
@@ -513,11 +515,17 @@ class MonitorStore {
     const status = q.status && q.status !== '全部' ? q.status : '';
     const agent = q.agent && q.agent !== '全部' ? q.agent : '';
     const projectId = q.projectId || '';
+    const workspace = q.workspace && q.workspace !== '全部' ? q.workspace : '';
+    const viewer = (q.viewerRole || q.viewerWorkspace)
+      ? { accessRole: q.viewerRole || 'member', workspace: q.viewerWorkspace || 'shared' }
+      : null;
     const kw = String(q.q || '').trim().toLowerCase();
     let list = st.tasks.filter(t => {
       if (status && t.status !== status) return false;
       if (agent && t.owner !== agent) return false;
       if (projectId && t.projectId !== projectId) return false;
+      if (workspace && workspacesMod.normalizeWorkspace(t.workspace) !== workspacesMod.normalizeWorkspace(workspace)) return false;
+      if (viewer && !workspacesMod.canAccessWorkspace(viewer, t.workspace)) return false;
       if (kw) {
         const hay = [t.id, t.title, t.device, t.owner, t.expect].join(' ').toLowerCase();
         if (hay.indexOf(kw) < 0) return false;

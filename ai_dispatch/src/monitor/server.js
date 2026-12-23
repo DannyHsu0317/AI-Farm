@@ -296,6 +296,7 @@ async function createMonitorServer(options) {
       };
       const query = {
         status: q.get('status') || '', agent: q.get('agent') || '', projectId: q.get('projectId') || '',
+        workspace: q.get('workspace') || '', viewerRole: q.get('viewerRole') || '', viewerWorkspace: q.get('viewerWorkspace') || '',
         q: q.get('q') || '', page: num('page', 1), pageSize: num('pageSize', undefined), sort: q.get('sort') || '',
         taskId: q.get('taskId') || '', level: q.get('level') || '', category: q.get('category') || '',
         since: q.get('since'), before: q.get('before'), limit: num('limit', undefined),
