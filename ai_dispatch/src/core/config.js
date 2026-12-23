@@ -206,7 +206,8 @@ function normalizeMember(raw, fallbackName) {
     },
     permission: a.permission || PERMISSION.EDITOR,
     accessRole: (a.accessRole === ACCOUNT_ROLE.ADMIN || a.accessRole === ACCOUNT_ROLE.MEMBER)
-      ? a.accessRole : ACCOUNT_ROLE.ADMIN,
+      ? a.accessRole
+      : ((a.role === ACCOUNT_ROLE.ADMIN || a.role === ACCOUNT_ROLE.MEMBER) ? a.role : ACCOUNT_ROLE.ADMIN),
     workspace: (a.workspace === WORKSPACE.ENGINEERING || a.workspace === WORKSPACE.ACCOUNTING || a.workspace === WORKSPACE.SHARED)
       ? a.workspace : WORKSPACE.SHARED,
     tools: Array.isArray(a.tools) ? a.tools : [],

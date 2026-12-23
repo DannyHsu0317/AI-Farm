@@ -4,11 +4,13 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const http = require('http');
 
 const modelsMod = require('../src/core/models');
 const router = require('../src/core/router');
 const tasksMod = require('../src/core/tasks');
 const { MonitorStore } = require('../src/monitor/store');
+const { createMonitorServer } = require('../src/monitor/server');
 
 let pass = 0;
 let fail = 0;
@@ -129,6 +131,53 @@ async function main() {
 
     const ov = await store.overview();
     ok('overview 附带 modelUsage 字段', !!ov.modelUsage && ov.modelUsage.totalTokens === 6500);
+
+    // HTTP 端到端验证 /api/monitor/usage 只读接口
+    const monDataDir = path.join(tmpDir, 'data');
+    fs.mkdirSync(monDataDir, { recursive: true });
+    fs.writeFileSync(path.join(monDataDir, 'members.json'), '{}', 'utf8');
+    fs.writeFileSync(path.join(monDataDir, 'projects.json'), '{"projects":[]}', 'utf8');
+    fs.writeFileSync(path.join(monDataDir, 'history.json'), '[]', 'utf8');
+    const monSrv = await createMonitorServer({
+      userDataDir: tmpDir,
+      dataDir: monDataDir,
+      port: 0,
+      bindList: ['127.0.0.1'],
+      insecure: true,
+      processCheck: false,
+      pollMs: 60000
+    });
+    try {
+      const doReq = (method, p) => new Promise((resolve, reject) => {
+        const req = http.request({
+          hostname: '127.0.0.1',
+          port: monSrv.port,
+          path: p,
+          method,
+          headers: { Authorization: 'Bearer ' + monSrv.token }
+        }, res => {
+          const chunks = [];
+          res.on('data', c => chunks.push(c));
+          res.on('end', () => {
+            const text = Buffer.concat(chunks).toString('utf8');
+            let json = null;
+            try { json = JSON.parse(text); } catch (e) { /* ignore */ }
+            resolve({ status: res.statusCode, json });
+          });
+        });
+        req.on('error', reject);
+        req.end();
+      });
+      const getUsage = await doReq('GET', '/api/monitor/usage');
+      ok('GET /api/monitor/usage 返回 200 且含本月 byProvider/byTier',
+        getUsage.status === 200 && getUsage.json && getUsage.json.ok === true &&
+        getUsage.json.totalTokens === 6500 && !!getUsage.json.byProvider.p_main && !!getUsage.json.byTier.review,
+        getUsage.json);
+      const postUsage = await doReq('POST', '/api/monitor/usage');
+      ok('POST /api/monitor/usage 返回 405（保持只读）', postUsage.status === 405);
+    } finally {
+      await monSrv.close();
+    }
   } finally {
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   }

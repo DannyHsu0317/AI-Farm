@@ -50,9 +50,17 @@ function findOpenssl() {
       for (const line of w.stdout.split(/\r?\n/)) if (line.trim()) cands.push(line.trim());
     }
   }
+  const seen = new Set();
   for (const c of cands) {
+    if (!c || seen.has(c)) continue;
+    seen.add(c);
     try {
-      const r = spawnSync(c, ['version'], { encoding: 'utf8', timeout: 5000, windowsHide: true });
+      const r = spawnSync(c, ['version'], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 15000,
+        windowsHide: true
+      });
       if (r.status === 0 && /OpenSSL/i.test(r.stdout || '')) return { bin: c, version: String(r.stdout).trim() };
     } catch (e) { /* try next */ }
   }
