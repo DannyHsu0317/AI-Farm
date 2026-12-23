@@ -92,6 +92,8 @@ function memberView(name, member, opts) {
     notSuitableFor: member.notSuitableFor || [],
     tools: member.tools || [],
     permission: member.permission || PERMISSION.EDITOR,
+    accessRole: member.accessRole || 'admin',
+    workspace: member.workspace || 'shared',
     avatar: member.avatar || '',
 
     // 接入方式与连接状态（三态分离）

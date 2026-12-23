@@ -32,6 +32,7 @@ final class FarmStore: ObservableObject {
     @Published var taskCounts: TaskCounts?
     @Published var tasksTruncated: Bool = false
     @Published var system: SystemHealth?
+    @Published var modelUsage: ModelUsageSummary?
 
     // MARK: 实时日志缓冲（最新在前，最多 300 条）
     @Published var liveLogs: [LogEntry] = []
@@ -158,6 +159,7 @@ final class FarmStore: ObservableObject {
         taskCounts = nil
         tasksTruncated = false
         system = nil
+        modelUsage = nil
         liveLogs = []
         lastSnapshotAt = nil
         lastRefreshAt = nil
@@ -313,6 +315,7 @@ final class FarmStore: ObservableObject {
         taskCounts = snap.tasks.counts ?? snap.overview.tasks
         tasksTruncated = snap.tasks.truncated ?? false
         system = snap.system
+        modelUsage = snap.overview.modelUsage ?? snap.system.modelUsage
         lastSnapshotAt = Date().timeIntervalSince1970 * 1000
         lastRefreshAt = Date()
         dataVersion &+= 1
@@ -329,6 +332,7 @@ final class FarmStore: ObservableObject {
                 overview = o
                 agentCounts = o.agents
                 taskCounts = o.tasks
+                if let u = o.modelUsage { modelUsage = u }
             }
         case "agent":
             if let a = try? decoder.decode(Agent.self, from: data) {
@@ -394,6 +398,10 @@ final class FarmStore: ObservableObject {
                 self.taskCounts = t.counts ?? o.tasks
                 self.tasksTruncated = t.total > t.items.count
                 self.system = s
+                self.modelUsage = o.modelUsage ?? s.modelUsage
+                if let usageResp = try? await api.fetchUsage() {
+                    self.modelUsage = usageResp.summary
+                }
                 self.authFailed = false
                 self.lastRefreshAt = Date()
                 self.dataVersion &+= 1

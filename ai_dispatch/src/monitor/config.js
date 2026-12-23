@@ -17,6 +17,7 @@ const DEFAULT_PORT = 8443;
 /** 默认用户数据目录（与调度台一致：安装版 %APPDATA%\AI 调度台） */
 function defaultUserDataDir() {
   if (process.env.AIFARM_USER_DATA) return process.env.AIFARM_USER_DATA;
+  if (process.env.AI_FARM_DATA_DIR) return process.env.AI_FARM_DATA_DIR;
   if (process.platform === 'win32') {
     const appdata = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
     return path.join(appdata, 'AI 调度台');

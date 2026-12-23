@@ -2,7 +2,7 @@
 
 开放式、可由任何用户自行安装与扩展的多 AI 协作平台：**Windows 桌面端负责执行与调度，iPhone 只读监督**。项目从早期固定六成员的个人调度台，演进为支持动态 Agent、可插拔模型服务商与开放式平台适配器的协作平台；默认保留 6 个成员作为示例，成员数量不固定。
 
-> 当前版本：**v1.9.0**（2026-12-22）。仓库已做本地 Git 初始化与隐私脱敏，**尚未配置远程仓库，也未公开**；公开前请先看 [docs/OPEN_SOURCE_CHECKLIST.md](docs/OPEN_SOURCE_CHECKLIST.md)。
+> 当前版本：**v1.9.0**（2026-12-22）。仓库地址：`https://github.com/DannyHsu0317/AI-Farm`。公开前请先看 [docs/OPEN_SOURCE_CHECKLIST.md](docs/OPEN_SOURCE_CHECKLIST.md)。
 
 ## 功能概览
 
@@ -28,7 +28,7 @@
 要求：Windows 10/11、Node.js ≥ 18（推荐 20 LTS / 22）、npm；iOS 构建需要 macOS 或 GitHub Actions。
 
 ```powershell
-git clone <你的仓库地址> AI-Farm
+git clone https://github.com/DannyHsu0317/AI-Farm.git AI-Farm
 cd AI-Farm\ai_dispatch
 npm install
 npm start
@@ -81,6 +81,126 @@ cd ..; node ios/tools/check_swift.js   # Swift 静态检查
 ```
 
 详细命令、监控服务、iOS 打包与签名见 [docs/handover/BUILD_GUIDE.md](docs/handover/BUILD_GUIDE.md) 与 [ios/AIFarmMonitor/CI.md](ios/AIFarmMonitor/CI.md)。
+
+## 云端部署（Debian VPS + systemd + Caddy）
+
+适用于 1 核 / 1 GB 的 Debian VPS，仅使用 Node 内置模块（无 Electron、无新增第三方依赖），提供 24 小时任务队列 HTTP 服务，后续 Windows 执行器通过 Bearer 令牌主动领取任务。
+
+### 1. 准备运行环境与代码
+
+```bash
+sudo useradd --system --home /var/lib/ai-farm --shell /usr/sbin/nologin aifarm
+sudo mkdir -p /opt/ai-farm /var/lib/ai-farm /etc/ai-farm
+sudo chown -R aifarm:aifarm /var/lib/ai-farm
+
+sudo git clone https://github.com/DannyHsu0317/AI-Farm.git /opt/ai-farm
+```
+
+### 2. 配置环境变量与成员令牌（推荐按人签发）
+
+参考 `deploy/ai-farm.env.example`，为夫妻两人分别生成独立随机令牌，写入 `/etc/ai-farm/ai-farm.env`（不要把真实令牌写进仓库）：
+
+```bash
+sudo cp /opt/ai-farm/deploy/ai-farm.env.example /etc/ai-farm/ai-farm.env
+TOKEN_HUSBAND="$(openssl rand -hex 32)"
+TOKEN_WIFE="$(openssl rand -hex 32)"
+MEMBER_JSON="{\"${TOKEN_HUSBAND}\":{\"memberId\":\"husband\",\"accessRole\":\"admin\",\"workspace\":\"engineering\"},\"${TOKEN_WIFE}\":{\"memberId\":\"wife\",\"accessRole\":\"member\",\"workspace\":\"accounting\"}}"
+echo "AI_FARM_MEMBER_TOKENS=${MEMBER_JSON}" | sudo tee -a /etc/ai-farm/ai-farm.env > /dev/null
+sudo sed -i "s|^AI_FARM_TOKEN=.*|# AI_FARM_TOKEN=|" /etc/ai-farm/ai-farm.env
+sudo chown root:aifarm /etc/ai-farm/ai-farm.env
+sudo chmod 640 /etc/ai-farm/ai-farm.env
+```
+
+> 服务端从 Bearer 令牌推导身份（SHA-256 + `crypto.timingSafeEqual` 全量比较）：`member` 只能看到和创建自己工作区（及 `shared`）的任务，伪造 `viewerRole`/`viewerWorkspace`/`workspace`/`memberId` 会被直接返回 `403`。`AI_FARM_TOKEN` 保留为单共享 `admin` 令牌向后兼容；两者至少设置其一。
+
+主要环境变量：
+
+| 变量名 | 必填 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `AI_FARM_MEMBER_TOKENS` | 二选一 | 无 | JSON 对象：`<token> -> { memberId, accessRole, workspace }` |
+| `AI_FARM_TOKEN` | 二选一 | 无 | 向后兼容的 `admin` 共享令牌（配置后会打印警告，建议迁至 `AI_FARM_MEMBER_TOKENS`；所有令牌至少 32 字符且不能为占位符） |
+| `AI_FARM_ALLOW_QUEUE_RESET` | 否 | `0` | 损坏 `queue.json` 默认备份并拒绝启动；仅人工确认允许重置空队列时设为 `1` |
+| `AI_FARM_DATA_DIR` | 否 | `./data` | 数据目录，队列持久化为 `${AI_FARM_DATA_DIR}/queue.json` |
+| `AI_FARM_HOST` | 否 | `127.0.0.1` | 监听地址（建议仅监听回环，由 Caddy 终结 TLS） |
+| `AI_FARM_PORT` | 否 | `8787` | 监听端口 |
+| `AI_FARM_LEASE_MS` | 否 | `300000` | 领取租约超时（毫秒），超时任务自动回到 `pending` |
+
+### 3. 启动 systemd 服务
+
+```bash
+sudo cp /opt/ai-farm/deploy/systemd/ai-farm.service /etc/systemd/system/ai-farm.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now ai-farm
+sudo systemctl status ai-farm
+```
+
+### 4. 配置 Caddy 反代 `farm.dannyhsu.top`
+
+参考 `deploy/caddy/Caddyfile.example`：
+
+```caddyfile
+farm.dannyhsu.top {
+    encode gzip
+    header {
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "no-referrer"
+        -Server
+    }
+    reverse_proxy 127.0.0.1:8787
+}
+```
+
+### 5. 健康检查与队列接口
+
+所有接口均需请求头 `Authorization: Bearer <AI_FARM_TOKEN>`：
+
+```bash
+curl -H "Authorization: Bearer ${TOKEN}" https://farm.dannyhsu.top/healthz
+```
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `GET /healthz` | 健康检查与队列统计 |
+| `POST /api/tasks` | 创建任务 |
+| `GET /api/tasks` | 任务列表（支持 `status` / `workspace` / `tier` / `workerId` / `owner`） |
+| `GET /api/tasks/:id` | 查看单任务详情 |
+| `POST /api/tasks/claim` | 领取队首 `pending` 任务 |
+| `POST /api/tasks/:id/claim` | 领取指定任务 |
+| `POST /api/tasks/:id/start` | 标记开始执行（`claimed` → `running`） |
+| `POST /api/tasks/:id/heartbeat` | 租约续期 |
+| `POST /api/tasks/:id/result` | 回传结果（`done` / `failed`） |
+| `GET /api/usage` | 本月各通道与档位用量聚合（只读，按工作区过滤） |
+| `POST /api/tasks/:id/release` | 释放租约退回 `pending`（校验 `workerId` / `leaseToken`，保留 `attempts`） |
+| `POST /api/tasks/:id/cancel` | 取消任务（仅任务创建者或 `admin`） |
+
+### 6. 启动 Windows 执行器客户端
+
+在办公室 Windows 执行机上通过环境变量指向云端服务并填入对应成员令牌（不要把令牌写进仓库）：
+
+```powershell
+cd ai_dispatch
+$env:AI_FARM_SERVER_URL = "https://farm.dannyhsu.top"
+$env:AI_FARM_EXECUTOR_TOKEN = "<成员或 admin 令牌>"
+$env:AI_FARM_WORKER_ID = "win-office-01"
+$env:AI_FARM_POLL_MS = "3000"
+# 仅队列联调时可开启 echo 处理器：
+# $env:AI_FARM_HANDLER = "echo"
+npm run start:executor
+```
+
+- 默认处理器会在本地已配置并启用对应模型 API Key 时走三档路由真实调用；尚未接线本地桌面客户端 GUI 执行通道（如 WorkBuddy 窗口操作），无可用模型 Key 时会如实回报失败，不会伪造成功。
+- 收到 `SIGINT` / `SIGTERM` 时会停止领取新任务，并尝试将正在运行任务的租约以 `executor_shutdown` 释放回队列。
+
+### 7. 本地端到端自测（E2E）
+
+无需远程服务器、无需真实令牌（测试自动在临时目录生成随机令牌）：
+
+```powershell
+cd ai_dispatch
+npm run test:e2e
+```
+
+覆盖：双成员令牌工作区隔离与 403 越权拦截 → 各自执行器领取并回传结果（写入用量）→ 监控服务 `GET /api/monitor/usage` 汇总本月各通道与档位用量 → 队列服务重启后任务不丢失。
 
 ## 协作与开发
 

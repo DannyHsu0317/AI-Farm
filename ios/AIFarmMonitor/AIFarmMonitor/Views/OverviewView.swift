@@ -23,6 +23,9 @@ struct OverviewView: View {
                             )
                         }
                         statsGrid(o)
+                        if let usage = store.modelUsage ?? o.modelUsage {
+                            modelUsageCard(usage)
+                        }
                         hostCard(o)
                         dispatchCard(o)
                         agentStrip(o)
@@ -178,6 +181,38 @@ struct OverviewView: View {
             StatTile(title: "未连接成员", value: "\(o.agents.unconnected)",
                      sub: "需要到 Windows 端接入", color: o.agents.unconnected > 0 ? Theme.warn : Theme.ok, icon: "cable.connector")
         }
+    }
+
+    // MARK: 本月模型通道用量
+
+    private func modelUsageCard(_ usage: ModelUsageSummary) -> some View {
+        let providers = (usage.byProvider ?? [:]).sorted { $0.key < $1.key }
+        let tiers = (usage.byTier ?? [:]).sorted { $0.key < $1.key }
+        let costText = String(format: "$%.4f", usage.estimatedCostUsd ?? 0)
+        return VStack(alignment: .leading, spacing: 8) {
+            SectionHeader(title: "本月模型通道用量", subtitle: usage.month ?? "本月", trailing: "\(usage.calls ?? 0) 次")
+            KeyValueRow(key: "Tokens 合计", value: "\(usage.totalTokens ?? 0)", mono: true)
+            KeyValueRow(key: "估算成本", value: costText, mono: true)
+            if !providers.isEmpty {
+                Divider().background(Theme.line)
+                ForEach(providers, id: \.key) { key, item in
+                    KeyValueRow(
+                        key: key,
+                        value: "\(item.calls ?? 0) 次 · \(item.tokens ?? 0) tok · \(String(format: "$%.4f", item.estimatedCostUsd ?? 0))",
+                        mono: true
+                    )
+                }
+            }
+            if !tiers.isEmpty {
+                Divider().background(Theme.line)
+                let tierSummary = tiers.map { "\($0.key) \($0.value.calls ?? 0)次/\($0.value.tokens ?? 0)tok" }.joined(separator: " · ")
+                Text("档位：\(tierSummary)")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.subtext)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .card()
     }
 
     // MARK: Windows 主机

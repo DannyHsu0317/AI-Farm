@@ -296,6 +296,7 @@ async function createMonitorServer(options) {
       };
       const query = {
         status: q.get('status') || '', agent: q.get('agent') || '', projectId: q.get('projectId') || '',
+        workspace: q.get('workspace') || '', viewerRole: q.get('viewerRole') || '', viewerWorkspace: q.get('viewerWorkspace') || '',
         q: q.get('q') || '', page: num('page', 1), pageSize: num('pageSize', undefined), sort: q.get('sort') || '',
         taskId: q.get('taskId') || '', level: q.get('level') || '', category: q.get('category') || '',
         since: q.get('since'), before: q.get('before'), limit: num('limit', undefined),
@@ -378,6 +379,9 @@ async function createMonitorServer(options) {
       if (routePath === '/api/monitor/results') {
         const b = await store.results(query);
         return send(200, Object.assign({ ok: true }, b));
+      }
+      if (routePath === '/api/monitor/usage') {
+        return send(200, Object.assign({ ok: true, serverTime: Date.now() }, store.monthlyUsage()));
       }
       if (routePath === '/api/monitor/file') {
         const r = store.filePreview(q.get('projectId') || '', q.get('rel') || '');

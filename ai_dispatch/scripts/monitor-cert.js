@@ -36,25 +36,43 @@ function parseArgs(argv) {
 }
 
 function findOpenssl() {
-  const cands = [];
-  if (process.env.OPENSSL_BIN) cands.push(process.env.OPENSSL_BIN);
-  cands.push('openssl');
+  const probe = bin => {
+    if (!bin) return null;
+    try {
+      const r = spawnSync(bin, ['version'], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 15000,
+        windowsHide: true
+      });
+      if (r.status === 0 && /OpenSSL/i.test(r.stdout || '')) return { bin, version: String(r.stdout).trim() };
+    } catch (e) { /* try next */ }
+    return null;
+  };
+  if (process.env.OPENSSL_BIN) {
+    const hit = probe(process.env.OPENSSL_BIN);
+    if (hit) return hit;
+  }
+  const cands = ['openssl'];
   if (process.platform === 'win32') {
     for (const base of [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], 'C:\\Program Files', 'D:\\Program Files']) {
       if (!base) continue;
       cands.push(path.join(base, 'Git', 'usr', 'bin', 'openssl.exe'));
       cands.push(path.join(base, 'Git', 'mingw64', 'bin', 'openssl.exe'));
     }
-    const w = spawnSync('where', ['openssl'], { encoding: 'utf8', windowsHide: true });
-    if (w.status === 0 && w.stdout) {
-      for (const line of w.stdout.split(/\r?\n/)) if (line.trim()) cands.push(line.trim());
-    }
-  }
-  for (const c of cands) {
     try {
-      const r = spawnSync(c, ['version'], { encoding: 'utf8', timeout: 5000, windowsHide: true });
-      if (r.status === 0 && /OpenSSL/i.test(r.stdout || '')) return { bin: c, version: String(r.stdout).trim() };
-    } catch (e) { /* try next */ }
+      const w = spawnSync('where', ['openssl'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 5000, windowsHide: true });
+      if (w.status === 0 && w.stdout) {
+        for (const line of w.stdout.split(/\r?\n/)) if (line.trim()) cands.push(line.trim());
+      }
+    } catch (e) { /* ignore */ }
+  }
+  const seen = new Set();
+  for (const c of cands) {
+    if (!c || seen.has(c)) continue;
+    seen.add(c);
+    const hit = probe(c);
+    if (hit) return hit;
   }
   return null;
 }

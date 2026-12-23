@@ -111,6 +111,48 @@ struct Overview: Codable, Equatable {
     let dataAgeSec: Int?
     let stale: Bool
     let staleThresholdSec: Int?
+    let modelUsage: ModelUsageSummary?
+}
+
+// MARK: - 本月模型通道用量
+
+struct ChannelUsage: Codable, Equatable {
+    let calls: Int?
+    let tokens: Int?
+    let failures: Int?
+    let estimatedCostUsd: Double?
+    let lastAt: Double?
+}
+
+struct ModelUsageSummary: Codable, Equatable {
+    let month: String?
+    let calls: Int?
+    let totalTokens: Int?
+    let estimatedCostUsd: Double?
+    let byProvider: [String: ChannelUsage]?
+    let byTier: [String: ChannelUsage]?
+}
+
+struct ModelUsageResponse: Codable {
+    let ok: Bool?
+    let serverTime: Double?
+    let month: String?
+    let calls: Int?
+    let totalTokens: Int?
+    let estimatedCostUsd: Double?
+    let byProvider: [String: ChannelUsage]?
+    let byTier: [String: ChannelUsage]?
+
+    var summary: ModelUsageSummary {
+        ModelUsageSummary(
+            month: month,
+            calls: calls,
+            totalTokens: totalTokens,
+            estimatedCostUsd: estimatedCostUsd,
+            byProvider: byProvider,
+            byTier: byTier
+        )
+    }
 }
 
 // MARK: - 成员
@@ -581,6 +623,7 @@ struct SystemHealth: Codable, Equatable {
     let stale: Bool?
     let staleThresholdSec: Int?
     let tls: TlsInfo?
+    let modelUsage: ModelUsageSummary?
 }
 
 // MARK: - WebSocket 快照

@@ -17,6 +17,8 @@ const config = require('../core/config');
 const members = require('../core/members');
 const tasksMod = require('../core/tasks');
 const agentsMod = require('../core/agents');
+const modelsMod = require('../core/models');
+const workspacesMod = require('../core/workspaces');
 
 const TEXT_EXTS = ['.txt', '.md', '.markdown', '.json', '.csv', '.log', '.xml', '.yml', '.yaml', '.html', '.htm', '.ini', '.tsv'];
 
@@ -477,6 +479,7 @@ class MonitorStore {
       title: t.title || '',
       device: t.device || '',
       owner: t.owner || '',
+      workspace: t.workspace || 'shared',
       status: t.status,
       stage: si.stage,
       progress: si.progress,
@@ -512,11 +515,17 @@ class MonitorStore {
     const status = q.status && q.status !== '全部' ? q.status : '';
     const agent = q.agent && q.agent !== '全部' ? q.agent : '';
     const projectId = q.projectId || '';
+    const workspace = q.workspace && q.workspace !== '全部' ? q.workspace : '';
+    const viewer = (q.viewerRole || q.viewerWorkspace)
+      ? { accessRole: q.viewerRole || 'member', workspace: q.viewerWorkspace || 'shared' }
+      : null;
     const kw = String(q.q || '').trim().toLowerCase();
     let list = st.tasks.filter(t => {
       if (status && t.status !== status) return false;
       if (agent && t.owner !== agent) return false;
       if (projectId && t.projectId !== projectId) return false;
+      if (workspace && workspacesMod.normalizeWorkspace(t.workspace) !== workspacesMod.normalizeWorkspace(workspace)) return false;
+      if (viewer && !workspacesMod.canAccessWorkspace(viewer, t.workspace)) return false;
       if (kw) {
         const hay = [t.id, t.title, t.device, t.owner, t.expect].join(' ').toLowerCase();
         if (hay.indexOf(kw) < 0) return false;
@@ -951,6 +960,19 @@ class MonitorStore {
     return { status: 200, body: Object.assign(base, { previewable: true, mime: 'text/plain; charset=utf-8', content: content, truncated: false }) };
   }
 
+  // ---------- 本月模型通道用量 ----------
+  monthlyUsage() {
+    const s = modelsMod.usageSummary(this.userDataDir);
+    return {
+      month: s.month,
+      calls: s.monthlyCalls,
+      totalTokens: s.monthlyTotalTokens,
+      estimatedCostUsd: s.monthlyEstimatedCostUsd,
+      byProvider: s.monthlyByProvider,
+      byTier: s.monthlyByTier
+    };
+  }
+
   // ---------- 总览 ----------
   _freshness(st, dispatch, now) {
     const dataUpdatedAt = Math.max(st.dataMtime || 0, dispatch.heartbeatFresh ? dispatch.heartbeatAt : 0, st.lastEventAt || 0);
@@ -1004,7 +1026,8 @@ class MonitorStore {
       dataUpdatedAt: fresh.dataUpdatedAt,
       dataAgeSec: fresh.dataAgeSec,
       stale: fresh.stale,
-      staleThresholdSec: fresh.staleThresholdSec
+      staleThresholdSec: fresh.staleThresholdSec,
+      modelUsage: this.monthlyUsage()
     };
   }
 
@@ -1066,7 +1089,8 @@ class MonitorStore {
       dataAgeSec: fresh.dataAgeSec,
       stale: fresh.stale,
       staleThresholdSec: fresh.staleThresholdSec,
-      tls: { enabled: this.tlsEnabled }
+      tls: { enabled: this.tlsEnabled },
+      modelUsage: this.monthlyUsage()
     };
   }
 

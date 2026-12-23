@@ -170,3 +170,24 @@ docs/18 存在一处与实际配置不符的描述）。
 - 脱敏：文档路径统一为 `AI-Farm`，示例项目重命名为「示例项目」(`sample-project`)，移除文档中的组织标识/历史残留（`package.json` 的 author/appId 保留待所有者确认）；移除构建清单中对不随发行版分发的 README.txt / source_manifest.xlsx 的引用。
 - 使用全新 `git init` 建立独立仓库，分支 `main`，单一 v1.9.0 提交并打标签 `v1.9.0`；不继承旧历史。
 - 发行版本重新运行自动化测试（结果见 `HANDOVER.md`）；未配置真实模型 API Key，iOS 云构建与真机仍未验证。
+
+## feat/cloud-ready（2026-12-23，基于 v1.9.0）
+
+**主题：云端化地基 · 三档模型路由 · 双成员工作区隔离与模板 · 独立工作目录/赛马/逐段批注**
+
+- **分支与保护**：基于 `3a15c8c` 新建分支 `feat/cloud-ready`；`main` 与 `v1.9.0` 标签未改动；未 push。`main` 上原有的 2026-12-23 workflow-loop 未提交变更已通过 `git stash push -u` 安全暂存为 `stash@{0}`。
+- **优先级 1（云端化地基）**：`src/core/bridge.js` 去 Electron 依赖（优先 `AI_FARM_DATA_DIR`，Electron 保持原行为，缺省 `cwd/data`）；新增 `src/server/{auth,queue,server,index}.js`（纯 Node HTTP 队列服务、`timingSafeEqual` Bearer 鉴权、JSON 原子写落盘、6 态状态机与租约超时自动回 `pending`）；新增 `deploy/{systemd/ai-farm.service,caddy/Caddyfile.example,ai-farm.env.example}`；更新 `README.md` 克隆地址与 Debian VPS 部署说明；新增 `tests/server.test.js`（38 项）。
+- **优先级 2（三档模型路由）**：新增 `src/core/router.js`（`cheap`/`main`/`review` 严格升级规则与估算成本）；更新 `config/models.default.json`、`src/core/models.js`、`src/core/tasks.js`；监控服务新增只读 `GET /api/monitor/usage` 并在 `overview`/`system` 附带本月 `modelUsage`；新增 `tests/routing.test.js`（20 项）。
+- **优先级 3（双成员隔离与模板）**：新增 `src/core/workspaces.js` 与 `src/core/templates.js`（北美认证 21 项、BOM 证书核对、月度会计 4 模块、报销审核四查与冻结的 3 条会计硬性规则）；`config.js`/`members.js`/`tasks.js`/`server/server.js`/`monitor/{store,server}.js` 增量兼容 `accessRole`/`workspace`/`templateId` 与过滤；新增 `tests/workspaces.test.js`（30 项）。
+- **优先级 4（进阶能力）**：新增 `src/core/task-workdir.js`、`src/core/race.js`、`src/core/annotations.js` 与 `tests/advanced.test.js`（10 项）。
+- **稳定性修复**：`tests/monitor.test.js` 启动前刷新心跳；`scripts/monitor-cert.js` `findOpenssl()` 去重路径并使用 `stdio: ['ignore', 'pipe', 'pipe']` 与 15s 超时。
+- **测试结果**：core 185 / monitor 131 / server 38 / routing 20 / workspaces 30 / advanced 10（总计 414 通过，0 失败）；`check_swift.js` 0 错误；未做真实 VPS 部署与真实 API Key 调用。
+
+## feat/cloud-ready 第二轮（2026-12-24，阶段 0–5）
+
+- **阶段 0（保全 stash）**：`git stash branch feat/workflow-loop 'stash@{0}'` 恢复全部 16 个文件，通过 core 211 / monitor 131，提交为 WIP `1d145f5`。
+- **阶段 1（按成员令牌鉴权）**：`src/server/auth.js` / `server.js` / `queue.js` / `index.js` 实现 `AI_FARM_MEMBER_TOKENS`（SHA-256 + `timingSafeEqual` 全量遍历），保留 `AI_FARM_TOKEN` 兼容 `admin`；越权/伪造参数返回 403；更新 `deploy/ai-farm.env.example` 与 `README.md`；`tests/server.test.js` 扩至 53 项。
+- **阶段 2（Windows 执行器客户端）**：新增 `src/executor/{config,client,handlers,executor,index}.js` 与 `tests/executor.test.js`（10 项），`package.json` 新增 `start:executor`。
+- **阶段 3（桌面 IPC/UI 集成）**：`src/ipc.js` / `src/preload.js` / `src/renderer/{pages,app}.js` 接入模板、档位、工作区过滤、本月各通道用量及 `models:race` / `task:annotate` IPC；新增 `tests/ipc-contract.test.js`（15 项）；本机未装 `node_modules/electron`，CDP 回归/响应式未跑。
+- **阶段 4（iOS 用量展示）**：`Models.swift` / `APIClient.swift` / `FarmStore.swift` / `OverviewView.swift` 增量解码并展示本月各通道用量；`check_swift.js` 0 错误 / 0 警告。
+- **阶段 5（E2E 与文档）**：新增 `tests/e2e.test.js`（`npm run test:e2e`），更新 `README.md`、`CHANGELOG.md`、`HANDOVER.md` 与本日志。

@@ -146,12 +146,14 @@ const fakeHome = path.join(os.tmpdir(), 'ai-dispatch-test-home-' + process.pid);
 fs.mkdirSync(fakeHome, { recursive: true });
 fs.writeFileSync(path.join(fakeHome, 'FakeClient.exe'), 'stub');
 process.env.USERPROFILE = fakeHome;
-const phMember = config.normalizeMember({ name: 'PH', connection: { mode: 'manual', client: '${HOME}\\FakeClient.exe' } }, 'PH');
+const phClient = '${HOME}' + path.sep + 'FakeClient.exe';
+const phMember = config.normalizeMember({ name: 'PH', connection: { mode: 'manual', client: phClient } }, 'PH');
 const phCls = members.classifyMember(phMember);
 ok('占位符路径存在→识别为手动交接', phCls.access === config.ACCESS.MANUAL, phCls.access + ' / ' + phCls.detail);
-ok('占位符路径配置原值不被改写', phMember.connection.client === '${HOME}\\FakeClient.exe');
-ok('launchClient 展开占位符后能找到文件', bridge.resolveClientPath('${HOME}\\FakeClient.exe') === path.join(fakeHome, 'FakeClient.exe'));
-process.env.USERPROFILE = oldHome;
+ok('占位符路径配置原值不被改写', phMember.connection.client === phClient);
+ok('launchClient 展开占位符后能找到文件', bridge.resolveClientPath(phClient) === path.join(fakeHome, 'FakeClient.exe'));
+if (oldHome === undefined) delete process.env.USERPROFILE;
+else process.env.USERPROFILE = oldHome;
 try { fs.rmSync(fakeHome, { recursive: true, force: true }); fs.rmSync(fakeBase, { recursive: true, force: true }); } catch (e) {}
 
 console.log('--- 外部 AI Agent：Meta Muse 配置与字段 ---');
@@ -419,6 +421,19 @@ const tplDef = Object.assign({}, tplBoot, { includeDefaultExamples: true });
 const builtDef = bootstrap.buildFromAnswers(tplDef, {});
 ok('includeDefaultExamples 保留六个默认示例且不与自定义重名', builtDef.ok && Object.keys(builtDef.members).length >= 6 && !!builtDef.members['GPT'] && !!builtDef.members['调度官']);
 try { fs.rmSync(bootDir, { recursive: true, force: true }); } catch (e) {}
+
+sec22('云端化地基：bridge.js 去 Electron 依赖');
+const prevDataDir = process.env.AI_FARM_DATA_DIR;
+delete process.env.AI_FARM_DATA_DIR;
+const fallbackDir = bridge.resolveUserDataDir();
+const sysFallback = bridge.systemInfo();
+ok('纯 Node 环境可调用 bridge.systemInfo()', !!sysFallback && typeof sysFallback.platform === 'string');
+ok('未设置 AI_FARM_DATA_DIR 时回退到 cwd/data', fallbackDir === path.resolve(process.cwd(), 'data') && sysFallback.userDataDir === fallbackDir, fallbackDir);
+const customDataDir = path.join(os.tmpdir(), 'ai-farm-custom-data-' + process.pid);
+process.env.AI_FARM_DATA_DIR = customDataDir;
+ok('设置 AI_FARM_DATA_DIR 时优先读取环境变量', bridge.resolveUserDataDir() === path.resolve(customDataDir) && bridge.systemInfo().userDataDir === path.resolve(customDataDir));
+if (prevDataDir === undefined) delete process.env.AI_FARM_DATA_DIR;
+else process.env.AI_FARM_DATA_DIR = prevDataDir;
 
 console.log('');
 console.log('结果: ' + pass + ' 通过, ' + fail + ' 失败');

@@ -322,6 +322,9 @@ async function run() {
     }
 
     section('2. 启动监控服务（HTTPS + WSS）');
+    // 证书生成等准备步骤可能耗时超过心跳新鲜窗口（15s），启动前刷新一次心跳
+    fs.writeFileSync(path.join(fx.dataDir, 'monitor-heartbeat.json'),
+      JSON.stringify({ pid: process.pid, at: Date.now(), version: '1.7.0-test', app: 'AI 调度台' }), 'utf8');
     srv = await createMonitorServer({
       userDataDir: userDataDir, appDir: ROOT, port: 0, bindList: ['127.0.0.1'],
       insecure: !useTls, processCheck: false, pollMs: 200,

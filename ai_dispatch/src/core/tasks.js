@@ -29,6 +29,17 @@ function taskTemplate(id, owner) {
     taskType: '',
     parentTaskId: '',
     dependsOn: [],
+    // 双成员隔离与内置模板（缺省 shared，兼容旧数据）
+    workspace: 'shared',
+    templateId: '',
+    // 模型三档路由与消耗记录（缺省 cheap，兼容旧数据）
+    modelTier: 'cheap',
+    important: false,
+    actualModel: '',
+    actualProvider: '',
+    actualTier: '',
+    estimatedCostUsd: 0,
+    tokenUsage: null,
     assignedAt: null,
     startedAt: null,
     finishedAt: null,
@@ -81,7 +92,9 @@ const PATCHABLE = new Set([
   'device', 'title', 'owner', 'input', 'expect', 'basis',
   'output', 'review', 'status', 'assignedAt', 'startedAt', 'finishedAt',
   'failReason', 'authRecord', 'updatedAt', 'log',
-  'taskType', 'parentTaskId', 'dependsOn'
+  'taskType', 'parentTaskId', 'dependsOn',
+  'workspace', 'templateId',
+  'modelTier', 'important', 'actualModel', 'actualProvider', 'actualTier', 'estimatedCostUsd', 'tokenUsage'
 ]);
 
 function applyPatch(task, patch) {

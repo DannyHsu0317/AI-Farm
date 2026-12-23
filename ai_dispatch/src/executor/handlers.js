@@ -1,0 +1,87 @@
+// AI Farm Windows 执行器 · 可插拔任务处理器
+//
+// 接口约定：async (task, ctx) => { result, modelUsage? }
+//   - ctx: { workerId, signal, logger, dataDir }
+//
+// 默认处理器策略（如实反映能力，绝不伪造成功）：
+//   1. 若任务 payload.messages 为数组且本地存在已启用且已配置密钥的模型服务商，
+//      调用 src/core/router.js 的三档路由真实执行并记录 model-usage.json。
+//   2. 否则明确返回失败（说明未配置可用模型服务商，或尚未接线本地桌面客户端执行通道）。
+//
+// 开发/联调可显式选择 echo 处理器（AI_FARM_HANDLER=echo）进行端到端队列冒烟测试。
+'use strict';
+
+const modelsMod = require('../core/models');
+const routerMod = require('../core/router');
+
+function createEchoHandler() {
+  return async function echoHandler(task, ctx) {
+    if (ctx && ctx.signal && ctx.signal.aborted) {
+      throw new Error('executor_shutdown');
+    }
+    return {
+      result: {
+        mode: 'echo',
+        taskId: task.id,
+        title: task.title,
+        workspace: task.workspace || 'shared',
+        handledBy: (ctx && ctx.workerId) || 'echo',
+        at: Date.now()
+      },
+      modelUsage: null
+    };
+  };
+}
+
+function createDefaultHandler(options) {
+  const o = options || {};
+  const dataDir = o.dataDir || '';
+  const appDir = o.appDir || '';
+  const callFn = typeof o.callFn === 'function' ? o.callFn : undefined;
+
+  return async function defaultHandler(task, ctx) {
+    if (ctx && ctx.signal && ctx.signal.aborted) {
+      throw new Error('executor_shutdown');
+    }
+    const payload = (task && task.payload) || {};
+    if (Array.isArray(payload.messages) && payload.messages.length > 0 && dataDir) {
+      const loaded = modelsMod.loadModels(dataDir, appDir);
+      const hasReadyProvider = callFn || loaded.registry.providers.some(
+        p => p.enabled && modelsMod.apiKeyOf(p).present
+      );
+      if (!hasReadyProvider) {
+        throw new Error('未配置已启用且含有效环境变量密钥的模型服务商，无法自动执行 API 任务');
+      }
+      const res = await routerMod.routeAndCall({
+        registry: loaded.registry,
+        userDataDir: dataDir,
+        task,
+        messages: payload.messages,
+        callFn
+      });
+      if (!res.ok) {
+        throw new Error(res.error || '模型路由调用失败');
+      }
+      return {
+        result: {
+          mode: 'model-router',
+          content: res.content,
+          providerId: res.providerId,
+          model: res.model,
+          tier: res.tier
+        },
+        modelUsage: {
+          providerId: res.providerId,
+          model: res.model,
+          tier: res.tier,
+          usage: res.usage || null,
+          estimatedCostUsd: res.estimatedCostUsd || 0
+        }
+      };
+    }
+
+    throw new Error('当前执行器未接线本地桌面客户端执行通道（如 WorkBuddy GUI），请仅投递含 payload.messages 的 API 任务或使用 AI_FARM_HANDLER=echo 进行队列联调');
+  };
+}
+
+module.exports = { createEchoHandler, createDefaultHandler };

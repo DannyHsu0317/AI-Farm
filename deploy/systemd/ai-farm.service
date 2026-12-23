@@ -1,0 +1,23 @@
+[Unit]
+Description=AI Farm Cloud Task Queue Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=aifarm
+Group=aifarm
+WorkingDirectory=/opt/ai-farm/ai_dispatch
+EnvironmentFile=/etc/ai-farm/ai-farm.env
+ExecStart=/usr/bin/node /opt/ai-farm/ai_dispatch/src/server/index.js
+Restart=on-failure
+RestartSec=5
+MemoryMax=512M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/ai-farm
+
+[Install]
+WantedBy=multi-user.target

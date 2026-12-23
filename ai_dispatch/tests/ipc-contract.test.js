@@ -1,0 +1,147 @@
+// AI Farm · IPC 与 preload 白名单契约测试（纯 Node，通过 stub electron 验证真实 handler）
+'use strict';
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const Module = require('module');
+
+let pass = 0;
+let fail = 0;
+function ok(name, cond, extra) {
+  if (cond) {
+    pass++;
+    console.log('  OK  ' + name);
+  } else {
+    fail++;
+    console.log('  FAIL ' + name + (extra !== undefined ? ' :: ' + JSON.stringify(extra) : ''));
+  }
+}
+
+async function main() {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-farm-ipc-test-'));
+  const dataDir = path.join(tmpDir, 'data');
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.writeFileSync(path.join(dataDir, 'members.json'), JSON.stringify({
+    GPT: { name: 'GPT', role: '总指挥', duty: '审查', enabled: true, accessRole: 'admin', workspace: 'engineering' }
+  }), 'utf8');
+  fs.writeFileSync(path.join(dataDir, 'projects.json'), JSON.stringify({
+    projects: [{ id: 'p1', name: 'P1', root: 'projects/P1', outputDir: 'projects/P1/02_输出_可写', handoffDir: 'projects/P1/03_交接记录', pendingDir: 'projects/P1/04_待确认', tasks: [] }]
+  }), 'utf8');
+  fs.writeFileSync(path.join(dataDir, 'history.json'), '[]', 'utf8');
+
+  const handlers = new Map();
+  let exposedApi = null;
+  const fakeElectron = {
+    ipcMain: { handle: (ch, fn) => handlers.set(ch, fn) },
+    ipcRenderer: {
+      invoke: (ch, ...args) => ({ channel: ch, args }),
+      on: () => {}
+    },
+    contextBridge: { exposeInMainWorld: (_name, api) => { exposedApi = api; } },
+    shell: { openPath: async () => '', openExternal: async () => {} },
+    dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
+    app: { getPath: () => tmpDir, getVersion: () => '1.9.0', isPackaged: false }
+  };
+
+  const origLoad = Module._load;
+  const mainStubPath = path.resolve(__dirname, '../src/main.js');
+  Module._load = function (request, parent, isMain) {
+    if (request === 'electron') return fakeElectron;
+    if (request === './main' && parent && parent.filename === path.resolve(__dirname, '../src/ipc.js')) {
+      return {
+        win: null,
+        ROOT: path.resolve(__dirname, '..'),
+        USER_DIR: tmpDir,
+        DATA_DIR: dataDir,
+        FILES: {
+          agents: path.join(dataDir, 'members.json'),
+          projects: path.join(dataDir, 'projects.json'),
+          history: path.join(dataDir, 'history.json'),
+          mcp: path.join(dataDir, 'mcp.json')
+        },
+        foldWindow: () => null,
+        expandWindow: () => {},
+        togglePin: () => false
+      };
+    }
+    return origLoad.apply(this, arguments);
+  };
+
+  try {
+    const paths = require('../src/paths');
+    paths.init({
+      appDir: path.resolve(__dirname, '..'),
+      baseDir: tmpDir,
+      userDataDir: tmpDir,
+      dataDir,
+      files: {
+        agents: path.join(dataDir, 'members.json'),
+        projects: path.join(dataDir, 'projects.json'),
+        history: path.join(dataDir, 'history.json'),
+        mcp: path.join(dataDir, 'mcp.json')
+      }
+    });
+
+    require('../src/preload');
+    require('../src/ipc');
+
+    console.log('--- 1. preload 白名单暴露新接口 ---');
+    const requiredPreload = ['templatesList', 'templatesPrompt', 'tasksByWorkspace', 'modelsRoute', 'modelsRace', 'taskAnnotate'];
+    for (const k of requiredPreload) {
+      ok(`preload 暴露 ${k}`, !!exposedApi && typeof exposedApi[k] === 'function');
+    }
+
+    console.log('\n--- 2. templates:list & templates:prompt ---');
+    const tplAll = await handlers.get('templates:list')(null);
+    ok('templates:list 返回 4 个模板', tplAll.ok && tplAll.templates.length === 4);
+    const tplAcc = await handlers.get('templates:list')(null, { accessRole: 'member', workspace: 'accounting' });
+    ok('templates:list 按 accounting 过滤', tplAcc.ok && tplAcc.templates.length === 2 && tplAcc.templates.every(t => t.workspace === 'accounting'));
+    const eaPrompt = await handlers.get('templates:prompt')(null, { templateId: 'expense-audit-four-checks', context: { title: '月度报销' } });
+    ok('templates:prompt 会计模板含三条硬性规则',
+      eaPrompt.ok && eaPrompt.prompt.includes('数字必须可追溯到原始文件位置') && eaPrompt.prompt.includes('异常不自动修正'));
+
+    console.log('\n--- 3. task:create 支持模板 / 工作区 / 三档路由 / important ---');
+    const c1 = await handlers.get('task:create')(null, {
+      owner: 'GPT', title: '北美认证跟踪', templateId: 'na-cert-21', important: false
+    });
+    ok('按模板建任务自动带入 engineering 与 cheap',
+      c1.ok && c1.task.templateId === 'na-cert-21' && c1.task.workspace === 'engineering' && c1.task.modelTier === 'cheap', c1);
+    const c2 = await handlers.get('task:create')(null, {
+      owner: 'GPT', title: '重要报销复核', workspace: 'accounting', modelTier: 'review', important: true
+    });
+    ok('自定义工作区/档位/important 保存成功',
+      c2.ok && c2.task.workspace === 'accounting' && c2.task.modelTier === 'review' && c2.task.important === true, c2);
+
+    console.log('\n--- 4. task:listByWorkspace 工作区过滤 ---');
+    const engOnly = await handlers.get('task:listByWorkspace')(null, { viewerRole: 'member', viewerWorkspace: 'engineering' });
+    ok('engineering member 看不到 accounting 任务',
+      engOnly.ok && engOnly.tasks.length === 1 && engOnly.tasks[0].workspace === 'engineering', engOnly);
+
+    console.log('\n--- 5. models:route dryRun / task:annotate / models:usage ---');
+    const rtDry = await handlers.get('models:route')(null, { taskId: c1.task.id, dryRun: true });
+    ok('models:route dryRun 返回升级链', rtDry.ok && JSON.stringify(rtDry.chain) === '["cheap","main","review"]', rtDry);
+    const ann = await handlers.get('task:annotate')(null, {
+      taskId: c2.task.id,
+      round: 1,
+      previousResult: '第一段\n\n第二段',
+      annotations: [{ paragraphIndex: 1, comment: '补充票据编号' }]
+    });
+    ok('task:annotate 生成修订提示词且保留会计约束',
+      ann.ok && ann.prompt.includes('[P1]') && ann.prompt.includes('补充票据编号') && ann.prompt.includes('异常不自动修正'), ann);
+    const usage = await handlers.get('models:usage')(null);
+    ok('models:usage 返回本月汇总字段', !!usage.summary && typeof usage.summary.month === 'string' && !!usage.summary.monthlyByProvider);
+  } finally {
+    Module._load = origLoad;
+    void mainStubPath;
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+  }
+
+  console.log(`\n结果: ${pass} 通过, ${fail} 失败`);
+  process.exit(fail ? 1 : 0);
+}
+
+main().catch(err => {
+  console.error('ipc-contract.test.js 执行异常:', err);
+  process.exit(1);
+});

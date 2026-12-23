@@ -1,6 +1,6 @@
 # HANDOVER · 交接核心文件（最重要）
 
-> 更新：2026-12-22（v1.9.0）· 所有信息已对仓库实际状态核实
+> 更新：2026-12-23（分支 `feat/cloud-ready`，基于 v1.9.0）· 所有信息已对仓库实际状态核实
 > **新 AI 助理：请从本文件"接力入口"开始；统一入口另见仓库根 `AGENTS.md`。**
 
 ## 1. 当前项目版本
@@ -14,34 +14,30 @@
 - iOS 子项目：`ios/AIFarmMonitor/`；工具：`ios/tools/`
 - 交接文档：`docs/handover/`；对外入口文档：根 `README.md`、`AGENTS.md`、`INSTALL_AI.md`、`QUICKSTART.md`、`docs/*.md`
 
-## 3. Git 状态（干净发行版本）
+## 3. Git 状态（`feat/cloud-ready` 分支，基于 v1.9.0）
 
 - 发行目录：`AI-Farm`（独立于原始开发目录，原始项目与原始 Git 历史完整保留未改动）
-- 分支：**main**；使用全新 `.git` 初始化，单一 v1.9.0 初始提交，标签 `v1.9.0`，不继承旧提交
-- 远程：尚未配置（等待所有者登录/授权上传到 GitHub **Private** 仓库 `AI-Farm`）；未公开
-- 工作区：干净； `.gitignore` 排除依赖、构建产物、运行数据、密钥证书、日志、个人助手记忆、旧备份
-- 旧历史中的脱敏前文本只存在于被保留的原始开发仓库中，不进入本发行仓库
+- 当前分支：**feat/cloud-ready**（从 `main` / `v1.9.0` = `3a15c8c` 分出）；**未修改 `main`、未动 `v1.9.0` 标签、未合并 PR**
+- 分支保全：原 `main` 上的 2026-12-23 workflow-loop 未提交改动已通过 `git stash branch` 保全至独立分支 `feat/workflow-loop`（`1d145f5`），`stash` 已清空
+- 远程：`https://github.com/DannyHsu0317/AI-Farm.git`（本轮未 push、未改远程）
+- `.gitignore` 排除依赖、构建产物、运行数据、密钥证书、日志、个人助手记忆、旧备份
 
 ## 4. 当前运行状态
 
-- 发行版本已通过本地测试（core / monitor / regression / responsive / Swift 静态检查）；测试使用开发数据目录或临时目录，不改动真实数据
-- 未配置真实模型 API Key，未执行真实模型网络调用；未产生 GitHub Actions 实际构建
+- `feat/cloud-ready` 已完成优先级 1–4 全部核心模块、部署示例、文档更新与单元测试，本地 `npm test` 全绿（6 套测试共 414 通过 / 0 失败）
+- 未配置真实模型 API Key，未执行真实模型网络调用；未连接/部署真实 VPS；未产生 GitHub Actions 实际构建
 - iOS 云构建尚未首跑，无 Apple Secrets，未真机验证
 
-## 5. 本轮（v1.9.0）已完成并验证
+## 5. 本轮（`feat/cloud-ready`，2026-12-23）已完成并验证
 
 | 项目 | 验证方式 |
 | --- | --- |
-| 动态 Agent：新增/编辑/改名/删除/启用停用、头像、专业/任务类型/优先级/并发/成本限制 | core 182 项、regression 27–28 组（新增自定义成员→编辑→推荐→删除恢复 6 成员） |
-| 自定义模型服务商（新增/校验/删除）+ 密钥仅环境变量名 | core + regression 27 组 |
-| 智能调度中心（规则打分/总调度官/并行上限/自动推荐）与成员月度/单次 Token 限制 | core + regression 27 组 |
-| 任务拆解（串行依赖/并行/自动推荐/汇总）、转交、失败重试、项目结果汇总 | core + regression 27 组 |
-| 平台适配器目录（`platforms.js` / `platforms.default.json`，用户级 `platforms.json`） | core 平台目录组 |
-| AI 自主安装初始化 `scripts/ai-bootstrap.js`（check/template/init/dry-run/force） | core bootstrap 组 + 手工 check |
-| 隐私脱敏 | 发行版全文本扫描通过：无真实内网 IP/主机名/用户名/个人路径/密钥/证书；旧内部文档、日志、项目数据、备份、记忆不在发行版 |
-| 清理遗留/敏感跟踪：移除 `agents.json`/`projects.json`/`.miora`，取消跟踪 `.workbuddy/` | `git status` |
-| 文档入口与交接更新、`desktop-ci.yml`、CHANGELOG | 文件核对 |
-| 测试基线（发行版实测） | core 182 / monitor 131 / regression 117 / responsive 17（全新开发用户数据）/ Swift 静态 0 错误 / `ai-bootstrap.js init` 隔离目录生成成功 |
+| 优先级 1：云端化地基（`bridge.js` 去 Electron、`src/server/` 纯 Node 队列服务、Bearer `timingSafeEqual`、JSON 原子写与租约超时、systemd/Caddy 示例与 README 部署说明） | `core.test.js` + `server.test.js`（38 项） |
+| 优先级 2：三档模型路由（`src/core/router.js`、`cheap/main/review` 升级链、估算成本与 `GET /api/monitor/usage`） | `routing.test.js`（20 项，含 HTTP 只读校验） |
+| 优先级 3：双成员工作区隔离与 4 个内置工程/会计模板（`workspaces.js`、`templates.js`、冻结的 3 条会计硬性规则） | `workspaces.test.js`（30 项） |
+| 优先级 4：单任务独立工作目录（`task-workdir.js`）、双模型赛马并排对比（`race.js`）、逐段批注打回修订（`annotations.js`） | `advanced.test.js`（10 项） |
+| 稳定性修复：`monitor.test.js` 启动前刷新心跳、`monitor-cert.js` `findOpenssl()` 去重与 `stdio`/15s 超时 | `monitor.test.js`（131 项） |
+| 测试基线（实测） | core 185 / monitor 131 / server 38 / routing 20 / workspaces 30 / advanced 10 / Swift 静态 0 错误 |
 
 ## 6. 尚未完成 / 未验证（不要当作已完成）
 

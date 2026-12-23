@@ -1,0 +1,15 @@
+# AI Farm Caddy v2 反向代理示例
+# 部署到 /etc/caddy/Caddyfile 后执行：sudo systemctl reload caddy
+# 前提：farm.dannyhsu.top 的 DNS A/AAAA 记录已指向本机 VPS
+
+farm.dannyhsu.top {
+    encode gzip
+
+    header {
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "no-referrer"
+        -Server
+    }
+
+    reverse_proxy 127.0.0.1:8787
+}
