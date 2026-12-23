@@ -37,11 +37,12 @@ function writeJsonAtomic(file, data) {
 }
 
 function readQueueFile(file) {
+  if (!fs.existsSync(file)) return { schemaVersion: 1, seq: 0, tasks: [] };
   try {
-    if (!fs.existsSync(file)) return { schemaVersion: 1, seq: 0, tasks: [] };
-    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (!parsed || typeof parsed !== 'object') {
-      return { schemaVersion: 1, seq: 0, tasks: [] };
+    const raw = fs.readFileSync(file, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('root is not an object');
     }
     const tasks = Array.isArray(parsed.tasks) ? parsed.tasks : [];
     let seq = Number.isFinite(Number(parsed.seq)) ? Number(parsed.seq) : 0;
@@ -51,7 +52,16 @@ function readQueueFile(file) {
     }
     return { schemaVersion: 1, seq, tasks };
   } catch (e) {
-    throw new Error(`任务队列文件读取失败（${file}）：${e.message || e}`);
+    // 损坏文件备份后重建空队列，避免 24h 云端服务崩溃循环（保留坏文件便于人工排查）
+    const backup = `${file}.corrupt-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
+    try { fs.renameSync(file, backup); } catch (renameErr) { /* ignore */ }
+    return {
+      schemaVersion: 1,
+      seq: 0,
+      tasks: [],
+      recoveredFromCorrupt: true,
+      corruptBackupName: path.basename(backup)
+    };
   }
 }
 

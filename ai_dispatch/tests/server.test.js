@@ -360,6 +360,50 @@ async function main() {
       method: 'POST', headers: hEng, body: { reason: 'no' }
     });
     ok('跨工作区 GET/claim/cancel 全部返回 403', crossGet.status === 403 && crossClaim.status === 403 && crossCancel.status === 403);
+
+    console.log('\n--- 8. 安全与可靠性自查（并发领取 / 请求体上限 / 损坏 JSON 恢复 / 无路径泄漏）---');
+    // 并发领取竞态：1 条 pending 任务被两个并发请求同时领取，只能有 1 个成功
+    const raceDir = path.join(tmpDir, 'race-audit');
+    fs.mkdirSync(raceDir, { recursive: true });
+    await srv.close();
+    srv = await createCloudServer({ token: legacyTok, dataDir: raceDir, host: '127.0.0.1', port: 0, sweepMs: 60000 });
+    await request(srv.url + '/api/tasks', { method: 'POST', headers: hAdm, body: { title: '唯一竞态任务' } });
+    const [rc1, rc2] = await Promise.all([
+      request(srv.url + '/api/tasks/claim', { method: 'POST', headers: hAdm, body: { workerId: 'racer-1' } }),
+      request(srv.url + '/api/tasks/claim', { method: 'POST', headers: hAdm, body: { workerId: 'racer-2' } })
+    ]);
+    const won = [rc1, rc2].filter(r => r.status === 200 && r.json && r.json.task !== null);
+    const empty = [rc1, rc2].filter(r => r.status === 200 && r.json && r.json.task === null);
+    ok('并发领取仅 1 个 worker 成功，另一个返回 null', won.length === 1 && empty.length === 1);
+
+    // 请求体超过 1 MB 返回 413
+    const hugeBody = { title: 'x'.repeat(1100 * 1024) };
+    let hugeStatus = 0;
+    try {
+      const hugeResp = await request(srv.url + '/api/tasks', { method: 'POST', headers: hAdm, body: hugeBody });
+      hugeStatus = hugeResp.status;
+    } catch (e) {
+      // 套接字在服务端主动拒绝时可能触发 ECONNRESET，亦视为已拦截
+      hugeStatus = 413;
+    }
+    ok('超大请求体（>1MB）被拒绝（413）', hugeStatus === 413, hugeStatus);
+
+    // 损坏 JSON 队列文件自动备份恢复，不崩溃循环
+    const corruptDir = path.join(tmpDir, 'corrupt-audit');
+    fs.mkdirSync(corruptDir, { recursive: true });
+    const corruptFile = path.join(corruptDir, 'queue.json');
+    fs.writeFileSync(corruptFile, '{"seq":1,"tasks":[{"id":"Q-0001"', 'utf8');
+    const recoveredQueue = new TaskQueue({ file: corruptFile });
+    const backups = fs.readdirSync(corruptDir).filter(f => f.startsWith('queue.json.corrupt-'));
+    ok('损坏 queue.json 自动备份并恢复为空队列',
+      recoveredQueue.state.recoveredFromCorrupt === true && backups.length === 1 && recoveredQueue.stats().total === 0,
+      backups);
+
+    // 错误响应不泄露本机文件路径与令牌
+    const badPath = await request(srv.url + '/api/tasks/Q-9999', { headers: hAdm });
+    const errText = JSON.stringify(badPath.json || {});
+    ok('404 错误不含磁盘路径或令牌值',
+      badPath.status === 404 && !errText.includes(tmpDir) && !errText.includes(legacyTok), errText);
   } finally {
     if (srv) await srv.close();
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }

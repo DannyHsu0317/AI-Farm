@@ -44,6 +44,11 @@ function sendJson(res, status, obj) {
 
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
+    const declaredLen = Number(req.headers && req.headers['content-length']);
+    if (Number.isFinite(declaredLen) && declaredLen > MAX_BODY_BYTES) {
+      req.resume();
+      return reject(Object.assign(new Error('请求体超过 1 MB 上限'), { status: 413 }));
+    }
     const chunks = [];
     let size = 0;
     let aborted = false;
