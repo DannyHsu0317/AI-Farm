@@ -2,7 +2,7 @@
 
 开放式、可由任何用户自行安装与扩展的多 AI 协作平台：**Windows 桌面端负责执行与调度，iPhone 只读监督**。项目从早期固定六成员的个人调度台，演进为支持动态 Agent、可插拔模型服务商与开放式平台适配器的协作平台；默认保留 6 个成员作为示例，成员数量不固定。
 
-> 当前版本：**v1.9.0**（2026-12-22）。仓库已做本地 Git 初始化与隐私脱敏，**尚未配置远程仓库，也未公开**；公开前请先看 [docs/OPEN_SOURCE_CHECKLIST.md](docs/OPEN_SOURCE_CHECKLIST.md)。
+> 当前版本：**v1.9.0**（2026-12-22）。仓库地址：`https://github.com/DannyHsu0317/AI-Farm`。公开前请先看 [docs/OPEN_SOURCE_CHECKLIST.md](docs/OPEN_SOURCE_CHECKLIST.md)。
 
 ## 功能概览
 
@@ -28,7 +28,7 @@
 要求：Windows 10/11、Node.js ≥ 18（推荐 20 LTS / 22）、npm；iOS 构建需要 macOS 或 GitHub Actions。
 
 ```powershell
-git clone <你的仓库地址> AI-Farm
+git clone https://github.com/DannyHsu0317/AI-Farm.git AI-Farm
 cd AI-Farm\ai_dispatch
 npm install
 npm start
@@ -81,6 +81,88 @@ cd ..; node ios/tools/check_swift.js   # Swift 静态检查
 ```
 
 详细命令、监控服务、iOS 打包与签名见 [docs/handover/BUILD_GUIDE.md](docs/handover/BUILD_GUIDE.md) 与 [ios/AIFarmMonitor/CI.md](ios/AIFarmMonitor/CI.md)。
+
+## 云端部署（Debian VPS + systemd + Caddy）
+
+适用于 1 核 / 1 GB 的 Debian VPS，仅使用 Node 内置模块（无 Electron、无新增第三方依赖），提供 24 小时任务队列 HTTP 服务，后续 Windows 执行器通过 Bearer 令牌主动领取任务。
+
+### 1. 准备运行环境与代码
+
+```bash
+sudo useradd --system --home /var/lib/ai-farm --shell /usr/sbin/nologin aifarm
+sudo mkdir -p /opt/ai-farm /var/lib/ai-farm /etc/ai-farm
+sudo chown -R aifarm:aifarm /var/lib/ai-farm
+
+sudo git clone https://github.com/DannyHsu0317/AI-Farm.git /opt/ai-farm
+```
+
+### 2. 配置环境变量
+
+参考 `deploy/ai-farm.env.example`，生成随机令牌并写入 `/etc/ai-farm/ai-farm.env`：
+
+```bash
+sudo cp /opt/ai-farm/deploy/ai-farm.env.example /etc/ai-farm/ai-farm.env
+TOKEN="$(openssl rand -hex 32)"
+sudo sed -i "s|replace-with-random-token|${TOKEN}|" /etc/ai-farm/ai-farm.env
+sudo chown root:aifarm /etc/ai-farm/ai-farm.env
+sudo chmod 640 /etc/ai-farm/ai-farm.env
+```
+
+主要环境变量：
+
+| 变量名 | 必填 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `AI_FARM_TOKEN` | 是 | 无 | 所有 HTTP 接口（含 `/healthz`）的 Bearer 鉴权令牌 |
+| `AI_FARM_DATA_DIR` | 否 | `./data` | 数据目录，队列持久化为 `${AI_FARM_DATA_DIR}/queue.json` |
+| `AI_FARM_HOST` | 否 | `127.0.0.1` | 监听地址（建议仅监听回环，由 Caddy 终结 TLS） |
+| `AI_FARM_PORT` | 否 | `8787` | 监听端口 |
+| `AI_FARM_LEASE_MS` | 否 | `300000` | 领取租约超时（毫秒），超时任务自动回到 `pending` |
+
+### 3. 启动 systemd 服务
+
+```bash
+sudo cp /opt/ai-farm/deploy/systemd/ai-farm.service /etc/systemd/system/ai-farm.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now ai-farm
+sudo systemctl status ai-farm
+```
+
+### 4. 配置 Caddy 反代 `farm.dannyhsu.top`
+
+参考 `deploy/caddy/Caddyfile.example`：
+
+```caddyfile
+farm.dannyhsu.top {
+    encode gzip
+    header {
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "no-referrer"
+        -Server
+    }
+    reverse_proxy 127.0.0.1:8787
+}
+```
+
+### 5. 健康检查与队列接口
+
+所有接口均需请求头 `Authorization: Bearer <AI_FARM_TOKEN>`：
+
+```bash
+curl -H "Authorization: Bearer ${TOKEN}" https://farm.dannyhsu.top/healthz
+```
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `GET /healthz` | 健康检查与队列统计 |
+| `POST /api/tasks` | 创建任务 |
+| `GET /api/tasks` | 任务列表（支持 `status` / `workspace` / `tier` / `workerId` / `owner`） |
+| `GET /api/tasks/:id` | 查看单任务详情 |
+| `POST /api/tasks/claim` | 领取队首 `pending` 任务 |
+| `POST /api/tasks/:id/claim` | 领取指定任务 |
+| `POST /api/tasks/:id/start` | 标记开始执行（`claimed` → `running`） |
+| `POST /api/tasks/:id/heartbeat` | 租约续期 |
+| `POST /api/tasks/:id/result` | 回传结果（`done` / `failed`） |
+| `POST /api/tasks/:id/cancel` | 取消任务（`cancelled`） |
 
 ## 协作与开发
 
