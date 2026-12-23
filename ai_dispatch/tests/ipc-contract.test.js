@@ -131,6 +131,54 @@ async function main() {
       ann.ok && ann.prompt.includes('[P1]') && ann.prompt.includes('补充票据编号') && ann.prompt.includes('异常不自动修正'), ann);
     const usage = await handlers.get('models:usage')(null);
     ok('models:usage 返回本月汇总字段', !!usage.summary && typeof usage.summary.month === 'string' && !!usage.summary.monthlyByProvider);
+
+    console.log('\n--- 6. package.json build.files 白名单覆盖校验 ---');
+    const appRoot = path.resolve(__dirname, '..');
+    const pkg = JSON.parse(fs.readFileSync(path.join(appRoot, 'package.json'), 'utf8'));
+    const buildFiles = new Set((pkg.build && pkg.build.files) || []);
+    const entrypoints = [
+      'main.js',
+      'src/main.js',
+      'src/ipc.js',
+      'src/preload.js',
+      'src/server/index.js',
+      'src/executor/index.js',
+      'src/monitor/server.js'
+    ];
+    const visited = new Set();
+    const missing = [];
+    const reqRe = /require\(\s*['"](\.[^'"]+)['"]\s*\)/g;
+    function walkDeps(relFile) {
+      const norm = relFile.replace(/\\/g, '/');
+      if (visited.has(norm)) return;
+      visited.add(norm);
+      const abs = path.join(appRoot, norm);
+      if (!fs.existsSync(abs)) return;
+      if (!buildFiles.has(norm)) missing.push(norm);
+      const code = fs.readFileSync(abs, 'utf8');
+      let m;
+      while ((m = reqRe.exec(code)) !== null) {
+        let target = path.resolve(path.dirname(abs), m[1]);
+        if (fs.existsSync(target + '.js')) target = target + '.js';
+        else if (fs.existsSync(path.join(target, 'index.js'))) target = path.join(target, 'index.js');
+        if (fs.existsSync(target) && fs.statSync(target).isFile()) {
+          const childRel = path.relative(appRoot, target).replace(/\\/g, '/');
+          walkDeps(childRel);
+        }
+      }
+    }
+    for (const ep of entrypoints) walkDeps(ep);
+    ok('build.files 覆盖全部运行时本地 require() 模块（共 ' + visited.size + ' 个）', missing.length === 0, missing);
+
+    const html = fs.readFileSync(path.join(appRoot, 'index.html'), 'utf8');
+    const htmlMissing = [];
+    const assetRe = /(?:src|href)=['"](src\/[^'"]+)['"]/g;
+    let am;
+    while ((am = assetRe.exec(html)) !== null) {
+      const rel = am[1].replace(/\\/g, '/');
+      if (!buildFiles.has(rel)) htmlMissing.push(rel);
+    }
+    ok('build.files 覆盖 index.html 引用的全部 src/ 资源', htmlMissing.length === 0, htmlMissing);
   } finally {
     Module._load = origLoad;
     void mainStubPath;
