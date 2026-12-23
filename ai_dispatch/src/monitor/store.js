@@ -17,6 +17,7 @@ const config = require('../core/config');
 const members = require('../core/members');
 const tasksMod = require('../core/tasks');
 const agentsMod = require('../core/agents');
+const modelsMod = require('../core/models');
 
 const TEXT_EXTS = ['.txt', '.md', '.markdown', '.json', '.csv', '.log', '.xml', '.yml', '.yaml', '.html', '.htm', '.ini', '.tsv'];
 
@@ -951,6 +952,19 @@ class MonitorStore {
     return { status: 200, body: Object.assign(base, { previewable: true, mime: 'text/plain; charset=utf-8', content: content, truncated: false }) };
   }
 
+  // ---------- 本月模型通道用量 ----------
+  monthlyUsage() {
+    const s = modelsMod.usageSummary(this.userDataDir);
+    return {
+      month: s.month,
+      calls: s.monthlyCalls,
+      totalTokens: s.monthlyTotalTokens,
+      estimatedCostUsd: s.monthlyEstimatedCostUsd,
+      byProvider: s.monthlyByProvider,
+      byTier: s.monthlyByTier
+    };
+  }
+
   // ---------- 总览 ----------
   _freshness(st, dispatch, now) {
     const dataUpdatedAt = Math.max(st.dataMtime || 0, dispatch.heartbeatFresh ? dispatch.heartbeatAt : 0, st.lastEventAt || 0);
@@ -1004,7 +1018,8 @@ class MonitorStore {
       dataUpdatedAt: fresh.dataUpdatedAt,
       dataAgeSec: fresh.dataAgeSec,
       stale: fresh.stale,
-      staleThresholdSec: fresh.staleThresholdSec
+      staleThresholdSec: fresh.staleThresholdSec,
+      modelUsage: this.monthlyUsage()
     };
   }
 
@@ -1066,7 +1081,8 @@ class MonitorStore {
       dataAgeSec: fresh.dataAgeSec,
       stale: fresh.stale,
       staleThresholdSec: fresh.staleThresholdSec,
-      tls: { enabled: this.tlsEnabled }
+      tls: { enabled: this.tlsEnabled },
+      modelUsage: this.monthlyUsage()
     };
   }
 

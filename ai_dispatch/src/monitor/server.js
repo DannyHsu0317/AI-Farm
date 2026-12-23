@@ -379,6 +379,9 @@ async function createMonitorServer(options) {
         const b = await store.results(query);
         return send(200, Object.assign({ ok: true }, b));
       }
+      if (routePath === '/api/monitor/usage') {
+        return send(200, Object.assign({ ok: true, serverTime: Date.now() }, store.monthlyUsage()));
+      }
       if (routePath === '/api/monitor/file') {
         const r = store.filePreview(q.get('projectId') || '', q.get('rel') || '');
         return send(r.status, r.body);

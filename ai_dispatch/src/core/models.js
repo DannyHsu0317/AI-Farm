@@ -39,6 +39,12 @@ function normalizeProvider(raw) {
     },
     usageTracking: p.usageTracking !== false,
     enabled: p.enabled === true,
+    tier: ['cheap', 'main', 'review'].includes(String(p.tier || '').toLowerCase())
+      ? String(p.tier).toLowerCase() : '',
+    pricing: {
+      inputPer1M: p.pricing && Number.isFinite(Number(p.pricing.inputPer1M)) ? Math.max(0, Number(p.pricing.inputPer1M)) : 0,
+      outputPer1M: p.pricing && Number.isFinite(Number(p.pricing.outputPer1M)) ? Math.max(0, Number(p.pricing.outputPer1M)) : 0
+    },
     note: p.note || ''
   };
 }
@@ -46,7 +52,12 @@ function normalizeProvider(raw) {
 function normalizeRegistry(raw) {
   const r = raw || {};
   const list = Array.isArray(r.providers) ? r.providers : [];
-  return { schemaVersion: r.schemaVersion || 1, providers: list.map(normalizeProvider) };
+  const tiers = (r.tiers && typeof r.tiers === 'object') ? {
+    cheap: Array.isArray(r.tiers.cheap) ? r.tiers.cheap : [],
+    main: Array.isArray(r.tiers.main) ? r.tiers.main : [],
+    review: Array.isArray(r.tiers.review) ? r.tiers.review : []
+  } : { cheap: [], main: [], review: [] };
+  return { schemaVersion: r.schemaVersion || 1, tiers, providers: list.map(normalizeProvider) };
 }
 
 /** 载入注册表：用户数据目录 models.json 优先，否则用默认配置 */
@@ -146,25 +157,52 @@ function readUsage(userDataDir, limit) {
   }
 }
 
-function usageSummary(userDataDir) {
+function usageSummary(userDataDir, nowOverride) {
   const all = readUsage(userDataDir);
   const byProvider = {};
   const byMember = {};
   const monthlyTokensByMember = {};
-  const now = new Date();
+  const monthlyByProvider = {};
+  const monthlyByTier = {};
+  const now = nowOverride ? new Date(nowOverride) : new Date();
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+  const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   let totalTokens = 0, calls = 0, failures = 0;
+  let monthlyCalls = 0, monthlyTotalTokens = 0, monthlyEstimatedCostUsd = 0;
   for (const e of all) {
     calls++;
-    const tokens = (e.promptTokens || 0) + (e.completionTokens || 0);
+    const tokens = Number.isFinite(e.totalTokens)
+      ? e.totalTokens
+      : ((e.promptTokens || 0) + (e.completionTokens || 0));
+    const cost = Number.isFinite(Number(e.estimatedCostUsd)) ? Number(e.estimatedCostUsd) : 0;
+    const tier = e.tier || '';
     totalTokens += tokens;
     if (!e.ok) failures++;
     const k = e.providerId || '(unknown)';
-    byProvider[k] = byProvider[k] || { calls: 0, tokens: 0, failures: 0, lastAt: null };
+    byProvider[k] = byProvider[k] || { calls: 0, tokens: 0, failures: 0, estimatedCostUsd: 0, lastAt: null };
     byProvider[k].calls++;
     byProvider[k].tokens += tokens;
+    byProvider[k].estimatedCostUsd = Math.round((byProvider[k].estimatedCostUsd + cost) * 1e6) / 1e6;
     if (!e.ok) byProvider[k].failures++;
     byProvider[k].lastAt = e.ts;
+    if ((e.ts || 0) >= monthStart) {
+      monthlyCalls++;
+      monthlyTotalTokens += tokens;
+      monthlyEstimatedCostUsd = Math.round((monthlyEstimatedCostUsd + cost) * 1e6) / 1e6;
+      const mp = monthlyByProvider[k] = monthlyByProvider[k] || { calls: 0, tokens: 0, failures: 0, estimatedCostUsd: 0, lastAt: null };
+      mp.calls++;
+      mp.tokens += tokens;
+      mp.estimatedCostUsd = Math.round((mp.estimatedCostUsd + cost) * 1e6) / 1e6;
+      if (!e.ok) mp.failures++;
+      mp.lastAt = e.ts;
+      if (tier) {
+        const mt = monthlyByTier[tier] = monthlyByTier[tier] || { calls: 0, tokens: 0, failures: 0, estimatedCostUsd: 0 };
+        mt.calls++;
+        mt.tokens += tokens;
+        mt.estimatedCostUsd = Math.round((mt.estimatedCostUsd + cost) * 1e6) / 1e6;
+        if (!e.ok) mt.failures++;
+      }
+    }
     if (e.member) {
       const bm = byMember[e.member] = byMember[e.member] || { calls: 0, tokens: 0, failures: 0, lastAt: null };
       bm.calls++;
@@ -176,7 +214,13 @@ function usageSummary(userDataDir) {
       }
     }
   }
-  return { calls, totalTokens, failures, byProvider, byMember, monthlyTokensByMember, since: all.length ? all[0].ts : null };
+  return {
+    calls, totalTokens, failures,
+    byProvider, byMember, monthlyTokensByMember,
+    month, monthlyCalls, monthlyTotalTokens, monthlyEstimatedCostUsd,
+    monthlyByProvider, monthlyByTier,
+    since: all.length ? all[0].ts : null
+  };
 }
 
 // ---------- HTTP（Node 内置，无第三方依赖） ----------
@@ -335,6 +379,8 @@ async function callModel(registry, userDataDir, params) {
         const usage = extractUsage(r.json);
         appendUsage(userDataDir, { ts: Date.now(), providerId: p.id, model: model, ok: true, latencyMs: latencyMs,
           member: params.member || '',
+          taskId: params.taskId || '',
+          tier: params.tier || p.tier || '',
           promptTokens: usage.promptTokens, completionTokens: usage.completionTokens, totalTokens: usage.totalTokens,
           toolCalls: ext.toolCalls.length, error: ''
         });

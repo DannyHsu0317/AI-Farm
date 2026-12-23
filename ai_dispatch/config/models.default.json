@@ -1,6 +1,11 @@
 {
   "_说明": "Model Provider 注册表（AI Farm 2.0）。业务逻辑不得写死模型名：调用时只传 providerId，模型从 defaultModel / 覆盖参数读取。密钥永远只存环境变量名（apiKeyEnv），本文件与导出包中都不允许出现密钥本身。",
   "schemaVersion": 1,
+  "tiers": {
+    "cheap": [{ "providerId": "glm", "model": "glm-4-flash" }, { "providerId": "gemini", "model": "gemini-2.0-flash" }],
+    "main": [{ "providerId": "deepseek", "model": "deepseek-chat" }, { "providerId": "openai", "model": "gpt-4o-mini" }],
+    "review": [{ "providerId": "openai", "model": "gpt-4o" }, { "providerId": "deepseek", "model": "deepseek-reasoner" }]
+  },
   "providers": [
     {
       "id": "glm",
