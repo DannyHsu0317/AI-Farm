@@ -7,6 +7,35 @@
 
 ---
 
+## Unreleased (feat/cloud-ready) · 2026-12-23
+
+**主题：云端化地基 · 三档模型路由 · 双成员工作区隔离与内置模板 · 独立工作目录/双模型赛马/逐段批注**
+
+### 新增
+
+- **云端化地基（优先级 1）**：
+  - `src/core/bridge.js` 新增并导出 `resolveUserDataDir()`：优先读取 `AI_FARM_DATA_DIR`，Electron 环境保持 `app.getPath('userData')`，缺省回退 `cwd/data`；`src/monitor/config.js` 同步兼容 `AI_FARM_DATA_DIR`。
+  - 新增纯 Node HTTP 任务队列服务 `src/server/{auth,queue,server,index}.js`（无 Electron、无新增第三方依赖）：全部接口（含 `GET /healthz`）强制 Bearer 令牌校验（`AI_FARM_TOKEN` + SHA-256 `crypto.timingSafeEqual`）；原子 JSON 写队列文件（临时文件 + `rename`）；状态机 `pending / claimed / running / done / failed / cancelled`；租约超时自动回 `pending` 并记入 `history`；`package.json` 新增 `start:server`。
+  - 新增 Debian VPS 部署示例：`deploy/systemd/ai-farm.service`、`deploy/caddy/Caddyfile.example`（`farm.dannyhsu.top` → `127.0.0.1:8787`）、`deploy/ai-farm.env.example`；更新根 `README.md` 克隆地址与云端部署说明。
+- **三档模型路由（优先级 2）**：
+  - 新增 `src/core/router.js`：`cheap`（缺省）/ `main` / `review` 三档路由与升级链；`cheap` 失败自动升 `main`；`review` 仅在 `important=true` 或 `cheap` 与 `main` 均失败时启用。
+  - `config/models.default.json`、`src/core/models.js`、`src/core/tasks.js` 增量支持 `tiers`、`tier`、`pricing`、`modelTier`、`important`、`actualModel`、`actualProvider`、`actualTier`、`estimatedCostUsd`、`tokenUsage` 及月度通道/档位统计。
+  - 监控服务新增只读 `GET /api/monitor/usage`（及 `/api/v1/monitor/usage`），`overview` 与 `system` 附带 `modelUsage`（本月各通道与档位用量）。
+- **双成员隔离与内置模板（优先级 3）**：
+  - 新增 `src/core/workspaces.js`：`accessRole`（`admin` / `member`）与 `workspace`（`engineering` / `accounting` / `shared`）权限隔离；`config.js` / `members.js` / `tasks.js` 兼容旧字段（不破坏中文 `role`）；云端队列 `GET /api/tasks` 与监控服务 `GET /api/monitor/tasks` 支持按成员权限过滤。
+  - 新增 `src/core/templates.js`：内置北美认证 21 项资料清单状态跟踪、BOM 证书核对、月度会计任务包（报表/核对/凭证/费用对比）、报销审核四查（票据完整性/金额正确性/重复报销/审批链完整性，输出异常清单）；会计模板硬性规则（`Object.freeze`）强制写入提示词。
+- **进阶能力模块（优先级 4）**：
+  - 新增 `src/core/task-workdir.js`：单任务独立工作目录 `<baseDir>/task-workdirs/<safeTaskId>/{input,output,artifacts,notes}`，拒绝路径穿越与绝对路径。
+  - 新增 `src/core/race.js`：重要任务双模型并行赛马（`Promise.allSettled`）与并排对比 Markdown 表（不自动选胜）。
+  - 新增 `src/core/annotations.js`：结果按段拆分编号（`P1..Pn`）、批注轮次与新一轮修订提示词构建（会计工作区保留三条硬性约束）。
+
+### 测试与修复
+
+- 新增测试套件：`tests/server.test.js`（38 项）、`tests/routing.test.js`（20 项，含 `/api/monitor/usage` 只读 HTTP 校验）、`tests/workspaces.test.js`（30 项）、`tests/advanced.test.js`（10 项）；`tests/core.test.js` 增至 185 项；`npm test` 串联全部 6 套测试。
+- `tests/monitor.test.js` 启动前刷新心跳避免证书生成耗时导致时序偶发失败；`scripts/monitor-cert.js` `findOpenssl()` 去重候选路径并改用 `stdio: ['ignore', 'pipe', 'pipe']` 与 15s 超时。
+
+---
+
 ## v1.9.0 · 2026-12-22
 
 **主题：GitHub 交付准备 + 开放式多 AI 平台增量（动态 Agent / 模型服务商 CRUD / 智能调度中心 / 平台适配器目录 / AI 自主安装）**
