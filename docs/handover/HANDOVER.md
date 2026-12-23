@@ -17,8 +17,8 @@
 ## 3. Git 状态（`feat/cloud-ready` 分支，基于 v1.9.0）
 
 - 发行目录：`AI-Farm`（独立于原始开发目录，原始项目与原始 Git 历史完整保留未改动）
-- 当前分支：**feat/cloud-ready**（从 `main` / `v1.9.0` = `3a15c8c` 分出）；**未修改 `main`、未动 `v1.9.0` 标签、未 push**
-- 暂存说明：开工前 `main` 上原有的 2026-12-23 workflow-loop 未提交变更已安全暂存为 `stash@{0}`（待人工审阅决定合并或保留）
+- 当前分支：**feat/cloud-ready**（从 `main` / `v1.9.0` = `3a15c8c` 分出）；**未修改 `main`、未动 `v1.9.0` 标签、未合并 PR**
+- 分支保全：原 `main` 上的 2026-12-23 workflow-loop 未提交改动已通过 `git stash branch` 保全至独立分支 `feat/workflow-loop`（`1d145f5`），`stash` 已清空
 - 远程：`https://github.com/DannyHsu0317/AI-Farm.git`（本轮未 push、未改远程）
 - `.gitignore` 排除依赖、构建产物、运行数据、密钥证书、日志、个人助手记忆、旧备份
 

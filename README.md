@@ -170,6 +170,35 @@ curl -H "Authorization: Bearer ${TOKEN}" https://farm.dannyhsu.top/healthz
 | `POST /api/tasks/:id/result` | 回传结果（`done` / `failed`） |
 | `POST /api/tasks/:id/cancel` | 取消任务（`cancelled`） |
 
+### 6. 启动 Windows 执行器客户端
+
+在办公室 Windows 执行机上通过环境变量指向云端服务并填入对应成员令牌（不要把令牌写进仓库）：
+
+```powershell
+cd ai_dispatch
+$env:AI_FARM_SERVER_URL = "https://farm.dannyhsu.top"
+$env:AI_FARM_EXECUTOR_TOKEN = "<成员或 admin 令牌>"
+$env:AI_FARM_WORKER_ID = "win-office-01"
+$env:AI_FARM_POLL_MS = "3000"
+# 仅队列联调时可开启 echo 处理器：
+# $env:AI_FARM_HANDLER = "echo"
+npm run start:executor
+```
+
+- 默认处理器会在本地已配置并启用对应模型 API Key 时走三档路由真实调用；尚未接线本地桌面客户端 GUI 执行通道（如 WorkBuddy 窗口操作），无可用模型 Key 时会如实回报失败，不会伪造成功。
+- 收到 `SIGINT` / `SIGTERM` 时会停止领取新任务，并尝试将正在运行任务的租约以 `executor_shutdown` 释放回队列。
+
+### 7. 本地端到端自测（E2E）
+
+无需远程服务器、无需真实令牌（测试自动在临时目录生成随机令牌）：
+
+```powershell
+cd ai_dispatch
+npm run test:e2e
+```
+
+覆盖：双成员令牌工作区隔离与 403 越权拦截 → 各自执行器领取并回传结果（写入用量）→ 监控服务 `GET /api/monitor/usage` 汇总本月各通道与档位用量 → 队列服务重启后任务不丢失。
+
 ## 协作与开发
 
 - 新 AI 先读 [AGENTS.md](AGENTS.md)，再读 `docs/handover/`。

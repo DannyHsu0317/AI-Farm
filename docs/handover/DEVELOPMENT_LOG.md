@@ -182,3 +182,12 @@ docs/18 存在一处与实际配置不符的描述）。
 - **优先级 4（进阶能力）**：新增 `src/core/task-workdir.js`、`src/core/race.js`、`src/core/annotations.js` 与 `tests/advanced.test.js`（10 项）。
 - **稳定性修复**：`tests/monitor.test.js` 启动前刷新心跳；`scripts/monitor-cert.js` `findOpenssl()` 去重路径并使用 `stdio: ['ignore', 'pipe', 'pipe']` 与 15s 超时。
 - **测试结果**：core 185 / monitor 131 / server 38 / routing 20 / workspaces 30 / advanced 10（总计 414 通过，0 失败）；`check_swift.js` 0 错误；未做真实 VPS 部署与真实 API Key 调用。
+
+## feat/cloud-ready 第二轮（2026-12-24，阶段 0–5）
+
+- **阶段 0（保全 stash）**：`git stash branch feat/workflow-loop 'stash@{0}'` 恢复全部 16 个文件，通过 core 211 / monitor 131，提交为 WIP `1d145f5`。
+- **阶段 1（按成员令牌鉴权）**：`src/server/auth.js` / `server.js` / `queue.js` / `index.js` 实现 `AI_FARM_MEMBER_TOKENS`（SHA-256 + `timingSafeEqual` 全量遍历），保留 `AI_FARM_TOKEN` 兼容 `admin`；越权/伪造参数返回 403；更新 `deploy/ai-farm.env.example` 与 `README.md`；`tests/server.test.js` 扩至 53 项。
+- **阶段 2（Windows 执行器客户端）**：新增 `src/executor/{config,client,handlers,executor,index}.js` 与 `tests/executor.test.js`（10 项），`package.json` 新增 `start:executor`。
+- **阶段 3（桌面 IPC/UI 集成）**：`src/ipc.js` / `src/preload.js` / `src/renderer/{pages,app}.js` 接入模板、档位、工作区过滤、本月各通道用量及 `models:race` / `task:annotate` IPC；新增 `tests/ipc-contract.test.js`（15 项）；本机未装 `node_modules/electron`，CDP 回归/响应式未跑。
+- **阶段 4（iOS 用量展示）**：`Models.swift` / `APIClient.swift` / `FarmStore.swift` / `OverviewView.swift` 增量解码并展示本月各通道用量；`check_swift.js` 0 错误 / 0 警告。
+- **阶段 5（E2E 与文档）**：新增 `tests/e2e.test.js`（`npm run test:e2e`），更新 `README.md`、`CHANGELOG.md`、`HANDOVER.md` 与本日志。

@@ -29,6 +29,12 @@
   - 新增 `src/core/race.js`：重要任务双模型并行赛马（`Promise.allSettled`）与并排对比 Markdown 表（不自动选胜）。
   - 新增 `src/core/annotations.js`：结果按段拆分编号（`P1..Pn`）、批注轮次与新一轮修订提示词构建（会计工作区保留三条硬性约束）。
 
+- **按成员令牌鉴权（`AI_FARM_MEMBER_TOKENS`）**：`src/server/auth.js` 与 `src/server/server.js` 升级为从 Bearer 令牌推导身份（SHA-256 + `crypto.timingSafeEqual` 全量遍历），强制按工作区过滤列表/创建/领取/单任务操作，伪造 `viewerRole`/`viewerWorkspace`/`workspace`/`memberId` 返回 `403`；保留 `AI_FARM_TOKEN` 向后兼容 `admin`。
+- **Windows 轮询执行器客户端**：新增 `src/executor/{config,client,handlers,executor,index}.js`（`npm run start:executor`），支持配置校验、`claim -> start -> heartbeat -> result`、空队列退避与网络错误指数退避日志去重、401 安全退避及 `SIGINT/SIGTERM` 优雅退出释放租约；提供可插拔 handler（默认走三档模型路由，未接线本地 GUI 客户端通道时如实报错）与 `echo` 联调 handler。
+- **桌面端 IPC 与最小可用 UI 集成**：`src/ipc.js` 与 `src/preload.js` 接入 `templates:list/prompt`、`task:listByWorkspace`、`models:route`、`models:race`、`task:annotate`；`task:create` 支持模板/工作区/档位/`important`；派发区新增工作区筛选与标签，模型服务页新增「本月各通道用量」卡片；赛马与逐段批注已通 IPC/数据通路，UI 留 TODO。
+- **iOS 监控端本月用量展示**：`Models.swift`、`APIClient.swift`、`FarmStore.swift`、`OverviewView.swift` 增量解码 `GET /api/monitor/usage` 与 `overview.modelUsage`（旧字段 100% 兼容），首页总览展示本月各通道与档位用量。
+- **端到端自测与分支保全**：新增 `tests/e2e.test.js`（`npm run test:e2e`）、`tests/executor.test.js`、`tests/ipc-contract.test.js`；原 `main` 上的 `2026-12-23` workflow-loop 暂存改动已恢复保全到独立分支 `feat/workflow-loop`。
+
 ### 测试与修复
 
 - 新增测试套件：`tests/server.test.js`（38 项）、`tests/routing.test.js`（20 项，含 `/api/monitor/usage` 只读 HTTP 校验）、`tests/workspaces.test.js`（30 项）、`tests/advanced.test.js`（10 项）；`tests/core.test.js` 增至 185 项；`npm test` 串联全部 6 套测试。
