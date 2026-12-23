@@ -86,9 +86,9 @@ async function main() {
   console.log('\n--- 3. 云端队列 API 按成员权限过滤 ---');
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-farm-ws-test-'));
   const crypto = require('crypto');
-  const admTok = 'adm-' + crypto.randomBytes(12).toString('hex');
-  const engTok = 'eng-' + crypto.randomBytes(12).toString('hex');
-  const accTok = 'acc-' + crypto.randomBytes(12).toString('hex');
+  const admTok = 'adm-' + crypto.randomBytes(18).toString('hex');
+  const engTok = 'eng-' + crypto.randomBytes(18).toString('hex');
+  const accTok = 'acc-' + crypto.randomBytes(18).toString('hex');
   const memberTokens = {};
   memberTokens[engTok] = { memberId: 'husband', accessRole: 'member', workspace: 'engineering' };
   memberTokens[accTok] = { memberId: 'wife', accessRole: 'member', workspace: 'accounting' };

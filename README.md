@@ -118,7 +118,8 @@ sudo chmod 640 /etc/ai-farm/ai-farm.env
 | 变量名 | 必填 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `AI_FARM_MEMBER_TOKENS` | 二选一 | 无 | JSON 对象：`<token> -> { memberId, accessRole, workspace }` |
-| `AI_FARM_TOKEN` | 二选一 | 无 | 向后兼容的 `admin` 共享令牌（全部接口包括 `/healthz` 均需 Bearer 鉴权） |
+| `AI_FARM_TOKEN` | 二选一 | 无 | 向后兼容的 `admin` 共享令牌（配置后会打印警告，建议迁至 `AI_FARM_MEMBER_TOKENS`；所有令牌至少 32 字符且不能为占位符） |
+| `AI_FARM_ALLOW_QUEUE_RESET` | 否 | `0` | 损坏 `queue.json` 默认备份并拒绝启动；仅人工确认允许重置空队列时设为 `1` |
 | `AI_FARM_DATA_DIR` | 否 | `./data` | 数据目录，队列持久化为 `${AI_FARM_DATA_DIR}/queue.json` |
 | `AI_FARM_HOST` | 否 | `127.0.0.1` | 监听地址（建议仅监听回环，由 Caddy 终结 TLS） |
 | `AI_FARM_PORT` | 否 | `8787` | 监听端口 |
@@ -168,7 +169,9 @@ curl -H "Authorization: Bearer ${TOKEN}" https://farm.dannyhsu.top/healthz
 | `POST /api/tasks/:id/start` | 标记开始执行（`claimed` → `running`） |
 | `POST /api/tasks/:id/heartbeat` | 租约续期 |
 | `POST /api/tasks/:id/result` | 回传结果（`done` / `failed`） |
-| `POST /api/tasks/:id/cancel` | 取消任务（`cancelled`） |
+| `GET /api/usage` | 本月各通道与档位用量聚合（只读，按工作区过滤） |
+| `POST /api/tasks/:id/release` | 释放租约退回 `pending`（校验 `workerId` / `leaseToken`，保留 `attempts`） |
+| `POST /api/tasks/:id/cancel` | 取消任务（仅任务创建者或 `admin`） |
 
 ### 6. 启动 Windows 执行器客户端
 

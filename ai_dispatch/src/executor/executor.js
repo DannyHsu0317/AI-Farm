@@ -42,7 +42,7 @@ class TaskExecutor {
     this.errorStreak = 0;
     this.lastErrorKey = '';
     this.lastErrorAt = 0;
-    this.stats = { claimed: 0, done: 0, failed: 0, authErrors: 0, networkErrors: 0 };
+    this.stats = { claimed: 0, done: 0, failed: 0, released: 0, authErrors: 0, networkErrors: 0 };
   }
 
   _logErrorDedup(key, msg) {
@@ -105,15 +105,24 @@ class TaskExecutor {
         logger: this.logger
       });
 
-      const status = this.stopping ? 'failed' : 'done';
-      if (status === 'failed') {
-        await this.client.reportResult(task.id, {
-          workerId: this.config.workerId,
-          leaseToken,
-          status: 'failed',
-          error: 'executor_shutdown'
-        });
-        this.stats.failed += 1;
+      const isIdempotent = !!(task.payload && task.payload.idempotent === true);
+      if (this.stopping) {
+        if (isIdempotent) {
+          await this.client.release(task.id, {
+            workerId: this.config.workerId,
+            leaseToken,
+            reason: 'executor_shutdown'
+          });
+          this.stats.released += 1;
+        } else {
+          await this.client.reportResult(task.id, {
+            workerId: this.config.workerId,
+            leaseToken,
+            status: 'failed',
+            error: 'executor_shutdown'
+          });
+          this.stats.failed += 1;
+        }
       } else {
         await this.client.reportResult(task.id, {
           workerId: this.config.workerId,
@@ -127,15 +136,25 @@ class TaskExecutor {
       }
       return true;
     } catch (err) {
+      const isIdempotent = !!(task.payload && task.payload.idempotent === true);
       const reason = this.stopping ? 'executor_shutdown' : String((err && err.message) || err).slice(0, 500);
       try {
-        await this.client.reportResult(task.id, {
-          workerId: this.config.workerId,
-          leaseToken,
-          status: 'failed',
-          error: reason
-        });
-        this.stats.failed += 1;
+        if (this.stopping && isIdempotent) {
+          await this.client.release(task.id, {
+            workerId: this.config.workerId,
+            leaseToken,
+            reason: 'executor_shutdown'
+          });
+          this.stats.released += 1;
+        } else {
+          await this.client.reportResult(task.id, {
+            workerId: this.config.workerId,
+            leaseToken,
+            status: 'failed',
+            error: reason
+          });
+          this.stats.failed += 1;
+        }
       } catch (reportErr) {
         this._logErrorDedup('report:' + task.id, `任务 ${task.id} 失败回传出错：${reportErr.message}`);
       }

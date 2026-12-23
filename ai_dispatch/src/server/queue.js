@@ -36,8 +36,11 @@ function writeJsonAtomic(file, data) {
   fs.renameSync(tmp, file);
 }
 
-function readQueueFile(file) {
+function readQueueFile(file, opts) {
   if (!fs.existsSync(file)) return { schemaVersion: 1, seq: 0, tasks: [] };
+  const allowReset = (opts && opts.allowQueueReset !== undefined)
+    ? Boolean(opts.allowQueueReset)
+    : (String(process.env.AI_FARM_ALLOW_QUEUE_RESET || '').trim() === '1');
   try {
     const raw = fs.readFileSync(file, 'utf8');
     const parsed = JSON.parse(raw);
@@ -52,15 +55,18 @@ function readQueueFile(file) {
     }
     return { schemaVersion: 1, seq, tasks };
   } catch (e) {
-    // 损坏文件备份后重建空队列，避免 24h 云端服务崩溃循环（保留坏文件便于人工排查）
     const backup = `${file}.corrupt-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
+    const backupName = path.basename(backup);
     try { fs.renameSync(file, backup); } catch (renameErr) { /* ignore */ }
+    if (!allowReset) {
+      throw new Error(`队列文件损坏，已备份为 ${backupName}；拒绝静默重建空队列（排查后若确认重置，请设置 AI_FARM_ALLOW_QUEUE_RESET=1）`);
+    }
     return {
       schemaVersion: 1,
       seq: 0,
       tasks: [],
       recoveredFromCorrupt: true,
-      corruptBackupName: path.basename(backup)
+      corruptBackupName: backupName
     };
   }
 }
@@ -100,7 +106,7 @@ class TaskQueue {
     this.file = path.resolve(o.file);
     this.defaultLeaseMs = normalizeLeaseMs(o.defaultLeaseMs, 300000);
     this.now = typeof o.now === 'function' ? o.now : () => Date.now();
-    this.state = readQueueFile(this.file);
+    this.state = readQueueFile(this.file, { allowQueueReset: o.allowQueueReset });
   }
 
   _persist() {
@@ -387,6 +393,102 @@ class TaskQueue {
     task.history.push({ at: now, from: prevStatus, to: QUEUE_STATUS.CANCELLED, reason: task.error || 'cancelled' });
     this._persist();
     return { ok: true, task: this._clone(task) };
+  }
+
+  /**
+   * 主动释放租约并把任务退回 pending（用于幂等任务在执行器优雅退出时无损归还队列）。
+   * 保留 attempts 计数，history 记录 reason（默认 executor_shutdown）。
+   */
+  release(id, options) {
+    const now = this.now();
+    this.reclaimExpired(now);
+    const task = this._find(id);
+    if (!task) return { ok: false, code: 404, error: `任务不存在：${id}` };
+    if (task.status !== QUEUE_STATUS.CLAIMED && task.status !== QUEUE_STATUS.RUNNING) {
+      return { ok: false, code: 409, error: `任务当前状态为 ${task.status}，不可释放租约` };
+    }
+    const o = options || {};
+    const workerId = String(o.workerId || '').trim();
+    const leaseToken = String(o.leaseToken || '').trim();
+    const check = this._checkLeaseOwner(task, workerId, leaseToken);
+    if (!check.ok) return check;
+
+    const prevStatus = task.status;
+    const prevWorker = task.workerId || '';
+    const reason = String(o.reason || 'executor_shutdown').trim() || 'executor_shutdown';
+    task.status = QUEUE_STATUS.PENDING;
+    task.workerId = null;
+    task.leaseToken = null;
+    task.leaseExpiresAt = null;
+    task.claimedAt = null;
+    task.startedAt = null;
+    task.updatedAt = now;
+    task.history = Array.isArray(task.history) ? task.history : [];
+    task.history.push({ at: now, from: prevStatus, to: QUEUE_STATUS.PENDING, reason, workerId: prevWorker });
+    this._persist();
+    return { ok: true, task: this._clone(task) };
+  }
+
+  /**
+   * 从队列任务的 modelUsage 聚合当前自然月用量（结构与 MonitorStore.monthlyUsage 一致）。
+   */
+  monthlyUsage(predicate, nowOverride) {
+    this.reclaimExpired();
+    const now = nowOverride ? new Date(nowOverride) : new Date(this.now());
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+    const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const byProvider = {};
+    const byTier = {};
+    let calls = 0;
+    let totalTokens = 0;
+    let estimatedCostUsd = 0;
+
+    const list = typeof predicate === 'function'
+      ? this.state.tasks.filter(predicate)
+      : this.state.tasks;
+
+    for (const task of list) {
+      const mu = task && task.modelUsage;
+      if (!mu || typeof mu !== 'object') continue;
+      const ts = Number(task.finishedAt || task.updatedAt || task.createdAt || 0);
+      if (ts < monthStart) continue;
+
+      const u = (mu.usage && typeof mu.usage === 'object') ? mu.usage : mu;
+      const tokens = Number.isFinite(Number(u.totalTokens))
+        ? Number(u.totalTokens)
+        : (Number.isFinite(Number(u.tokens))
+          ? Number(u.tokens)
+          : ((Number(u.promptTokens) || 0) + (Number(u.completionTokens) || 0)));
+      const cost = Number.isFinite(Number(mu.estimatedCostUsd)) ? Number(mu.estimatedCostUsd) : 0;
+      const isFailure = task.status === QUEUE_STATUS.FAILED;
+      const providerId = String(mu.providerId || '(unknown)');
+      const tier = String(mu.tier || task.tier || '').trim();
+
+      calls += 1;
+      totalTokens += tokens;
+      estimatedCostUsd = Math.round((estimatedCostUsd + cost) * 1e6) / 1e6;
+
+      const bp = byProvider[providerId] = byProvider[providerId] || {
+        calls: 0, tokens: 0, failures: 0, estimatedCostUsd: 0, lastAt: null
+      };
+      bp.calls += 1;
+      bp.tokens += tokens;
+      bp.estimatedCostUsd = Math.round((bp.estimatedCostUsd + cost) * 1e6) / 1e6;
+      if (isFailure) bp.failures += 1;
+      if (ts && (!bp.lastAt || ts > bp.lastAt)) bp.lastAt = ts;
+
+      if (tier) {
+        const bt = byTier[tier] = byTier[tier] || {
+          calls: 0, tokens: 0, failures: 0, estimatedCostUsd: 0
+        };
+        bt.calls += 1;
+        bt.tokens += tokens;
+        bt.estimatedCostUsd = Math.round((bt.estimatedCostUsd + cost) * 1e6) / 1e6;
+        if (isFailure) bt.failures += 1;
+      }
+    }
+
+    return { month, calls, totalTokens, estimatedCostUsd, byProvider, byTier };
   }
 
   stats(predicate) {

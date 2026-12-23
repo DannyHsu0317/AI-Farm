@@ -27,7 +27,7 @@ function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 
 async function main() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-farm-exec-test-'));
-  const adminTok = 'exec-adm-' + crypto.randomBytes(12).toString('hex');
+  const adminTok = 'exec-adm-' + crypto.randomBytes(18).toString('hex');
   const logs = [];
   const quietLogger = { info: m => logs.push(m), warn: m => logs.push(m), error: m => logs.push(m) };
   let srv = null;
@@ -133,8 +133,30 @@ async function main() {
     await exStop.stop(1000);
     await stopLoop;
     const got4 = srv.queue.get(t4.id);
-    ok('优雅退出将运行中任务标记 failed(executor_shutdown) 并清空租约',
+    ok('非幂等任务优雅退出标记 failed(executor_shutdown) 并清空租约',
       got4.status === 'failed' && got4.error === 'executor_shutdown' && got4.leaseToken === null, got4);
+
+    // 幂等任务优雅退出调用 release 回到 pending
+    const t5 = srv.queue.create({ title: '幂等退出任务', workspace: 'shared', payload: { idempotent: true } }).task;
+    const exStopIdem = new TaskExecutor({
+      config: cfgRun,
+      logger: quietLogger,
+      handler: async (_task, ctx) => {
+        await new Promise((resolve) => {
+          const timer = setTimeout(resolve, 2000);
+          ctx.signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
+        });
+        return { result: 'should-release' };
+      }
+    });
+    const stopIdemLoop = exStopIdem.start();
+    await sleep(80);
+    await exStopIdem.stop(1000);
+    await stopIdemLoop;
+    const got5 = srv.queue.get(t5.id);
+    ok('幂等任务优雅退出调用 release 回到 pending 且保留 attempts',
+      got5.status === 'pending' && got5.attempts === 1 && got5.leaseToken === null &&
+      got5.history.some(h => h.reason === 'executor_shutdown') && exStopIdem.stats.released === 1, got5);
   } finally {
     if (srv) await srv.close();
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }

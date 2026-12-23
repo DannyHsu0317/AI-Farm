@@ -192,6 +192,13 @@ async function main() {
       !!monUsage.json.byProvider.demo_cheap && !!monUsage.json.byProvider.demo_main &&
       !!monUsage.json.byTier.cheap && !!monUsage.json.byTier.main, monUsage.json);
 
+    const cloudUsageEng = await reqJson(srv.url + '/api/usage', { headers: hEng });
+    const cloudUsageAdm = await reqJson(srv.url + '/api/usage', { headers: hAdm });
+    ok('云端 /api/usage 按工作区聚合且结构与监控端一致',
+      cloudUsageEng.status === 200 && cloudUsageEng.json.totalTokens === 1500 && !!cloudUsageEng.json.byProvider.demo_cheap &&
+      cloudUsageAdm.status === 200 && cloudUsageAdm.json.totalTokens === 3000 && !!cloudUsageAdm.json.byProvider.demo_main,
+      cloudUsageAdm.json);
+
     console.log('\n--- 5. 重启云端队列服务，任务不丢失 ---');
     await srv.close();
     srv = await createCloudServer({ memberTokens, dataDir, host: '127.0.0.1', port: 0, sweepMs: 60000 });

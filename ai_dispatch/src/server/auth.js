@@ -11,6 +11,17 @@ const crypto = require('crypto');
 
 const VALID_ROLES = new Set(['admin', 'member']);
 const VALID_WORKSPACES = new Set(['engineering', 'accounting', 'shared']);
+const MIN_TOKEN_LENGTH = 32;
+
+function isPlaceholderToken(value) {
+  const v = String(value || '').trim();
+  if (!v) return true;
+  if (/replace[-_]?with/i.test(v)) return true;
+  if (/^<.+>$/.test(v)) return true;
+  const lower = v.toLowerCase();
+  if (lower === 'changeme' || lower === 'change-me' || lower === 'your-token-here') return true;
+  return false;
+}
 
 function sha256(value) {
   return crypto.createHash('sha256').update(String(value), 'utf8').digest();
@@ -49,6 +60,12 @@ function parseMemberTokens(rawMemberTokens, legacyAdminToken) {
   function addEntry(token, info, indexLabel) {
     const t = String(token || '').trim();
     if (!t) throw new Error(`令牌配置无效（${indexLabel}）：令牌不能为空`);
+    if (isPlaceholderToken(t)) {
+      throw new Error(`令牌配置无效（${indexLabel}）：不能使用模板占位符，请使用随机生成的令牌`);
+    }
+    if (t.length < MIN_TOKEN_LENGTH) {
+      throw new Error(`令牌配置无效（${indexLabel}）：令牌长度至少 ${MIN_TOKEN_LENGTH} 个字符`);
+    }
     const digest = sha256(t);
     const hex = digest.toString('hex');
     if (seenDigests.has(hex)) {
@@ -135,6 +152,8 @@ function authenticateRequest(req, tokenEntries) {
 }
 
 module.exports = {
+  MIN_TOKEN_LENGTH,
+  isPlaceholderToken,
   sha256,
   timingSafeTokenEqual,
   extractBearerToken,

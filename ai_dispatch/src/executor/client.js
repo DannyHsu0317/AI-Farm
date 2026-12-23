@@ -108,6 +108,14 @@ class QueueClient {
     if (modelUsage !== undefined) body.modelUsage = modelUsage;
     return this.request('POST', `/api/tasks/${encodeURIComponent(taskId)}/result`, body);
   }
+
+  release(taskId, { workerId, leaseToken, reason }) {
+    return this.request('POST', `/api/tasks/${encodeURIComponent(taskId)}/release`, {
+      workerId,
+      leaseToken,
+      reason: reason || 'executor_shutdown'
+    });
+  }
 }
 
 module.exports = { QueueClient, QueueClientError };

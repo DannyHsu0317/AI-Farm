@@ -146,12 +146,14 @@ const fakeHome = path.join(os.tmpdir(), 'ai-dispatch-test-home-' + process.pid);
 fs.mkdirSync(fakeHome, { recursive: true });
 fs.writeFileSync(path.join(fakeHome, 'FakeClient.exe'), 'stub');
 process.env.USERPROFILE = fakeHome;
-const phMember = config.normalizeMember({ name: 'PH', connection: { mode: 'manual', client: '${HOME}\\FakeClient.exe' } }, 'PH');
+const phClient = '${HOME}' + path.sep + 'FakeClient.exe';
+const phMember = config.normalizeMember({ name: 'PH', connection: { mode: 'manual', client: phClient } }, 'PH');
 const phCls = members.classifyMember(phMember);
 ok('占位符路径存在→识别为手动交接', phCls.access === config.ACCESS.MANUAL, phCls.access + ' / ' + phCls.detail);
-ok('占位符路径配置原值不被改写', phMember.connection.client === '${HOME}\\FakeClient.exe');
-ok('launchClient 展开占位符后能找到文件', bridge.resolveClientPath('${HOME}\\FakeClient.exe') === path.join(fakeHome, 'FakeClient.exe'));
-process.env.USERPROFILE = oldHome;
+ok('占位符路径配置原值不被改写', phMember.connection.client === phClient);
+ok('launchClient 展开占位符后能找到文件', bridge.resolveClientPath(phClient) === path.join(fakeHome, 'FakeClient.exe'));
+if (oldHome === undefined) delete process.env.USERPROFILE;
+else process.env.USERPROFILE = oldHome;
 try { fs.rmSync(fakeHome, { recursive: true, force: true }); fs.rmSync(fakeBase, { recursive: true, force: true }); } catch (e) {}
 
 console.log('--- 外部 AI Agent：Meta Muse 配置与字段 ---');

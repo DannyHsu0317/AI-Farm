@@ -7,15 +7,17 @@
 //
 // 接口清单（全部要求 Authorization: Bearer <token>）：
 //   GET  /healthz                  健康检查与当前身份可见队列统计
+//   GET  /api/usage                本月各通道与档位用量聚合（只读，按工作区可见范围过滤）
 //   POST /api/tasks                创建任务（member 强制落入所属工作区；admin 可指定任意工作区）
-//   GET  /api/tasks                列表（按令牌身份过滤；member 伪造越权参数返回 403）
-//   GET  /api/tasks/:id            查看单任务（越权 403）
-//   POST /api/tasks/claim          领取队首待处理任务（按令牌可见范围）
-//   POST /api/tasks/:id/claim      指定领取某个待处理任务（越权 403）
+//   GET  /api/tasks                列表（按令牌身份过滤；不含 leaseToken）
+//   GET  /api/tasks/:id            查看单任务（越权 403；不含 leaseToken）
+//   POST /api/tasks/claim          领取队首待处理任务（唯一返回 leaseToken）
+//   POST /api/tasks/:id/claim      指定领取某个待处理任务（唯一返回 leaseToken）
 //   POST /api/tasks/:id/start      标记任务开始执行（claimed -> running，越权 403）
 //   POST /api/tasks/:id/heartbeat  租约续期（越权 403）
 //   POST /api/tasks/:id/result     回传结果（done / failed，越权 403）
-//   POST /api/tasks/:id/cancel     取消任务（越权 403）
+//   POST /api/tasks/:id/release    释放租约退回 pending（校验 workerId/leaseToken）
+//   POST /api/tasks/:id/cancel     取消任务（仅创建者或 admin，越权 403）
 'use strict';
 
 const http = require('http');
@@ -87,6 +89,14 @@ function decodeSegment(seg) {
   try { return decodeURIComponent(seg); } catch (e) { return seg; }
 }
 
+/** 除 claim 响应外，一律剔除 leaseToken，防止列表/查询泄露租约凭证 */
+function sanitizeTask(task) {
+  if (!task || typeof task !== 'object') return task;
+  const copy = Object.assign({}, task);
+  delete copy.leaseToken;
+  return copy;
+}
+
 /**
  * 校验非 admin 调用者是否伪造了与令牌身份不一致的查询参数或工作区参数。
  * 拒绝则返回 { ok: false, error }。
@@ -130,6 +140,13 @@ async function createCloudServer(options) {
   const rawMemberTokens = o.memberTokens !== undefined ? o.memberTokens : process.env.AI_FARM_MEMBER_TOKENS;
   const legacyToken = o.token !== undefined ? o.token : process.env.AI_FARM_TOKEN;
   const tokenEntries = parseMemberTokens(rawMemberTokens, legacyToken);
+  const hasLegacyAdminToken = tokenEntries.some(e => e.principal && e.principal.legacy === true);
+  const warnFn = typeof o.warn === 'function'
+    ? o.warn
+    : (msg => process.stderr.write(`[WARN] ${msg}\n`));
+  if (hasLegacyAdminToken) {
+    warnFn('检测到旧版共享 AI_FARM_TOKEN（admin 权限）。建议迁移至按成员签发的 AI_FARM_MEMBER_TOKENS 后移除 AI_FARM_TOKEN。');
+  }
 
   const dataDir = path.resolve(o.dataDir || bridge.resolveUserDataDir());
   const queueFile = o.queueFile ? path.resolve(o.queueFile) : path.join(dataDir, 'queue.json');
@@ -144,8 +161,12 @@ async function createCloudServer(options) {
   const queue = new TaskQueue({
     file: queueFile,
     defaultLeaseMs,
+    allowQueueReset: o.allowQueueReset,
     now: o.now
   });
+  if (queue.state && queue.state.recoveredFromCorrupt) {
+    warnFn(`队列文件曾损坏，已备份为 ${queue.state.corruptBackupName} 并按 AI_FARM_ALLOW_QUEUE_RESET=1 重建空队列。`);
+  }
 
   function canViewTask(principal, task) {
     return !!task && canAccessWorkspace(principal, task.workspace);
@@ -182,6 +203,13 @@ async function createCloudServer(options) {
         });
       }
 
+      // 本月用量聚合（只读，按当前令牌身份的工作区可见范围过滤）
+      if (pathname === '/api/usage') {
+        if (method !== 'GET') return sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });
+        const usage = queue.monthlyUsage(visiblePredicate);
+        return sendJson(res, 200, Object.assign({ ok: true, serverTime: Date.now() }, usage));
+      }
+
       // 创建任务 / 列表
       if (pathname === '/api/tasks') {
         if (method === 'POST') {
@@ -208,7 +236,7 @@ async function createCloudServer(options) {
           });
           const created = queue.create(enforcedBody);
           if (!created.ok) return sendJson(res, created.code || 400, { ok: false, error: created.error });
-          return sendJson(res, 201, { ok: true, task: created.task });
+          return sendJson(res, 201, { ok: true, task: sanitizeTask(created.task) });
         }
         if (method === 'GET') {
           const q = url.searchParams;
@@ -222,7 +250,7 @@ async function createCloudServer(options) {
             owner: q.get('owner') || '',
             predicate: visiblePredicate
           };
-          const tasks = queue.list(filter);
+          const tasks = queue.list(filter).map(sanitizeTask);
           return sendJson(res, 200, { ok: true, tasks, counts: queue.stats(visiblePredicate) });
         }
         return sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });
@@ -249,7 +277,7 @@ async function createCloudServer(options) {
       }
 
       // 单任务动作
-      const actionMatch = /^\/api\/tasks\/([^/]+)\/(claim|start|heartbeat|result|cancel)$/.exec(pathname);
+      const actionMatch = /^\/api\/tasks\/([^/]+)\/(claim|start|heartbeat|result|cancel|release)$/.exec(pathname);
       if (actionMatch) {
         if (method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });
         const id = decodeSegment(actionMatch[1]);
@@ -259,6 +287,9 @@ async function createCloudServer(options) {
           return sendJson(res, 403, { ok: false, error: 'Forbidden: 无权操作其他工作区的任务' });
         }
         const action = actionMatch[2];
+        if (action === 'cancel' && principal.accessRole !== 'admin' && existing.createdBy !== principal.memberId) {
+          return sendJson(res, 403, { ok: false, error: 'Forbidden: 仅任务创建者或 admin 可取消该任务' });
+        }
         const body = await readJsonBody(req);
         let r = null;
         if (action === 'claim') {
@@ -269,13 +300,16 @@ async function createCloudServer(options) {
           r = queue.renewLease(id, body);
         } else if (action === 'result') {
           r = queue.complete(id, body);
+        } else if (action === 'release') {
+          r = queue.release(id, body);
         } else if (action === 'cancel') {
           r = queue.cancel(id, body);
         }
         if (!r || !r.ok) {
           return sendJson(res, (r && r.code) || 409, { ok: false, error: (r && r.error) || '操作失败' });
         }
-        return sendJson(res, 200, { ok: true, task: r.task });
+        // leaseToken 仅允许出现在 claim 响应中
+        return sendJson(res, 200, { ok: true, task: action === 'claim' ? r.task : sanitizeTask(r.task) });
       }
 
       // 查看单任务
@@ -288,7 +322,7 @@ async function createCloudServer(options) {
         if (!canViewTask(principal, task)) {
           return sendJson(res, 403, { ok: false, error: 'Forbidden: 无权访问其他工作区的任务' });
         }
-        return sendJson(res, 200, { ok: true, task });
+        return sendJson(res, 200, { ok: true, task: sanitizeTask(task) });
       }
 
       return sendJson(res, 404, { ok: false, error: `接口不存在：${pathname}` });
@@ -335,8 +369,9 @@ async function createCloudServer(options) {
     dataDir,
     queueFile,
     principalCount: tokenEntries.length,
+    hasLegacyAdminToken,
     close
   };
 }
 
-module.exports = { createCloudServer, MAX_BODY_BYTES };
+module.exports = { createCloudServer, sanitizeTask, MAX_BODY_BYTES };
