@@ -1,0 +1,281 @@
+// AI Farm Cloud Server · 队列状态机 / 租约超时 / Bearer 令牌校验单元测试
+'use strict';
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const http = require('http');
+
+const { timingSafeTokenEqual, extractBearerToken } = require('../src/server/auth');
+const { TaskQueue, QUEUE_STATUS } = require('../src/server/queue');
+const { createCloudServer } = require('../src/server/server');
+
+let pass = 0;
+let fail = 0;
+function ok(name, cond, extra) {
+  if (cond) {
+    pass++;
+    console.log('  OK  ' + name);
+  } else {
+    fail++;
+    console.log('  FAIL ' + name + (extra !== undefined ? ' :: ' + JSON.stringify(extra) : ''));
+  }
+}
+
+function request(url, opts) {
+  const o = opts || {};
+  return new Promise((resolve, reject) => {
+    const u = new URL(url);
+    const bodyStr = o.body !== undefined ? JSON.stringify(o.body) : '';
+    const headers = Object.assign({}, o.headers || {});
+    if (bodyStr) {
+      headers['Content-Type'] = 'application/json';
+      headers['Content-Length'] = Buffer.byteLength(bodyStr);
+    }
+    const req = http.request({
+      hostname: u.hostname,
+      port: u.port,
+      path: u.pathname + u.search,
+      method: o.method || 'GET',
+      headers
+    }, res => {
+      const chunks = [];
+      res.on('data', c => chunks.push(c));
+      res.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
+        let json = null;
+        try { json = JSON.parse(text); } catch (e) { /* keep null */ }
+        resolve({ status: res.statusCode, json, text });
+      });
+    });
+    req.on('error', reject);
+    if (bodyStr) req.write(bodyStr);
+    req.end();
+  });
+}
+
+async function main() {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-farm-server-test-'));
+  const token = 'test-bearer-token-value-123456';
+  const authHeader = { Authorization: 'Bearer ' + token };
+  let srv = null;
+
+  try {
+    console.log('--- 1. 令牌校验（timingSafeEqual）---');
+    ok('正确令牌匹配', timingSafeTokenEqual(token, token) === true);
+    ok('同长度错误令牌拒绝', timingSafeTokenEqual('test-bearer-token-value-123457', token) === false);
+    ok('不同长度错误令牌拒绝', timingSafeTokenEqual('short', token) === false);
+    ok('空令牌拒绝', timingSafeTokenEqual('', token) === false && timingSafeTokenEqual(token, '') === false);
+    ok('非字符串令牌拒绝', timingSafeTokenEqual(null, token) === false && timingSafeTokenEqual(undefined, token) === false);
+    ok('Bearer 提取忽略大小写并去空格', extractBearerToken({ headers: { authorization: 'bearer   abc123  ' } }) === 'abc123');
+    ok('非 Bearer 头不提取', extractBearerToken({ headers: { authorization: 'Basic abc' } }) === '');
+
+    console.log('\n--- 2. 未配置令牌拒绝启动 ---');
+    let refused = false;
+    const prevEnvToken = process.env.AI_FARM_TOKEN;
+    delete process.env.AI_FARM_TOKEN;
+    try {
+      await createCloudServer({ token: '', dataDir: tmpDir, port: 0 });
+    } catch (e) {
+      refused = /AI_FARM_TOKEN/.test(String(e.message || ''));
+    }
+    if (prevEnvToken !== undefined) process.env.AI_FARM_TOKEN = prevEnvToken;
+    ok('无 AI_FARM_TOKEN 拒绝启动', refused);
+
+    console.log('\n--- 3. HTTP 接口鉴权 ---');
+    srv = await createCloudServer({
+      token,
+      dataDir: tmpDir,
+      host: '127.0.0.1',
+      port: 0,
+      defaultLeaseMs: 2000,
+      sweepMs: 60000
+    });
+    const base = srv.url;
+
+    const hNoAuth = await request(base + '/healthz');
+    ok('/healthz 无令牌 → 401', hNoAuth.status === 401);
+    const hBadAuth = await request(base + '/healthz', { headers: { Authorization: 'Bearer wrong-token' } });
+    ok('/healthz 错误令牌 → 401', hBadAuth.status === 401);
+    const hSameLen = await request(base + '/healthz', { headers: { Authorization: 'Bearer test-bearer-token-value-123457' } });
+    ok('/healthz 同长度错误令牌 → 401', hSameLen.status === 401);
+    const hOk = await request(base + '/healthz', { headers: authHeader });
+    ok('/healthz 正确令牌 → 200 ok', hOk.status === 200 && hOk.json && hOk.json.ok === true && hOk.json.status === 'ok');
+
+    const tNoAuth = await request(base + '/api/tasks');
+    ok('/api/tasks 无令牌 → 401', tNoAuth.status === 401);
+
+    console.log('\n--- 4. 队列状态流转（create/list/claim/start/heartbeat/result/cancel）---');
+    const cEmpty = await request(base + '/api/tasks/claim', { method: 'POST', headers: authHeader, body: { workerId: 'w1' } });
+    ok('空队列领取返回 task:null', cEmpty.status === 200 && cEmpty.json.task === null);
+
+    const cBad = await request(base + '/api/tasks', { method: 'POST', headers: authHeader, body: { title: '' } });
+    ok('空标题创建拒绝（400）', cBad.status === 400);
+
+    const c1 = await request(base + '/api/tasks', {
+      method: 'POST',
+      headers: authHeader,
+      body: { title: '低优先级任务', priority: 3, workspace: 'engineering', tier: 'cheap' }
+    });
+    const c2 = await request(base + '/api/tasks', {
+      method: 'POST',
+      headers: authHeader,
+      body: { title: '高优先级任务', priority: 9, workspace: 'accounting', tier: 'main' }
+    });
+    const c3 = await request(base + '/api/tasks', {
+      method: 'POST',
+      headers: authHeader,
+      body: { title: '待取消任务', priority: 1, workspace: 'shared' }
+    });
+    ok('创建任务返回 201 且初始状态 pending', c1.status === 201 && c1.json.task.status === 'pending' && c2.status === 201 && c3.status === 201);
+
+    const listAll = await request(base + '/api/tasks', { headers: authHeader });
+    ok('列表按优先级降序', listAll.status === 200 && listAll.json.tasks[0].id === c2.json.task.id);
+
+    const listEng = await request(base + '/api/tasks?workspace=engineering', { headers: authHeader });
+    ok('按 workspace 筛选', listEng.json.tasks.length === 1 && listEng.json.tasks[0].id === c1.json.task.id);
+
+    // 领取队首（高优先级 c2）
+    const cl2 = await request(base + '/api/tasks/claim', {
+      method: 'POST',
+      headers: authHeader,
+      body: { workerId: 'win-worker-1', leaseMs: 5000 }
+    });
+    const t2 = cl2.json.task;
+    ok('领取队首为最高优先级任务', cl2.status === 200 && t2.id === c2.json.task.id && t2.status === 'claimed' && !!t2.leaseToken);
+
+    // 未领取不能回传结果
+    const badRes = await request(base + `/api/tasks/${c1.json.task.id}/result`, {
+      method: 'POST',
+      headers: authHeader,
+      body: { workerId: 'w', leaseToken: 'x', result: 'no' }
+    });
+    ok('pending 任务回传结果被拒（409）', badRes.status === 409);
+
+    // 错误 leaseToken 不能 start
+    const badStart = await request(base + `/api/tasks/${t2.id}/start`, {
+      method: 'POST',
+      headers: authHeader,
+      body: { workerId: 'win-worker-1', leaseToken: 'wrong-lease' }
+    });
+    ok('错误 leaseToken 不能 start（409）', badStart.status === 409);
+
+    // 正常 start -> heartbeat -> done
+    const st2 = await request(base + `/api/tasks/${t2.id}/start`, {
+      method: 'POST',
+      headers: authHeader,
+      body: { workerId: 'win-worker-1', leaseToken: t2.leaseToken }
+    });
+    ok('claimed → running 成功', st2.status === 200 && st2.json.task.status === 'running');
+
+    const hb2 = await request(base + `/api/tasks/${t2.id}/heartbeat`, {
+      method: 'POST',
+      headers: authHeader,
+      body: { workerId: 'win-worker-1', leaseToken: t2.leaseToken, leaseMs: 8000 }
+    });
+    ok('租约续期成功', hb2.status === 200 && hb2.json.task.leaseExpiresAt >= st2.json.task.leaseExpiresAt);
+
+    const dn2 = await request(base + `/api/tasks/${t2.id}/result`, {
+      method: 'POST',
+      headers: authHeader,
+      body: { workerId: 'win-worker-1', leaseToken: t2.leaseToken, status: 'done', result: { summary: 'ok' } }
+    });
+    ok('running → done 成功', dn2.status === 200 && dn2.json.task.status === 'done' && dn2.json.task.result.summary === 'ok');
+
+    // 已完成任务不可取消
+    const badCancel = await request(base + `/api/tasks/${t2.id}/cancel`, {
+      method: 'POST',
+      headers: authHeader,
+      body: { reason: 'too late' }
+    });
+    ok('done 任务取消被拒（409）', badCancel.status === 409);
+
+    // 取消 pending 任务
+    const can3 = await request(base + `/api/tasks/${c3.json.task.id}/cancel`, {
+      method: 'POST',
+      headers: authHeader,
+      body: { reason: 'user cancelled' }
+    });
+    ok('pending → cancelled 成功', can3.status === 200 && can3.json.task.status === 'cancelled');
+
+    // failed 分支 + 取消 claimed/running 任务
+    const cFail = await request(base + '/api/tasks', { method: 'POST', headers: authHeader, body: { title: '失败任务' } });
+    const clFail = await request(base + `/api/tasks/${cFail.json.task.id}/claim`, {
+      method: 'POST',
+      headers: authHeader,
+      body: { workerId: 'w-fail' }
+    });
+    const resFail = await request(base + `/api/tasks/${cFail.json.task.id}/result`, {
+      method: 'POST',
+      headers: authHeader,
+      body: { workerId: 'w-fail', leaseToken: clFail.json.task.leaseToken, status: 'failed', error: 'boom' }
+    });
+    ok('claimed → failed 成功', resFail.status === 200 && resFail.json.task.status === 'failed' && resFail.json.task.error === 'boom');
+
+    // 检查原子写无残留 .tmp 文件
+    const leftovers = fs.readdirSync(tmpDir).filter(f => f.endsWith('.tmp'));
+    ok('原子写无残留 .tmp 文件', leftovers.length === 0, leftovers);
+
+    console.log('\n--- 5. 重启持久化验证 ---');
+    await srv.close();
+    srv = await createCloudServer({ token, dataDir: tmpDir, host: '127.0.0.1', port: 0, sweepMs: 60000 });
+    const afterRestart = await request(srv.url + '/api/tasks', { headers: authHeader });
+    ok('重启后任务不丢失', afterRestart.status === 200 && afterRestart.json.tasks.length === 4);
+    const cAfter = await request(srv.url + '/api/tasks', { method: 'POST', headers: authHeader, body: { title: '重启后新任务' } });
+    ok('重启后任务编号连续不冲突', cAfter.status === 201 && cAfter.json.task.id === 'Q-0005', cAfter.json.task && cAfter.json.task.id);
+
+    console.log('\n--- 6. 租约超时自动回 pending ---');
+    let clock = 1_000_000;
+    const leaseQueue = new TaskQueue({
+      file: path.join(tmpDir, 'lease-queue.json'),
+      defaultLeaseMs: 1000,
+      now: () => clock
+    });
+    const lt1 = leaseQueue.create({ title: '租约超时-claimed' }).task;
+    const lt2 = leaseQueue.create({ title: '租约超时-running' }).task;
+
+    const lcl1 = leaseQueue.claim({ taskId: lt1.id, workerId: 'w1', leaseMs: 1000 }).task;
+    const lcl2 = leaseQueue.claim({ taskId: lt2.id, workerId: 'w1', leaseMs: 1000 }).task;
+    leaseQueue.start(lt2.id, { workerId: 'w1', leaseToken: lcl2.leaseToken, leaseMs: 1000 });
+
+    // 未过期前保持原状态
+    clock += 500;
+    ok('租约未过期保持 claimed/running', leaseQueue.get(lt1.id).status === QUEUE_STATUS.CLAIMED && leaseQueue.get(lt2.id).status === QUEUE_STATUS.RUNNING);
+
+    // 过期后自动回到 pending
+    clock += 600;
+    const got1 = leaseQueue.get(lt1.id);
+    const got2 = leaseQueue.get(lt2.id);
+    ok('claimed 租约超时自动回 pending', got1.status === QUEUE_STATUS.PENDING && got1.workerId === null && got1.leaseToken === null);
+    ok('running 租约超时自动回 pending', got2.status === QUEUE_STATUS.PENDING && got2.workerId === null && got2.leaseToken === null);
+    ok('history 记录 lease_expired', got1.history.some(h => h.reason === 'lease_expired') && got2.history.some(h => h.reason === 'lease_expired'));
+
+    // 过期 worker 无法再提交结果
+    const staleSubmit = leaseQueue.complete(lt1.id, { workerId: 'w1', leaseToken: lcl1.leaseToken, result: 'stale' });
+    ok('过期 worker 回传结果被拒（409）', staleSubmit.ok === false && staleSubmit.code === 409);
+
+    // 新 worker 重新领取并完成
+    const reClaim = leaseQueue.claim({ taskId: lt1.id, workerId: 'w2', leaseMs: 2000 });
+    ok('超时后新 worker 可重新领取且 attempts=2', reClaim.ok && reClaim.task.workerId === 'w2' && reClaim.task.attempts === 2);
+    const reDone = leaseQueue.complete(lt1.id, { workerId: 'w2', leaseToken: reClaim.task.leaseToken, status: 'done', result: 'recovered' });
+    ok('重新领取后正常完成', reDone.ok && reDone.task.status === 'done' && reDone.task.result === 'recovered');
+
+    // 从 claimed/running 取消
+    const lcan = leaseQueue.create({ title: '运行中取消' }).task;
+    const lcl3 = leaseQueue.claim({ taskId: lcan.id, workerId: 'w3' }).task;
+    leaseQueue.start(lcan.id, { workerId: 'w3', leaseToken: lcl3.leaseToken });
+    const lcanRes = leaseQueue.cancel(lcan.id, { reason: 'abort' });
+    ok('running → cancelled 成功并清空租约', lcanRes.ok && lcanRes.task.status === 'cancelled' && lcanRes.task.leaseToken === null);
+  } finally {
+    if (srv) await srv.close();
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+  }
+
+  console.log(`\n结果: ${pass} 通过, ${fail} 失败`);
+  process.exit(fail ? 1 : 0);
+}
+
+main().catch(err => {
+  console.error('server.test.js 执行异常:', err);
+  process.exit(1);
+});
