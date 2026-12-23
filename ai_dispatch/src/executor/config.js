@@ -1,0 +1,88 @@
+// AI Farm Windows 执行器 · 配置解析与校验
+//
+// 环境变量：
+//   AI_FARM_SERVER_URL      必填，云端地址（必须 https；仅 localhost / 127.0.0.1 允许 http）
+//   AI_FARM_EXECUTOR_TOKEN  必填（缺省回退 AI_FARM_TOKEN），Bearer 令牌
+//   AI_FARM_WORKER_ID       可选，执行器 ID（默认 <hostname>-<pid>）
+//   AI_FARM_POLL_MS         可选，轮询间隔 ms（默认 3000）
+//   AI_FARM_MAX_BACKOFF_MS  可选，网络错误最大退避 ms（默认 30000）
+//   AI_FARM_LEASE_MS        可选，领取租约 ms（默认 300000）
+//   AI_FARM_HEARTBEAT_MS    可选，心跳续租间隔 ms（默认 leaseMs / 3，下限 1000 或测试值）
+//   AI_FARM_HANDLER         可选，处理器模式：default / echo（默认 default）
+'use strict';
+
+const os = require('os');
+
+function clampNum(val, min, max, fallback) {
+  if (val === undefined || val === null || String(val).trim() === '') return fallback;
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+function validateServerUrl(raw) {
+  const s = String(raw || '').trim().replace(/\/+$/, '');
+  if (!s) throw new Error('缺少配置 AI_FARM_SERVER_URL（云端队列服务地址）');
+  let u = null;
+  try { u = new URL(s); } catch (e) { throw new Error('AI_FARM_SERVER_URL 不是有效的 URL'); }
+  const isLocal = u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '::1';
+  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && isLocal)) {
+    throw new Error('AI_FARM_SERVER_URL 必须使用 https（仅本机 localhost / 127.0.0.1 允许 http）');
+  }
+  return s;
+}
+
+function loadExecutorConfig(envOrOpts) {
+  const src = envOrOpts || process.env;
+  const serverUrl = validateServerUrl(src.serverUrl !== undefined ? src.serverUrl : src.AI_FARM_SERVER_URL);
+  const token = String(
+    src.token !== undefined
+      ? src.token
+      : (src.AI_FARM_EXECUTOR_TOKEN || src.AI_FARM_TOKEN || '')
+  ).trim();
+  if (!token) {
+    throw new Error('缺少配置 AI_FARM_EXECUTOR_TOKEN（或 AI_FARM_TOKEN）');
+  }
+  const workerId = String(
+    src.workerId !== undefined
+      ? src.workerId
+      : (src.AI_FARM_WORKER_ID || `${os.hostname()}-${process.pid}`)
+  ).trim();
+  if (!workerId) throw new Error('AI_FARM_WORKER_ID 不能为空');
+
+  const pollMs = clampNum(src.pollMs !== undefined ? src.pollMs : src.AI_FARM_POLL_MS, 20, 600000, 3000);
+  const maxBackoffMs = clampNum(
+    src.maxBackoffMs !== undefined ? src.maxBackoffMs : src.AI_FARM_MAX_BACKOFF_MS,
+    pollMs,
+    600000,
+    Math.max(pollMs, 30000)
+  );
+  const leaseMs = clampNum(src.leaseMs !== undefined ? src.leaseMs : src.AI_FARM_LEASE_MS, 100, 86400000, 300000);
+  const defaultHb = Math.max(30, Math.floor(leaseMs / 3));
+  const heartbeatMs = clampNum(
+    src.heartbeatMs !== undefined ? src.heartbeatMs : src.AI_FARM_HEARTBEAT_MS,
+    25,
+    Math.max(25, Math.floor(leaseMs * 0.9)),
+    defaultHb
+  );
+  const handlerMode = String(
+    src.handlerMode !== undefined ? src.handlerMode : (src.AI_FARM_HANDLER || 'default')
+  ).trim().toLowerCase();
+  const timeoutMs = clampNum(src.timeoutMs !== undefined ? src.timeoutMs : src.AI_FARM_REQUEST_TIMEOUT_MS, 500, 120000, 15000);
+  const workspace = String(src.workspace !== undefined ? src.workspace : (src.AI_FARM_WORKSPACE || '')).trim().toLowerCase();
+
+  return Object.freeze({
+    serverUrl,
+    token,
+    workerId,
+    pollMs,
+    maxBackoffMs,
+    leaseMs,
+    heartbeatMs,
+    handlerMode: handlerMode === 'echo' ? 'echo' : 'default',
+    timeoutMs,
+    workspace
+  });
+}
+
+module.exports = { loadExecutorConfig, validateServerUrl };

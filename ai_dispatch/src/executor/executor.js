@@ -1,0 +1,195 @@
+// AI Farm Windows 执行器 · 轮询主循环（租约心跳 / 退避 / 优雅退出）
+'use strict';
+
+const { QueueClient } = require('./client');
+
+function sleep(ms) {
+  return new Promise(resolve => {
+    const t = setTimeout(resolve, Math.max(0, ms));
+    if (t.unref) t.unref();
+  });
+}
+
+class TaskExecutor {
+  /**
+   * @param {object} options
+   * @param {object} options.config 来自 loadExecutorConfig()
+   * @param {Function} options.handler (task, ctx) => Promise<{ result, modelUsage? }>
+   * @param {object} [options.client] 可注入 QueueClient
+   * @param {object} [options.logger] 可注入 { info, warn, error }
+   */
+  constructor(options) {
+    const o = options || {};
+    if (!o.config) throw new Error('TaskExecutor 缺少 config');
+    if (typeof o.handler !== 'function') throw new Error('TaskExecutor 缺少 handler');
+
+    this.config = o.config;
+    this.handler = o.handler;
+    this.client = o.client || new QueueClient({
+      serverUrl: o.config.serverUrl,
+      token: o.config.token,
+      timeoutMs: o.config.timeoutMs
+    });
+    this.logger = o.logger || {
+      info: msg => process.stdout.write(`[executor] ${msg}\n`),
+      warn: msg => process.stderr.write(`[executor][WARN] ${msg}\n`),
+      error: msg => process.stderr.write(`[executor][ERR] ${msg}\n`)
+    };
+
+    this.running = false;
+    this.stopping = false;
+    this.current = null;
+    this.errorStreak = 0;
+    this.lastErrorKey = '';
+    this.lastErrorAt = 0;
+    this.stats = { claimed: 0, done: 0, failed: 0, authErrors: 0, networkErrors: 0 };
+  }
+
+  _logErrorDedup(key, msg) {
+    const now = Date.now();
+    if (key === this.lastErrorKey && now - this.lastErrorAt < 30000) return;
+    this.lastErrorKey = key;
+    this.lastErrorAt = now;
+    this.logger.warn(msg);
+  }
+
+  _backoffMs() {
+    const base = this.config.pollMs;
+    const cap = this.config.maxBackoffMs;
+    return Math.min(cap, base * Math.pow(2, Math.min(this.errorStreak, 10)));
+  }
+
+  /** 执行单次领取→运行→心跳→回传周期；返回 true 表示处理了任务 */
+  async runOnce() {
+    if (this.stopping) return false;
+    const claimedResp = await this.client.claim({
+      workerId: this.config.workerId,
+      leaseMs: this.config.leaseMs,
+      workspace: this.config.workspace || undefined
+    });
+    this.errorStreak = 0;
+    this.lastErrorKey = '';
+
+    const task = claimedResp && claimedResp.task;
+    if (!task || !task.id) return false;
+
+    this.stats.claimed += 1;
+    const leaseToken = task.leaseToken;
+    const abortCtrl = new AbortController();
+    this.current = { taskId: task.id, leaseToken, abortCtrl, finished: false };
+
+    let hbTimer = null;
+    try {
+      await this.client.start(task.id, {
+        workerId: this.config.workerId,
+        leaseToken,
+        leaseMs: this.config.leaseMs
+      });
+
+      hbTimer = setInterval(() => {
+        if (!this.current || this.current.finished) return;
+        this.client.heartbeat(task.id, {
+          workerId: this.config.workerId,
+          leaseToken,
+          leaseMs: this.config.leaseMs
+        }).catch(err => {
+          this._logErrorDedup('hb:' + task.id + ':' + (err.status || err.message),
+            `任务 ${task.id} 心跳续租失败：${err.message}`);
+        });
+      }, this.config.heartbeatMs);
+      if (hbTimer.unref) hbTimer.unref();
+
+      const out = await this.handler(task, {
+        workerId: this.config.workerId,
+        signal: abortCtrl.signal,
+        logger: this.logger
+      });
+
+      const status = this.stopping ? 'failed' : 'done';
+      if (status === 'failed') {
+        await this.client.reportResult(task.id, {
+          workerId: this.config.workerId,
+          leaseToken,
+          status: 'failed',
+          error: 'executor_shutdown'
+        });
+        this.stats.failed += 1;
+      } else {
+        await this.client.reportResult(task.id, {
+          workerId: this.config.workerId,
+          leaseToken,
+          status: 'done',
+          result: out && out.result !== undefined ? out.result : out,
+          modelUsage: out && out.modelUsage !== undefined ? out.modelUsage : null
+        });
+        this.stats.done += 1;
+        this.logger.info(`任务完成：${task.id}`);
+      }
+      return true;
+    } catch (err) {
+      const reason = this.stopping ? 'executor_shutdown' : String((err && err.message) || err).slice(0, 500);
+      try {
+        await this.client.reportResult(task.id, {
+          workerId: this.config.workerId,
+          leaseToken,
+          status: 'failed',
+          error: reason
+        });
+        this.stats.failed += 1;
+      } catch (reportErr) {
+        this._logErrorDedup('report:' + task.id, `任务 ${task.id} 失败回传出错：${reportErr.message}`);
+      }
+      return true;
+    } finally {
+      if (hbTimer) clearInterval(hbTimer);
+      if (this.current) this.current.finished = true;
+      this.current = null;
+    }
+  }
+
+  /** 启动轮询循环直到 stop() 被调用 */
+  async start() {
+    if (this.running) return;
+    this.running = true;
+    this.stopping = false;
+    this.logger.info(`执行器已启动（workerId=${this.config.workerId}, server=${this.config.serverUrl}, pollMs=${this.config.pollMs}）`);
+
+    while (!this.stopping) {
+      try {
+        const worked = await this.runOnce();
+        if (!worked && !this.stopping) {
+          await sleep(this.config.pollMs);
+        }
+      } catch (err) {
+        this.errorStreak += 1;
+        if (err && err.status === 401) {
+          this.stats.authErrors += 1;
+          this._logErrorDedup('auth:401', '鉴权失败（401）：请检查 AI_FARM_EXECUTOR_TOKEN 是否正确，退避等待中');
+        } else {
+          this.stats.networkErrors += 1;
+          const waitMs = this._backoffMs();
+          this._logErrorDedup('net:' + (err.status || err.message),
+            `领取任务失败（${err && err.message ? err.message : err}），${waitMs}ms 后重试`);
+        }
+        if (!this.stopping) await sleep(this._backoffMs());
+      }
+    }
+
+    this.running = false;
+    this.logger.info('执行器已停止');
+  }
+
+  /** 优雅退出：停止领取新任务；若正在执行任务则触发中断信号并释放租约 */
+  async stop(waitMs) {
+    this.stopping = true;
+    if (this.current && !this.current.finished) {
+      try { this.current.abortCtrl.abort(); } catch (e) { /* ignore */ }
+    }
+    const deadline = Date.now() + (Number(waitMs) || 3000);
+    while (this.current && !this.current.finished && Date.now() < deadline) {
+      await sleep(20);
+    }
+  }
+}
+
+module.exports = { TaskExecutor };

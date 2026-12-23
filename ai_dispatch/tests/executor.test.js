@@ -1,0 +1,150 @@
+// AI Farm Windows 执行器 · 本地集成测试
+'use strict';
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+
+const { createCloudServer } = require('../src/server/server');
+const { loadExecutorConfig } = require('../src/executor/config');
+const { createEchoHandler } = require('../src/executor/handlers');
+const { TaskExecutor } = require('../src/executor/executor');
+
+let pass = 0;
+let fail = 0;
+function ok(name, cond, extra) {
+  if (cond) {
+    pass++;
+    console.log('  OK  ' + name);
+  } else {
+    fail++;
+    console.log('  FAIL ' + name + (extra !== undefined ? ' :: ' + JSON.stringify(extra) : ''));
+  }
+}
+
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+async function main() {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-farm-exec-test-'));
+  const adminTok = 'exec-adm-' + crypto.randomBytes(12).toString('hex');
+  const logs = [];
+  const quietLogger = { info: m => logs.push(m), warn: m => logs.push(m), error: m => logs.push(m) };
+  let srv = null;
+
+  try {
+    console.log('--- 1. 执行器配置校验 ---');
+    let missingErr = false;
+    try { loadExecutorConfig({}); } catch (e) { missingErr = /AI_FARM_SERVER_URL/.test(e.message); }
+    ok('缺 AI_FARM_SERVER_URL 报错', missingErr);
+
+    let missingTok = false;
+    try { loadExecutorConfig({ AI_FARM_SERVER_URL: 'https://farm.dannyhsu.top' }); } catch (e) { missingTok = /AI_FARM_EXECUTOR_TOKEN/.test(e.message); }
+    ok('缺 AI_FARM_EXECUTOR_TOKEN 报错', missingTok);
+
+    let badHttp = false;
+    try { loadExecutorConfig({ AI_FARM_SERVER_URL: 'http://example.com', AI_FARM_EXECUTOR_TOKEN: 'tok' }); } catch (e) { badHttp = /https/.test(e.message); }
+    ok('非本机 http 地址被拒', badHttp);
+
+    const cfgOk = loadExecutorConfig({ AI_FARM_SERVER_URL: 'http://127.0.0.1:8787/', AI_FARM_EXECUTOR_TOKEN: 'tok', AI_FARM_POLL_MS: '50' });
+    ok('本机 http 地址允许且去除尾部斜杠', cfgOk.serverUrl === 'http://127.0.0.1:8787' && cfgOk.pollMs === 50);
+
+    console.log('\n--- 2. 领取 → start → heartbeat 保活 → done ---');
+    srv = await createCloudServer({
+      token: adminTok,
+      dataDir: tmpDir,
+      host: '127.0.0.1',
+      port: 0,
+      defaultLeaseMs: 220,
+      sweepMs: 5000
+    });
+    const t1 = srv.queue.create({ title: '心跳保活任务', workspace: 'engineering' }).task;
+    const cfgRun = loadExecutorConfig({
+      serverUrl: srv.url,
+      token: adminTok,
+      workerId: 'win-test-1',
+      pollMs: 40,
+      leaseMs: 220,
+      heartbeatMs: 70
+    });
+    const ex1 = new TaskExecutor({
+      config: cfgRun,
+      logger: quietLogger,
+      handler: async (task, ctx) => {
+        await sleep(340); // 超过单次租约 220ms，必须靠 heartbeat 保活才不会回 pending
+        return { result: { echoed: task.title, worker: ctx.workerId } };
+      }
+    });
+    const worked1 = await ex1.runOnce();
+    const got1 = srv.queue.get(t1.id);
+    ok('长任务靠心跳保活并回传 done', worked1 === true && got1.status === 'done' && got1.result.echoed === '心跳保活任务', got1);
+
+    console.log('\n--- 3. handler 抛错 → failed ---');
+    const t2 = srv.queue.create({ title: '会失败的任务', workspace: 'engineering' }).task;
+    const ex2 = new TaskExecutor({
+      config: cfgRun,
+      logger: quietLogger,
+      handler: async () => { throw new Error('模拟执行出错'); }
+    });
+    await ex2.runOnce();
+    const got2 = srv.queue.get(t2.id);
+    ok('handler 异常回传 failed 与原因', got2.status === 'failed' && got2.error === '模拟执行出错', got2);
+
+    console.log('\n--- 4. 无心跳超时回 pending 后被再次领取完成 ---');
+    const t3 = srv.queue.create({ title: '租约超时恢复任务', workspace: 'shared' }).task;
+    const stuck = srv.queue.claim({ taskId: t3.id, workerId: 'dead-worker', leaseMs: 120 }).task;
+    ok('模拟死掉 worker 领取成功', !!stuck && stuck.status === 'claimed');
+    await sleep(180);
+    const ex3 = new TaskExecutor({ config: cfgRun, logger: quietLogger, handler: createEchoHandler() });
+    await ex3.runOnce();
+    const got3 = srv.queue.get(t3.id);
+    ok('租约超时后执行器重新领取并完成（attempts=2）', got3.status === 'done' && got3.attempts === 2 && got3.result.mode === 'echo', got3);
+
+    console.log('\n--- 5. 令牌错误 401 不崩溃且退避 ---');
+    const cfgBad = loadExecutorConfig({
+      serverUrl: srv.url,
+      token: 'wrong-token-value',
+      workerId: 'bad-worker',
+      pollMs: 30,
+      maxBackoffMs: 60
+    });
+    const exBad = new TaskExecutor({ config: cfgBad, logger: quietLogger, handler: createEchoHandler() });
+    const badLoop = exBad.start();
+    await sleep(80);
+    await exBad.stop(500);
+    await badLoop;
+    ok('401 令牌错误计入 authErrors 且安全退出', exBad.stats.authErrors >= 1 && !exBad.running, exBad.stats);
+
+    console.log('\n--- 6. 优雅退出释放正在运行任务的租约 ---');
+    const t4 = srv.queue.create({ title: '退出时运行中任务', workspace: 'shared' }).task;
+    const exStop = new TaskExecutor({
+      config: cfgRun,
+      logger: quietLogger,
+      handler: async (_task, ctx) => {
+        await new Promise((resolve) => {
+          const timer = setTimeout(resolve, 2000);
+          ctx.signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
+        });
+        return { result: 'should-not-win' };
+      }
+    });
+    const stopLoop = exStop.start();
+    await sleep(80);
+    await exStop.stop(1000);
+    await stopLoop;
+    const got4 = srv.queue.get(t4.id);
+    ok('优雅退出将运行中任务标记 failed(executor_shutdown) 并清空租约',
+      got4.status === 'failed' && got4.error === 'executor_shutdown' && got4.leaseToken === null, got4);
+  } finally {
+    if (srv) await srv.close();
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+  }
+
+  console.log(`\n结果: ${pass} 通过, ${fail} 失败`);
+  process.exit(fail ? 1 : 0);
+}
+
+main().catch(err => {
+  console.error('executor.test.js 执行异常:', err);
+  process.exit(1);
+});
