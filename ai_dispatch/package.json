@@ -4,6 +4,7 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
+    "start:server": "node src/server/index.js",
     "build": "electron-builder --win",
     "dist": "electron-builder --win",
     "pack": "electron-builder --win --dir",
