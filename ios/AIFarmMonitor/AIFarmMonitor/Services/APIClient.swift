@@ -263,6 +263,10 @@ final class APIClient {
         try await get("/api/monitor/file", query: ["projectId": projectId, "rel": rel], as: FilePreview.self)
     }
 
+    func fetchUsage() async throws -> ModelUsageResponse {
+        try await get("/api/monitor/usage", as: ModelUsageResponse.self)
+    }
+
     // MARK: v1 接口（AI Farm 2.0）
 
     /// 单个成员的统一 Adapter 视图（schemaVersion = 2，三态状态分离）
