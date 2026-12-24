@@ -53,13 +53,13 @@ async function main() {
   ok('旧成员缺省 accessRole=member, workspace=shared（fail-closed）', legacy.accessRole === 'member' && legacy.workspace === 'shared');
   ok('不破坏原有中文 role 字段', legacy.role === '技术审查');
 
-  const wife = config.normalizeMember({ name: '成员B', role: '核对', accessRole: 'member', workspace: 'accounting' }, '成员B');
-  const flatWife = config.denormalizeMember(wife);
-  const backWife = config.normalizeMember(flatWife, '成员B');
-  ok('accessRole/workspace 扁平往返不丢失', backWife.accessRole === 'member' && backWife.workspace === 'accounting');
+  const memberB = config.normalizeMember({ name: '成员B', role: '核对', accessRole: 'member', workspace: 'accounting' }, '成员B');
+  const flatMemberB = config.denormalizeMember(memberB);
+  const backMemberB = config.normalizeMember(flatMemberB, '成员B');
+  ok('accessRole/workspace 扁平往返不丢失', backMemberB.accessRole === 'member' && backMemberB.workspace === 'accounting');
 
-  const viewWife = membersMod.memberView('成员B', wife);
-  ok('memberView 暴露 accessRole/workspace', viewWife.accessRole === 'member' && viewWife.workspace === 'accounting');
+  const viewMemberB = membersMod.memberView('成员B', memberB);
+  ok('memberView 暴露 accessRole/workspace', viewMemberB.accessRole === 'member' && viewMemberB.workspace === 'accounting');
 
   const up = config.upgradeMembers({ 旧成员: { name: '旧成员', duty: '审查' } }, { 旧成员: { name: '旧成员', accessRole: 'member', workspace: 'engineering' } });
   ok('upgradeMembers 保留/补全 accessRole 与 workspace', !!up['旧成员'].accessRole && !!up['旧成员'].workspace);
@@ -90,8 +90,8 @@ async function main() {
   const engTok = 'eng-' + crypto.randomBytes(18).toString('hex');
   const accTok = 'acc-' + crypto.randomBytes(18).toString('hex');
   const memberTokens = {};
-  memberTokens[engTok] = { memberId: 'husband', accessRole: 'member', workspace: 'engineering' };
-  memberTokens[accTok] = { memberId: 'wife', accessRole: 'member', workspace: 'accounting' };
+  memberTokens[engTok] = { memberId: 'member-a', accessRole: 'member', workspace: 'engineering' };
+  memberTokens[accTok] = { memberId: 'member-b', accessRole: 'member', workspace: 'accounting' };
   let srv = null;
   try {
     srv = await createCloudServer({ token: admTok, memberTokens, dataDir: tmpDir, host: '127.0.0.1', port: 0, sweepMs: 60000 });

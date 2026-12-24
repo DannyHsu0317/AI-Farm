@@ -680,8 +680,8 @@ async function run() {
       port: 0, bind: '127.0.0.1', allowInsecureHttp: true, tls: { enabled: false },
       token: legTok,
       tokens: [
-        { token: engTok, memberId: 'husband', accessRole: 'member', workspace: 'engineering' },
-        { token: accTok, memberId: 'wife', accessRole: 'member', workspace: 'accounting' }
+        { token: engTok, memberId: 'member-a', accessRole: 'member', workspace: 'engineering' },
+        { token: accTok, memberId: 'member-b', accessRole: 'member', workspace: 'accounting' }
       ]
     }), 'utf8');
     const monWarnings = [];

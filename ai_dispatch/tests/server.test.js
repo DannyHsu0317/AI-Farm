@@ -104,7 +104,7 @@ async function main() {
     let ph2Refused = false;
     try { parseMemberTokens('', 'replace-with-random-token-1234567890abcdef'); } catch (e) { ph2Refused = /占位符/.test(String(e.message || '')); }
     let ph3Refused = false;
-    try { parseMemberTokens('', '<TOKEN_HUSBAND_PLACEHOLDER_12345678>'); } catch (e) { ph3Refused = /占位符/.test(String(e.message || '')); }
+    try { parseMemberTokens('', '<TOKEN_MEMBER_PLACEHOLDER_12345678>'); } catch (e) { ph3Refused = /占位符/.test(String(e.message || '')); }
     ok('低于 32 字符令牌拒绝启动（legacy 与 member）', shortRefused && shortMemberRefused);
     ok('模板占位符令牌拒绝启动', ph1Refused && ph2Refused && ph3Refused);
 
@@ -479,10 +479,10 @@ async function main() {
 
     // member 不能 claim/result/release
     const memberClaim = await request(srv.url + '/api/tasks/claim', {
-      method: 'POST', headers: hEng, body: { workerId: 'husband' }
+      method: 'POST', headers: hEng, body: { workerId: 'member-a' }
     });
     const memberStart = await request(srv.url + `/api/tasks/${mEngCreate.json.task.id}/start`, {
-      method: 'POST', headers: hEng, body: { workerId: 'husband', leaseToken: 'x' }
+      method: 'POST', headers: hEng, body: { workerId: 'member-a', leaseToken: 'x' }
     });
     ok('普通 member 不能 claim 或 start（403）', memberClaim.status === 403 && memberStart.status === 403);
 
@@ -539,7 +539,7 @@ async function main() {
     const spoofRole = await request(srv.url + '/api/tasks?viewerRole=admin', { headers: hEng });
     const spoofWs = await request(srv.url + '/api/tasks?viewerWorkspace=accounting', { headers: hEng });
     const spoofFilter = await request(srv.url + '/api/tasks?workspace=accounting', { headers: hEng });
-    const spoofMember = await request(srv.url + '/api/tasks?memberId=wife', { headers: hEng });
+    const spoofMember = await request(srv.url + '/api/tasks?memberId=member-b', { headers: hEng });
     ok('伪造 viewerRole=admin 被拒（403）', spoofRole.status === 403);
     ok('伪造 viewerWorkspace=accounting 被拒（403）', spoofWs.status === 403);
     ok('越权筛选 workspace=accounting 被拒（403）', spoofFilter.status === 403);
