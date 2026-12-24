@@ -15,7 +15,7 @@
 
 ## 2. 项目架构（一句话）
 
-Windows Electron 桌面端（`ai_dispatch/`）是唯一的执行与调度中心；核心业务在 `src/core/`，IPC 在 `src/ipc.js`（白名单经 `src/preload.js`）；只读监控服务 `src/monitor/` 独立读取用户数据目录；iOS（`ios/AIFarmMonitor/`）通过 HTTPS/WSS 只读展示。详见 `docs/handover/ARCHITECTURE.md`。
+云端队列服务（`ai_dispatch/src/server/`，纯 Node、按成员令牌鉴权、多工作区隔离）负责 24 小时排队派发；Windows Electron 桌面端（`ai_dispatch/`）与轮询执行器（`src/executor/`）负责执行；核心业务在 `src/core/`，IPC 在 `src/ipc.js`（白名单经 `src/preload.js`）；只读监控服务 `src/monitor/` 独立读取用户数据目录；iOS（`ios/AIFarmMonitor/`）通过 HTTPS/WSS 只读展示。详见 `docs/handover/ARCHITECTURE.md`。
 
 ```
 渲染层 src/renderer/ ── preload 白名单 ── src/ipc.js ── src/core/*
@@ -30,11 +30,12 @@ Windows Electron 桌面端（`ai_dispatch/`）是唯一的执行与调度中心�
                                                      └─ 用户数据：%APPDATA%\AI 调度台(-开发)\
 ```
 
-## 3. 当前进度（v1.9.0，2026-12-22）
+## 3. 当前进度（v1.10.0，2026-12-24，main @ c2ec29c）
 
-- 已实现：动态 Agent 增删改启停与自定义字段；自定义模型服务商 CRUD；规则化智能调度中心（推荐 / 拆解 / 转交 / 重试 / 汇总）；平台适配器目录与用户级扩展；`ai-bootstrap.js` 安装初始化；隐私占位符脱敏；交接入口文档；`desktop-ci.yml`。
-- 测试基线：core 182 / monitor 131 / regression 117 / responsive 17 / check_swift 0 错误。
-- 部分实现 / 受外部条件阻塞：模型真实调用（无 API Key）、自动拆解与自动派发（需配置可用模型并启用）、iOS 真机编译签名。
+- 已实现并合并：动态 Agent 与自定义模型服务商；规则化智能调度中心；平台适配器目录；`ai-bootstrap.js`；云端任务队列（按成员令牌、多工作区、租约/释放、用量聚合）；Windows 轮询执行器（API 通道）；三档模型路由；多成员隔离与业务任务模板；任务独立工作目录、双模型赛马、逐段批注（IPC/数据通路）；桌面端已打包覆盖安装验证。
+- 测试基线：单元 9 套 485 / CDP regression 117 / responsive 17 / check_swift 0 错误。
+- 进行中：P0+P1 安全加固（分支 `fix/security-p0-p1`，合并前不部署 VPS）；`feat/workflow-loop` 待 rebase 单独 PR。P2：Electron 大版本升级、Git 历史处理决策、iOS 细节。
+- 部分实现 / 受外部条件阻塞：模型真实调用（无 API Key）、执行器 GUI 通道未接线、iOS 真机编译签名、VPS 未部署。
 - 未实现：WorkBuddy 桌面窗口/截图/脚本执行、APNs 推送；不要伪造这些状态。
 
 ## 4. 开发规范
@@ -52,7 +53,7 @@ Windows Electron 桌面端（`ai_dispatch/`）是唯一的执行与调度中心�
 
 ```powershell
 cd ai_dispatch
-node tests/core.test.js                       # 182 项，无需应用
+npm test                                      # 9 套单元测试共 485 项
 $env:OPENSSL_BIN="<PortableGit>\usr\bin\openssl.exe"; node tests/monitor.test.js   # 131 项
 npm start -- --remote-debugging-port=19230    # 启动开发实例（另开终端）
 node tests/regression.test.js                 # 117 项，CDP 19230
@@ -70,7 +71,7 @@ node ai_dispatch/scripts/ai-bootstrap.js check
 
 - 重要决策见 `docs/handover/DECISIONS.md`（Windows 执行中心、iOS 只读、Tailscale、统一 Adapter、Provider 解耦、数据在仓库外、手动交接优先、不伪造能力）。
 - 已知问题见 `docs/handover/KNOWN_ISSUES.md`；未完成项包括：iOS 云构建首跑与真机、真实模型 API 调用验证、Native Bridge 高危能力、APNs、Git 历史脱敏/重写决定、LICENSE 与素材授权。
-- 历史敏感项：早期 Git 提交含真实内网 IP/路径（当前工作树已脱敏），公开前需用户拍板是否重建历史；不要擅自 push 或公开。
+- 历史敏感项：早期 Git 提交含真实内网 IP/路径（当前工作树已脱敏），是否重写历史待所有者拍板；仓库已公开，安全审计报告与漏洞细节不入仓，修复提交只写泛称。
 
 ## 7. 每次开发结束后的必做动作
 
@@ -80,7 +81,7 @@ node ai_dispatch/scripts/ai-bootstrap.js check
 4. 更新 `ai_dispatch/docs/CHANGELOG.md`（只写真实变更）；
 5. 如改动版本号，同步 `ai_dispatch/package.json` 与 `package-lock.json`；
 6. 跑隐私扫描（无真实 IP/密钥/Token/证书/个人数据），在本地分支 `git commit`；
-7. 在回复中列出：实际测试结果、改动文件、遗留问题、需要用户确认的事项。未经确认不 push、不公开。
+7. 在回复中列出：实际测试结果、改动文件、遗留问题、需要用户确认的事项。协作走分支 + PR、不直推 main；push 与合并按所有者当次授权执行。
 
 ## 8. 高危区（不要随意改）
 

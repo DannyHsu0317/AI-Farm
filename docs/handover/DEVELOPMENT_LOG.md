@@ -178,7 +178,7 @@ docs/18 存在一处与实际配置不符的描述）。
 - **分支与保护**：基于 `3a15c8c` 新建分支 `feat/cloud-ready`；`main` 与 `v1.9.0` 标签未改动；未 push。`main` 上原有的 2026-12-23 workflow-loop 未提交变更已通过 `git stash push -u` 安全暂存为 `stash@{0}`。
 - **优先级 1（云端化地基）**：`src/core/bridge.js` 去 Electron 依赖（优先 `AI_FARM_DATA_DIR`，Electron 保持原行为，缺省 `cwd/data`）；新增 `src/server/{auth,queue,server,index}.js`（纯 Node HTTP 队列服务、`timingSafeEqual` Bearer 鉴权、JSON 原子写落盘、6 态状态机与租约超时自动回 `pending`）；新增 `deploy/{systemd/ai-farm.service,caddy/Caddyfile.example,ai-farm.env.example}`；更新 `README.md` 克隆地址与 Debian VPS 部署说明；新增 `tests/server.test.js`（38 项）。
 - **优先级 2（三档模型路由）**：新增 `src/core/router.js`（`cheap`/`main`/`review` 严格升级规则与估算成本）；更新 `config/models.default.json`、`src/core/models.js`、`src/core/tasks.js`；监控服务新增只读 `GET /api/monitor/usage` 并在 `overview`/`system` 附带本月 `modelUsage`；新增 `tests/routing.test.js`（20 项）。
-- **优先级 3（双成员隔离与模板）**：新增 `src/core/workspaces.js` 与 `src/core/templates.js`（资料清单状态跟踪、清单条目核对、月度任务包 4 模块、申报审核四查与冻结的 3 条通用护栏规则 `GUARDRAIL_RULES`，保留旧 ID 别名映射）；`config.js`/`members.js`/`tasks.js`/`server/server.js`/`monitor/{store,server}.js` 增量兼容 `accessRole`/`workspace`/`templateId` 与过滤；新增 `tests/workspaces.test.js`。
+- **优先级 3（多成员隔离与模板）**：新增 `src/core/workspaces.js` 与 `src/core/templates.js`（资料清单状态跟踪、清单条目核对、月度任务包 4 模块、申报审核四查与冻结的 3 条通用护栏规则 `GUARDRAIL_RULES`，保留旧 ID 别名映射）；`config.js`/`members.js`/`tasks.js`/`server/server.js`/`monitor/{store,server}.js` 增量兼容 `accessRole`/`workspace`/`templateId` 与过滤；新增 `tests/workspaces.test.js`。
 - **优先级 4（进阶能力）**：新增 `src/core/task-workdir.js`、`src/core/race.js`、`src/core/annotations.js` 与 `tests/advanced.test.js`（10 项）。
 - **稳定性修复**：`tests/monitor.test.js` 启动前刷新心跳；`scripts/monitor-cert.js` `findOpenssl()` 去重路径并使用 `stdio: ['ignore', 'pipe', 'pipe']` 与 15s 超时。
 - **测试结果**：core 185 / monitor 131 / server 38 / routing 20 / workspaces 30 / advanced 10（总计 414 通过，0 失败）；`check_swift.js` 0 错误；未做真实 VPS 部署与真实 API Key 调用。
@@ -191,3 +191,10 @@ docs/18 存在一处与实际配置不符的描述）。
 - **阶段 3（桌面 IPC/UI 集成）**：`src/ipc.js` / `src/preload.js` / `src/renderer/{pages,app}.js` 接入模板、档位、工作区过滤、本月各通道用量及 `models:race` / `task:annotate` IPC；新增 `tests/ipc-contract.test.js`（15 项）；本机未装 `node_modules/electron`，CDP 回归/响应式未跑。
 - **阶段 4（iOS 用量展示）**：`Models.swift` / `APIClient.swift` / `FarmStore.swift` / `OverviewView.swift` 增量解码并展示本月各通道用量；`check_swift.js` 0 错误 / 0 警告。
 - **阶段 5（E2E 与文档）**：新增 `tests/e2e.test.js`（`npm run test:e2e`），更新 `README.md`、`CHANGELOG.md`、`HANDOVER.md` 与本日志。
+## 合并、安装与安全审计（2026-12-24）
+
+- PR #1 `feat/cloud-ready` 合并（`17cc1aa`，含合并前修复 `94f7078`：leaseToken 不外泄、令牌强度校验、损坏队列 fail-fast、release 端点、云端 `/api/usage`、cancel 限创建者/admin）；独立复核全量 483 项测试通过后批准合并。
+- PR #2 `fix/desktop-regression` 合并（`main` 最终 `c2ec29c`）：补齐 `build.files` 白名单缺失的 15 个运行时模块并新增覆盖断言测试。
+- 全量验证：单元 485 + CDP 回归 117 + 响应式 17 全绿；用户数据备份后静默覆盖安装新版桌面端并启动验证，数据完整；版本号仍显示 1.9.0，待下个发行版 bump。
+- 完成独立安全审计（云端队列 / 桌面监控 / 核心模块 / iOS·依赖·仓库卫生四面，报告不入公开仓库）。P0+P1 安全加固已排期，分支 `fix/security-p0-p1`，外部复核通过后合并；合并前不部署 VPS。P2：Electron 大版本升级、Git 历史处理决策、iOS 细节。
+- 后续顺序：安全加固合并 → VPS 部署（Caddy + 双成员令牌 + 执行器令牌）→ `feat/workflow-loop` rebase 单独 PR。

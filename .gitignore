@@ -34,6 +34,8 @@ certs/
 .npmrc
 credentials*.json
 queue.json
+queue.json.quarantine
+*.corrupt-*
 model-usage.json
 *.p12
 *.mobileprovision

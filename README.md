@@ -1,8 +1,8 @@
-# AI Farm / AI 调度台
+# AI Farm · AI 调度台
 
-开放式、可由任何用户自行安装与扩展的多 AI 协作平台：**Windows 桌面端负责执行与调度，iPhone 只读监督**。项目从早期固定六成员的个人调度台，演进为支持动态 Agent、可插拔模型服务商与开放式平台适配器的协作平台；默认保留 6 个成员作为示例，成员数量不固定。
+开放式、可由任何用户自行安装与扩展的多 AI 协作平台：**云端队列 24 小时排队派发，Windows 桌面端与执行器负责执行，iPhone 只读监督**。支持动态 Agent、可插拔模型服务商、开放式平台适配器、多成员工作区隔离与三档模型路由；默认保留 6 个成员作为示例，成员数量不固定。
 
-> 当前版本：**v1.9.0**（2026-12-22）。仓库地址：`https://github.com/DannyHsu0317/AI-Farm`。公开前请先看 [docs/OPEN_SOURCE_CHECKLIST.md](docs/OPEN_SOURCE_CHECKLIST.md)。
+> 当前版本：**v1.10.0**（2026-12-24）。仓库地址：`https://github.com/DannyHsu0317/AI-Farm`。开源与隐私事项见 [docs/OPEN_SOURCE_CHECKLIST.md](docs/OPEN_SOURCE_CHECKLIST.md)。
 
 ## 功能概览
 
@@ -15,6 +15,11 @@
 | 智能调度中心 | 已实现（规则推荐） | 按任务类型、专业领域、能力标签、适合任务、优先级、总调度官、负载与额度打分推荐；支持任务拆解（串行依赖 / 并行）、转交、失败重试、项目结果汇总 |
 | 平台适配器目录（Platform Adapter） | 已实现（配置级扩展） | 内置 `openai-compatible-api` / `workbuddy-cli` / `local-client` / `web-manual` / `manual`；支持用户级 `platforms.json`；未验证的连接一律如实标注"未验证 / 未接入" |
 | AI 自主安装引导 | 已实现（脚本级） | `scripts/ai-bootstrap.js`：`check` / `template` / `init`，根据问答生成成员、模型、调度配置与调度方案，不写任何密钥 |
+| 云端任务队列服务 | 已实现（待部署） | 纯 Node HTTP 服务（`src/server/`），按成员 Bearer 令牌鉴权、多工作区（各自独立 + shared 共享区）隔离、租约领取与释放、用量聚合；部署示例见 `deploy/`（systemd + Caddy） |
+| Windows 执行器 | 已实现 | 出站轮询领取云端任务（`src/executor/`），claim → start → heartbeat → result，API 模型通道可用；本地 GUI 客户端通道未接线，如实报错不伪造 |
+| 三档模型路由 | 已实现 | cheap / main / review 分档与升级链、估算成本、月度通道用量（桌面端、监控与云端 `/api/usage`） |
+| 多成员工作区与模板 | 已实现 | admin / member 角色与多工作区隔离；内置可扩展的示例任务模板（资料清单跟踪、清单核对、月度任务包、审核清单）与模板护栏规则 |
+| 进阶协作 | 已实现（IPC/数据通路） | 单任务独立工作目录、双模型赛马并排对比、逐段批注打回修订；桌面交互 UI 部分待补 |
 | 只读监控服务 | 已实现 | 独立于 Electron 的 HTTPS/WSS 服务，Bearer 令牌，仅 GET，仅绑定本机 / 局域网 / Tailscale 网卡 |
 | iOS 只读监控端（SwiftUI） | 已实现（未真机验证） | 6 个只读页；工程文件由脚本生成；需 macOS / GitHub Actions 编译 |
 | 桌面端自动构建 CI | 已实现 | `.github/workflows/desktop-ci.yml`：Windows 跑全部 Node 测试、Swift 静态检查；手动触发打包 |
@@ -58,12 +63,15 @@ AI-Farm/
 ├── ai_dispatch/              Windows Electron 桌面端 + 监控服务 + 测试 + 初始化脚本
 │   ├── config/               默认示例配置（members / models / scheduler / platforms）
 │   ├── scripts/ai-bootstrap.js
-│   ├── src/core/             业务核心（scheduler / platforms / models / agents / tasks ...）
+│   ├── src/core/             业务核心（scheduler / platforms / models / agents / tasks / router / workspaces / templates ...）
+│   ├── src/server/           云端任务队列服务（纯 Node，按成员令牌鉴权）
+│   ├── src/executor/         Windows 轮询执行器客户端
 │   ├── src/monitor/          只读监控服务
 │   ├── src/renderer/         桌面 UI（奶蛙视觉）
 │   └── tests/                纯 Node 自动测试 + CDP 集成测试
 ├── ios/AIFarmMonitor/        iOS 只读监控端（SwiftUI）
 ├── ios/tools/                xcodeproj 生成、Swift 静态检查、资源与契约脚本
+├── deploy/                   VPS 部署示例（systemd / Caddy / env 模板）
 └── .github/workflows/        desktop-ci.yml（Windows）、ios-build.yml（iOS 云构建）
 ```
 
@@ -71,8 +79,7 @@ AI-Farm/
 
 ```powershell
 cd ai_dispatch
-npm test                 # core.test.js：182 项
-$env:OPENSSL_BIN="<openssl 路径>"; npm run test:monitor   # 131 项
+npm test                 # 9 套单元测试共 485 项（core/monitor/server/routing/workspaces/advanced/executor/ipc-contract/e2e）
 npm start -- --remote-debugging-port=19230               # 另开终端后：
 npm run test:regression  # 117 项（需开发实例）
 npm run test:responsive  # 17 项（需开发实例）
@@ -99,13 +106,13 @@ sudo git clone https://github.com/DannyHsu0317/AI-Farm.git /opt/ai-farm
 
 ### 2. 配置环境变量与成员令牌（推荐按人签发）
 
-参考 `deploy/ai-farm.env.example`，为夫妻两人分别生成独立随机令牌，写入 `/etc/ai-farm/ai-farm.env`（不要把真实令牌写进仓库）：
+参考 `deploy/ai-farm.env.example`，为每位成员分别生成独立随机令牌，写入 `/etc/ai-farm/ai-farm.env`（不要把真实令牌写进仓库）：
 
 ```bash
 sudo cp /opt/ai-farm/deploy/ai-farm.env.example /etc/ai-farm/ai-farm.env
-TOKEN_HUSBAND="$(openssl rand -hex 32)"
-TOKEN_WIFE="$(openssl rand -hex 32)"
-MEMBER_JSON="{\"${TOKEN_HUSBAND}\":{\"memberId\":\"husband\",\"accessRole\":\"admin\",\"workspace\":\"engineering\"},\"${TOKEN_WIFE}\":{\"memberId\":\"wife\",\"accessRole\":\"member\",\"workspace\":\"accounting\"}}"
+TOKEN_ADMIN="$(openssl rand -hex 32)"
+TOKEN_MEMBER="$(openssl rand -hex 32)"
+MEMBER_JSON="{\"${TOKEN_ADMIN}\":{\"memberId\":\"admin\",\"accessRole\":\"admin\",\"workspace\":\"engineering\"},\"${TOKEN_MEMBER}\":{\"memberId\":\"member1\",\"accessRole\":\"member\",\"workspace\":\"shared\"}}"
 echo "AI_FARM_MEMBER_TOKENS=${MEMBER_JSON}" | sudo tee -a /etc/ai-farm/ai-farm.env > /dev/null
 sudo sed -i "s|^AI_FARM_TOKEN=.*|# AI_FARM_TOKEN=|" /etc/ai-farm/ai-farm.env
 sudo chown root:aifarm /etc/ai-farm/ai-farm.env
@@ -181,8 +188,9 @@ curl -H "Authorization: Bearer ${TOKEN}" https://farm.dannyhsu.top/healthz
 ```powershell
 cd ai_dispatch
 $env:AI_FARM_SERVER_URL = "https://farm.dannyhsu.top"
-$env:AI_FARM_EXECUTOR_TOKEN = "<成员或 admin 令牌>"
-$env:AI_FARM_WORKER_ID = "win-office-01"
+$env:AI_FARM_EXECUTOR_TOKEN = "<对应工作区的 executor 令牌>"
+# 可选：留空自动使用令牌绑定的 memberId；填写时必须与令牌 memberId 一致
+# $env:AI_FARM_WORKER_ID = "win-eng-01"
 $env:AI_FARM_POLL_MS = "3000"
 # 仅队列联调时可开启 echo 处理器：
 # $env:AI_FARM_HANDLER = "echo"
@@ -213,5 +221,5 @@ npm run test:e2e
 ## 隐私与授权
 
 - 仓库不包含 API Key、Token、证书、个人运行数据；请勿把 `%APPDATA%\AI 调度台*`、`.env`、证书或私钥提交进仓库。
-- `assets/naiwa/` 奶蛙素材为二创定制素材，**公开前需项目所有者确认授权或替换**；`LICENSE` 尚未选定；`package.json` 中的作者与 `appId` 也待确认。
-- 未经项目所有者明确确认，**不得 push 到 GitHub、不得将仓库设为 Public**。
+- `assets/naiwa/` 奶蛙素材为二创定制素材，授权范围待项目所有者确认；`LICENSE` 尚未选定，未选定前默认保留所有权利。
+- 协作走分支 + PR，不直推 `main`；安全审计报告与漏洞细节不写入公开仓库，修复提交只写泛称。
