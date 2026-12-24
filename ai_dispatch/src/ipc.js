@@ -149,6 +149,21 @@ function safeSaveLedger(ledger) {
   }
 }
 
+/** 分配单调递增且不复用的任务 ID（结合当前任务、持久化 lastTaskSeq 与派发台账历史） */
+function allocateTaskId(proj) {
+  const ledgerIds = [];
+  const lr = safeLoadLedger();
+  if (lr.ok && lr.ledger && Array.isArray(lr.ledger.entries)) {
+    for (const e of lr.ledger.entries) {
+      if (e && e.projectId === proj.id && e.taskId) ledgerIds.push(e.taskId);
+    }
+  }
+  const prevSeq = Number(proj.lastTaskSeq) || 0;
+  const id = tasks.nextTaskId(proj.tasks || [], { lastSeq: prevSeq, extraIds: ledgerIds });
+  proj.lastTaskSeq = Math.max(prevSeq, tasks.parseTaskSeq(id));
+  return id;
+}
+
 function closeDispatch(projectId, taskId, status, extra) {
   const loaded = safeLoadLedger();
   if (!loaded.ok) return loaded;
@@ -732,6 +747,11 @@ ipc.handle('projects:save', (e, p) => {
       tasks.applyPatch(baseTask, t);
       cleanTasks.push(baseTask);
     }
+    let maxTaskSeq = Math.max(0, Number(raw.lastTaskSeq) || 0);
+    for (const t of cleanTasks) {
+      const seq = tasks.parseTaskSeq(t.id);
+      if (seq > maxTaskSeq) maxTaskSeq = seq;
+    }
     cleanProjects.push({
       id: String(raw.id || '').trim(),
       name: vn.name,
@@ -742,6 +762,7 @@ ipc.handle('projects:save', (e, p) => {
       pendingDir: raw.pendingDir || '',
       standards: Array.isArray(raw.standards) ? raw.standards.map(String) : [],
       description: String(raw.description || '').slice(0, 500),
+      lastTaskSeq: maxTaskSeq,
       tasks: cleanTasks
     });
   }
@@ -810,6 +831,8 @@ ipc.handle('task:update', (e, payload) => {
   const task = tasks.findTask(proj, taskId);
   if (!task) return fail('任务不存在');
   // 服务端状态机校验：非法流转直接拒绝（含已取消）
+  const TERMINAL_STATUSES = [config.TASK.DONE, config.TASK.FAILED, config.TASK.CANCELLED];
+  let effectivePatch = patch;
   let ledgerForClose = null;
   if (patch && 'review' in patch && patch.review === results.REVIEW.APPROVED && task.review !== results.REVIEW.APPROVED) {
     return fail('审核确认必须经由 result:review 完成，禁止通过 task:update 直接设为已确认');
@@ -833,6 +856,10 @@ ipc.handle('task:update', (e, payload) => {
       if (!lr.ok) return fail(lr.error);
       ledgerForClose = lr.ledger;
     }
+    // 离开终态（已完成/失败/已取消）时强制清除 review 状态，防止绕过人工复核直达已完成
+    if (TERMINAL_STATUSES.includes(from) && !TERMINAL_STATUSES.includes(to)) {
+      effectivePatch = Object.assign({}, effectivePatch, { review: results.REVIEW.PENDING });
+    }
   }
   // 改派负责人时校验目标 Agent 存在、未停用、未命中不适合规则；有在途派发须走 task:transfer
   if (patch && patch.owner !== undefined && patch.owner !== task.owner) {
@@ -853,7 +880,8 @@ ipc.handle('task:update', (e, payload) => {
   if (patch && 'workspace' in patch) {
     const parsedWs = workspacesMod.parseWorkspaceStrict(patch.workspace);
     if (!parsedWs) return fail('workspace 无效，仅允许 engineering / accounting / shared');
-    patch.workspace = parsedWs;
+    if (effectivePatch === patch) effectivePatch = Object.assign({}, patch, { workspace: parsedWs });
+    else effectivePatch.workspace = parsedWs;
   }
   if (ledgerForClose && patch && 'status' in patch) {
     const to = config.zhStatus(patch.status);
@@ -864,9 +892,9 @@ ipc.handle('task:update', (e, payload) => {
       if (!sr.ok) return fail(sr.error);
     }
   }
-  tasks.applyPatch(task, patch);
+  tasks.applyPatch(task, effectivePatch);
   saveProjects();
-  logger.record('更新任务', taskId + '：' + Object.keys(patch || {}).join(','),
+  logger.record('更新任务', taskId + '：' + Object.keys(effectivePatch || {}).join(','),
     { taskId, member: task.owner, workspace: task.workspace || '', level: logger.LEVEL.ACTION });
   return { ok: true, task };
 });
@@ -1007,7 +1035,7 @@ ipc.handle('task:split', (e, payload) => {
   const created = [];
   let prevId = '';
   for (const c of children) {
-    const id = tasks.nextTaskId(proj.tasks);
+    const id = allocateTaskId(proj);
     const t = tasks.taskTemplate(id, c.owner);
     t.title = c.title;
     t.device = parent.device || t.device;
@@ -1022,7 +1050,7 @@ ipc.handle('task:split', (e, payload) => {
   }
   let aggregateTask = null;
   if (p.aggregate === true) {
-    const id = tasks.nextTaskId(proj.tasks);
+    const id = allocateTaskId(proj);
     aggregateTask = tasks.taskTemplate(id, aggregateOwner);
     aggregateTask.title = '汇总：' + (parent.title || '项目任务');
     aggregateTask.device = parent.device || aggregateTask.device;
@@ -1198,7 +1226,7 @@ ipc.handle('task:create', (e, spec) => {
   // 自定义任务分配规则：命中「不适合派发」关键词时服务端强制拦截
   const hit = members.assignmentRuleHit(om, [s.title || '', s.device || '', s.expect || '', s.basis || ''].join(' '));
   if (hit) return fail('任务分配规则拦截：该任务涉及「' + hit + '」，不适合派给 ' + s.owner);
-  const id = tasks.nextTaskId(proj.tasks);
+  const id = allocateTaskId(proj);
   const t = tasks.taskTemplate(id, s.owner);
   if (s.title) t.title = s.title;
   if (s.device) t.device = s.device;
@@ -1252,6 +1280,7 @@ ipc.handle('task:delete', (e, taskId) => {
   const lr = safeLoadLedger();
   if (!lr.ok) return fail(lr.error);
   const [removed] = proj.tasks.splice(idx, 1);
+  proj.lastTaskSeq = Math.max(Number(proj.lastTaskSeq) || 0, tasks.parseTaskSeq(removed.id));
   if (workflow.closeActive(lr.ledger, proj.id, taskId, workflow.LEDGER.CANCELLED, { note: '任务已删除' })) {
     const sr = safeSaveLedger(lr.ledger);
     if (!sr.ok) {
@@ -2234,7 +2263,7 @@ ipc.handle('models:usage', () => {
   };
 });
 
-// ============ 模板 / 工作区隔离 / 三档路由 / 赛马 / 逐段批注（IPC 数据通路） ============
+// ============ 模板 / 工作区视图过滤 / 三档路由 / 赛马 / 逐段批注（IPC 数据通路） ============
 
 ipc.handle('templates:list', (e, viewer) => {
   const v = (viewer && (viewer.accessRole || viewer.workspace)) ? viewer : null;

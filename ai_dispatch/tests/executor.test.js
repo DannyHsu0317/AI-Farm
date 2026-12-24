@@ -272,6 +272,36 @@ async function main() {
       trimmedMsg[0].role === 'system' &&
       !trimmedMsg[0].content.includes('override') &&
       trimmedMsg.length === 2, trimmedMsg);
+    // PR #7 回归：空闲 poll sleep 定时器不得 unref，无任务时循环持续存活且 stop() 可干净退出
+    let idleClaims = 0;
+    const fakeIdleClient = {
+      claim: async () => { idleClaims += 1; return { task: null }; },
+      start: async () => ({}),
+      heartbeat: async () => ({}),
+      release: async () => ({}),
+      reportResult: async () => ({})
+    };
+    const exIdle = new TaskExecutor({
+      config: loadExecutorConfig({ serverUrl: srv.url, token: adminTok, pollMs: 25, leaseMs: 220, heartbeatMs: 70 }),
+      client: fakeIdleClient,
+      logger: quietLogger,
+      handler: async () => ({ result: 'never' })
+    });
+    const idleLoop = exIdle.start();
+    await sleep(120);
+    const c1 = idleClaims;
+    const runningMid1 = exIdle.running;
+    await sleep(120);
+    const c2 = idleClaims;
+    const runningMid2 = exIdle.running;
+    await exIdle.stop(1000);
+    await idleLoop;
+    const cAfterStop = idleClaims;
+    await sleep(60);
+    ok('executor 空闲 poll 循环持续存活（claim 持续增长）且 stop() 干净退出',
+      runningMid1 === true && runningMid2 === true && c1 >= 2 && c2 > c1 &&
+      exIdle.running === false && idleClaims === cAfterStop,
+      { runningMid1, runningMid2, c1, c2, cAfterStop, finalClaims: idleClaims });
   } finally {
     if (srv) await srv.close();
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }

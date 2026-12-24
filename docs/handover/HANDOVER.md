@@ -1,11 +1,11 @@
 # HANDOVER · 交接核心文件（最重要）
 
-> 更新：2026-12-24（`main` @ `c2ec29c`，cloud-ready 已合并）· 所有信息已对仓库实际状态核实
+> 更新：2026-12-24（`main` @ `00ced67`，含 PR #4/#5/#6/#7；云端队列已部署、桌面端 1.10.0 已打包安装）· 所有信息已对仓库实际状态核实
 > **新 AI 助理：请从本文件"接力入口"开始；统一入口另见仓库根 `AGENTS.md`。**
 
 ## 1. 当前项目版本
 
-- **v1.9.0**（`ai_dispatch/package.json` = 1.9.0；2026-12-24 已用合并后 main 重新打包并覆盖安装，版本号待下个发行版 bump）
+- **v1.10.0**（`ai_dispatch/package.json` = 1.10.0；2026-12-24 已重新打包 Windows 安装包并覆盖安装验证）
 
 ## 2. 目录
 
@@ -14,20 +14,21 @@
 - iOS 子项目：`ios/AIFarmMonitor/`；工具：`ios/tools/`
 - 交接文档：`docs/handover/`；对外入口文档：根 `README.md`、`AGENTS.md`、`INSTALL_AI.md`、`QUICKSTART.md`、`docs/*.md`
 
-## 3. Git 状态（`main` @ `c2ec29c`，2026-12-24）
+## 3. Git 状态（`main` @ `00ced67`，2026-12-24）
 
 - 发行目录：`AI-Farm`（独立于原始开发目录，原始项目与原始 Git 历史完整保留未改动）
-- PR #1 `feat/cloud-ready` 已合并（merge `17cc1aa`，含修复 `94f7078`），远端分支已删；PR #2 `fix/desktop-regression` 已合并（补齐 build.files 白名单 15 个模块），`main` 最终 `c2ec29c`；`v1.9.0` 标签仍为 `3a15c8c` 未动
-- 分支保全：`feat/workflow-loop` 已 rebase 至最新 `main`（`5e6c1ff`）并完成 PR #6 修复轮（协作闭环、台账损坏隔离 fail-closed、状态门禁与并发冲突丢弃、桌面 IPC 单操作者口径标注、三路目录与档位校验、渲染层转交/返工对齐；单元 693 / CDP 回归 117 / Swift 静态 0 错误），待复核合并；已移除旧临时进度/会话文档。
+- 已合并：PR #1 `feat/cloud-ready`、PR #2 `fix/desktop-regression`、PR #4 `fix/security-p0-p1`、PR #5 `feat/onboarding-profile`、PR #6 `feat/workflow-loop`、PR #7 `fix/executor-idle-exit`；`v1.9.0` 标签仍为 `3a15c8c` 未动。
+- 当前小修分支：`fix/backlog-2026-12-24`（补充执行器空闲存活回归测试、修复 `task:update` 终态离开清 `review`、任务 ID 单调递增不复用、文档与 IPC 注释同步；单元 698 / CDP 回归 117 / Swift 静态 0 错误）。
 - 远程：`https://github.com/DannyHsu0317/AI-Farm.git`（公开仓库；协作走分支 + PR，不直推 main）
 - `.gitignore` 排除依赖、构建产物、运行数据、密钥证书、日志、个人助手记忆、旧备份
 
 ## 4. 当前运行状态
 
-- cloud-ready 全部阶段已合并进 main；2026-12-24 全量验证：单元 485 + CDP 回归 117 + 响应式 17 全绿，新版桌面端已覆盖安装并启动，原有数据完整（已备份）
-- 2026-12-24 完成独立安全审计（报告不入公开仓库）；P0+P1 安全加固及两轮外部复核修复在分支 `fix/security-p0-p1` 完成待合并（单元 603 / CDP 回归 117 / 响应式 17 全绿，`check_swift.js` 0 错误），合并前不部署 VPS。P2 待办：Electron 大版本升级、Git 历史敏感串处理决策、iOS 细节打磨
-- 未配置真实模型 API Key，未执行真实模型网络调用；VPS 与域名已备好但队列服务未部署；执行器 GUI 通道未接线（API messages 通道可用）
-- iOS 云构建尚未首跑，无 Apple Secrets，未真机验证
+- 云端任务队列已部署于 `farm.dannyhsu.top`（`deploy/deploy.sh`，systemd + Caddy）；代理安装脚本位于 `deploy/proxy.sh`。
+- 桌面端 `1.10.0` 已在 Windows 打包并覆盖安装验证，原有用户数据完整（已备份）；执行器空闲退出问题已由 PR #7 修复并合并。
+- 2026-12-24 验证基线：PR #7 合并时单元 11 套 694 项；本轮小修后 698 项通过（+4），CDP 回归 117 / 响应式 17 全绿，`check_swift.js` 0 错误。
+- 未配置真实模型 API Key，未执行真实模型网络调用；执行器 GUI 通道未接线（API messages 通道可用）。
+- iOS 云构建尚未首跑，无 Apple Secrets，未真机验证。
 
 ## 5. 本轮（`feat/cloud-ready`，2026-12-23）已完成并验证
 
