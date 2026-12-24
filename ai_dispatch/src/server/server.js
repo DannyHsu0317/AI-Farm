@@ -2,33 +2,24 @@
 //
 // 鉴权（按令牌认人，服务端强制隔离）：
 //   - AI_FARM_MEMBER_TOKENS（JSON）：映射 <token> -> { memberId, accessRole, workspace }
+//     * admin    - 可跨工作区读写、取消、领取与查看用量
+//     * member   - 仅可在所属工作区（及 shared）创建/查看/取消任务，禁止 claim/start/heartbeat/result/release
+//     * executor - 仅允许 claim/start/heartbeat/result/release 且严格限于所属工作区，禁止 list/create/cancel/usage
 //   - AI_FARM_TOKEN（向后兼容）：映射为 admin 身份
 //   - 两者都未设置时拒绝启动
-//
-// 接口清单（全部要求 Authorization: Bearer <token>）：
-//   GET  /healthz                  健康检查与当前身份可见队列统计
-//   GET  /api/usage                本月各通道与档位用量聚合（只读，按工作区可见范围过滤）
-//   POST /api/tasks                创建任务（member 强制落入所属工作区；admin 可指定任意工作区）
-//   GET  /api/tasks                列表（按令牌身份过滤；不含 leaseToken）
-//   GET  /api/tasks/:id            查看单任务（越权 403；不含 leaseToken）
-//   POST /api/tasks/claim          领取队首待处理任务（唯一返回 leaseToken）
-//   POST /api/tasks/:id/claim      指定领取某个待处理任务（唯一返回 leaseToken）
-//   POST /api/tasks/:id/start      标记任务开始执行（claimed -> running，越权 403）
-//   POST /api/tasks/:id/heartbeat  租约续期（越权 403）
-//   POST /api/tasks/:id/result     回传结果（done / failed，越权 403）
-//   POST /api/tasks/:id/release    释放租约退回 pending（校验 workerId/leaseToken）
-//   POST /api/tasks/:id/cancel     取消任务（仅创建者或 admin，越权 403）
 'use strict';
 
 const http = require('http');
 const path = require('path');
 
 const bridge = require('../core/bridge');
-const { canAccessWorkspace, normalizeAccessRole, normalizeWorkspace } = require('../core/workspaces');
+const { canAccessWorkspace, normalizeAccessRole } = require('../core/workspaces');
 const { parseMemberTokens, authenticateRequest } = require('./auth');
-const { TaskQueue } = require('./queue');
+const { TaskQueue, parseWorkspaceStrict } = require('./queue');
 
 const MAX_BODY_BYTES = 1024 * 1024; // 1 MB
+const DEFAULT_MAX_CONCURRENT_BODIES = 20;
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', 'localhost']);
 
 const JSON_HEADERS = {
   'Content-Type': 'application/json; charset=utf-8',
@@ -37,103 +28,117 @@ const JSON_HEADERS = {
   'Referrer-Policy': 'no-referrer'
 };
 
-function sendJson(res, status, obj) {
+function sendJson(res, status, obj, extraHeaders) {
   if (res.headersSent || res.writableEnded) return;
   const body = JSON.stringify(obj);
-  res.writeHead(status, Object.assign({}, JSON_HEADERS, { 'Content-Length': Buffer.byteLength(body) }));
+  res.writeHead(
+    status,
+    Object.assign({}, JSON_HEADERS, extraHeaders || {}, { 'Content-Length': Buffer.byteLength(body) })
+  );
   res.end(body);
 }
 
-function readJsonBody(req) {
-  return new Promise((resolve, reject) => {
-    const declaredLen = Number(req.headers && req.headers['content-length']);
-    if (Number.isFinite(declaredLen) && declaredLen > MAX_BODY_BYTES) {
-      req.resume();
-      return reject(Object.assign(new Error('请求体超过 1 MB 上限'), { status: 413 }));
-    }
-    const chunks = [];
-    let size = 0;
-    let aborted = false;
-    req.on('data', chunk => {
-      if (aborted) return;
-      size += chunk.length;
-      if (size > MAX_BODY_BYTES) {
-        aborted = true;
-        reject(Object.assign(new Error('请求体超过 1 MB 上限'), { status: 413 }));
-        req.destroy();
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on('end', () => {
-      if (aborted) return;
-      const text = Buffer.concat(chunks).toString('utf8').trim();
-      if (!text) return resolve({});
-      try {
-        const parsed = JSON.parse(text);
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          return reject(Object.assign(new Error('请求体必须是 JSON 对象'), { status: 400 }));
-        }
-        resolve(parsed);
-      } catch (e) {
-        reject(Object.assign(new Error('请求体不是合法的 JSON'), { status: 400 }));
-      }
-    });
-    req.on('error', err => {
-      if (!aborted) reject(Object.assign(new Error('请求读取失败'), { status: 400 }));
-    });
-  });
+function clientIp(req) {
+  return String((req.socket && req.socket.remoteAddress) || 'unknown').replace(/^::ffff:/, '');
 }
 
 function decodeSegment(seg) {
   try { return decodeURIComponent(seg); } catch (e) { return seg; }
 }
 
-/** 除 claim 响应外，一律剔除 leaseToken，防止列表/查询泄露租约凭证 */
-function sanitizeTask(task) {
+/** 除 claim 响应外，一律剔除 leaseToken 与 leaseTokenHash */
+function sanitizeTask(task, opts) {
   if (!task || typeof task !== 'object') return task;
   const copy = Object.assign({}, task);
   delete copy.leaseToken;
+  delete copy.leaseTokenHash;
+  if (opts && opts.summary) {
+    delete copy.payload;
+    delete copy.result;
+    delete copy.history;
+  }
   return copy;
 }
 
-/**
- * 校验非 admin 调用者是否伪造了与令牌身份不一致的查询参数或工作区参数。
- * 拒绝则返回 { ok: false, error }。
- */
+class TokenBucketLimiter {
+  constructor(capacity, refillPerMin) {
+    this.capacity = Math.max(1, Number(capacity) || 60);
+    this.refillPerMs = (Math.max(1, Number(refillPerMin) || 60)) / 60000;
+    this.buckets = new Map();
+  }
+
+  consume(key, now) {
+    const ts = Number.isFinite(now) ? now : Date.now();
+    let entry = this.buckets.get(key);
+    if (!entry) {
+      entry = { tokens: this.capacity, lastRefill: ts };
+      this.buckets.set(key, entry);
+    } else {
+      const elapsed = Math.max(0, ts - entry.lastRefill);
+      entry.tokens = Math.min(this.capacity, entry.tokens + elapsed * this.refillPerMs);
+      entry.lastRefill = ts;
+    }
+    if (entry.tokens < 1) {
+      return false;
+    }
+    entry.tokens -= 1;
+    return true;
+  }
+
+  prune(maxIdleMs, now) {
+    const ts = Number.isFinite(now) ? now : Date.now();
+    const idle = maxIdleMs || 5 * 60 * 1000;
+    for (const [k, v] of this.buckets.entries()) {
+      if (ts - v.lastRefill > idle) this.buckets.delete(k);
+    }
+  }
+}
+
 function checkQueryIdentity(principal, q) {
   if (principal.accessRole === 'admin') return { ok: true };
 
   const vr = q.get('viewerRole');
   if (vr !== null && vr !== '' && normalizeAccessRole(vr) !== principal.accessRole) {
-    return { ok: false, error: 'Forbidden: viewerRole 与令牌身份不一致' };
+    return { ok: false, status: 403, error: 'Forbidden: viewerRole 与令牌身份不一致' };
   }
   const vw = q.get('viewerWorkspace');
-  if (vw !== null && vw !== '' && normalizeWorkspace(vw) !== principal.workspace) {
-    return { ok: false, error: 'Forbidden: viewerWorkspace 与令牌所属工作区不一致' };
+  if (vw !== null && vw !== '') {
+    const parsedVw = parseWorkspaceStrict(vw);
+    if (!parsedVw) return { ok: false, status: 400, error: 'viewerWorkspace 参数无效' };
+    if (parsedVw !== principal.workspace) {
+      return { ok: false, status: 403, error: 'Forbidden: viewerWorkspace 与令牌所属工作区不一致' };
+    }
   }
   const qMember = q.get('memberId');
   if (qMember !== null && qMember !== '' && String(qMember).trim() !== principal.memberId) {
-    return { ok: false, error: 'Forbidden: memberId 与令牌身份不一致' };
+    return { ok: false, status: 403, error: 'Forbidden: memberId 与令牌身份不一致' };
   }
   const ws = q.get('workspace');
-  if (ws !== null && ws !== '' && !canAccessWorkspace(principal, ws)) {
-    return { ok: false, error: 'Forbidden: 无权访问该工作区' };
+  if (ws !== null && ws !== '') {
+    const parsedWs = parseWorkspaceStrict(ws);
+    if (!parsedWs) return { ok: false, status: 400, error: 'workspace 参数无效' };
+    if (!canAccessWorkspace(principal, parsedWs)) {
+      return { ok: false, status: 403, error: 'Forbidden: 无权访问该工作区' };
+    }
   }
   return { ok: true };
 }
 
 /**
+ * 校验并绑定 workerId 到令牌身份（不允许任意自报他人 workerId）。
+ */
+function resolveBoundWorkerId(principal, body) {
+  const provided = body && body.workerId !== undefined && body.workerId !== null
+    ? String(body.workerId).trim()
+    : '';
+  if (provided && provided !== principal.memberId) {
+    return { ok: false, error: 'Forbidden: workerId 与令牌身份不一致' };
+  }
+  return { ok: true, workerId: principal.memberId };
+}
+
+/**
  * 创建并启动纯 Node HTTP 任务队列服务。
- * @param {object} [options]
- * @param {string|object} [options.memberTokens] 缺省读 process.env.AI_FARM_MEMBER_TOKENS
- * @param {string} [options.token] 向后兼容的 admin 令牌，缺省读 process.env.AI_FARM_TOKEN
- * @param {string} [options.dataDir] 缺省走 bridge.resolveUserDataDir()
- * @param {string} [options.host] 缺省读 process.env.AI_FARM_HOST || '127.0.0.1'
- * @param {number} [options.port] 缺省读 process.env.AI_FARM_PORT || 8787
- * @param {number} [options.defaultLeaseMs] 缺省读 process.env.AI_FARM_LEASE_MS || 300000
- * @param {number} [options.sweepMs=10000] 定时清理过期租约间隔
- * @param {() => number} [options.now] 时钟函数（便于单测）
  */
 async function createCloudServer(options) {
   const o = options || {};
@@ -156,29 +161,128 @@ async function createCloudServer(options) {
     ? Number(o.defaultLeaseMs)
     : Number(process.env.AI_FARM_LEASE_MS || 300000);
   const sweepMs = Number.isFinite(Number(o.sweepMs)) ? Math.max(50, Number(o.sweepMs)) : 10000;
+  const maxConcurrentBodies = Number.isFinite(Number(o.maxConcurrentBodies))
+    ? Math.max(1, Number(o.maxConcurrentBodies))
+    : DEFAULT_MAX_CONCURRENT_BODIES;
   const startedAt = Date.now();
+
+  if (!LOOPBACK_HOSTS.has(host)) {
+    warnFn(`警告：AI_FARM_HOST=${host} 为非回环地址，直接暴露公网存在风险，建议绑定 127.0.0.1 并由 Caddy 反代 HTTPS。`);
+  }
 
   const queue = new TaskQueue({
     file: queueFile,
     defaultLeaseMs,
     allowQueueReset: o.allowQueueReset,
+    maxTasks: o.maxTasks,
+    maxActivePerWorkspace: o.maxActivePerWorkspace,
+    retentionDays: o.retentionDays,
+    maxAttempts: o.maxAttempts,
+    maxPayloadChars: o.maxPayloadChars,
+    minHeartbeatIntervalMs: o.minHeartbeatIntervalMs,
+    heartbeatFlushMs: o.heartbeatFlushMs,
     now: o.now
   });
   if (queue.state && queue.state.recoveredFromCorrupt) {
     warnFn(`队列文件曾损坏，已备份为 ${queue.state.corruptBackupName} 并按 AI_FARM_ALLOW_QUEUE_RESET=1 重建空队列。`);
   }
 
+  const rlCfg = o.rateLimit || {};
+  const generalLimiter = new TokenBucketLimiter(
+    rlCfg.generalCapacity || 180,
+    rlCfg.generalRefillPerMin || 180
+  );
+  const authFailLimiter = new TokenBucketLimiter(
+    rlCfg.authFailCapacity || 15,
+    rlCfg.authFailRefillPerMin || 15
+  );
+  let activeBodyReads = 0;
+
+  function readJsonBody(req) {
+    if (activeBodyReads >= maxConcurrentBodies) {
+      req.resume();
+      return Promise.reject(Object.assign(new Error('并发请求过多，请稍后重试'), { status: 503 }));
+    }
+    activeBodyReads += 1;
+    return new Promise((resolve, reject) => {
+      let released = false;
+      const release = () => {
+        if (!released) {
+          released = true;
+          activeBodyReads = Math.max(0, activeBodyReads - 1);
+        }
+      };
+      const declaredLen = Number(req.headers && req.headers['content-length']);
+      if (Number.isFinite(declaredLen) && declaredLen > MAX_BODY_BYTES) {
+        req.resume();
+        release();
+        return reject(Object.assign(new Error('请求体超过 1 MB 上限'), { status: 413 }));
+      }
+      const chunks = [];
+      let size = 0;
+      let aborted = false;
+      req.on('data', chunk => {
+        if (aborted) return;
+        size += chunk.length;
+        if (size > MAX_BODY_BYTES) {
+          aborted = true;
+          release();
+          reject(Object.assign(new Error('请求体超过 1 MB 上限'), { status: 413 }));
+          req.destroy();
+          return;
+        }
+        chunks.push(chunk);
+      });
+      req.on('end', () => {
+        release();
+        if (aborted) return;
+        const text = Buffer.concat(chunks).toString('utf8').trim();
+        if (!text) return resolve({});
+        try {
+          const parsed = JSON.parse(text);
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            return reject(Object.assign(new Error('请求体必须是 JSON 对象'), { status: 400 }));
+          }
+          resolve(parsed);
+        } catch (e) {
+          reject(Object.assign(new Error('请求体不是合法的 JSON'), { status: 400 }));
+        }
+      });
+      req.on('error', () => {
+        release();
+        if (!aborted) reject(Object.assign(new Error('请求读取失败'), { status: 400 }));
+      });
+      req.on('close', () => {
+        release();
+      });
+    });
+  }
+
   function canViewTask(principal, task) {
-    return !!task && canAccessWorkspace(principal, task.workspace);
+    if (!task) return false;
+    if (principal.accessRole === 'executor') {
+      return (task.workspace || 'shared') === principal.workspace;
+    }
+    return canAccessWorkspace(principal, task.workspace);
   }
 
   const server = http.createServer(async (req, res) => {
     try {
+      const ip = clientIp(req);
+      if (!generalLimiter.consume(ip)) {
+        return sendJson(res, 429, { ok: false, error: 'Too Many Requests' }, { 'Retry-After': '60' });
+      }
+
       const auth = authenticateRequest(req, tokenEntries);
       if (!auth.ok) {
+        if (!authFailLimiter.consume(ip)) {
+          return sendJson(res, 429, { ok: false, error: 'Too Many Requests: 鉴权失败过于频繁' }, { 'Retry-After': '60' });
+        }
         return sendJson(res, 401, { ok: false, error: 'Unauthorized: 缺少或无效的 Bearer 令牌' });
       }
       const principal = auth.principal;
+      const isAdmin = principal.accessRole === 'admin';
+      const isExecutor = principal.accessRole === 'executor';
       const visiblePredicate = task => canViewTask(principal, task);
 
       let url = null;
@@ -203,18 +307,37 @@ async function createCloudServer(options) {
         });
       }
 
-      // 本月用量聚合（只读，按当前令牌身份的工作区可见范围过滤）
+      // 本月用量聚合（executor 禁止）
       if (pathname === '/api/usage') {
         if (method !== 'GET') return sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });
+        if (isExecutor) {
+          return sendJson(res, 403, { ok: false, error: 'Forbidden: executor 令牌无权访问用量接口' });
+        }
         const usage = queue.monthlyUsage(visiblePredicate);
         return sendJson(res, 200, Object.assign({ ok: true, serverTime: Date.now() }, usage));
       }
 
-      // 创建任务 / 列表
+      // 创建任务 / 列表（executor 禁止）
       if (pathname === '/api/tasks') {
+        if (isExecutor) {
+          return sendJson(res, 403, { ok: false, error: 'Forbidden: executor 令牌仅允许执行器动作' });
+        }
         if (method === 'POST') {
           const body = await readJsonBody(req);
-          if (principal.accessRole !== 'admin') {
+          const reqTier = String(body.tier || body.modelTier || 'cheap').trim().toLowerCase();
+          if (reqTier === 'review' && !isAdmin) {
+            return sendJson(res, 403, { ok: false, error: 'Forbidden: review 档任务仅限 admin 创建' });
+          }
+          let targetWorkspace = 'shared';
+          if (isAdmin) {
+            if (body.workspace !== undefined && body.workspace !== null && String(body.workspace).trim() !== '') {
+              const parsedWs = parseWorkspaceStrict(body.workspace);
+              if (!parsedWs) {
+                return sendJson(res, 400, { ok: false, error: 'workspace 无效，仅允许 engineering / accounting / shared' });
+              }
+              targetWorkspace = parsedWs;
+            }
+          } else {
             if (body.createdBy && String(body.createdBy).trim() !== principal.memberId) {
               return sendJson(res, 403, { ok: false, error: 'Forbidden: createdBy 与令牌身份不一致' });
             }
@@ -222,17 +345,20 @@ async function createCloudServer(options) {
               return sendJson(res, 403, { ok: false, error: 'Forbidden: memberId 与令牌身份不一致' });
             }
             if (body.workspace !== undefined && body.workspace !== null && String(body.workspace).trim() !== '') {
-              const reqWs = normalizeWorkspace(body.workspace);
+              const reqWs = parseWorkspaceStrict(body.workspace);
+              if (!reqWs) {
+                return sendJson(res, 400, { ok: false, error: 'workspace 无效，仅允许 engineering / accounting / shared' });
+              }
               if (reqWs !== principal.workspace) {
                 return sendJson(res, 403, { ok: false, error: 'Forbidden: member 只能在所属工作区创建任务' });
               }
             }
+            targetWorkspace = principal.workspace;
           }
           const enforcedBody = Object.assign({}, body, {
             createdBy: principal.memberId,
-            workspace: principal.accessRole === 'admin'
-              ? (body.workspace || 'shared')
-              : principal.workspace
+            createdByRole: principal.accessRole,
+            workspace: targetWorkspace
           });
           const created = queue.create(enforcedBody);
           if (!created.ok) return sendJson(res, created.code || 400, { ok: false, error: created.error });
@@ -241,7 +367,16 @@ async function createCloudServer(options) {
         if (method === 'GET') {
           const q = url.searchParams;
           const idCheck = checkQueryIdentity(principal, q);
-          if (!idCheck.ok) return sendJson(res, 403, { ok: false, error: idCheck.error });
+          if (!idCheck.ok) return sendJson(res, idCheck.status || 403, { ok: false, error: idCheck.error });
+          const rawLimit = q.get('limit');
+          const limit = rawLimit !== null && rawLimit !== ''
+            ? Math.max(1, Math.min(500, Math.floor(Number(rawLimit) || 100)))
+            : 100;
+          const rawOffset = q.get('offset');
+          const offset = rawOffset !== null && rawOffset !== ''
+            ? Math.max(0, Math.floor(Number(rawOffset) || 0))
+            : 0;
+          const includeDetail = q.get('detail') === '1' || q.get('detail') === 'true';
           const filter = {
             status: q.get('status') || '',
             workspace: q.get('workspace') || '',
@@ -250,25 +385,45 @@ async function createCloudServer(options) {
             owner: q.get('owner') || '',
             predicate: visiblePredicate
           };
-          const tasks = queue.list(filter).map(sanitizeTask);
-          return sendJson(res, 200, { ok: true, tasks, counts: queue.stats(visiblePredicate) });
+          const all = queue.list(filter);
+          const total = all.length;
+          const page = all.slice(offset, offset + limit).map(t => sanitizeTask(t, { summary: !includeDetail }));
+          return sendJson(res, 200, {
+            ok: true,
+            tasks: page,
+            total,
+            limit,
+            offset,
+            hasMore: offset + page.length < total,
+            counts: queue.stats(visiblePredicate)
+          });
         }
         return sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });
       }
 
-      // 领取队首任务
+      // 领取队首任务（仅 executor 或 admin）
       if (pathname === '/api/tasks/claim') {
         if (method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });
+        if (!isExecutor && !isAdmin) {
+          return sendJson(res, 403, { ok: false, error: 'Forbidden: 仅 executor 或 admin 令牌可领取任务' });
+        }
         const body = await readJsonBody(req);
-        if (principal.accessRole !== 'admin' && body.workspace) {
-          if (!canAccessWorkspace(principal, body.workspace)) {
-            return sendJson(res, 403, { ok: false, error: 'Forbidden: 无权领取该工作区任务' });
+        const widCheck = resolveBoundWorkerId(principal, body);
+        if (!widCheck.ok) return sendJson(res, 403, { ok: false, error: widCheck.error });
+
+        let reqWs = '';
+        if (body.workspace !== undefined && body.workspace !== null && String(body.workspace).trim() !== '') {
+          const parsedWs = parseWorkspaceStrict(body.workspace);
+          if (!parsedWs) return sendJson(res, 400, { ok: false, error: 'workspace 参数无效' });
+          if (isExecutor && parsedWs !== principal.workspace) {
+            return sendJson(res, 403, { ok: false, error: 'Forbidden: executor 仅可领取所属工作区任务' });
           }
+          reqWs = parsedWs;
         }
         const claimed = queue.claim({
-          workerId: body.workerId,
+          workerId: widCheck.workerId,
           leaseMs: body.leaseMs,
-          workspace: body.workspace,
+          workspace: isExecutor ? principal.workspace : (reqWs || undefined),
           owner: body.owner,
           predicate: visiblePredicate
         });
@@ -280,30 +435,44 @@ async function createCloudServer(options) {
       const actionMatch = /^\/api\/tasks\/([^/]+)\/(claim|start|heartbeat|result|cancel|release)$/.exec(pathname);
       if (actionMatch) {
         if (method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });
+        const action = actionMatch[2];
+        if (action === 'cancel') {
+          if (isExecutor) {
+            return sendJson(res, 403, { ok: false, error: 'Forbidden: executor 令牌无权取消任务' });
+          }
+        } else {
+          if (!isExecutor && !isAdmin) {
+            return sendJson(res, 403, { ok: false, error: 'Forbidden: 仅 executor 或 admin 令牌可执行该动作' });
+          }
+        }
         const id = decodeSegment(actionMatch[1]);
         const existing = queue.get(id);
         if (!existing) return sendJson(res, 404, { ok: false, error: `任务不存在：${id}` });
         if (!canViewTask(principal, existing)) {
           return sendJson(res, 403, { ok: false, error: 'Forbidden: 无权操作其他工作区的任务' });
         }
-        const action = actionMatch[2];
-        if (action === 'cancel' && principal.accessRole !== 'admin' && existing.createdBy !== principal.memberId) {
+        if (action === 'cancel' && !isAdmin && existing.createdBy !== principal.memberId) {
           return sendJson(res, 403, { ok: false, error: 'Forbidden: 仅任务创建者或 admin 可取消该任务' });
         }
         const body = await readJsonBody(req);
         let r = null;
-        if (action === 'claim') {
-          r = queue.claim({ taskId: id, workerId: body.workerId, leaseMs: body.leaseMs });
-        } else if (action === 'start') {
-          r = queue.start(id, body);
-        } else if (action === 'heartbeat') {
-          r = queue.renewLease(id, body);
-        } else if (action === 'result') {
-          r = queue.complete(id, body);
-        } else if (action === 'release') {
-          r = queue.release(id, body);
-        } else if (action === 'cancel') {
+        if (action === 'cancel') {
           r = queue.cancel(id, body);
+        } else {
+          const widCheck = resolveBoundWorkerId(principal, body);
+          if (!widCheck.ok) return sendJson(res, 403, { ok: false, error: widCheck.error });
+          const boundBody = Object.assign({}, body, { workerId: widCheck.workerId });
+          if (action === 'claim') {
+            r = queue.claim({ taskId: id, workerId: widCheck.workerId, leaseMs: body.leaseMs });
+          } else if (action === 'start') {
+            r = queue.start(id, boundBody);
+          } else if (action === 'heartbeat') {
+            r = queue.renewLease(id, boundBody);
+          } else if (action === 'result') {
+            r = queue.complete(id, boundBody);
+          } else if (action === 'release') {
+            r = queue.release(id, boundBody);
+          }
         }
         if (!r || !r.ok) {
           return sendJson(res, (r && r.code) || 409, { ok: false, error: (r && r.error) || '操作失败' });
@@ -312,10 +481,13 @@ async function createCloudServer(options) {
         return sendJson(res, 200, { ok: true, task: action === 'claim' ? r.task : sanitizeTask(r.task) });
       }
 
-      // 查看单任务
+      // 查看单任务（executor 禁止）
       const itemMatch = /^\/api\/tasks\/([^/]+)$/.exec(pathname);
       if (itemMatch) {
         if (method !== 'GET') return sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });
+        if (isExecutor) {
+          return sendJson(res, 403, { ok: false, error: 'Forbidden: executor 令牌无权查询任务详情' });
+        }
         const id = decodeSegment(itemMatch[1]);
         const task = queue.get(id);
         if (!task) return sendJson(res, 404, { ok: false, error: `任务不存在：${id}` });
@@ -333,6 +505,10 @@ async function createCloudServer(options) {
     }
   });
 
+  server.headersTimeout = Number.isFinite(Number(o.headersTimeout)) ? Number(o.headersTimeout) : 15000;
+  server.requestTimeout = Number.isFinite(Number(o.requestTimeout)) ? Number(o.requestTimeout) : 30000;
+  server.maxConnections = Number.isFinite(Number(o.maxConnections)) ? Number(o.maxConnections) : 100;
+
   await new Promise((resolve, reject) => {
     const onError = err => { server.removeListener('listening', onListening); reject(err); };
     const onListening = () => { server.removeListener('error', onError); resolve(); };
@@ -344,7 +520,12 @@ async function createCloudServer(options) {
   const addr = server.address();
   const actualPort = addr && typeof addr === 'object' ? addr.port : port;
   const sweepTimer = setInterval(() => {
-    try { queue.reclaimExpired(); } catch (e) { /* 定时回收异常不杀进程 */ }
+    try {
+      queue.reclaimExpired();
+      queue.pruneExpiredTerminal();
+      generalLimiter.prune();
+      authFailLimiter.prune();
+    } catch (e) { /* 定时回收异常不杀进程 */ }
   }, sweepMs);
   if (sweepTimer.unref) sweepTimer.unref();
 
@@ -353,6 +534,7 @@ async function createCloudServer(options) {
     if (closing) return;
     closing = true;
     clearInterval(sweepTimer);
+    try { queue.close(); } catch (e) { /* ignore */ }
     await new Promise(resolve => {
       try { server.close(() => resolve()); } catch (e) { resolve(); }
       const t = setTimeout(resolve, 1000);
@@ -374,4 +556,4 @@ async function createCloudServer(options) {
   };
 }
 
-module.exports = { createCloudServer, sanitizeTask, MAX_BODY_BYTES };
+module.exports = { createCloudServer, sanitizeTask, MAX_BODY_BYTES, TokenBucketLimiter };

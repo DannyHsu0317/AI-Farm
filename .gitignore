@@ -29,6 +29,12 @@ certs/
 .env
 .env.*
 !.env.example
+*.env
+!*.env.example
+.npmrc
+credentials*.json
+queue.json
+model-usage.json
 *.p12
 *.mobileprovision
 *.cer

@@ -225,11 +225,15 @@ function usageSummary(userDataDir, nowOverride) {
 
 // ---------- HTTP（Node 内置，无第三方依赖） ----------
 
-function postJson(url, headers, body, timeoutMs) {
+function postJson(url, headers, body, timeoutMs, signal) {
   return new Promise((resolve, reject) => {
+    if (signal && signal.aborted) {
+      return reject(new Error('请求已中止'));
+    }
     let u = null;
     try { u = new URL(url); } catch (e) { return reject(new Error('baseUrl 无效')); }
     const data = Buffer.from(JSON.stringify(body), 'utf8');
+    let onAbort = null;
     const req = https.request({
       hostname: u.hostname,
       port: u.port || 443,
@@ -244,14 +248,22 @@ function postJson(url, headers, body, timeoutMs) {
       const chunks = [];
       res.on('data', c => chunks.push(c));
       res.on('end', () => {
+        if (signal && onAbort) signal.removeEventListener('abort', onAbort);
         const text = Buffer.concat(chunks).toString('utf8');
         let json = null;
         try { json = JSON.parse(text); } catch (e) { /* 保留原始文本 */ }
         resolve({ status: res.statusCode, json: json, text: text });
       });
     });
+    if (signal) {
+      onAbort = () => { req.destroy(new Error('请求已中止')); };
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
     req.on('timeout', () => { req.destroy(new Error('请求超时')); });
-    req.on('error', reject);
+    req.on('error', err => {
+      if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+      reject(err);
+    });
     req.write(data);
     req.end();
   });
@@ -370,9 +382,12 @@ async function callModel(registry, userDataDir, params) {
   let lastError = '';
   let lastStatus = '';
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    if (params.signal && params.signal.aborted) {
+      return { ok: false, aborted: true, providerId: p.id, model: model, error: '请求已中止', status: '已中止' };
+    }
     const t0 = Date.now();
     try {
-      const r = await postJson(p.baseUrl, { Authorization: 'Bearer ' + key.value }, body, p.timeoutMs);
+      const r = await postJson(p.baseUrl, { Authorization: 'Bearer ' + key.value }, body, p.timeoutMs, params.signal);
       const latencyMs = Date.now() - t0;
       if (r.status >= 200 && r.status < 300) {
         const ext = extractCompletion(r.json);

@@ -92,6 +92,7 @@ cd ..; node ios/tools/check_swift.js   # Swift 静态检查
 sudo useradd --system --home /var/lib/ai-farm --shell /usr/sbin/nologin aifarm
 sudo mkdir -p /opt/ai-farm /var/lib/ai-farm /etc/ai-farm
 sudo chown -R aifarm:aifarm /var/lib/ai-farm
+sudo chmod 700 /var/lib/ai-farm
 
 sudo git clone https://github.com/DannyHsu0317/AI-Farm.git /opt/ai-farm
 ```

@@ -76,7 +76,7 @@ class TaskExecutor {
     this.stats.claimed += 1;
     const leaseToken = task.leaseToken;
     const abortCtrl = new AbortController();
-    this.current = { taskId: task.id, leaseToken, abortCtrl, finished: false };
+    this.current = { taskId: task.id, leaseToken, abortCtrl, finished: false, leaseLost: false };
 
     let hbTimer = null;
     try {
@@ -87,13 +87,24 @@ class TaskExecutor {
       });
 
       hbTimer = setInterval(() => {
-        if (!this.current || this.current.finished) return;
+        if (!this.current || this.current.finished || this.current.leaseLost) return;
         this.client.heartbeat(task.id, {
           workerId: this.config.workerId,
           leaseToken,
           leaseMs: this.config.leaseMs
         }).catch(err => {
-          this._logErrorDedup('hb:' + task.id + ':' + (err.status || err.message),
+          const st = err && err.status;
+          if (st === 409 || st === 404) {
+            if (this.current) {
+              this.current.leaseLost = true;
+              try { this.current.abortCtrl.abort(); } catch (e) { /* ignore */ }
+            }
+            if (hbTimer) { clearInterval(hbTimer); hbTimer = null; }
+            this._logErrorDedup('hb-lost:' + task.id,
+              `任务 ${task.id} 租约已失效或被取消（${st}），已中止执行`);
+            return;
+          }
+          this._logErrorDedup('hb:' + task.id + ':' + (st || err.message),
             `任务 ${task.id} 心跳续租失败：${err.message}`);
         });
       }, this.config.heartbeatMs);
@@ -104,6 +115,11 @@ class TaskExecutor {
         signal: abortCtrl.signal,
         logger: this.logger
       });
+
+      if (this.current && this.current.leaseLost) {
+        this.stats.failed += 1;
+        return true;
+      }
 
       const isIdempotent = !!(task.payload && task.payload.idempotent === true);
       if (this.stopping) {
@@ -136,6 +152,10 @@ class TaskExecutor {
       }
       return true;
     } catch (err) {
+      if (this.current && this.current.leaseLost) {
+        this.stats.failed += 1;
+        return true;
+      }
       const isIdempotent = !!(task.payload && task.payload.idempotent === true);
       const reason = this.stopping ? 'executor_shutdown' : String((err && err.message) || err).slice(0, 500);
       try {

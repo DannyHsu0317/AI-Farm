@@ -129,6 +129,17 @@ async function routeAndCall(params) {
     }
 
     for (const cand of candidates) {
+      if (p.signal && p.signal.aborted) {
+        return {
+          ok: false,
+          aborted: true,
+          error: '任务已中止',
+          status: '已中止',
+          tier,
+          attempts,
+          escalated: attempts.some(a => a.tier !== normalizeTier(task.modelTier || task.tier))
+        };
+      }
       const res = await callFn(registry, userDataDir, {
         providerId: cand.providerId,
         modelOverride: cand.model || undefined,
@@ -138,7 +149,8 @@ async function routeAndCall(params) {
         tier,
         temperature: p.temperature,
         maxTokens: p.maxTokens,
-        tools: p.tools
+        tools: p.tools,
+        signal: p.signal
       });
       const usage = (res && res.usage) || { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
       const estimatedCostUsd = (res && Number.isFinite(res.estimatedCostUsd))

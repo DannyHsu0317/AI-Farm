@@ -89,10 +89,14 @@ async function main() {
   // 全部使用随机生成的临时令牌，绝不包含任何真实令牌
   const engToken = 'e2e-eng-' + crypto.randomBytes(24).toString('hex');
   const accToken = 'e2e-acc-' + crypto.randomBytes(24).toString('hex');
+  const execEngToken = 'e2e-exe-' + crypto.randomBytes(24).toString('hex');
+  const execAccToken = 'e2e-exa-' + crypto.randomBytes(24).toString('hex');
   const adminToken = 'e2e-adm-' + crypto.randomBytes(24).toString('hex');
   const memberTokens = {};
   memberTokens[engToken] = { memberId: 'husband', accessRole: 'member', workspace: 'engineering' };
   memberTokens[accToken] = { memberId: 'wife', accessRole: 'member', workspace: 'accounting' };
+  memberTokens[execEngToken] = { memberId: 'e2e-eng-worker', accessRole: 'executor', workspace: 'engineering' };
+  memberTokens[execAccToken] = { memberId: 'e2e-acc-worker', accessRole: 'executor', workspace: 'accounting' };
   memberTokens[adminToken] = { memberId: 'admin', accessRole: 'admin', workspace: 'shared' };
 
   const quiet = { info: () => {}, warn: () => {}, error: () => {} };
@@ -153,12 +157,12 @@ async function main() {
     const handler = createDefaultHandler({ dataDir: tmpDir, callFn: stubCallFn });
 
     const exEng = new TaskExecutor({
-      config: loadExecutorConfig({ serverUrl: srv.url, token: engToken, workerId: 'e2e-eng-worker', pollMs: 50, leaseMs: 5000 }),
+      config: loadExecutorConfig({ serverUrl: srv.url, token: execEngToken, workerId: 'e2e-eng-worker', pollMs: 50, leaseMs: 5000 }),
       handler,
       logger: quiet
     });
     const exAcc = new TaskExecutor({
-      config: loadExecutorConfig({ serverUrl: srv.url, token: accToken, workerId: 'e2e-acc-worker', pollMs: 50, leaseMs: 5000 }),
+      config: loadExecutorConfig({ serverUrl: srv.url, token: execAccToken, workerId: 'e2e-acc-worker', pollMs: 50, leaseMs: 5000 }),
       handler,
       logger: quiet
     });

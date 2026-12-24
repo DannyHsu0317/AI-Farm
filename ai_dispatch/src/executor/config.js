@@ -2,7 +2,7 @@
 //
 // 环境变量：
 //   AI_FARM_SERVER_URL      必填，云端地址（必须 https；仅 localhost / 127.0.0.1 允许 http）
-//   AI_FARM_EXECUTOR_TOKEN  必填（缺省回退 AI_FARM_TOKEN），Bearer 令牌
+//   AI_FARM_EXECUTOR_TOKEN  必填，执行器专用 Bearer 令牌（不支持回退 AI_FARM_TOKEN）
 //   AI_FARM_WORKER_ID       可选，执行器 ID（默认 <hostname>-<pid>）
 //   AI_FARM_POLL_MS         可选，轮询间隔 ms（默认 3000）
 //   AI_FARM_MAX_BACKOFF_MS  可选，网络错误最大退避 ms（默认 30000）
@@ -38,10 +38,10 @@ function loadExecutorConfig(envOrOpts) {
   const token = String(
     src.token !== undefined
       ? src.token
-      : (src.AI_FARM_EXECUTOR_TOKEN || src.AI_FARM_TOKEN || '')
+      : (src.AI_FARM_EXECUTOR_TOKEN || '')
   ).trim();
   if (!token) {
-    throw new Error('缺少配置 AI_FARM_EXECUTOR_TOKEN（或 AI_FARM_TOKEN）');
+    throw new Error('缺少配置 AI_FARM_EXECUTOR_TOKEN（执行器必须使用专用令牌，不支持回退 AI_FARM_TOKEN）');
   }
   const workerId = String(
     src.workerId !== undefined

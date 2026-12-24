@@ -42,6 +42,10 @@ async function main() {
     try { loadExecutorConfig({ AI_FARM_SERVER_URL: 'https://farm.dannyhsu.top' }); } catch (e) { missingTok = /AI_FARM_EXECUTOR_TOKEN/.test(e.message); }
     ok('缺 AI_FARM_EXECUTOR_TOKEN 报错', missingTok);
 
+    let noFallbackTok = false;
+    try { loadExecutorConfig({ AI_FARM_SERVER_URL: 'https://farm.dannyhsu.top', AI_FARM_TOKEN: 'legacy-should-not-work' }); } catch (e) { noFallbackTok = /AI_FARM_EXECUTOR_TOKEN/.test(e.message); }
+    ok('禁止回退 AI_FARM_TOKEN', noFallbackTok);
+
     let badHttp = false;
     try { loadExecutorConfig({ AI_FARM_SERVER_URL: 'http://example.com', AI_FARM_EXECUTOR_TOKEN: 'tok' }); } catch (e) { badHttp = /https/.test(e.message); }
     ok('非本机 http 地址被拒', badHttp);
@@ -56,13 +60,14 @@ async function main() {
       host: '127.0.0.1',
       port: 0,
       defaultLeaseMs: 220,
+      minHeartbeatIntervalMs: 0,
       sweepMs: 5000
     });
     const t1 = srv.queue.create({ title: '心跳保活任务', workspace: 'engineering' }).task;
     const cfgRun = loadExecutorConfig({
       serverUrl: srv.url,
       token: adminTok,
-      workerId: 'win-test-1',
+      workerId: 'admin',
       pollMs: 40,
       leaseMs: 220,
       heartbeatMs: 70
@@ -90,8 +95,8 @@ async function main() {
     const got2 = srv.queue.get(t2.id);
     ok('handler 异常回传 failed 与原因', got2.status === 'failed' && got2.error === '模拟执行出错', got2);
 
-    console.log('\n--- 4. 无心跳超时回 pending 后被再次领取完成 ---');
-    const t3 = srv.queue.create({ title: '租约超时恢复任务', workspace: 'shared' }).task;
+    console.log('\n--- 4. 无心跳超时回 pending 后被再次领取完成（幂等）---');
+    const t3 = srv.queue.create({ title: '租约超时恢复任务', workspace: 'shared', payload: { idempotent: true } }).task;
     const stuck = srv.queue.claim({ taskId: t3.id, workerId: 'dead-worker', leaseMs: 120 }).task;
     ok('模拟死掉 worker 领取成功', !!stuck && stuck.status === 'claimed');
     await sleep(180);
@@ -134,7 +139,7 @@ async function main() {
     await stopLoop;
     const got4 = srv.queue.get(t4.id);
     ok('非幂等任务优雅退出标记 failed(executor_shutdown) 并清空租约',
-      got4.status === 'failed' && got4.error === 'executor_shutdown' && got4.leaseToken === null, got4);
+      got4.status === 'failed' && got4.error === 'executor_shutdown' && !('leaseToken' in got4), got4);
 
     // 幂等任务优雅退出调用 release 回到 pending
     const t5 = srv.queue.create({ title: '幂等退出任务', workspace: 'shared', payload: { idempotent: true } }).task;
@@ -155,8 +160,45 @@ async function main() {
     await stopIdemLoop;
     const got5 = srv.queue.get(t5.id);
     ok('幂等任务优雅退出调用 release 回到 pending 且保留 attempts',
-      got5.status === 'pending' && got5.attempts === 1 && got5.leaseToken === null &&
+      got5.status === 'pending' && got5.attempts === 1 && !('leaseToken' in got5) &&
       got5.history.some(h => h.reason === 'executor_shutdown') && exStopIdem.stats.released === 1, got5);
+
+    // 先取消 t5，避免 exCancel 误领队首的 t5
+    srv.queue.cancel(t5.id, { reason: 'cleanup_t5' });
+    // 服务端取消 running 任务时，心跳 409 触发执行器 abort handler
+    const t6 = srv.queue.create({ title: '运行中被取消任务', workspace: 'shared' }).task;
+    let abortedByCancel = false;
+    const exCancel = new TaskExecutor({
+      config: cfgRun,
+      logger: quietLogger,
+      handler: async (_task, ctx) => {
+        await new Promise((resolve) => {
+          const timer = setTimeout(resolve, 2000);
+          ctx.signal.addEventListener('abort', () => {
+            abortedByCancel = true;
+            clearTimeout(timer);
+            resolve();
+          }, { once: true });
+        });
+        return { result: 'should-not-win' };
+      }
+    });
+    const cancelRunPromise = exCancel.runOnce();
+    await sleep(60);
+    srv.queue.cancel(t6.id, { reason: 'user_abort' });
+    await cancelRunPromise;
+    const got6 = srv.queue.get(t6.id);
+    ok('服务端取消 running 任务后心跳 409 触发执行器 abort',
+      abortedByCancel === true && got6.status === 'cancelled', got6);
+
+    // accounting 工作区护栏：非 admin 且无会计模板时拒绝执行 payload.messages
+    const { createDefaultHandler } = require('../src/executor/handlers');
+    const accGuardHandler = createDefaultHandler({ dataDir: tmpDir, callFn: async () => ({ ok: true, content: 'ok' }) });
+    let accRejected = false;
+    try {
+      await accGuardHandler({ id: 'Q-ACC', workspace: 'accounting', createdByRole: 'member', payload: { messages: [{ role: 'user', content: 'hi' }] } }, {});
+    } catch (e) { accRejected = /accounting/.test(e.message); }
+    ok('accounting 无模板且非 admin 时执行器拒绝执行 payload.messages', accRejected);
   } finally {
     if (srv) await srv.close();
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
