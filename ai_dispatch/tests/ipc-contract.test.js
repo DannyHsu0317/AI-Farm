@@ -470,7 +470,7 @@ async function main() {
         return s.includes(cloudAdmTok) || s.includes(cloudExecTok);
       });
       ok('cloud:status 返回真实 healthz/tasks/usage 且任何 IPC 响应均不含令牌',
-        stRes.ok && stRes.health.ok && stRes.tasks.ok && stRes.usage.ok &&
+        stRes.ok && stRes.health.ok && stRes.tasks.ok && stRes.usage.ok && typeof stRes.usage.totalCalls === 'number' &&
         stRes.tasks.items.some(t => t.id === createdTask.id) && !leaked,
         { ok: stRes.ok, h: stRes.health && stRes.health.status, tCount: stRes.tasks && stRes.tasks.items.length, leaked });
 

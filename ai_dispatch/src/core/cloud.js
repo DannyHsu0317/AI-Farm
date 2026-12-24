@@ -369,7 +369,7 @@ async function fetchCloudStatus(userDataDir, safeStorage, opts) {
     statusCode: usageRes.statusCode,
     month: String(usageRes.data.month || ''),
     totalTokens: Number(usageRes.data.totalTokens) || 0,
-    totalCalls: Number(usageRes.data.totalCalls) || 0,
+    totalCalls: Number(usageRes.data.totalCalls != null ? usageRes.data.totalCalls : usageRes.data.calls) || 0,
     estimatedCostUsd: Number(usageRes.data.estimatedCostUsd) || 0,
     byProvider: usageRes.data.byProvider || {},
     byTier: usageRes.data.byTier || {},
