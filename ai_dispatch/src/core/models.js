@@ -94,7 +94,7 @@ function validateProvider(raw) {
   if (!p.name) errors.push('服务商名称不能为空');
   if (!p.baseUrl) errors.push('接口地址不能为空');
   else {
-    const uv = validateApiUrl(p.baseUrl, { allowLocalHttp: p.allowLocalHttp === true, requireLocalOptIn: false });
+    const uv = validateApiUrl(p.baseUrl, { allowLocalHttp: p.allowLocalHttp === true, requireLocalOptIn: true });
     if (!uv.ok) errors.push(uv.error);
   }
   if (!p.defaultModel) errors.push('默认模型不能为空');
@@ -236,7 +236,7 @@ function postJson(url, headers, body, timeoutMs, signal, allowLocalHttp) {
     if (signal && signal.aborted) {
       return reject(new Error('请求已中止'));
     }
-    const uv = validateApiUrl(url, { allowLocalHttp: allowLocalHttp === true, requireLocalOptIn: false });
+    const uv = validateApiUrl(url, { allowLocalHttp: allowLocalHttp === true, requireLocalOptIn: true });
     if (!uv.ok) return reject(new Error(uv.error));
     let u = null;
     try { u = new URL(uv.url); } catch (e) { return reject(new Error('baseUrl 无效')); }
@@ -338,13 +338,17 @@ function statusFromHttp(code) {
 async function probeProvider(provider, userDataDir) {
   const p = provider;
   const at = Date.now();
+  const ev = validateApiKeyEnv(p.apiKeyEnv, p.id);
+  if (!ev.ok) {
+    return { status: '配置不安全', detail: ev.error, at, latencyMs: 0 };
+  }
   const key = apiKeyOf(p);
   if (!key.present) {
     // 无密钥也留下审计记录（不发起网络请求）
     appendUsage(userDataDir, { ts: at, providerId: p.id, model: (p.defaultModel || '') + '（探针）', ok: false, latencyMs: 0, error: '未配置密钥' });
     return { status: '未配置密钥', detail: key.env ? ('请设置环境变量 ' + key.env) : '缺少 apiKeyEnv 配置', at, latencyMs: 0 };
   }
-  const uv = validateApiUrl(p.baseUrl, { allowLocalHttp: p.allowLocalHttp === true, requireLocalOptIn: false });
+  const uv = validateApiUrl(p.baseUrl, { allowLocalHttp: p.allowLocalHttp === true, requireLocalOptIn: true });
   if (!uv.ok) {
     return { status: '配置不安全', detail: uv.error, at, latencyMs: 0 };
   }
@@ -384,6 +388,14 @@ async function callModel(registry, userDataDir, params) {
     appendUsage(userDataDir, { ts: Date.now(), providerId: p.id, model: p.defaultModel || '', ok: false, latencyMs: 0, error: '未启用' });
     return { ok: false, error: '该模型服务商未启用（enabled=false）', status: '未启用', providerId: p.id };
   }
+  const ev = validateApiKeyEnv(p.apiKeyEnv, p.id);
+  if (!ev.ok) {
+    return { ok: false, error: ev.error, status: '配置不安全', providerId: p.id };
+  }
+  const uv = validateApiUrl(p.baseUrl, { allowLocalHttp: p.allowLocalHttp === true, requireLocalOptIn: true });
+  if (!uv.ok) {
+    return { ok: false, error: uv.error, status: '配置不安全', providerId: p.id };
+  }
   const key = apiKeyOf(p);
   if (!key.present) {
     appendUsage(userDataDir, { ts: Date.now(), providerId: p.id, model: p.defaultModel || '', ok: false, latencyMs: 0, error: '未配置密钥' });
@@ -403,7 +415,9 @@ async function callModel(registry, userDataDir, params) {
   if (params.tools && Array.isArray(p.capabilities) && p.capabilities.includes('function-calling')) body.tools = params.tools;
   if (params.responseFormat) body.response_format = params.responseFormat;
 
-  const maxAttempts = Math.max(1, p.retry.maxAttempts);
+  const maxAttempts = clampNum(p.retry && p.retry.maxAttempts, 1, 5, 1);
+  const backoffMs = clampNum(p.retry && p.retry.backoffMs, 0, 30000, 500);
+  const timeoutMs = clampNum(p.timeoutMs, 1000, 300000, 60000);
   let lastError = '';
   let lastStatus = '';
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -412,7 +426,7 @@ async function callModel(registry, userDataDir, params) {
     }
     const t0 = Date.now();
     try {
-      const r = await postJson(p.baseUrl, { Authorization: 'Bearer ' + key.value }, body, p.timeoutMs, params.signal, p.allowLocalHttp === true);
+      const r = await postJson(p.baseUrl, { Authorization: 'Bearer ' + key.value }, body, timeoutMs, params.signal, p.allowLocalHttp === true);
       const latencyMs = Date.now() - t0;
       if (r.status >= 200 && r.status < 300) {
         const ext = extractCompletion(r.json);
@@ -439,7 +453,7 @@ async function callModel(registry, userDataDir, params) {
       lastError = String(e.message || e).slice(0, 300);
       appendUsage(userDataDir, { ts: Date.now(), providerId: p.id, model: model, ok: false, latencyMs: Date.now() - t0, member: params.member || '', error: lastStatus });
     }
-    if (attempt < maxAttempts && p.retry.backoffMs > 0) await sleep(p.retry.backoffMs * attempt);
+    if (attempt < maxAttempts && backoffMs > 0) await sleep(backoffMs * attempt);
   }
   return { ok: false, providerId: p.id, model: model, error: lastError || lastStatus, status: lastStatus || '连接失败' };
 }

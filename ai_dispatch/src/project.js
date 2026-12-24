@@ -27,14 +27,22 @@ function validateProjectName(raw) {
   return { ok: true, name };
 }
 
+function pathsOverlap(a, b) {
+  const pa = path.resolve(a);
+  const pb = path.resolve(b);
+  return pa === pb || pa.startsWith(pb + path.sep) || pb.startsWith(pa + path.sep);
+}
+
 /**
- * 校验项目全部目录字段严格位于 baseDir 内（拒绝绝对路径、.. 与 symlink/junction）。
+ * 校验项目全部目录字段严格位于 baseDir 内：
+ * 拒绝 '.'、userData 本身、绝对路径、..、symlink/junction 以及原件目录与可写目录重叠。
  */
 function assertProjectDirsSafe(proj, baseDir, opts) {
   const p = proj || {};
   const base = path.resolve(baseDir || paths.context().baseDir || '');
   const confirmed = (opts && opts.confirmedDirs) || new Set();
   const errors = [];
+  const resolvedMap = {};
 
   for (const key of PROJECT_DIR_KEYS) {
     const val = p[key];
@@ -51,13 +59,34 @@ function assertProjectDirsSafe(proj, baseDir, opts) {
       continue;
     }
     const norm = s.replace(/\\/g, '/');
-    if (norm.split('/').some(seg => seg === '..')) {
-      errors.push(`${key} 不允许包含 ..`);
+    if (norm === '.' || norm === './' || norm.split('/').some(seg => seg === '..')) {
+      errors.push(`${key} 不允许为 "." 或包含 ..`);
       continue;
     }
     const resolved = path.resolve(base, s);
+    if (resolved === base) {
+      errors.push(`${key} 不允许直接指向数据根目录本身`);
+      continue;
+    }
     if (!bridge.isWithinRealRoots(resolved, [base])) {
       errors.push(`${key} 超出项目基准目录或包含符号链接/联接`);
+      continue;
+    }
+    resolvedMap[key] = resolved;
+  }
+
+  if (resolvedMap.sourceDir) {
+    for (const wk of ['outputDir', 'handoffDir', 'pendingDir']) {
+      if (resolvedMap[wk] && pathsOverlap(resolvedMap.sourceDir, resolvedMap[wk])) {
+        errors.push(`sourceDir 与 ${wk} 不允许重叠`);
+      }
+    }
+  }
+  if (resolvedMap.root) {
+    for (const ck of ['sourceDir', 'outputDir', 'handoffDir', 'pendingDir']) {
+      if (resolvedMap[ck] && !resolvedMap[ck].startsWith(resolvedMap.root + path.sep)) {
+        errors.push(`${ck} 必须位于项目 root 目录内`);
+      }
     }
   }
   return { ok: errors.length === 0, errors };

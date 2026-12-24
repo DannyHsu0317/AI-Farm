@@ -213,7 +213,7 @@ function normalizeMember(raw, fallbackName) {
       ? a.workspace : WORKSPACE.SHARED,
     tools: Array.isArray(a.tools) ? a.tools : [],
     avatar: a.avatar || '',
-    enabled: a.enabled !== false,
+    enabled: a.enabled !== false && a.enabled !== 'false',
     // 运行态字段（内存态为主，落盘为辅）
     status: a.status || TASK.IDLE,
     currentTask: a.currentTask || null,
@@ -409,22 +409,10 @@ function validateUniqueMemberIds(membersMap) {
 }
 
 /**
- * 显式迁移流程：将指定本地成员设为 admin（不在 normalizeMember 里静默赋权）。
- */
-function setFirstLocalAdmin(file, memberName) {
-  const ms = loadMembers(file);
-  const name = String(memberName || '').trim();
-  if (!name || !ms[name]) return { ok: false, error: '成员不存在：' + name };
-  ms[name].accessRole = ACCOUNT_ROLE.ADMIN;
-  saveMembers(file, ms);
-  return { ok: true, name };
-}
-
-/**
  * 导入配置包：按 mode 决定合并策略。
  * mode: 'replace' 覆盖同名条目 / 'merge' 只补充缺失项 / 'append' 全部追加
- * 安全策略：对于与 current 不同（或新增）的敏感字段（client、API url/env、项目目录），
- * 若未出现在 opts.confirmedFields 中，默认清空/禁用并返回 sensitiveDiff 供 UI 展示确认。
+ * 安全策略：对于与 current 不同（或新增）的敏感字段（任意模式 url/env、client、项目目录、
+ * admin/管理员权限），若未出现在 opts.confirmedFields 中，默认清空/禁用/降级并返回 sensitiveDiff。
  */
 function importBundle(bundle, current, mode, opts) {
   const m = mode || 'merge';
@@ -434,14 +422,17 @@ function importBundle(bundle, current, mode, opts) {
   const curProjects = (current.projects && Array.isArray(current.projects.projects))
     ? current.projects.projects : [];
   const projects = { projects: curProjects.slice() };
-  const mcp = { capabilities: [] };
+  const mcp = {
+    capabilities: (current.mcp && Array.isArray(current.mcp.capabilities))
+      ? current.mcp.capabilities.slice()
+      : []
+  };
   const sensitiveDiff = [];
 
   const incoming = Array.isArray(bundle.members) ? bundle.members : [];
   for (const raw of incoming) {
     const nm = normalizeMember(raw, raw.name);
     const existing = members[nm.name];
-    const isApi = nm.connection.mode === 'api';
 
     if (nm.connection.client) {
       const sameClient = !!(existing && existing.connection && existing.connection.client === nm.connection.client);
@@ -452,7 +443,8 @@ function importBundle(bundle, current, mode, opts) {
         nm.enabled = false;
       }
     }
-    if (isApi && nm.connection.url) {
+    // 全模式（api 与 manual）均校验 url 与 env
+    if (nm.connection.url) {
       const sameUrl = !!(existing && existing.connection && existing.connection.url === nm.connection.url);
       const key = `member:${nm.name}:url`;
       if (!sameUrl && !confirmed.has(key)) {
@@ -461,13 +453,29 @@ function importBundle(bundle, current, mode, opts) {
         nm.enabled = false;
       }
     }
-    if (isApi && nm.connection.env) {
+    if (nm.connection.env) {
       const sameEnv = !!(existing && existing.connection && existing.connection.env === nm.connection.env);
       const key = `member:${nm.name}:env`;
       if (!sameEnv && !confirmed.has(key)) {
         sensitiveDiff.push({ kind: 'member.env', key, name: nm.name, value: nm.connection.env, action: 'cleared_and_disabled' });
         nm.connection.env = '';
         nm.enabled = false;
+      }
+    }
+    if (nm.accessRole === ACCOUNT_ROLE.ADMIN) {
+      const sameAdmin = !!(existing && existing.accessRole === ACCOUNT_ROLE.ADMIN);
+      const key = `member:${nm.name}:accessRole`;
+      if (!sameAdmin && !confirmed.has(key)) {
+        sensitiveDiff.push({ kind: 'member.accessRole', key, name: nm.name, value: ACCOUNT_ROLE.ADMIN, action: 'downgraded_to_member' });
+        nm.accessRole = ACCOUNT_ROLE.MEMBER;
+      }
+    }
+    if (nm.permission === PERMISSION.ADMIN) {
+      const samePerm = !!(existing && existing.permission === PERMISSION.ADMIN);
+      const key = `member:${nm.name}:permission`;
+      if (!samePerm && !confirmed.has(key)) {
+        sensitiveDiff.push({ kind: 'member.permission', key, name: nm.name, value: PERMISSION.ADMIN, action: 'downgraded_to_readonly' });
+        nm.permission = PERMISSION.READONLY;
       }
     }
 
@@ -505,6 +513,7 @@ function importBundle(bundle, current, mode, opts) {
     else if (idx < 0) projects.projects.push(p);
   }
 
+  // 未提供 mcp 字段时保留现有登记，不清空
   if (bundle.mcp && Array.isArray(bundle.mcp.capabilities)) {
     mcp.capabilities = bundle.mcp.capabilities.filter(c => c && typeof c === 'object' && c.id && c.name).map(c => ({
       id: String(c.id).trim(),
@@ -560,6 +569,11 @@ function validateBundle(bundle) {
       } catch (e) {
         errors.push(`成员 ${m.name} 的接口地址不是有效的 URL`);
       }
+    }
+    const wsVal = m.workspace;
+    if (wsVal !== undefined && wsVal !== null && String(wsVal).trim() !== '' &&
+        !['engineering', 'accounting', 'shared'].includes(String(wsVal).trim().toLowerCase())) {
+      errors.push(`成员 ${m.name} 的 workspace 无效`);
     }
     const clientVal = conn.client !== undefined ? conn.client : m.client;
     if (clientVal !== undefined && clientVal !== '' && typeof clientVal !== 'string') {
@@ -680,7 +694,7 @@ module.exports = {
   zhStatus, expandPath, readJSON, writeJSON,
   normalizeMember, denormalizeMember, upgradeMembers, normalizeCostLimit,
   loadMembers, saveMembers, loadDeletedMemberNames, loadProjects, saveProjects, loadMcp, saveMcp,
-  validateUniqueMemberIds, setFirstLocalAdmin,
+  validateUniqueMemberIds,
   exportBundle, importBundle, validateBundle, looksLikeSecret, stripUrlCredentials,
   fmtDuration
 };

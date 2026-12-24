@@ -46,7 +46,7 @@ function buildFixture(userDataDir) {
   const dataDir = path.join(userDataDir, 'data');
   const logsDir = path.join(userDataDir, 'logs');
   const projDir = path.join(userDataDir, 'projects', '示例项目');
-  for (const d of [dataDir, logsDir, path.join(projDir, '01_原件_只读'), path.join(projDir, '02_输出_可写', 'EQ-2024-001'), path.join(projDir, '03_交接记录'), path.join(projDir, '04_待确认')]) {
+  for (const d of [dataDir, logsDir, path.join(projDir, '01_原件_只读'), path.join(projDir, '02_输出_可写', 'ITEM-001'), path.join(projDir, '03_交接记录'), path.join(projDir, '04_待确认')]) {
     fs.mkdirSync(d, { recursive: true });
   }
   const now = Date.now();
@@ -88,7 +88,7 @@ function buildFixture(userDataDir) {
       name: 'Meta Muse', id: 'meta_muse', type: '外部 AI Agent', mode: 'manual', url: 'https://muse.ai', model: '', env: '',
       role: '长期事务执行员 / 跨应用事务助理', duty: '网页调研、供应商信息与比价、邮件与日程',
       deliverables: ['调研对比表'], capabilities: ['浏览器', '事务管理', '资料整理', '日程', '长期任务'],
-      suitableFor: ['网页调研', '比价'], notSuitableFor: ['Windows 本机操作', 'PLC', '本地源码修改'],
+      suitableFor: ['网页调研', '比价'], notSuitableFor: ['Windows 本机操作', '底层硬件控制', '本地源码修改'],
       client: '', access: '手动交接', conn: '未验证', connSource: '手动交接',
       connDetail: '网页端 Agent：无官方接口，需在网页/客户端内人工操作（调度台无法验证登录状态）',
       permission: '只读', tools: ['search'], avatar: 'members/meta_muse.png', enabled: true
@@ -103,17 +103,17 @@ function buildFixture(userDataDir) {
   }, extra || {});
   const tasks = [
     mk('T-001', 'Antigravity', 'PDF 拆分与目录提取', '已完成', {
-      device: 'EQ-2024-001', output: 'projects/示例项目/02_输出_可写/EQ-2024-001/目录清单.md',
+      device: 'ITEM-001', output: 'projects/示例项目/02_输出_可写/ITEM-001/目录清单.md',
       review: '已确认', assignedAt: T(7200000), startedAt: T(7000000), finishedAt: T(1000), updatedAt: T(1000),
       log: '审核通过，任务已完成'
     }),
     mk('T-002', 'Antigravity', 'OCR 文本提取', '等待人工确认', {
-      device: 'EQ-2024-001', output: 'projects/示例项目/02_输出_可写/EQ-2024-001/OCR文本.txt',
+      device: 'ITEM-001', output: 'projects/示例项目/02_输出_可写/ITEM-001/OCR文本.txt',
       assignedAt: T(3600000), startedAt: T(3500000), finishedAt: T(1800000), updatedAt: T(1800000),
       log: '结果已回收，等待人工确认'
     }),
-    mk('T-003', 'WorkBuddy', '送审图册排版', '运行中', {
-      device: 'EQ-2024-002', assignedAt: T(700000), startedAt: T(600000), updatedAt: T(20000), log: '已开始执行'
+    mk('T-003', 'WorkBuddy', '标准文档排版', '运行中', {
+      device: 'ITEM-002', assignedAt: T(700000), startedAt: T(600000), updatedAt: T(20000), log: '已开始执行'
     }),
     mk('T-004', 'WorkBuddy', '缺项表整理', '等待交接', {
       assignedAt: T(120000), startedAt: T(120000), updatedAt: T(120000), log: '已生成交接提示词'
@@ -134,7 +134,7 @@ function buildFixture(userDataDir) {
       outputDir: 'projects/示例项目/02_输出_可写',
       handoffDir: 'projects/示例项目/03_交接记录',
       pendingDir: 'projects/示例项目/04_待确认',
-      standards: ['UL', 'NFPA'], tasks: tasks
+      standards: ['SPEC-A', 'SPEC-B'], tasks: tasks
     }]
   }, null, 2), 'utf8');
 
@@ -163,12 +163,12 @@ function buildFixture(userDataDir) {
 
   // 项目文件
   fs.writeFileSync(path.join(projDir, '01_原件_只读', 'spec.txt'), '原件只读内容', 'utf8');
-  fs.writeFileSync(path.join(projDir, '02_输出_可写', 'EQ-2024-001', '目录清单.md'), '# 目录清单\n\n- 第 1 页 封面\n- 第 2 页 参数表\n', 'utf8');
-  fs.writeFileSync(path.join(projDir, '02_输出_可写', 'EQ-2024-001', 'OCR文本.txt'), 'OCR 文本内容\n', 'utf8');
+  fs.writeFileSync(path.join(projDir, '02_输出_可写', 'ITEM-001', '目录清单.md'), '# 目录清单\n\n- 第 1 页 封面\n- 第 2 页 参数表\n', 'utf8');
+  fs.writeFileSync(path.join(projDir, '02_输出_可写', 'ITEM-001', 'OCR文本.txt'), 'OCR 文本内容\n', 'utf8');
   fs.writeFileSync(path.join(projDir, '03_交接记录', 'T-001_Antigravity_1797899701484.md'), '# 交接提示词\n任务 T-001\n', 'utf8');
   fs.writeFileSync(path.join(projDir, '03_交接记录', 'T-001_Antigravity_result_1797899702718.md'), '# T-001 结果报告\n\n已完成 PDF 拆分，共 12 页。\n', 'utf8');
   fs.writeFileSync(path.join(projDir, '03_交接记录', 'T-002_Antigravity_result_1797899703000.md'), '# T-002 结果报告\n\nOCR 完成，共 3 页。\n', 'utf8');
-  fs.writeFileSync(path.join(projDir, '02_输出_可写', 'EQ-2024-001', 'preview.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]));
+  fs.writeFileSync(path.join(projDir, '02_输出_可写', 'ITEM-001', 'preview.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]));
 
   // 调度台心跳（新鲜）
   fs.writeFileSync(path.join(dataDir, 'monitor-heartbeat.json'), JSON.stringify({ pid: process.pid, at: now, version: '1.7.0-test', app: 'AI 调度台' }), 'utf8');
@@ -475,9 +475,9 @@ async function run() {
     ok('结果统计：已完成 1 / 失败 1', r.json.counts.done === 1 && r.json.counts.failed === 1, r.json.counts);
     r = await req('GET', '/api/monitor/file?projectId=sample-project&rel=' + encodeURIComponent('03_交接记录/T-001_Antigravity_result_1797899702718.md'), { token: token });
     ok('文件预览：读取交接记录（只读）', r.status === 200 && r.json.previewable === true && r.json.readOnly === true && r.json.content.indexOf('已完成 PDF 拆分') >= 0, r.status);
-    r = await req('GET', '/api/monitor/file?projectId=sample-project&rel=' + encodeURIComponent('02_输出_可写/EQ-2024-001/目录清单.md'), { token: token });
+    r = await req('GET', '/api/monitor/file?projectId=sample-project&rel=' + encodeURIComponent('02_输出_可写/ITEM-001/目录清单.md'), { token: token });
     ok('文件预览：读取输出目录', r.status === 200 && r.json.content.indexOf('目录清单') >= 0, r.status);
-    r = await req('GET', '/api/monitor/file?projectId=sample-project&rel=' + encodeURIComponent('02_输出_可写/EQ-2024-001/preview.png'), { token: token });
+    r = await req('GET', '/api/monitor/file?projectId=sample-project&rel=' + encodeURIComponent('02_输出_可写/ITEM-001/preview.png'), { token: token });
     ok('文件预览：非文本文件返回 previewable=false（不泄露二进制）', r.status === 200 && r.json.previewable === false, r.json);
     r = await req('GET', '/api/monitor/file?projectId=sample-project&rel=' + encodeURIComponent('01_原件_只读/spec.txt'), { token: token });
     ok('文件预览：原件目录被拒绝（403）', r.status === 403, r.status);
@@ -687,7 +687,7 @@ async function run() {
     const monWarnings = [];
     const secSrv = await createMonitorServer({
       userDataDir: secDir, appDir: ROOT, configPath: secCfgPath, port: 0,
-      insecure: true, processCheck: false, maxWsClients: 1, heavyRateLimit: 3,
+      insecure: true, processCheck: false, maxWsClients: 1, heavyRateLimit: 30,
       warn: m => monWarnings.push(m)
     });
     ok('旧版单 token 兼容触发启动警告', monWarnings.some(w => w.includes('tokens 数组')));
@@ -698,9 +698,102 @@ async function run() {
     ok('监控自报 viewerRole=admin 无效，engineering member 看不到 accounting 任务',
       sp1.status === 200 && sp1.json.items.length === 2 && !sp1.json.items.some(t => t.workspace === 'accounting'), sp1.json);
 
-    // 跨工作区单任务详情返回 403
+    // 跨工作区单任务详情返回统一 404（不泄露存在性）
     const spDetail = await sreq('GET', '/api/monitor/tasks/T-ACC', { token: engTok });
-    ok('监控跨工作区单任务详情返回 403', spDetail.status === 403, spDetail.status);
+    ok('监控跨工作区单任务详情返回统一 404', spDetail.status === 404, spDetail.status);
+
+    // 归属不明文件预览 fail-closed（非 admin 拒绝，admin 允许）
+    const p1Out = path.join(secData, '..', 'projects', 'P1', '02_输出_可写');
+    fs.mkdirSync(p1Out, { recursive: true });
+    fs.writeFileSync(path.join(p1Out, 'unowned.txt'), 'secret-unowned', 'utf8');
+    const unownedMember = await sreq('GET', '/api/monitor/file?projectId=p1&rel=' + encodeURIComponent('02_输出_可写/unowned.txt'), { token: engTok });
+    const unownedAdmin = await sreq('GET', '/api/monitor/file?projectId=p1&rel=' + encodeURIComponent('02_输出_可写/unowned.txt'), { token: legTok });
+    ok('归属不明文件对 member fail-closed（404）而 admin 可读', unownedMember.status === 404 && unownedAdmin.status === 200, [unownedMember.status, unownedAdmin.status]);
+
+    // logs / history 缺 taskId 且无 workspace 对 member fail-closed
+    const histNow = JSON.parse(fs.readFileSync(path.join(secData, 'history.json'), 'utf8'));
+    histNow.push({ type: '系统', content: '无归属敏感条目', at: Date.now(), level: '信息', member: 'GPT', taskId: '', projectId: '' });
+    fs.writeFileSync(path.join(secData, 'history.json'), JSON.stringify(histNow), 'utf8');
+    const spLogsFailClosed = await sreq('GET', '/api/monitor/logs', { token: engTok });
+    const spHistFailClosed = await sreq('GET', '/api/monitor/history', { token: engTok });
+    ok('logs 与 history 过滤缺 taskId/workspace 的无归属条目',
+      !spLogsFailClosed.json.items.some(e => (e.message || e.content || '').includes('无归属敏感条目')) &&
+      !spHistFailClosed.json.items.some(e => (e.content || '').includes('无归属敏感条目')));
+
+    // usage / overview / agents 按工作区隔离
+    fs.writeFileSync(path.join(secDir, 'model-usage.json'), [
+      JSON.stringify({ ts: Date.now(), providerId: 'p_eng', tier: 'cheap', taskId: 'T-ENG', workspace: 'engineering', totalTokens: 100 }),
+      JSON.stringify({ ts: Date.now(), providerId: 'p_acc', tier: 'main', taskId: 'T-ACC', workspace: 'accounting', totalTokens: 500 }),
+      JSON.stringify({ ts: Date.now(), providerId: 'p_unk', tier: 'cheap', taskId: 'T-UNK', totalTokens: 900 })
+    ].join('\n') + '\n', 'utf8');
+    const engUsage = await sreq('GET', '/api/monitor/usage', { token: engTok });
+    ok('监控 usage 按工作区过滤且拒绝无归属记录（eng=100）', engUsage.status === 200 && engUsage.json.totalTokens === 100, engUsage.json);
+
+    // 鉴权失败计数不被一次成功认证清零
+    const rlDir2 = path.join(tmp, 'sec-mon-authfail');
+    fs.mkdirSync(path.join(rlDir2, 'data'), { recursive: true });
+    fs.writeFileSync(path.join(rlDir2, 'data', 'members.json'), '{}', 'utf8');
+    fs.writeFileSync(path.join(rlDir2, 'data', 'projects.json'), '{"projects":[]}', 'utf8');
+    fs.writeFileSync(path.join(rlDir2, 'data', 'history.json'), '[]', 'utf8');
+    fs.mkdirSync(path.join(rlDir2, 'monitor'), { recursive: true });
+    const rlCfg2 = path.join(rlDir2, 'monitor', 'config.json');
+    fs.writeFileSync(rlCfg2, JSON.stringify({ port: 0, bind: '127.0.0.1', allowInsecureHttp: true, tls: { enabled: false }, tokens: [{ token: engTok, memberId: 'm1', accessRole: 'member', workspace: 'engineering' }] }), 'utf8');
+    const srvAf = await createMonitorServer({ userDataDir: rlDir2, appDir: ROOT, configPath: rlCfg2, port: 0, insecure: true, processCheck: false });
+    const afReq = makeHttp(srvAf.port, false);
+    let first19Ok = true;
+    for (let i = 0; i < 19; i++) {
+      const rFail = await afReq('GET', '/api/monitor/overview', { token: 'wrong-token-' + i });
+      if (rFail.status !== 401) first19Ok = false;
+    }
+    const aOk = await afReq('GET', '/api/monitor/overview', { token: engTok });
+    const a20 = await afReq('GET', '/api/monitor/overview', { token: 'wrong-token-20' });
+    const a21 = await afReq('GET', '/api/monitor/overview', { token: 'wrong-token-21' });
+    await srvAf.close();
+    ok('鉴权成功不清零失败计数，后续达到阈值仍触发 429', first19Ok && aOk.status === 200 && a20.status === 401 && a21.status === 429, [first19Ok, aOk.status, a20.status, a21.status]);
+
+    // filesForTask 不再按共享 device 子串交叉泄露
+    const MonitorStoreMod = require('../src/monitor/store');
+    const devDir = path.join(tmp, 'sec-mon-dev');
+    const devData = path.join(devDir, 'data');
+    const devOut = path.join(devDir, 'projects', 'P1', '02_输出_可写');
+    fs.mkdirSync(devData, { recursive: true });
+    fs.mkdirSync(devOut, { recursive: true });
+    fs.writeFileSync(path.join(devOut, 'T-ENG-ITEM.md'), 'eng', 'utf8');
+    fs.writeFileSync(path.join(devOut, 'T-ACC-ITEM.md'), 'acc-secret', 'utf8');
+    fs.writeFileSync(path.join(devData, 'members.json'), '{}', 'utf8');
+    fs.writeFileSync(path.join(devData, 'history.json'), '[]', 'utf8');
+    fs.writeFileSync(path.join(devData, 'projects.json'), JSON.stringify({
+      projects: [{
+        id: 'p1', name: 'P1', root: 'projects/P1', outputDir: 'projects/P1/02_输出_可写',
+        handoffDir: 'projects/P1/03_交接记录', pendingDir: 'projects/P1/04_待确认',
+        tasks: [
+          { id: 'T-1', device: 'ITEM', workspace: 'engineering', status: '已完成', output: 'projects/P1/02_输出_可写/T-ENG-ITEM.md' },
+          { id: 'T-2', device: 'ITEM', workspace: 'accounting', status: '已完成', output: 'projects/P1/02_输出_可写/T-ACC-ITEM.md' }
+        ]
+      }]
+    }), 'utf8');
+    const devStore = new MonitorStoreMod.MonitorStore({ userDataDir: devDir, appDir: ROOT, processCheck: false });
+    const devRes = await devStore.results({}, { accessRole: 'member', workspace: 'engineering' });
+    ok('results 不按共享 device 子串交叉匹配他人产物',
+      devRes.items.length === 1 && !devRes.items[0].files.some(f => f.rel.includes('T-ACC-ITEM')));
+
+    // 严格角色/工作区/重复 memberId 校验
+    let badRoleMon = false;
+    try { monConfig.resolveTokenEntries({ tokens: [{ token: engTok, memberId: 'a', accessRole: 'root', workspace: 'shared' }] }, 'cfg'); } catch (e) { badRoleMon = true; }
+    let dupIdMon = false;
+    try { monConfig.resolveTokenEntries({ tokens: [{ token: engTok, memberId: 'dup', accessRole: 'member', workspace: 'shared' }, { token: accTok, memberId: 'dup', accessRole: 'member', workspace: 'engineering' }] }, 'cfg'); } catch (e) { dupIdMon = true; }
+    ok('监控配置拒绝非法 accessRole 与重复 memberId', badRoleMon && dupIdMon);
+
+    // --print-token 不打印 member 令牌（仅 admin）
+    const cp = require('child_process');
+    const memberOnlyDir = path.join(tmp, 'sec-mon-member-only');
+    fs.mkdirSync(path.join(memberOnlyDir, 'monitor'), { recursive: true });
+    fs.writeFileSync(path.join(memberOnlyDir, 'monitor', 'config.json'), JSON.stringify({
+      port: 0, bind: '127.0.0.1', tls: { enabled: false },
+      tokens: [{ token: engTok, memberId: 'only-member', accessRole: 'member', workspace: 'engineering' }]
+    }), 'utf8');
+    const ptRes = cp.spawnSync(process.execPath, [path.join(ROOT, 'src/monitor/server.js'), '--print-token', '--user-data-dir', memberOnlyDir, '--config', path.join(memberOnlyDir, 'monitor', 'config.json')], { encoding: 'utf8' });
+    ok('--print-token 拒绝打印 member 令牌', ptRes.status !== 0 && !(ptRes.stdout || '').includes(engTok), { status: ptRes.status, out: ptRes.stdout });
 
     // logs / history 过滤跨工作区条目
     const spLogs = await sreq('GET', '/api/monitor/logs', { token: engTok });
@@ -720,10 +813,16 @@ async function run() {
     const unmaskedClose = await wsOk1.waitClose(3000);
     ok('WS 未掩码客户端帧被以 1002 关闭', !!unmaskedClose && unmaskedClose.code === 1002, unmaskedClose);
 
-    // 重端点限流返回 429
-    const rl1 = await sreq('GET', '/api/monitor/overview', { token: engTok });
-    const rl2 = await sreq('GET', '/api/monitor/overview', { token: engTok });
-    const rl3 = await sreq('GET', '/api/monitor/overview', { token: engTok });
+    // 重端点限流返回 429（独立实例避免被前面用例计数干扰）
+    const rlSrv = await createMonitorServer({
+      userDataDir: secDir, appDir: ROOT, configPath: secCfgPath, port: 0,
+      insecure: true, processCheck: false, heavyRateLimit: 2
+    });
+    const rreq = makeHttp(rlSrv.port, false);
+    const rl1 = await rreq('GET', '/api/monitor/overview', { token: engTok });
+    const rl2 = await rreq('GET', '/api/monitor/overview', { token: engTok });
+    const rl3 = await rreq('GET', '/api/monitor/overview', { token: engTok });
+    await rlSrv.close();
     ok('监控重端点超限返回 429', rl1.status === 200 && rl2.status === 200 && rl3.status === 429, [rl1.status, rl2.status, rl3.status]);
     await secSrv.close();
 

@@ -38,10 +38,18 @@ function normalizeTier(tier) {
  * 计算任务的档位尝试链。
  * 严格遵守：review 仅在 task.important === true 或 cheap 与 main 都失败时使用。
  */
-function planTierChain(task) {
+function planTierChain(task, opts) {
   const t = task || {};
   const tier = normalizeTier(t.modelTier || t.tier);
   const important = t.important === true;
+  const role = String((opts && opts.accessRole) || t.createdByRole || '').trim().toLowerCase();
+  const isMember = role === 'member';
+
+  // member 身份封顶 main 档，无论 important 或失败升级均不得进入 review
+  if (isMember) {
+    if (tier === MODEL_TIERS.MAIN) return [MODEL_TIERS.MAIN];
+    return [MODEL_TIERS.CHEAP, MODEL_TIERS.MAIN];
+  }
 
   if (tier === MODEL_TIERS.CHEAP) {
     return [MODEL_TIERS.CHEAP, MODEL_TIERS.MAIN, MODEL_TIERS.REVIEW];

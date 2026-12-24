@@ -143,8 +143,9 @@ function resolveTokenEntries(cfg, configPath) {
   const entries = [];
   const warnings = [];
   const seen = new Set();
+  const seenMemberIds = new Set();
 
-  function addEntry(item, label, isLegacy) {
+  function addEntry(item, label, isLegacy, isEnvAdmin) {
     const tok = String((item && item.token) || '').trim();
     if (!tok) throw new Error(`令牌配置无效（${label}）：token 不能为空`);
     if (tok.length < MIN_TOKEN_LENGTH) {
@@ -156,23 +157,29 @@ function resolveTokenEntries(cfg, configPath) {
     }
     const memberId = String((item && item.memberId) || (isLegacy ? 'admin' : '')).trim();
     if (!memberId) throw new Error(`令牌配置无效（${label}）：缺少 memberId`);
+    if (seenMemberIds.has(memberId)) {
+      throw new Error(`令牌配置冲突（${label}）：存在重复的 memberId（${memberId}）`);
+    }
     const rawRole = String((item && item.accessRole) || '').trim().toLowerCase();
-    const accessRole = VALID_ROLES.has(rawRole) ? rawRole : 'member';
-    const rawWs = String((item && item.workspace) || 'shared').trim().toLowerCase();
-    if (!VALID_WORKSPACES.has(rawWs)) {
+    if (!rawRole || !VALID_ROLES.has(rawRole)) {
+      throw new Error(`令牌配置无效（${label}）：accessRole 必须是 admin 或 member`);
+    }
+    const rawWs = String((item && item.workspace) || '').trim().toLowerCase();
+    if (!rawWs || !VALID_WORKSPACES.has(rawWs)) {
       throw new Error(`令牌配置无效（${label}）：workspace 必须是 engineering、accounting 或 shared`);
     }
     seen.add(digestHex);
+    seenMemberIds.add(memberId);
     entries.push({
       token: tok,
       digest: Buffer.from(digestHex, 'hex'),
-      principal: Object.freeze({ memberId, accessRole, workspace: rawWs, legacy: !!isLegacy })
+      principal: Object.freeze({ memberId, accessRole: rawRole, workspace: rawWs, legacy: !!isLegacy, envAdmin: !!isEnvAdmin })
     });
   }
 
   if (Array.isArray(cfg.tokens) && cfg.tokens.length > 0) {
     for (let i = 0; i < cfg.tokens.length; i++) {
-      addEntry(cfg.tokens[i], `tokens[${i}]`, false);
+      addEntry(cfg.tokens[i], `tokens[${i}]`, false, false);
     }
   }
 
@@ -180,8 +187,18 @@ function resolveTokenEntries(cfg, configPath) {
     const legacyTok = String(cfg.token).trim();
     const legacyHex = crypto.createHash('sha256').update(legacyTok, 'utf8').digest('hex');
     if (!seen.has(legacyHex)) {
-      addEntry({ token: legacyTok, memberId: 'admin', accessRole: 'admin', workspace: 'shared' }, 'legacy token', true);
-      warnings.push('检测到旧版单 token 配置（映射为 admin）。建议迁移至 tokens 数组按成员签发独立令牌后移除 token 字段。');
+      const isEnvAdmin = !!cfg._envAdminToken;
+      addEntry(
+        { token: legacyTok, memberId: isEnvAdmin ? 'env-admin' : 'admin', accessRole: 'admin', workspace: 'shared' },
+        isEnvAdmin ? 'AIFARM_MONITOR_TOKEN' : 'legacy token',
+        true,
+        isEnvAdmin
+      );
+      if (isEnvAdmin) {
+        warnings.push('检测到环境变量 AIFARM_MONITOR_TOKEN（显式 admin 令牌），建议迁移至 tokens 数组按成员签发独立令牌。');
+      } else {
+        warnings.push('检测到旧版单 token 配置（映射为 admin，已弃用）。建议迁移至 tokens 数组按成员签发独立令牌后移除 token 字段。');
+      }
     }
   }
 
@@ -203,6 +220,7 @@ function loadConfig(opts) {
   let created = false;
   let cfg = null;
   if (fs.existsSync(configPath)) {
+    tryChmod(configPath, 0o600);
     try {
       cfg = JSON.parse(fs.readFileSync(configPath, 'utf8'));
     } catch (e) {
@@ -229,6 +247,7 @@ function loadConfig(opts) {
   }
   if (process.env.AIFARM_MONITOR_TOKEN) {
     cfg.token = process.env.AIFARM_MONITOR_TOKEN;
+    cfg._envAdminToken = true;
   }
 
   // 命令行覆盖

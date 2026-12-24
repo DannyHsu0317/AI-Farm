@@ -179,9 +179,6 @@ async function createMonitorServer(options) {
     arr.push(Date.now());
     authFails.set(ip, arr);
   }
-  function clearAuthFail(ip) {
-    authFails.delete(ip);
-  }
   function heavyRateLimited(ip) {
     const now = Date.now();
     const arr = (heavyHits.get(ip) || []).filter(t => now - t < 60000);
@@ -222,7 +219,6 @@ async function createMonitorServer(options) {
       accessLog.write({ ts: Date.now(), iso: new Date().toISOString(), ip: ip, method: 'WS', path: '/ws/monitor', status: 401, auth: 'fail', ua: ua });
       return { ok: false, status: 401, body: 'Unauthorized' };
     }
-    clearAuthFail(ip);
     return { ok: true, ip: ip, principal: principal, protocol: protocol || '' };
   }
 
@@ -348,7 +344,6 @@ async function createMonitorServer(options) {
         authState = 'fail';
         return finish(401, { ok: false, error: '未授权：缺少或错误的访问令牌（仅接受 Authorization: Bearer <token>）' });
       }
-      clearAuthFail(ip);
       authState = 'ok';
 
       if (routePath === '/api/monitor/overview' || routePath === '/api/monitor/file' || routePath === '/api/monitor/logs') {
@@ -429,8 +424,7 @@ async function createMonitorServer(options) {
         let id = '';
         try { id = decodeURIComponent(tm[1]); } catch (e) { id = tm[1]; }
         const b = await store.taskDetail(id, principal);
-        if (!b) return finish(404, { ok: false, error: '任务不存在：' + id });
-        if (b.forbidden) return finish(403, { ok: false, error: '无权查看其他工作区的任务' });
+        if (!b || b.forbidden) return finish(404, { ok: false, error: '资源不存在或无权访问' });
         return send(200, Object.assign({ ok: true, serverTime: Date.now() }, b));
       }
       if (routePath === '/api/monitor/logs') {
@@ -450,7 +444,7 @@ async function createMonitorServer(options) {
         return send(200, Object.assign({ ok: true }, b));
       }
       if (routePath === '/api/monitor/usage') {
-        return send(200, Object.assign({ ok: true, serverTime: Date.now() }, store.monthlyUsage()));
+        return send(200, Object.assign({ ok: true, serverTime: Date.now() }, store.monthlyUsage(principal)));
       }
       if (routePath === '/api/monitor/file') {
         const r = store.filePreview(q.get('projectId') || '', q.get('rel') || '', principal);
@@ -473,17 +467,19 @@ async function createMonitorServer(options) {
       agents.set(a.name, JSON.stringify(c));
     }
     const tasks = new Map();
+    const taskWorkspaces = new Map();
     for (const t of snap.tasks.items) {
       const c = Object.assign({}, t);
       delete c.elapsedSec;
       tasks.set(t.id, JSON.stringify(c));
+      taskWorkspaces.set(t.id, t.workspace || 'shared');
     }
     const o = snap.overview;
     const overviewHash = JSON.stringify({
       farm: o.farm, dispatch: { running: o.dispatch.running, source: o.dispatch.source, heartbeatAt: o.dispatch.heartbeatAt },
       agents: o.agents, tasks: o.tasks, dataUpdatedAt: o.dataUpdatedAt, stale: o.stale
     });
-    return { hash: hash, agents: agents, tasks: tasks, overviewHash: overviewHash };
+    return { hash: hash, agents: agents, tasks: tasks, taskWorkspaces: taskWorkspaces, overviewHash: overviewHash };
   }
 
   async function pollOnce() {
@@ -565,10 +561,16 @@ async function createMonitorServer(options) {
         }
         for (const id of lastState.tasks.keys()) {
           if (!meta.tasks.has(id)) {
-            broadcastFiltered(() => ({ type: 'event', event: 'task', action: 'deleted', ts: Date.now(), data: { id } }));
+            const prevWs = lastState.taskWorkspaces ? lastState.taskWorkspaces.get(id) : '';
+            broadcastFiltered(principal => {
+              if (principal && principal.accessRole !== 'admin') {
+                if (!prevWs || !workspacesMod.canAccessWorkspace(principal, prevWs)) return null;
+              }
+              return { type: 'event', event: 'task', action: 'deleted', ts: Date.now(), data: { id } };
+            });
           }
         }
-        lastState = Object.assign(lastState, { hash: hash, agents: meta.agents, tasks: meta.tasks, overviewHash: meta.overviewHash });
+        lastState = Object.assign(lastState, { hash: hash, agents: meta.agents, tasks: meta.tasks, taskWorkspaces: meta.taskWorkspaces, overviewHash: meta.overviewHash });
       }
 
       // 3) 系统健康事件
@@ -768,7 +770,12 @@ async function main() {
 
   if (args.printToken) {
     const loaded = monConfig.loadConfig({ configPath: args.config, userDataDir: args.userDataDir });
-    process.stdout.write(loaded.config.token + '\n');
+    const adminEntry = (loaded.tokenEntries || []).find(e => e.principal && e.principal.accessRole === 'admin');
+    if (!adminEntry) {
+      process.stderr.write('未找到 admin 令牌（--print-token 拒绝打印普通成员令牌）\n');
+      return 1;
+    }
+    process.stdout.write(adminEntry.token + '\n');
     return 0;
   }
   if (args.init) {

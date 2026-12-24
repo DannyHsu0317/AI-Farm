@@ -3,7 +3,7 @@
 // 环境变量：
 //   AI_FARM_SERVER_URL      必填，云端地址（必须 https；仅 localhost / 127.0.0.1 允许 http）
 //   AI_FARM_EXECUTOR_TOKEN  必填，执行器专用 Bearer 令牌（不支持回退 AI_FARM_TOKEN）
-//   AI_FARM_WORKER_ID       可选，执行器 ID（默认 <hostname>-<pid>）
+//   AI_FARM_WORKER_ID       可选，默认留空（由服务端自动绑定令牌 memberId；若显式填写需与令牌一致）
 //   AI_FARM_POLL_MS         可选，轮询间隔 ms（默认 3000）
 //   AI_FARM_MAX_BACKOFF_MS  可选，网络错误最大退避 ms（默认 30000）
 //   AI_FARM_LEASE_MS        可选，领取租约 ms（默认 300000）
@@ -46,9 +46,8 @@ function loadExecutorConfig(envOrOpts) {
   const workerId = String(
     src.workerId !== undefined
       ? src.workerId
-      : (src.AI_FARM_WORKER_ID || `${os.hostname()}-${process.pid}`)
+      : (src.AI_FARM_WORKER_ID || '')
   ).trim();
-  if (!workerId) throw new Error('AI_FARM_WORKER_ID 不能为空');
 
   const pollMs = clampNum(src.pollMs !== undefined ? src.pollMs : src.AI_FARM_POLL_MS, 20, 600000, 3000);
   const maxBackoffMs = clampNum(

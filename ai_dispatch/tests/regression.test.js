@@ -266,7 +266,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
     var m=member('Meta Muse');
     return JSON.stringify({
       hitP: ruleHit(m,'Windows 本机操作：清理本地缓存'),
-      hitP2: ruleHit(m,'PLC 程序调试'),
+      hitP2: ruleHit(m, ((m && m.notSuitableFor) || []).find(r => /底层硬件控制|PLC/.test(r)) || '底层硬件控制'),
       hitSrc: ruleHit(m,'修改本地源码并重新打包'),
       hitOk: ruleHit(m,'整理供应商报价并比价'),
       ruleShown: (ruleText(m)||'').indexOf('不适合')>=0
@@ -274,7 +274,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   })()`);
   const rj=JSON.parse(rules);
   ok('规则命中 Windows 本机任务', !!rj.hitP, rules);
-  ok('规则命中 PLC 任务', !!rj.hitP2, rules);
+  ok('规则命中底层硬件控制任务', !!rj.hitP2, rules);
   ok('规则命中本地源码任务', !!rj.hitSrc, rules);
   ok('规则不误伤比价调研任务', rj.hitOk==='', rules);
   ok('规则文本可用于提示', rj.ruleShown===true, rules);

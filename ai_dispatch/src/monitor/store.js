@@ -211,19 +211,22 @@ class MonitorStore {
 
   _canAccessEntry(entry, taskWsMap, viewer) {
     if (!viewer || this._isAdmin(viewer)) return true;
+    if (entry && entry.workspace) {
+      return workspacesMod.canAccessWorkspace(viewer, entry.workspace);
+    }
     const tid = entry && entry.taskId ? String(entry.taskId).trim() : '';
-    if (tid && taskWsMap.has(tid)) {
+    if (tid) {
+      if (!taskWsMap.has(tid)) return false; // 未知或已删除 taskId 默认拒绝（fail-closed）
       return workspacesMod.canAccessWorkspace(viewer, taskWsMap.get(tid));
     }
     const msg = String((entry && (entry.message || entry.content)) || '');
     const m = /#([A-Za-z0-9_-]+)/.exec(msg);
-    if (m && taskWsMap.has(m[1])) {
+    if (m) {
+      if (!taskWsMap.has(m[1])) return false;
       return workspacesMod.canAccessWorkspace(viewer, taskWsMap.get(m[1]));
     }
-    if (entry && entry.workspace) {
-      return workspacesMod.canAccessWorkspace(viewer, entry.workspace);
-    }
-    return true;
+    // 无 workspace 且无 taskId 的日志对非 admin 默认拒绝
+    return false;
   }
 
   // ---------- 调度台心跳 / 进程检测 ----------
@@ -438,8 +441,11 @@ class MonitorStore {
         failReason: failed.failReason || '', at: failed.finishedAt || failed.updatedAt || null
       } : null,
 
-      completedCount: v.completedCount || 0,
-      lastRunAt: v.lastRunAt || null,
+      completedCount: mine.filter(t => t.status === config.TASK.DONE).length,
+      lastRunAt: mine.reduce((acc, t) => {
+        const ts = t.finishedAt || t.updatedAt || t.startedAt || 0;
+        return ts > acc ? ts : acc;
+      }, 0) || null,
       updatedAt: v.updatedAt || null
     };
   }
@@ -447,7 +453,13 @@ class MonitorStore {
   async agents(viewer) {
     const st = this._readCore();
     const now = Date.now();
-    const items = st.names.map(n => this._agentView(st, n, now, viewer));
+    const names = (viewer && !this._isAdmin(viewer))
+      ? st.names.filter(n => {
+        const m = st.members[n] || {};
+        return !m.workspace || workspacesMod.canAccessWorkspace(viewer, m.workspace);
+      })
+      : st.names;
+    const items = names.map(n => this._agentView(st, n, now, viewer));
     const counts = {
       total: items.length,
       online: items.filter(a => a.agentState === config.AGENT_STATE.ONLINE || a.agentState === config.AGENT_STATE.EXECUTING || a.agentState === config.AGENT_STATE.WAITING_AUTH).length,
@@ -695,6 +707,7 @@ class MonitorStore {
         ts: ts, iso: ts ? new Date(ts).toISOString() : '',
         level: e.level || '信息', category: e.type || '',
         agent: e.member || '', taskId: e.taskId || '', projectId: e.projectId || '',
+        workspace: e.workspace || '',
         message: String(e.content == null ? '' : e.content), source: '事件流'
       });
     }
@@ -811,6 +824,7 @@ class MonitorStore {
     let list = st.history.map((e, i) => ({
       id: 'h' + i + '-' + (e.at || 0), at: e.at || null, iso: e.at ? new Date(e.at).toISOString() : '',
       type: e.type || '', content: e.content || '', level: e.level || '', member: e.member || '',
+      workspace: e.workspace || '',
       taskId: e.taskId || '', projectId: e.projectId || ''
     })).filter(e => {
       if (!this._canAccessEntry(e, taskWsMap, viewer)) return false;
@@ -878,18 +892,22 @@ class MonitorStore {
     return files;
   }
 
-  /** 找出与任务相关的文件（按任务编号或设备编号匹配，只读列举） */
+  /** 找出与任务精确归属的文件（按任务编号前缀/子目录或精确 output 路径，禁用设备编号子串匹配） */
   filesForTask(proj, task) {
     if (!proj || !task) return [];
     const all = this._scanProject(proj);
-    const tid = String(task.id || '');
-    const dev = String(task.device || '');
-    const devUsable = dev && dev.indexOf('待补') < 0 && dev.length >= 3;
+    const tid = String(task.id || '').trim();
+    const outNorm = String(task.output || '').replace(/\\/g, '/').replace(/^\/+/, '');
+    const rootNorm = String(proj.root || '').replace(/\\/g, '/').replace(/\/+$/, '');
+    const outRel = (rootNorm && outNorm.indexOf(rootNorm + '/') === 0) ? outNorm.slice(rootNorm.length + 1) : outNorm;
     const out = [];
     for (const f of all) {
       let matchedBy = '';
-      if (tid && (f.name.indexOf(tid + '_') === 0 || f.name.indexOf(tid + '-') === 0 || f.rel.indexOf('/' + tid + '/') >= 0)) matchedBy = '任务编号';
-      else if (devUsable && (f.name.indexOf(dev) >= 0 || f.rel.indexOf('/' + dev + '/') >= 0)) matchedBy = '设备编号';
+      if (tid && (f.name.indexOf(tid + '_') === 0 || f.name.indexOf(tid + '-') === 0 || f.rel.indexOf('/' + tid + '/') >= 0)) {
+        matchedBy = '任务编号';
+      } else if (outRel && f.rel === outRel) {
+        matchedBy = '产物路径';
+      }
       if (matchedBy) out.push(Object.assign({ matchedBy: matchedBy }, f));
     }
     return out;
@@ -970,16 +988,24 @@ class MonitorStore {
       return { status: 403, body: { ok: false, error: '拒绝访问：路径不允许包含 ..' } };
     }
     if (viewer && !this._isAdmin(viewer)) {
-      const projTasks = proj.tasks || [];
+      const projTasks = Array.isArray(proj.tasks) ? proj.tasks : [];
       const baseName = path.basename(norm);
-      const matchedTask = projTasks.find(t =>
-        t.id && (baseName.indexOf(t.id + '_') === 0 || baseName.indexOf(t.id + '-') === 0 || norm.indexOf('/' + t.id + '/') >= 0)
-      );
-      if (matchedTask && !workspacesMod.canAccessWorkspace(viewer, matchedTask.workspace)) {
-        return { status: 403, body: { ok: false, error: '拒绝访问：无权查看其他工作区的文件' } };
-      }
-      if (!matchedTask && projTasks.length > 0 && !projTasks.some(t => workspacesMod.canAccessWorkspace(viewer, t.workspace))) {
-        return { status: 403, body: { ok: false, error: '拒绝访问：无权查看该项目文件' } };
+      const rootNorm = String(proj.root || '').replace(/\\/g, '/').replace(/\/+$/, '');
+      const matchedTask = projTasks.find(t => {
+        if (!t) return false;
+        if (t.id && (baseName.indexOf(t.id + '_') === 0 || baseName.indexOf(t.id + '-') === 0 || norm.indexOf('/' + t.id + '/') >= 0)) {
+          return true;
+        }
+        if (t.output) {
+          const outNorm = String(t.output).replace(/\\/g, '/').replace(/^\/+/, '');
+          const outRel = (rootNorm && outNorm.indexOf(rootNorm + '/') === 0) ? outNorm.slice(rootNorm.length + 1) : outNorm;
+          if (outRel && norm === outRel) return true;
+        }
+        return false;
+      });
+      // 归属不明或项目任务已删空时，非 admin 一律拒绝（fail-closed）
+      if (!matchedTask || !workspacesMod.canAccessWorkspace(viewer, matchedTask.workspace)) {
+        return { status: 404, body: { ok: false, error: '资源不存在或无权访问' } };
       }
     }
     const allowed = this._projectDirs(proj);
@@ -1020,17 +1046,55 @@ class MonitorStore {
     return { status: 200, body: Object.assign(base, { previewable: true, mime: 'text/plain; charset=utf-8', content: content, truncated: false }) };
   }
 
-  // ---------- 本月模型通道用量 ----------
-  monthlyUsage() {
-    const s = modelsMod.usageSummary(this.userDataDir);
-    return {
-      month: s.month,
-      calls: s.monthlyCalls,
-      totalTokens: s.monthlyTotalTokens,
-      estimatedCostUsd: s.monthlyEstimatedCostUsd,
-      byProvider: s.monthlyByProvider,
-      byTier: s.monthlyByTier
-    };
+  // ---------- 本月模型通道用量（按 viewer 工作区过滤，非 admin 对未知归属 fail-closed） ----------
+  monthlyUsage(viewer) {
+    if (!viewer || this._isAdmin(viewer)) {
+      const s = modelsMod.usageSummary(this.userDataDir);
+      return {
+        month: s.month,
+        calls: s.monthlyCalls,
+        totalTokens: s.monthlyTotalTokens,
+        estimatedCostUsd: s.monthlyEstimatedCostUsd,
+        byProvider: s.monthlyByProvider,
+        byTier: s.monthlyByTier
+      };
+    }
+    const st = this._readCore();
+    const taskWsMap = new Map();
+    for (const t of st.tasks) taskWsMap.set(t.id, t.workspace || 'shared');
+    const now = new Date();
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+    const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const entries = modelsMod.readUsage(this.userDataDir);
+    let calls = 0, totalTokens = 0, estimatedCostUsd = 0;
+    const byProvider = {};
+    const byTier = {};
+    for (const e of entries) {
+      if (!e || (e.ts || 0) < monthStart) continue;
+      if (!this._canAccessEntry(e, taskWsMap, viewer)) continue;
+      const tokens = Number.isFinite(e.totalTokens)
+        ? e.totalTokens
+        : ((e.promptTokens || 0) + (e.completionTokens || 0));
+      const cost = Number.isFinite(Number(e.estimatedCostUsd)) ? Number(e.estimatedCostUsd) : 0;
+      const pid = e.providerId || '(unknown)';
+      calls += 1;
+      totalTokens += tokens;
+      estimatedCostUsd = Math.round((estimatedCostUsd + cost) * 1e6) / 1e6;
+      const bp = byProvider[pid] = byProvider[pid] || { calls: 0, tokens: 0, failures: 0, estimatedCostUsd: 0, lastAt: null };
+      bp.calls += 1;
+      bp.tokens += tokens;
+      bp.estimatedCostUsd = Math.round((bp.estimatedCostUsd + cost) * 1e6) / 1e6;
+      if (!e.ok) bp.failures += 1;
+      bp.lastAt = e.ts;
+      if (e.tier) {
+        const bt = byTier[e.tier] = byTier[e.tier] || { calls: 0, tokens: 0, failures: 0, estimatedCostUsd: 0 };
+        bt.calls += 1;
+        bt.tokens += tokens;
+        bt.estimatedCostUsd = Math.round((bt.estimatedCostUsd + cost) * 1e6) / 1e6;
+        if (!e.ok) bt.failures += 1;
+      }
+    }
+    return { month, calls, totalTokens, estimatedCostUsd, byProvider, byTier };
   }
 
   // ---------- 总览 ----------
@@ -1088,7 +1152,7 @@ class MonitorStore {
       dataAgeSec: fresh.dataAgeSec,
       stale: fresh.stale,
       staleThresholdSec: fresh.staleThresholdSec,
-      modelUsage: this.monthlyUsage()
+      modelUsage: this.monthlyUsage(viewer)
     };
   }
 
@@ -1151,7 +1215,7 @@ class MonitorStore {
       stale: fresh.stale,
       staleThresholdSec: fresh.staleThresholdSec,
       tls: { enabled: this.tlsEnabled },
-      modelUsage: this.monthlyUsage()
+      modelUsage: this.monthlyUsage(viewer)
     };
   }
 

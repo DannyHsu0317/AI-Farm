@@ -35,19 +35,39 @@ const ai = require('./core/ai');
 const project = require('./project');
 const appMain = require('./main');
 
-/** 中央 IPC 包装：校验调用方必须来自主窗口本地 index.html */
+/** 中央 IPC 包装：fail-closed，必须来自主窗口本地 index.html */
 function isTrustedIpcEvent(event) {
-  if (!event) return true; // 纯 Node 单元测试直接调用桩时允许
+  if (!event || !event.senderFrame || !event.senderFrame.url) return false;
   if (appMain.win && !appMain.win.isDestroyed()) {
-    if (event.sender && event.sender !== appMain.win.webContents) return false;
+    if (!event.sender || event.sender !== appMain.win.webContents) return false;
   }
-  const frameUrl = (event.senderFrame && event.senderFrame.url) || '';
-  if (frameUrl) {
-    const norm = String(frameUrl).split('#')[0].split('?')[0].toLowerCase();
-    const expected = pathToFileURL(path.join(appMain.ROOT, 'index.html')).href.toLowerCase();
-    if (norm !== expected) return false;
+  const norm = String(event.senderFrame.url).split('#')[0].split('?')[0].toLowerCase();
+  const expected = pathToFileURL(path.join(appMain.ROOT, 'index.html')).href.toLowerCase();
+  return norm === expected;
+}
+
+/** 统一校验成员连接配置（member:create / member:update / members:save 共用） */
+function validateMemberConnection(conn, memberName) {
+  const c = conn || {};
+  const mode = c.mode === 'api' ? 'api' : 'manual';
+  if (c.url) {
+    if (mode === 'api') {
+      const uv = netGuard.validateApiUrl(c.url, { allowLocalHttp: c.allowLocalHttp === true, requireLocalOptIn: true });
+      if (!uv.ok) return { ok: false, error: `成员 ${memberName} 接口地址无效：${uv.error}` };
+    } else {
+      const wv = netGuard.validateExternalHttpsUrl(c.url);
+      if (!wv.ok) return { ok: false, error: `成员 ${memberName} 网页入口地址无效：${wv.error}` };
+    }
   }
-  return true;
+  if (c.env) {
+    const ev = netGuard.validateApiKeyEnv(c.env, c.providerId || '');
+    if (!ev.ok) return { ok: false, error: `成员 ${memberName} 环境变量无效：${ev.error}` };
+  }
+  if (c.client) {
+    const cv = bridge.validateClientExePath(c.client);
+    if (!cv.ok) return { ok: false, error: `成员 ${memberName} 客户端路径无效：${cv.error}` };
+  }
+  return { ok: true };
 }
 
 const rawIpcHandle = ipcMain.handle.bind(ipcMain);
@@ -317,18 +337,15 @@ ipc.handle('members:save', (e, m) => {
     const modeVal = conn.mode !== undefined ? conn.mode : raw.mode;
     const envVal = conn.env !== undefined ? conn.env : raw.env;
     const clientVal = conn.client !== undefined ? conn.client : raw.client;
-    if (urlVal && modeVal === 'api') {
-      const uv = netGuard.validateApiUrl(urlVal, { allowLocalHttp: conn.allowLocalHttp === true });
-      if (!uv.ok) return fail(`成员 ${vn.name} 接口地址无效：${uv.error}`);
-    }
-    if (envVal) {
-      const ev = netGuard.validateApiKeyEnv(envVal, conn.providerId || raw.providerId || '');
-      if (!ev.ok) return fail(`成员 ${vn.name} 环境变量无效：${ev.error}`);
-    }
-    if (clientVal) {
-      const cv = bridge.validateClientExePath(clientVal);
-      if (!cv.ok) return fail(`成员 ${vn.name} 客户端路径无效：${cv.error}`);
-    }
+    const vc = validateMemberConnection({
+      mode: modeVal,
+      url: urlVal,
+      env: envVal,
+      client: clientVal,
+      providerId: conn.providerId || raw.providerId || '',
+      allowLocalHttp: conn.allowLocalHttp === true
+    }, vn.name);
+    if (!vc.ok) return fail(vc.error);
     clean[vn.name] = config.normalizeMember(Object.assign({}, raw, {
       name: vn.name,
       avatar: sanitizeAvatar(raw.avatar)
@@ -357,6 +374,8 @@ ipc.handle('member:create', (e, spec) => {
     mode: 'manual', access: config.ACCESS.MANUAL, conn: config.CONN.UNVERIFIED,
     source: config.CONN_SOURCE.MANUAL, detail: ''
   }, s.connection || {});
+  const vc = validateMemberConnection(conn, vn.name);
+  if (!vc.ok) return fail(vc.error);
   const raw = Object.assign({}, s, {
     name: vn.name,
     id: id,
@@ -410,8 +429,11 @@ ipc.handle('member:update', (e, payload) => {
   }
   const target = ms[newName];
   const arrays = ['capabilities', 'specialties', 'taskTypes', 'suitableFor', 'notSuitableFor', 'tools', 'deliverables'];
-  for (const k of ['type', 'role', 'duty', 'permission', 'enabled', 'platform']) {
+  for (const k of ['type', 'role', 'duty', 'permission', 'platform']) {
     if (p[k] !== undefined) target[k] = String(p[k] == null ? '' : p[k]).trim();
+  }
+  if (p.enabled !== undefined) {
+    target.enabled = (p.enabled === true || p.enabled === 'true');
   }
   for (const k of ['schedulingPriority', 'maxConcurrency']) {
     if (p[k] !== undefined) target[k] = p[k];
@@ -430,7 +452,10 @@ ipc.handle('member:update', (e, payload) => {
   }
   if (p.avatar !== undefined) target.avatar = sanitizeAvatar(p.avatar);
   if (p.connection !== undefined) {
-    target.connection = mergeConnection(target.connection, p.connection);
+    const mergedConn = mergeConnection(target.connection, p.connection);
+    const vc = validateMemberConnection(mergedConn, newName);
+    if (!vc.ok) return fail(vc.error);
+    target.connection = mergedConn;
   }
   if (p.mode !== undefined && (!p.connection || p.connection.mode === undefined)) {
     target.connection.mode = p.mode === 'api' ? 'api' : 'manual';
@@ -504,11 +529,23 @@ ipc.handle('projects:save', (e, p) => {
     if (!vn.ok) return fail(vn.error);
     const dirCheck = project.assertProjectDirsSafe(raw, base);
     if (!dirCheck.ok) return fail(`项目 ${vn.name} 目录校验失败：${dirCheck.errors.join('；')}`);
-    cleanProjects.push(Object.assign({}, raw, {
+    const cleanTasks = (Array.isArray(raw.tasks) ? raw.tasks : []).filter(t => t && typeof t === 'object' && t.id).map(t => {
+      const baseTask = tasks.taskTemplate(String(t.id), String(t.owner || ''));
+      tasks.applyPatch(baseTask, t);
+      return baseTask;
+    });
+    cleanProjects.push({
       id: String(raw.id || '').trim(),
       name: vn.name,
-      tasks: Array.isArray(raw.tasks) ? raw.tasks : []
-    }));
+      root: raw.root || '',
+      sourceDir: raw.sourceDir || '',
+      outputDir: raw.outputDir || '',
+      handoffDir: raw.handoffDir || '',
+      pendingDir: raw.pendingDir || '',
+      standards: Array.isArray(raw.standards) ? raw.standards.map(String) : [],
+      description: String(raw.description || '').slice(0, 500),
+      tasks: cleanTasks
+    });
   }
   const next = { projects: cleanProjects };
   projectsCache = next;
@@ -594,10 +631,15 @@ ipc.handle('task:update', (e, payload) => {
     if (!om) return fail('负责人不存在：' + patch.owner);
     if (om.enabled === false) return fail('该 Agent 已停用，无法接收任务：' + patch.owner);
   }
+  if (patch && 'workspace' in patch) {
+    const parsedWs = workspacesMod.parseWorkspaceStrict(patch.workspace);
+    if (!parsedWs) return fail('workspace 无效，仅允许 engineering / accounting / shared');
+    patch.workspace = parsedWs;
+  }
   tasks.applyPatch(task, patch);
   saveProjects();
   logger.record('更新任务', taskId + '：' + Object.keys(patch || {}).join(','),
-    { taskId, member: task.owner, level: logger.LEVEL.ACTION });
+    { taskId, member: task.owner, workspace: task.workspace || '', level: logger.LEVEL.ACTION });
   return { ok: true, task };
 });
 
@@ -896,7 +938,7 @@ ipc.handle('task:create', (e, spec) => {
   t.important = s.important === true;
   proj.tasks.push(t);
   saveProjects();
-  logger.record('创建任务', id + ' ' + t.title, { taskId: id, member: t.owner, level: logger.LEVEL.ACTION });
+  logger.record('创建任务', id + ' ' + t.title, { taskId: id, member: t.owner, workspace: t.workspace || '', level: logger.LEVEL.ACTION });
   return { ok: true, task: t };
 });
 
@@ -1025,10 +1067,12 @@ ipc.handle('member:dispatch', async (e, payload) => {
   try {
     let taskCwd = '';
     try {
-      taskCwd = taskWorkdirMod.ensureTaskWorkdir(paths.context().userDataDir, taskId);
+      const dirs = taskWorkdirMod.ensureTaskWorkdir(paths.context().userDataDir, taskId);
+      taskCwd = dirs && dirs.root ? String(dirs.root) : '';
     } catch (e) { taskCwd = ''; }
     const out = await ai.dispatchViaCli(members.runCli, prompt, {
       cwd: taskCwd,
+      explicitPath: (m.connection && m.connection.client) || '',
       allowEdits: payload.allowEdits === true
     });
     // 收到真实结果 → 才允许置为已完成
@@ -1119,7 +1163,11 @@ ipc.handle('file:write', (e, payload) => {
   const proj = currentProject();
   if (!proj) return fail('没有当前项目');
   try {
-    const abs = path.resolve(paths.context().baseDir, proj.outputDir, relPath || '');
+    const outRoot = path.resolve(paths.context().baseDir, proj.outputDir);
+    const abs = path.resolve(outRoot, relPath || '');
+    if (!bridge.isWithinRealRoots(abs, [outRoot])) {
+      return fail('写入路径越界或包含符号链接');
+    }
     const target = bridge.writeFile(proj, abs, content);
     return { ok: true, path: paths.relative(paths.context().baseDir, target) };
   } catch (err) {
@@ -1626,15 +1674,13 @@ ipc.handle('models:usage', () => {
 // ============ 模板 / 工作区隔离 / 三档路由 / 赛马 / 逐段批注（IPC 数据通路） ============
 
 ipc.handle('templates:list', (e, viewer) => {
-  const v = (viewer && (viewer.accessRole || viewer.workspace)) ? viewer : { accessRole: 'admin', workspace: 'shared' };
+  const v = (viewer && (viewer.accessRole || viewer.workspace)) ? viewer : null;
   return { ok: true, templates: templatesMod.listTemplates(v) };
 });
 
 ipc.handle('templates:prompt', (e, payload) => {
   const p = payload || {};
-  const v = (p.viewer && (p.viewer.accessRole || p.viewer.workspace))
-    ? p.viewer
-    : { accessRole: 'admin', workspace: 'shared' };
+  const v = (p.viewer && (p.viewer.accessRole || p.viewer.workspace)) ? p.viewer : null;
   try {
     const prompt = templatesMod.buildTemplatePrompt(p.templateId, p.context || {}, v);
     return { ok: true, prompt };
@@ -1662,7 +1708,8 @@ ipc.handle('task:listByWorkspace', (e, payload) => {
     if (!target) return fail('workspace 无效');
     return { ok: true, tasks: list.filter(t => workspacesMod.normalizeWorkspace(t.workspace) === target) };
   }
-  return { ok: true, tasks: list.slice() };
+  // 无显式 viewer 时 fail-closed：仅返回 shared
+  return { ok: true, tasks: workspacesMod.filterTasksForMember(list, { accessRole: 'member', workspace: 'shared' }) };
 });
 
 ipc.handle('models:route', async (e, payload) => {

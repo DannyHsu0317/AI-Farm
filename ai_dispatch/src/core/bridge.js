@@ -190,9 +190,13 @@ function launchClient(clientPath) {
     return { ok: false, error: '未找到客户端可执行文件，请在设置中更正路径' };
   }
   try {
-    const st = fs.statSync(resolved);
+    const real = fs.realpathSync(resolved);
+    if (/^(\\\\|\/\/)/.test(real)) return { ok: false, error: '不允许启动指向 UNC 路径的客户端' };
+    if (path.extname(real).toLowerCase() !== '.exe') return { ok: false, error: '仅允许启动真实类型为 .exe 的可执行文件' };
+    const st = fs.statSync(real);
     if (!st.isFile()) return { ok: false, error: '客户端路径不是有效文件' };
-    const child = spawn(resolved, [], { detached: true, stdio: 'ignore' });
+    const child = spawn(real, [], { detached: true, stdio: 'ignore' });
+    child.on('error', () => { /* 防止异步 spawn error 触发未捕获异常 */ });
     child.unref();
     return { ok: true, note: '已启动客户端进程；连接是否成功需另行验证' };
   } catch (err) {

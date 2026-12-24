@@ -30,7 +30,10 @@ const TERMINAL_STATUSES = new Set([
 
 const VALID_TIERS = new Set(['cheap', 'main', 'review']);
 const VALID_WORKSPACES = new Set(['engineering', 'accounting', 'shared']);
+const VALID_STATUSES = new Set(Object.values(QUEUE_STATUS));
 const ACTIVE_STATUSES = new Set([QUEUE_STATUS.PENDING, QUEUE_STATUS.CLAIMED, QUEUE_STATUS.RUNNING]);
+const MAX_TITLE_CHARS = 256;
+const MAX_LEASE_MS = 60 * 60 * 1000; // 1 hour
 
 function sha256Hex(value) {
   return crypto.createHash('sha256').update(String(value), 'utf8').digest('hex');
@@ -147,6 +150,32 @@ function migrateLegacyLeaseTokens(tasks) {
   return migrated;
 }
 
+function validateTaskSchema(task, index) {
+  if (!task || typeof task !== 'object' || Array.isArray(task)) {
+    throw new Error(`tasks[${index}] 不是有效对象`);
+  }
+  if (!/^Q-\d+$/.test(String(task.id || ''))) {
+    throw new Error(`tasks[${index}] id 非法`);
+  }
+  if (!VALID_STATUSES.has(task.status)) {
+    throw new Error(`tasks[${index}] status 非法`);
+  }
+  const ws = task.workspace === undefined ? 'shared' : String(task.workspace).toLowerCase();
+  if (!VALID_WORKSPACES.has(ws)) {
+    throw new Error(`tasks[${index}] workspace 非法`);
+  }
+  if (task.status === QUEUE_STATUS.CLAIMED || task.status === QUEUE_STATUS.RUNNING) {
+    if (!Number.isFinite(Number(task.leaseExpiresAt))) {
+      throw new Error(`tasks[${index}] 处于 ${task.status} 但缺少有效 leaseExpiresAt`);
+    }
+    const hasHash = typeof task.leaseTokenHash === 'string' && task.leaseTokenHash.length > 0;
+    const hasLegacy = typeof task.leaseToken === 'string' && task.leaseToken.length > 0;
+    if (!hasHash && !hasLegacy) {
+      throw new Error(`tasks[${index}] 处于 ${task.status} 但缺少租约凭证摘要`);
+    }
+  }
+}
+
 function readQueueFile(file, opts) {
   const allowReset = (opts && opts.allowQueueReset !== undefined)
     ? Boolean(opts.allowQueueReset)
@@ -191,8 +220,10 @@ function readQueueFile(file, opts) {
     }
     const tasks = parsed.tasks;
     let seq = Number.isFinite(Number(parsed.seq)) ? Number(parsed.seq) : 0;
-    for (const t of tasks) {
-      const m = /^Q-(\d+)$/.exec(String((t && t.id) || ''));
+    for (let i = 0; i < tasks.length; i++) {
+      const t = tasks[i];
+      validateTaskSchema(t, i);
+      const m = /^Q-(\d+)$/.exec(String(t.id));
       if (m) seq = Math.max(seq, parseInt(m[1], 10));
     }
     const migrated = migrateLegacyLeaseTokens(tasks);
@@ -241,8 +272,8 @@ function clampPriority(val) {
 
 function normalizeLeaseMs(val, fallback) {
   const n = Number(val);
-  if (!Number.isFinite(n) || n <= 0) return fallback;
-  return Math.max(50, Math.min(24 * 60 * 60 * 1000, Math.round(n)));
+  if (!Number.isFinite(n) || n <= 0) return Math.min(MAX_LEASE_MS, fallback);
+  return Math.max(50, Math.min(MAX_LEASE_MS, Math.round(n)));
 }
 
 function normalizeTier(val) {
@@ -290,6 +321,9 @@ class TaskQueue {
     this.maxPayloadChars = Number.isFinite(Number(o.maxPayloadChars))
       ? Math.max(1, Math.floor(Number(o.maxPayloadChars)))
       : (Number(process.env.AI_FARM_MAX_PAYLOAD_CHARS) > 0 ? Math.floor(Number(process.env.AI_FARM_MAX_PAYLOAD_CHARS)) : 65536);
+    this.maxResultChars = Number.isFinite(Number(o.maxResultChars))
+      ? Math.max(1, Math.floor(Number(o.maxResultChars)))
+      : (Number(process.env.AI_FARM_MAX_RESULT_CHARS) > 0 ? Math.floor(Number(process.env.AI_FARM_MAX_RESULT_CHARS)) : 262144);
     this.minHeartbeatIntervalMs = o.minHeartbeatIntervalMs !== undefined
       ? Math.max(0, Number(o.minHeartbeatIntervalMs))
       : (process.env.AI_FARM_MIN_HEARTBEAT_MS !== undefined
@@ -402,7 +436,7 @@ class TaskQueue {
     return copy;
   }
 
-  /** 清理超过 retentionDays 的终态任务 */
+  /** 清理超过 retentionDays 的终态任务（落盘失败回滚内存） */
   pruneExpiredTerminal(ts) {
     if (!this.retentionDays || this.retentionDays <= 0) return [];
     const now = Number.isFinite(Number(ts)) ? Number(ts) : this.now();
@@ -418,8 +452,14 @@ class TaskQueue {
       }
     }
     if (removed.length > 0) {
+      const backup = this.state.tasks;
       this.state.tasks = kept;
-      this._persist();
+      try {
+        this._persist();
+      } catch (err) {
+        this.state.tasks = backup;
+        throw err;
+      }
     }
     return removed;
   }
@@ -494,6 +534,18 @@ class TaskQueue {
     const data = input || {};
     const title = String(data.title || '').trim();
     if (!title) return { ok: false, code: 400, error: 'title 不能为空' };
+    if (title.length > MAX_TITLE_CHARS) {
+      return { ok: false, code: 400, error: `title 超过字符上限（${MAX_TITLE_CHARS}）` };
+    }
+
+    let priority = 5;
+    if (data.priority !== undefined && data.priority !== null && data.priority !== '') {
+      const pn = Number(data.priority);
+      if (!Number.isInteger(pn) || pn < 1 || pn > 10) {
+        return { ok: false, code: 400, error: 'priority 必须为 1–10 的整数' };
+      }
+      priority = pn;
+    }
 
     const rawWs = data.workspace;
     let workspace = 'shared';
@@ -517,9 +569,6 @@ class TaskQueue {
     const now = this.now();
     this.pruneExpiredTerminal(now);
 
-    if (this.state.tasks.length >= this.maxTasks) {
-      return { ok: false, code: 429, error: `队列任务总数已达上限（${this.maxTasks}）` };
-    }
     const activeInWs = this.state.tasks.filter(
       t => ACTIVE_STATUSES.has(t.status) && (t.workspace || 'shared') === workspace
     ).length;
@@ -528,12 +577,25 @@ class TaskQueue {
     }
 
     return this._mutate(() => {
+      // 终态历史满时按最旧终态淘汰，避免堵住新任务创建
+      if (this.state.tasks.length >= this.maxTasks) {
+        const terminals = this.state.tasks
+          .filter(t => TERMINAL_STATUSES.has(t.status))
+          .sort((a, b) => Number(a.finishedAt || a.updatedAt || a.createdAt || 0) - Number(b.finishedAt || b.updatedAt || b.createdAt || 0));
+        const needEvict = this.state.tasks.length - this.maxTasks + 1;
+        if (terminals.length < needEvict) {
+          return { ok: false, code: 429, error: `队列活跃任务总数已达上限（${this.maxTasks}）` };
+        }
+        const evictIds = new Set(terminals.slice(0, needEvict).map(t => t.id));
+        this.state.tasks = this.state.tasks.filter(t => !evictIds.has(t.id));
+      }
+
       this.state.seq += 1;
       const id = 'Q-' + String(this.state.seq).padStart(4, '0');
       const task = {
         id,
         title,
-        priority: clampPriority(data.priority),
+        priority,
         tier: normalizeTier(data.tier || data.modelTier),
         important: data.important === true,
         workspace,
@@ -659,14 +721,15 @@ class TaskQueue {
       return { ok: false, code: 409, error: `workerId 不匹配，当前持有者为 ${task.workerId}` };
     }
     const expectedHex = task.leaseTokenHash || (task.leaseToken ? sha256Hex(task.leaseToken) : '');
-    if (expectedHex) {
-      if (!leaseToken) return { ok: false, code: 409, error: '缺少 leaseToken' };
-      const providedBuf = sha256Buf(leaseToken);
-      let expectedBuf = null;
-      try { expectedBuf = Buffer.from(expectedHex, 'hex'); } catch (e) { expectedBuf = null; }
-      if (!expectedBuf || expectedBuf.length !== providedBuf.length || !crypto.timingSafeEqual(providedBuf, expectedBuf)) {
-        return { ok: false, code: 409, error: 'leaseToken 无效或租约已失效' };
-      }
+    if (!expectedHex) {
+      return { ok: false, code: 409, error: '租约凭证缺失，拒绝操作' };
+    }
+    if (!leaseToken) return { ok: false, code: 409, error: '缺少 leaseToken' };
+    const providedBuf = sha256Buf(leaseToken);
+    let expectedBuf = null;
+    try { expectedBuf = Buffer.from(expectedHex, 'hex'); } catch (e) { expectedBuf = null; }
+    if (!expectedBuf || expectedBuf.length !== providedBuf.length || !crypto.timingSafeEqual(providedBuf, expectedBuf)) {
+      return { ok: false, code: 409, error: 'leaseToken 无效或租约已失效' };
     }
     return { ok: true };
   }
@@ -711,15 +774,35 @@ class TaskQueue {
     const check = this._checkLeaseOwner(task, workerId, leaseToken);
     if (!check.ok) return check;
 
-    if (this.minHeartbeatIntervalMs > 0 && task.lastHeartbeatAt && (now - task.lastHeartbeatAt) < this.minHeartbeatIntervalMs) {
-      return { ok: false, code: 429, error: `心跳过于频繁（最小间隔 ${this.minHeartbeatIntervalMs} ms）` };
+    const effectiveMin = Math.min(
+      this.minHeartbeatIntervalMs,
+      Math.max(0, Math.floor((task.leaseMs || this.defaultLeaseMs) / 4))
+    );
+    if (effectiveMin > 0 && task.lastHeartbeatAt && (now - task.lastHeartbeatAt) < effectiveMin) {
+      return { ok: false, code: 429, error: `心跳过于频繁（最小间隔 ${effectiveMin} ms）` };
     }
 
     const leaseMs = normalizeLeaseMs(o.leaseMs, task.leaseMs || this.defaultLeaseMs);
+    const prevExpires = task.leaseExpiresAt;
+    const prevHb = task.lastHeartbeatAt;
+    const prevUpdated = task.updatedAt;
+    const prevDirty = this._dirty;
     task.leaseExpiresAt = now + leaseMs;
     task.lastHeartbeatAt = now;
     task.updatedAt = now;
-    this._scheduleFlush();
+    if (this.heartbeatFlushMs <= 0) {
+      try {
+        this._persist();
+      } catch (err) {
+        task.leaseExpiresAt = prevExpires;
+        task.lastHeartbeatAt = prevHb;
+        task.updatedAt = prevUpdated;
+        this._dirty = prevDirty;
+        throw err;
+      }
+    } else {
+      this._scheduleFlush();
+    }
     return { ok: true, task: this._clone(task) };
   }
 
@@ -743,6 +826,16 @@ class TaskQueue {
     else if (requested === QUEUE_STATUS.DONE) targetStatus = QUEUE_STATUS.DONE;
     else if (requested) return { ok: false, code: 400, error: `不支持的结果状态：${requested}` };
     else if (o.error) targetStatus = QUEUE_STATUS.FAILED;
+
+    if (o.result !== undefined) {
+      let resStr = '';
+      try { resStr = JSON.stringify(o.result); } catch (e) {
+        return { ok: false, code: 400, error: 'result 必须是可序列化的 JSON' };
+      }
+      if (resStr && resStr.length > this.maxResultChars) {
+        return { ok: false, code: 413, error: `result 超过字符上限（${this.maxResultChars}）` };
+      }
+    }
 
     return this._mutate(() => {
       const prevStatus = task.status;

@@ -13,6 +13,7 @@ const http = require('http');
 const path = require('path');
 
 const bridge = require('../core/bridge');
+const templatesMod = require('../core/templates');
 const { canAccessWorkspace, normalizeAccessRole } = require('../core/workspaces');
 const { parseMemberTokens, authenticateRequest } = require('./auth');
 const { TaskQueue, parseWorkspaceStrict } = require('./queue');
@@ -39,7 +40,15 @@ function sendJson(res, status, obj, extraHeaders) {
 }
 
 function clientIp(req) {
-  return String((req.socket && req.socket.remoteAddress) || 'unknown').replace(/^::ffff:/, '');
+  const remote = String((req.socket && req.socket.remoteAddress) || 'unknown').replace(/^::ffff:/, '');
+  if (remote === '127.0.0.1' || remote === '::1') {
+    const xff = String((req.headers && req.headers['x-forwarded-for']) || '').trim();
+    if (xff) {
+      const parts = xff.split(',').map(s => s.trim()).filter(Boolean);
+      if (parts.length > 0) return parts[parts.length - 1];
+    }
+  }
+  return remote;
 }
 
 function decodeSegment(seg) {
@@ -261,7 +270,8 @@ async function createCloudServer(options) {
   function canViewTask(principal, task) {
     if (!task) return false;
     if (principal.accessRole === 'executor') {
-      return (task.workspace || 'shared') === principal.workspace;
+      const ws = task.workspace || 'shared';
+      return ws === principal.workspace || ws === 'shared';
     }
     return canAccessWorkspace(principal, task.workspace);
   }
@@ -344,6 +354,9 @@ async function createCloudServer(options) {
             if (body.memberId && String(body.memberId).trim() !== principal.memberId) {
               return sendJson(res, 403, { ok: false, error: 'Forbidden: memberId 与令牌身份不一致' });
             }
+            if (body.owner && String(body.owner).trim() !== principal.memberId) {
+              return sendJson(res, 403, { ok: false, error: 'Forbidden: owner 与令牌身份不一致' });
+            }
             if (body.workspace !== undefined && body.workspace !== null && String(body.workspace).trim() !== '') {
               const reqWs = parseWorkspaceStrict(body.workspace);
               if (!reqWs) {
@@ -355,10 +368,40 @@ async function createCloudServer(options) {
             }
             targetWorkspace = principal.workspace;
           }
+
+          // 校验 templateId 与权限，并在服务端权威注入护栏消息（剥离客户端伪造的 system/developer 消息）
+          let tpl = null;
+          if (body.templateId !== undefined && body.templateId !== null && String(body.templateId).trim() !== '') {
+            tpl = templatesMod.getTemplate(body.templateId);
+            if (!tpl) {
+              return sendJson(res, 400, { ok: false, error: '未知的 templateId' });
+            }
+            if (!isAdmin && !canAccessWorkspace(principal, tpl.workspace)) {
+              return sendJson(res, 403, { ok: false, error: 'Forbidden: 无权使用该工作区模板' });
+            }
+          }
+          let sanitizedPayload = body.payload;
+          if (sanitizedPayload && typeof sanitizedPayload === 'object' && Array.isArray(sanitizedPayload.messages) &&
+              (tpl || targetWorkspace === 'accounting')) {
+            const nonSystem = sanitizedPayload.messages.filter(m => {
+              const role = String((m && m.role) || '').toLowerCase();
+              return role !== 'system' && role !== 'developer';
+            });
+            const guardMsg = tpl
+              ? templatesMod.buildTemplatePrompt(tpl.id, { title: String(body.title || '') })
+              : ('【通用护栏规则（不可违反）】\n' + templatesMod.GUARDRAIL_RULES.map((r, i) => `${i + 1}. ${r}`).join('\n'));
+            sanitizedPayload = Object.assign({}, sanitizedPayload, {
+              messages: [{ role: 'system', content: guardMsg }].concat(nonSystem)
+            });
+          }
+
           const enforcedBody = Object.assign({}, body, {
             createdBy: principal.memberId,
             createdByRole: principal.accessRole,
-            workspace: targetWorkspace
+            owner: isAdmin ? (body.owner || '') : principal.memberId,
+            workspace: targetWorkspace,
+            templateId: tpl ? tpl.id : String(body.templateId || '').trim(),
+            payload: sanitizedPayload
           });
           const created = queue.create(enforcedBody);
           if (!created.ok) return sendJson(res, created.code || 400, { ok: false, error: created.error });
@@ -415,15 +458,15 @@ async function createCloudServer(options) {
         if (body.workspace !== undefined && body.workspace !== null && String(body.workspace).trim() !== '') {
           const parsedWs = parseWorkspaceStrict(body.workspace);
           if (!parsedWs) return sendJson(res, 400, { ok: false, error: 'workspace 参数无效' });
-          if (isExecutor && parsedWs !== principal.workspace) {
-            return sendJson(res, 403, { ok: false, error: 'Forbidden: executor 仅可领取所属工作区任务' });
+          if (isExecutor && parsedWs !== principal.workspace && parsedWs !== 'shared') {
+            return sendJson(res, 403, { ok: false, error: 'Forbidden: executor 仅可领取所属工作区或 shared 任务' });
           }
           reqWs = parsedWs;
         }
         const claimed = queue.claim({
           workerId: widCheck.workerId,
           leaseMs: body.leaseMs,
-          workspace: isExecutor ? principal.workspace : (reqWs || undefined),
+          workspace: reqWs || undefined,
           owner: body.owner,
           predicate: visiblePredicate
         });
@@ -556,4 +599,4 @@ async function createCloudServer(options) {
   };
 }
 
-module.exports = { createCloudServer, sanitizeTask, MAX_BODY_BYTES, TokenBucketLimiter };
+module.exports = { createCloudServer, sanitizeTask, MAX_BODY_BYTES, TokenBucketLimiter, clientIp };

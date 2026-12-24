@@ -231,8 +231,15 @@ function findWBCli(explicitPath) {
   const roots = [];
   const ex = resolveClient(explicitPath);
   if (ex) {
-    direct.push(ex);
-    roots.push(path.join(path.dirname(ex), 'versions'));
+    // 仅当显式路径本身指向 codebuddy CLI 脚本/二进制时才加入直连候选，
+    // 避免把 WorkBuddy.exe GUI 客户端当作 Node 脚本执行
+    if (/^codebuddy(\.(js|cmd|exe))?$/i.test(path.basename(ex))) {
+      direct.push(ex);
+    }
+    const exDir = path.dirname(ex);
+    direct.push(path.join(exDir, 'resources', 'app.asar.unpacked', 'cli', 'bin', 'codebuddy'));
+    roots.push(path.join(exDir, 'versions'));
+    roots.push(exDir);
   }
   if (process.env.WORKBUDDY_CLI_PATH) direct.push(resolveClient(process.env.WORKBUDDY_CLI_PATH));
   if (process.env.WORKBUDDY_RESOURCES_PATH) {
@@ -309,10 +316,16 @@ function nodeBin() {
   return null;
 }
 
+// 最小子进程环境白名单：仅保留系统运行必需变量与 CLI 官方代理/认证变量，
+// 隔离 AI_FARM_* / OPENAI_API_KEY / GITHUB_TOKEN 等无关敏感环境变量。
 const CLI_ENV_ALLOWLIST = [
   'PATH', 'PATHEXT', 'SystemRoot', 'SYSTEMROOT', 'TEMP', 'TMP',
   'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'ComSpec',
-  'LANG', 'LC_ALL', 'NO_COLOR'
+  'LANG', 'LC_ALL', 'NO_COLOR',
+  'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy',
+  'SSL_CERT_FILE', 'NODE_EXTRA_CA_CERTS',
+  'WORKBUDDY_API_KEY', 'CODEBUDDY_API_KEY',
+  'XDG_CONFIG_HOME', 'XDG_DATA_HOME'
 ];
 const MAX_CLI_OUTPUT_BYTES = 2 * 1024 * 1024; // 2 MB
 
@@ -342,7 +355,7 @@ function killProcessTree(child) {
 /** 执行 CLI 并归一化错误语义（最小环境变量白名单 / 独立工作目录 / 进程树超时清理 / 输出上限） */
 function runCli(args, timeoutMs, opts) {
   const o = opts || {};
-  const cli = findWBCli();
+  const cli = findWBCli(o.explicitPath);
   if (!cli) return Promise.reject(new Error('未找到 WorkBuddy CLI'));
   const node = nodeBin();
   if (!node) return Promise.reject(new Error('未找到 Node 运行时'));
@@ -485,6 +498,6 @@ module.exports = {
   rt, resetRuntime, memberView, agentStateOf, webEntryOf, assignmentRuleHit,
   clearRuntime, renameRuntime,
   markHandoff, markRunning, markDone, markFailed, markConfirm,
-  findWBCli, nodeBin, runCli, probeWorkBuddy, classifyMember, resolveClient,
+  findWBCli, nodeBin, runCli, buildCliEnv, probeWorkBuddy, classifyMember, resolveClient,
   normalizeMember, zhStatus
 };

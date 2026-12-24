@@ -108,7 +108,10 @@ async function dispatchViaCli(runCli, prompt, opts) {
   const o = opts || {};
   const permMode = o.allowEdits === true ? 'acceptEdits' : 'default';
   const args = ['-p', prompt, '--output-format', 'json', '--permission-mode', permMode];
-  const out = await runCli(args, o.timeout || 180000, { cwd: o.cwd || '' });
+  const out = await runCli(args, o.timeout || 180000, {
+    cwd: typeof o.cwd === 'string' ? o.cwd : '',
+    explicitPath: typeof o.explicitPath === 'string' ? o.explicitPath : ''
+  });
   let payload = null;
   try { payload = JSON.parse(out); } catch (e) { /* 非 JSON 也接受原始文本 */ }
   return { raw: out, payload };

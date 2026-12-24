@@ -4,6 +4,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { pathToFileURL } = require('url');
 const Module = require('module');
 
 let pass = 0;
@@ -86,6 +87,8 @@ async function main() {
     require('../src/preload');
     require('../src/ipc');
 
+    const trustedEvent = { senderFrame: { url: pathToFileURL(path.resolve(__dirname, '../index.html')).href } };
+
     console.log('--- 1. preload 白名单暴露新接口 ---');
     const requiredPreload = ['templatesList', 'templatesPrompt', 'tasksByWorkspace', 'modelsRoute', 'modelsRace', 'taskAnnotate'];
     for (const k of requiredPreload) {
@@ -93,35 +96,41 @@ async function main() {
     }
 
     console.log('\n--- 2. templates:list & templates:prompt ---');
-    const tplAll = await handlers.get('templates:list')(null);
-    ok('templates:list 返回 4 个模板', tplAll.ok && tplAll.templates.length === 4);
-    const tplAcc = await handlers.get('templates:list')(null, { accessRole: 'member', workspace: 'accounting' });
+    const tplNoViewer = await handlers.get('templates:list')(trustedEvent);
+    ok('templates:list 无 viewer fail-closed（不返回私有工作区模板）', tplNoViewer.ok && tplNoViewer.templates.length === 0, tplNoViewer);
+    const tplAll = await handlers.get('templates:list')(trustedEvent, { accessRole: 'admin', workspace: 'shared' });
+    ok('templates:list admin 返回 4 个模板', tplAll.ok && tplAll.templates.length === 4);
+    const tplAcc = await handlers.get('templates:list')(trustedEvent, { accessRole: 'member', workspace: 'accounting' });
     ok('templates:list 按 accounting 过滤', tplAcc.ok && tplAcc.templates.length === 2 && tplAcc.templates.every(t => t.workspace === 'accounting'));
-    const eaPrompt = await handlers.get('templates:prompt')(null, { templateId: 'claim-review-checks', context: { title: '月度审核' } });
+    const eaPromptNoViewer = await handlers.get('templates:prompt')(trustedEvent, { templateId: 'claim-review-checks', context: { title: '月度审核' } });
+    ok('templates:prompt 无 viewer fail-closed 拒绝受控模板', !eaPromptNoViewer.ok);
+    const eaPrompt = await handlers.get('templates:prompt')(trustedEvent, { templateId: 'claim-review-checks', viewer: { accessRole: 'member', workspace: 'accounting' }, context: { title: '月度审核' } });
     ok('templates:prompt 受控模板含三条通用护栏规则',
       eaPrompt.ok && eaPrompt.prompt.includes('所有关键数据必须可追溯到原始文件位置') && eaPrompt.prompt.includes('发现异常只标注不自动修正'));
 
     console.log('\n--- 3. task:create 支持模板 / 工作区 / 三档路由 / important ---');
-    const c1 = await handlers.get('task:create')(null, {
+    const c1 = await handlers.get('task:create')(trustedEvent, {
       owner: 'GPT', title: '资料清单跟踪', templateId: 'doc-checklist-tracking', important: false
     });
     ok('按模板建任务自动带入 engineering 与 cheap',
       c1.ok && c1.task.templateId === 'doc-checklist-tracking' && c1.task.workspace === 'engineering' && c1.task.modelTier === 'cheap', c1);
-    const c2 = await handlers.get('task:create')(null, {
+    const c2 = await handlers.get('task:create')(trustedEvent, {
       owner: 'GPT', title: '重要申报复核', workspace: 'accounting', modelTier: 'review', important: true
     });
     ok('自定义工作区/档位/important 保存成功',
       c2.ok && c2.task.workspace === 'accounting' && c2.task.modelTier === 'review' && c2.task.important === true, c2);
 
     console.log('\n--- 4. task:listByWorkspace 工作区过滤 ---');
-    const engOnly = await handlers.get('task:listByWorkspace')(null, { viewerRole: 'member', viewerWorkspace: 'engineering' });
+    const wsNoViewer = await handlers.get('task:listByWorkspace')(trustedEvent, {});
+    ok('task:listByWorkspace 无 viewer fail-closed', wsNoViewer.ok && wsNoViewer.tasks.length === 0, wsNoViewer);
+    const engOnly = await handlers.get('task:listByWorkspace')(trustedEvent, { viewerRole: 'member', viewerWorkspace: 'engineering' });
     ok('engineering member 看不到 accounting 任务',
       engOnly.ok && engOnly.tasks.length === 1 && engOnly.tasks[0].workspace === 'engineering', engOnly);
 
     console.log('\n--- 5. models:route dryRun / task:annotate / models:usage ---');
-    const rtDry = await handlers.get('models:route')(null, { taskId: c1.task.id, dryRun: true });
+    const rtDry = await handlers.get('models:route')(trustedEvent, { taskId: c1.task.id, dryRun: true });
     ok('models:route dryRun 返回升级链', rtDry.ok && JSON.stringify(rtDry.chain) === '["cheap","main","review"]', rtDry);
-    const ann = await handlers.get('task:annotate')(null, {
+    const ann = await handlers.get('task:annotate')(trustedEvent, {
       taskId: c2.task.id,
       round: 1,
       previousResult: '第一段\n\n第二段',
@@ -129,7 +138,7 @@ async function main() {
     });
     ok('task:annotate 生成修订提示词且保留通用护栏规则',
       ann.ok && ann.prompt.includes('[P1]') && ann.prompt.includes('补充票据编号') && ann.prompt.includes('发现异常只标注不自动修正'), ann);
-    const usage = await handlers.get('models:usage')(null);
+    const usage = await handlers.get('models:usage')(trustedEvent);
     ok('models:usage 返回本月汇总字段', !!usage.summary && typeof usage.summary.month === 'string' && !!usage.summary.monthlyByProvider);
 
     console.log('\n--- 6. package.json build.files 白名单覆盖校验 ---');
@@ -190,28 +199,78 @@ async function main() {
     const compSrc = fs.readFileSync(path.join(appRoot, 'src/renderer/components.js'), 'utf8');
     ok('esc() 转义单引号', compSrc.includes('&#39;'));
 
-    // IPC senderFrame 校验拒绝非 index.html 来源
+    // IPC senderFrame 校验 fail-closed：拒绝 null / {} / 非 index.html 来源
+    const nullEvtRes = await handlers.get('data:load')(null);
+    const emptyEvtRes = await handlers.get('data:load')({});
     const badFrameRes = await handlers.get('data:load')({ senderFrame: { url: 'https://evil.example.com/x.html' } });
-    ok('IPC 中央包装拒绝非本地 index.html 来源', badFrameRes && badFrameRes.ok === false && /未授权/.test(badFrameRes.error));
+    ok('IPC 中央包装 fail-closed 拒绝缺失或非本地 index.html 来源',
+      nullEvtRes && nullEvtRes.ok === false && emptyEvtRes && emptyEvtRes.ok === false &&
+      badFrameRes && badFrameRes.ok === false && /未授权/.test(badFrameRes.error));
 
     // client:open 拒绝未登记路径
-    const unregClient = await handlers.get('client:open')(null, { client: 'C:\\Windows\\System32\\cmd.exe' });
+    const unregClient = await handlers.get('client:open')(trustedEvent, { client: 'C:\\Windows\\System32\\cmd.exe' });
     ok('client:open 拒绝未登记客户端路径', unregClient.ok === false);
 
+    // member:create / member:update 校验 connection 与 enabled 布尔归一
+    const badCreate = await handlers.get('member:create')(trustedEvent, {
+      name: 'BadNew', connection: { mode: 'api', url: 'https://169.254.169.254/v1', env: 'GITHUB_TOKEN' }
+    });
+    ok('member:create 拒绝元数据 URL / 通用密钥 env', badCreate.ok === false);
+    const disUpd = await handlers.get('member:update')(trustedEvent, {
+      name: 'GPT', patch: { enabled: false }
+    });
+    ok('member:update 将 enabled: false 存为布尔 false', disUpd.ok === true && disUpd.member.enabled === false, disUpd);
+
     // members:save 校验拒绝恶意 URL
-    const badMembersSave = await handlers.get('members:save')(null, {
+    const badMembersSave = await handlers.get('members:save')(trustedEvent, {
       Evil: { name: 'Evil', connection: { mode: 'api', url: 'https://u:p@evil.example.com/v1', env: 'PATH' } }
     });
     ok('members:save 校验拒绝 userinfo URL / 恶意 env', badMembersSave.ok === false);
 
-    // task:create 严格拒绝非法 workspace
-    const badWsTask = await handlers.get('task:create')(null, { owner: 'GPT', title: 'badws', workspace: 'not-a-ws' });
-    ok('task:create 拒绝非法 workspace', badWsTask.ok === false);
+    // task:create & task:update 严格拒绝非法 workspace
+    const badWsTask = await handlers.get('task:create')(trustedEvent, { owner: 'GPT', title: 'badws', workspace: 'not-a-ws' });
+    const badWsUpd = await handlers.get('task:update')(trustedEvent, { id: c1.task.id, patch: { workspace: 'invalid-ws' } });
+    ok('task:create 与 task:update 均拒绝非法 workspace', badWsTask.ok === false && badWsUpd.ok === false);
+
+    // projects:save 白名单过滤未知字段
+    const savedProj = await handlers.get('projects:save')(trustedEvent, {
+      projects: [{ id: 'p1', name: 'P1', root: 'projects/P1', outputDir: 'projects/P1/02_输出_可写', handoffDir: 'projects/P1/03_交接记录', pendingDir: 'projects/P1/04_待确认', evilKey: 'x', tasks: [{ id: 'T-1', title: 'ok', __proto_extra: 'bad', workspace: 'engineering' }] }]
+    });
+    const projDisk = JSON.parse(fs.readFileSync(path.join(dataDir, 'projects.json'), 'utf8'));
+    ok('projects:save 白名单过滤未知项目与任务字段',
+      savedProj.ok === true && !('evilKey' in projDisk.projects[0]) && !('__proto_extra' in projDisk.projects[0].tasks[0]));
+
+    // config:import 透传 previewOnly
+    const impPrev = await handlers.get('config:import')(trustedEvent, {
+      bundle: {
+        format: 'ai-dispatch-bundle',
+        members: [{ name: 'ImpM', accessRole: 'admin', connection: { mode: 'manual', url: 'https://example.com', env: 'IMP_API_KEY' } }],
+        projects: []
+      },
+      mode: 'merge',
+      previewOnly: true
+    });
+    ok('config:import previewOnly 返回 sensitiveDiff 且含 admin 降级提示',
+      impPrev.ok === true && Array.isArray(impPrev.sensitiveDiff) && impPrev.sensitiveDiff.some(d => /admin/.test(JSON.stringify(d))), impPrev);
 
     // project:create 拒绝含 .. 的项目名
     const projectMod = require('../src/project');
     ok('project.validateProjectName 拒绝 .. 与路径分隔符',
       !projectMod.validateProjectName('../evil').ok && !projectMod.validateProjectName('a/b').ok);
+
+    // callModel 复检 apiKeyEnv 并拒绝非法环境变量（真实 await + 正确签名）
+    const modelsMod = require('../src/core/models');
+    const badReg = {
+      schemaVersion: 1,
+      providers: [{
+        id: 'custom_x', name: 'X', baseUrl: 'https://api.example.com/v1',
+        apiKeyEnv: 'GITHUB_TOKEN', defaultModel: 'm', enabled: true,
+        retry: { maxAttempts: 99, backoffMs: 999999 }
+      }]
+    };
+    const callEnvRes = await modelsMod.callModel(badReg, tmpDir, { providerId: 'custom_x', messages: [{ role: 'user', content: 'hi' }] });
+    ok('callModel 复检 apiKeyEnv 并拒绝通用密钥环境变量',
+      callEnvRes && callEnvRes.ok === false && callEnvRes.status === '配置不安全' && /环境变量/.test(String(callEnvRes.error || '')), callEnvRes);
   } finally {
     Module._load = origLoad;
     void mainStubPath;
