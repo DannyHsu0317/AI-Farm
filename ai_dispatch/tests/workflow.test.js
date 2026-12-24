@@ -249,6 +249,11 @@ async function main() {
     ok('member:dispatch 记台账前拒绝越界 handoffDir 且不落台账',
       escDispatch.ok === false && /越界/.test(escDispatch.error) && ledgerAfterEsc === ledgerBeforeEsc,
       { escDispatch, ledgerBeforeEsc, ledgerAfterEsc });
+    const escMark = await handlers2.get('handoff:mark')(trustedEvent, { taskId: cDispEsc.task.id, member: 'MemberApi', viewer: engViewer });
+    const ledgerAfterMark = wfMod.loadLedger(path.join(tmpDir, 'dispatch-ledger.json')).entries.length;
+    ok('handoff:mark 对越界 handoffDir 硬拒绝且不落台账',
+      escMark.ok === false && /越界/.test(escMark.error) && ledgerAfterMark === ledgerBeforeEsc,
+      { escMark, ledgerBeforeEsc, ledgerAfterMark });
 
     const pjEmpty = JSON.parse(fs.readFileSync(pjPath, 'utf8'));
     pjEmpty.projects[0].handoffDir = '   ';

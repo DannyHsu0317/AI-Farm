@@ -1400,6 +1400,10 @@ ipc.handle('handoff:mark', (e, payload) => {
   }
   if (!exec.ready) return fail('执行方式不可用：' + exec.blocker);
 
+  // 与 prompt/dispatch/import 同一标准：交接目录越界或为空时不建立在途派发记录
+  const dirCheck = project.assertHandoffDirSafe(proj, paths.context().baseDir);
+  if (!dirCheck.ok) return fail('交接目录越界或为空，已拒绝标记派发：' + dirCheck.errors.join('；'));
+
   const rec = workflow.recordDispatch(ledger, {
     projectId: proj.id, taskId: taskId, member: memberName,
     execMode: exec.mode, promptFile: p.promptFile || ''
