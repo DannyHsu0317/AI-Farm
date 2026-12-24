@@ -97,18 +97,18 @@ async function main() {
     ok('templates:list 返回 4 个模板', tplAll.ok && tplAll.templates.length === 4);
     const tplAcc = await handlers.get('templates:list')(null, { accessRole: 'member', workspace: 'accounting' });
     ok('templates:list 按 accounting 过滤', tplAcc.ok && tplAcc.templates.length === 2 && tplAcc.templates.every(t => t.workspace === 'accounting'));
-    const eaPrompt = await handlers.get('templates:prompt')(null, { templateId: 'expense-audit-four-checks', context: { title: '月度报销' } });
-    ok('templates:prompt 会计模板含三条硬性规则',
-      eaPrompt.ok && eaPrompt.prompt.includes('数字必须可追溯到原始文件位置') && eaPrompt.prompt.includes('异常不自动修正'));
+    const eaPrompt = await handlers.get('templates:prompt')(null, { templateId: 'claim-review-checks', context: { title: '月度审核' } });
+    ok('templates:prompt 受控模板含三条通用护栏规则',
+      eaPrompt.ok && eaPrompt.prompt.includes('所有关键数据必须可追溯到原始文件位置') && eaPrompt.prompt.includes('发现异常只标注不自动修正'));
 
     console.log('\n--- 3. task:create 支持模板 / 工作区 / 三档路由 / important ---');
     const c1 = await handlers.get('task:create')(null, {
-      owner: 'GPT', title: '北美认证跟踪', templateId: 'na-cert-21', important: false
+      owner: 'GPT', title: '资料清单跟踪', templateId: 'doc-checklist-tracking', important: false
     });
     ok('按模板建任务自动带入 engineering 与 cheap',
-      c1.ok && c1.task.templateId === 'na-cert-21' && c1.task.workspace === 'engineering' && c1.task.modelTier === 'cheap', c1);
+      c1.ok && c1.task.templateId === 'doc-checklist-tracking' && c1.task.workspace === 'engineering' && c1.task.modelTier === 'cheap', c1);
     const c2 = await handlers.get('task:create')(null, {
-      owner: 'GPT', title: '重要报销复核', workspace: 'accounting', modelTier: 'review', important: true
+      owner: 'GPT', title: '重要申报复核', workspace: 'accounting', modelTier: 'review', important: true
     });
     ok('自定义工作区/档位/important 保存成功',
       c2.ok && c2.task.workspace === 'accounting' && c2.task.modelTier === 'review' && c2.task.important === true, c2);
@@ -127,8 +127,8 @@ async function main() {
       previousResult: '第一段\n\n第二段',
       annotations: [{ paragraphIndex: 1, comment: '补充票据编号' }]
     });
-    ok('task:annotate 生成修订提示词且保留会计约束',
-      ann.ok && ann.prompt.includes('[P1]') && ann.prompt.includes('补充票据编号') && ann.prompt.includes('异常不自动修正'), ann);
+    ok('task:annotate 生成修订提示词且保留通用护栏规则',
+      ann.ok && ann.prompt.includes('[P1]') && ann.prompt.includes('补充票据编号') && ann.prompt.includes('发现异常只标注不自动修正'), ann);
     const usage = await handlers.get('models:usage')(null);
     ok('models:usage 返回本月汇总字段', !!usage.summary && typeof usage.summary.month === 'string' && !!usage.summary.monthlyByProvider);
 

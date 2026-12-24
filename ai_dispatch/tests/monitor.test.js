@@ -665,7 +665,7 @@ async function run() {
         handoffDir: 'projects/P1/03_交接记录',
         pendingDir: 'projects/P1/04_待确认',
         tasks: [
-          { id: 'T-ENG', title: '工程BOM', workspace: 'engineering', status: '空闲' },
+          { id: 'T-ENG', title: '清单核对', workspace: 'engineering', status: '空闲' },
           { id: 'T-ACC', title: '会计凭证', workspace: 'accounting', status: '空闲' },
           { id: 'T-SHR', title: '共享公告', workspace: 'shared', status: '空闲' }
         ]

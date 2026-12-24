@@ -23,7 +23,7 @@
   - 监控服务新增只读 `GET /api/monitor/usage`（及 `/api/v1/monitor/usage`），`overview` 与 `system` 附带 `modelUsage`（本月各通道与档位用量）。
 - **双成员隔离与内置模板（优先级 3）**：
   - 新增 `src/core/workspaces.js`：`accessRole`（`admin` / `member`）与 `workspace`（`engineering` / `accounting` / `shared`）权限隔离；`config.js` / `members.js` / `tasks.js` 兼容旧字段（不破坏中文 `role`）；云端队列 `GET /api/tasks` 与监控服务 `GET /api/monitor/tasks` 支持按成员权限过滤。
-  - 新增 `src/core/templates.js`：内置北美认证 21 项资料清单状态跟踪、BOM 证书核对、月度会计任务包（报表/核对/凭证/费用对比）、报销审核四查（票据完整性/金额正确性/重复报销/审批链完整性，输出异常清单）；会计模板硬性规则（`Object.freeze`）强制写入提示词。
+  - 新增 `src/core/templates.js`：内置资料清单状态跟踪、清单条目核对、月度任务包（报表汇总/数据核对/单据整理/费用对比）、申报审核四查（单据完整性/数值正确性/重复申报/审批链完整性，输出异常清单）；受控模板通用护栏规则（`GUARDRAIL_RULES`，`Object.freeze`）强制写入提示词，并保留旧英文模板 ID 别名兼容。
 - **进阶能力模块（优先级 4）**：
   - 新增 `src/core/task-workdir.js`：单任务独立工作目录 `<baseDir>/task-workdirs/<safeTaskId>/{input,output,artifacts,notes}`，拒绝路径穿越与绝对路径。
   - 新增 `src/core/race.js`：重要任务双模型并行赛马（`Promise.allSettled`）与并排对比 Markdown 表（不自动选胜）。

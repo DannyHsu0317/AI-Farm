@@ -191,14 +191,14 @@ async function main() {
     ok('服务端取消 running 任务后心跳 409 触发执行器 abort',
       abortedByCancel === true && got6.status === 'cancelled', got6);
 
-    // accounting 工作区护栏：非 admin 且无会计模板时拒绝执行 payload.messages
+    // 受控工作区护栏：非 admin 且无受控模板时拒绝执行 payload.messages
     const { createDefaultHandler } = require('../src/executor/handlers');
     const accGuardHandler = createDefaultHandler({ dataDir: tmpDir, callFn: async () => ({ ok: true, content: 'ok' }) });
     let accRejected = false;
     try {
       await accGuardHandler({ id: 'Q-ACC', workspace: 'accounting', createdByRole: 'member', payload: { messages: [{ role: 'user', content: 'hi' }] } }, {});
-    } catch (e) { accRejected = /accounting/.test(e.message); }
-    ok('accounting 无模板且非 admin 时执行器拒绝执行 payload.messages', accRejected);
+    } catch (e) { accRejected = /受控工作区/.test(e.message); }
+    ok('受控工作区无模板且非 admin 时执行器拒绝执行 payload.messages', accRejected);
   } finally {
     if (srv) await srv.close();
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }

@@ -46,13 +46,13 @@ function createDefaultHandler(options) {
     }
     const payload = (task && task.payload) || {};
     if (Array.isArray(payload.messages) && payload.messages.length > 0 && dataDir) {
-      // accounting 工作区护栏：必须携带合法会计模板 ID 或由 admin 创建，才允许执行 payload.messages
+      // 受控工作区护栏：必须携带合法工作区受控模板 ID 或由 admin 创建，才允许执行 payload.messages
       if (String(task.workspace || '').toLowerCase() === 'accounting') {
         const tpl = task.templateId ? templatesMod.getTemplate(task.templateId) : null;
-        const isAccTemplate = !!(tpl && tpl.workspace === 'accounting');
+        const isControlledTemplate = !!(tpl && tpl.workspace === 'accounting');
         const isAdminTask = task.createdByRole === 'admin';
-        if (!isAccTemplate && !isAdminTask) {
-          throw new Error('accounting 工作区任务必须绑定合法会计模板或由 admin 创建，拒绝直接执行 payload.messages');
+        if (!isControlledTemplate && !isAdminTask) {
+          throw new Error('受控工作区任务必须绑定合法工作区受控模板或由 admin 创建，拒绝直接执行 payload.messages');
         }
       }
       const loaded = modelsMod.loadModels(dataDir, appDir);

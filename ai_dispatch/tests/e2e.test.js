@@ -110,15 +110,15 @@ async function main() {
     const hAcc = { Authorization: 'Bearer ' + accToken };
     const hAdm = { Authorization: 'Bearer ' + adminToken };
 
-    console.log('\n--- 2. 创建工程与会计任务并验证隔离 ---');
-    const engPrompt = templates.buildTemplatePrompt('bom-cert-check', { title: 'E2E-BOM核对' });
-    const accPrompt = templates.buildTemplatePrompt('expense-audit-four-checks', { title: 'E2E-报销四查' });
+    console.log('\n--- 2. 创建双工作区任务并验证隔离 ---');
+    const engPrompt = templates.buildTemplatePrompt('parts-list-verification', { title: 'E2E-清单核对' });
+    const accPrompt = templates.buildTemplatePrompt('claim-review-checks', { title: 'E2E-申报四查' });
     const engTask = await reqJson(srv.url + '/api/tasks', {
       method: 'POST',
       headers: hEng,
       body: {
-        title: 'E2E-BOM核对',
-        templateId: 'bom-cert-check',
+        title: 'E2E-清单核对',
+        templateId: 'parts-list-verification',
         tier: 'cheap',
         payload: { messages: [{ role: 'user', content: engPrompt }] }
       }
@@ -127,8 +127,8 @@ async function main() {
       method: 'POST',
       headers: hAcc,
       body: {
-        title: 'E2E-报销四查',
-        templateId: 'expense-audit-four-checks',
+        title: 'E2E-申报四查',
+        templateId: 'claim-review-checks',
         tier: 'main',
         payload: { messages: [{ role: 'user', content: accPrompt }] }
       }

@@ -424,7 +424,7 @@ async function main() {
 
     // member 创建任务强制落入自身工作区且记录 createdByRole
     const mEngCreate = await request(srv.url + '/api/tasks', {
-      method: 'POST', headers: hEng, body: { title: '工程BOM任务' }
+      method: 'POST', headers: hEng, body: { title: '清单核对任务' }
     });
     ok('engineering member 创建任务强制 workspace=engineering 且记录 createdBy/createdByRole',
       mEngCreate.status === 201 && mEngCreate.json.task.workspace === 'engineering' &&
@@ -447,7 +447,7 @@ async function main() {
 
     // accounting member 建任务
     const mAccCreate = await request(srv.url + '/api/tasks', {
-      method: 'POST', headers: hAcc, body: { title: '报销审核任务', workspace: 'accounting' }
+      method: 'POST', headers: hAcc, body: { title: '申报审核任务', workspace: 'accounting' }
     });
     ok('accounting member 正常建自身工作区任务', mAccCreate.status === 201 && mAccCreate.json.task.workspace === 'accounting');
 
