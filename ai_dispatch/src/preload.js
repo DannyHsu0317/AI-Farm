@@ -19,6 +19,9 @@ contextBridge.exposeInMainWorld('api', {
   saveMcp: m => ipcRenderer.invoke('mcp:save', m),
   selectProject: id => ipcRenderer.invoke('project:select', id),
   createProject: spec => ipcRenderer.invoke('project:create', spec),
+  renameProject: payload => ipcRenderer.invoke('project:rename', payload),
+  archiveProject: payload => ipcRenderer.invoke('project:archive', payload),
+  setProjectMemberEnabled: payload => ipcRenderer.invoke('project:setMemberEnabled', payload),
   deleteProject: id => ipcRenderer.invoke('project:delete', id),
 
   // 任务

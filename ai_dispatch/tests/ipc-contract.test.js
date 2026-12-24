@@ -537,6 +537,53 @@ async function main() {
       await cloudSrv.close();
       try { fs.rmSync(srvDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
     }
+
+    console.log('\n--- 8. 多项目文件夹切换与项目级隔离 ---');
+    ok('preload 暴露 renameProject / archiveProject / setProjectMemberEnabled',
+      typeof exposedApi.renameProject === 'function' &&
+      typeof exposedApi.archiveProject === 'function' &&
+      typeof exposedApi.setProjectMemberEnabled === 'function');
+    const p2Create = await handlers.get('project:create')(trustedEvent, { name: '隔离验证项目二', description: '独立工作区' });
+    ok('project:create 新建第二项目并自动切换', p2Create.ok && p2Create.project && p2Create.project.id);
+    const p2Id = p2Create.project.id;
+    const p2Task = await handlers.get('task:create')(trustedEvent, {
+      owner: 'GPT', title: '项目二独有任务', expect: '交付', basis: '依据'
+    });
+    ok('新项目任务 ID 独立从 T-001 开始计数', p2Task.ok && p2Task.task.id === 'T-001', p2Task);
+
+    const p2Load = await handlers.get('data:load')(trustedEvent);
+    const p2Wf = await handlers.get('workflow:get')(trustedEvent, {});
+    ok('切换到项目二后任务列表与 workflow 严格仅含项目二',
+      p2Load.currentProjectId === p2Id &&
+      p2Wf.ok && p2Wf.items.every(x => x.taskId === 'T-001') &&
+      p2Wf.items.length === 1);
+
+    // 切回 p1 验证隔离
+    await handlers.get('project:select')(trustedEvent, 'p1');
+    const p1Load = await handlers.get('data:load')(trustedEvent);
+    ok('切回项目一后看不到项目二独有任务',
+      p1Load.currentProjectId === 'p1' &&
+      !p1Load.projects.projects.find(x => x.id === 'p1').tasks.some(t => t.title === '项目二独有任务'));
+
+    // 本项目停用成员不可创建任务/派发
+    const disMem = await handlers.get('project:setMemberEnabled')(trustedEvent, { projectId: 'p1', member: 'GPT', enabled: false });
+    const blockedCreate = await handlers.get('task:create')(trustedEvent, { owner: 'GPT', title: '停用拦截', expect: 'x', basis: 'y' });
+    await handlers.get('project:setMemberEnabled')(trustedEvent, { projectId: 'p1', member: 'GPT', enabled: true });
+    ok('本项目停用成员拒绝新建任务，恢复后可用', disMem.ok && !blockedCreate.ok && /当前项目中已停用/.test(blockedCreate.error));
+
+    // 归档项目二并验证：拒绝写入、持久化恢复、恢复后可再次操作
+    const renRes = await handlers.get('project:rename')(trustedEvent, { projectId: p2Id, name: '隔离验证项目二改名' });
+    const archRes = await handlers.get('project:archive')(trustedEvent, { projectId: p2Id, archived: true });
+    await handlers.get('project:select')(trustedEvent, p2Id);
+    const archWrite = await handlers.get('task:create')(trustedEvent, { owner: 'GPT', title: '归档禁写', expect: 'x', basis: 'y' });
+    const restRes = await handlers.get('project:archive')(trustedEvent, { projectId: p2Id, archived: false });
+    const diskProj = JSON.parse(fs.readFileSync(path.join(dataDir, 'projects.json'), 'utf8'));
+    ok('重命名/归档/恢复生效，归档项目拒绝新建任务且持久化 currentProjectId',
+      renRes.ok && renRes.project.name === '隔离验证项目二改名' &&
+      archRes.ok && !archWrite.ok && /已归档/.test(archWrite.error) &&
+      restRes.ok && diskProj.currentProjectId === p2Id,
+      { renRes: renRes.ok, archRes: archRes.ok, archWrite, restRes: restRes.ok, diskCur: diskProj.currentProjectId });
+    await handlers.get('project:select')(trustedEvent, 'p1');
   } finally {
     Module._load = origLoad;
     void mainStubPath;
