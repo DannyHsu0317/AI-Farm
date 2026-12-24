@@ -24,18 +24,36 @@ function splitParagraphs(text) {
     }));
 }
 
+const KIND_LABELS = Object.freeze({
+  agree: '同意',
+  question: '质疑',
+  rewrite: '改写要求'
+});
+
+function normalizeKind(raw) {
+  const k = String(raw || '').trim().toLowerCase();
+  if (k === 'agree' || raw === '同意') return 'agree';
+  if (k === 'question' || raw === '质疑') return 'question';
+  return 'rewrite';
+}
+
 function createAnnotationRound(options) {
   const o = options || {};
   const round = Math.max(1, Number(o.round) || 1);
   const paragraphs = Array.isArray(o.paragraphs) ? o.paragraphs : splitParagraphs(o.previousResult || '');
   const rawAnnotations = Array.isArray(o.annotations) ? o.annotations : [];
   const annotations = rawAnnotations
-    .map(a => ({
-      paragraphIndex: Number(a && a.paragraphIndex),
-      paragraphId: a && a.paragraphId ? String(a.paragraphId) : `P${Number(a && a.paragraphIndex) || 0}`,
-      comment: String((a && a.comment) || '').trim(),
-      author: String((a && a.author) || '人工审核').trim()
-    }))
+    .map(a => {
+      const kind = normalizeKind(a && a.kind);
+      return {
+        paragraphIndex: Number(a && a.paragraphIndex),
+        paragraphId: a && a.paragraphId ? String(a.paragraphId) : `P${Number(a && a.paragraphIndex) || 0}`,
+        kind,
+        kindLabel: KIND_LABELS[kind],
+        comment: String((a && a.comment) || '').trim(),
+        author: String((a && a.author) || '人工审核').trim()
+      };
+    })
     .filter(a => a.comment && Number.isFinite(a.paragraphIndex) && a.paragraphIndex >= 1);
 
   return {
@@ -72,7 +90,8 @@ function buildRevisionPrompt(options) {
   } else {
     for (const ann of roundObj.annotations) {
       const para = byIdx.get(ann.paragraphIndex);
-      lines.push(`- [${ann.paragraphId}] 原文：${para ? para.content : '（未找到对应段落）'}`);
+      const tag = ann.kindLabel || KIND_LABELS[normalizeKind(ann.kind)];
+      lines.push(`- [${ann.paragraphId}][${tag}] 原文：${para ? para.content : '（未找到对应段落）'}`);
       lines.push(`  批注（${ann.author}）：${ann.comment}`);
     }
   }
@@ -92,6 +111,8 @@ function buildRevisionPrompt(options) {
 }
 
 module.exports = {
+  KIND_LABELS,
+  normalizeKind,
   splitParagraphs,
   createAnnotationRound,
   buildRevisionPrompt

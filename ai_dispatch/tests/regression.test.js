@@ -560,6 +560,28 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   const setHtml = await evalJS(`document.getElementById('content').innerHTML`);
   ok('设置页含调度中心配置（总调度官 / 并行上限）', setHtml.includes('调度中心') && setHtml.includes('schCoordinator') && setHtml.includes('schParallelLimit'), '');
 
+  console.log('--- 29. 双模型赛马与段落批注 UI ---');
+  await evalJS(`document.querySelector('.nav-item[data-page="dispatch"]').click()`);
+  await sleep(400);
+  const dispRaceBtn = await evalJS(`!!document.querySelector('[data-race]')`);
+  ok('派发区含「双模型赛马」入口', dispRaceBtn === true);
+  await evalJS(`document.querySelector('[data-race]').click()`);
+  await sleep(300);
+  const raceModalText = await evalJS(`document.getElementById('mTitle').innerText + ' ' + document.getElementById('mBody').innerText`);
+  ok('双模型赛马弹窗正常打开且提示启用模型/不自动选胜',
+    raceModalText.includes('双模型赛马') && raceModalText.includes('绝不自动选胜'), raceModalText.slice(0, 120));
+  await evalJS(`document.getElementById('mCancel').click()`);
+  await sleep(200);
+  await evalJS(`document.querySelector('.nav-item[data-page="review"]').click()`);
+  await sleep(400);
+  const revBtns = JSON.parse(await evalJS(`JSON.stringify({ race: !!document.querySelector('[data-race]'), ann: !!document.querySelector('[data-annotate]') })`));
+  ok('审核区含「双模型赛马」与「段落批注」入口', revBtns.race === true && revBtns.ann === true, revBtns);
+  await evalJS(`document.querySelector('[data-annotate]').click()`);
+  await sleep(300);
+  const annModalText = await evalJS(`document.getElementById('mTitle').innerText + ' ' + document.getElementById('mBody').innerText`);
+  ok('段落批注弹窗正常打开且含按段落拆分按钮',
+    annModalText.includes('段落批注') && annModalText.includes('按段落拆分'), annModalText.slice(0, 120));
+  await evalJS(`document.getElementById('mCancel').click()`);
   console.log('--- 29. 项目文件夹切换器 ---');
   const projSw = JSON.parse(await evalJS(`(async()=>{
     var d0 = await window.api.load();

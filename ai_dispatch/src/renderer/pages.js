@@ -178,6 +178,7 @@ function renderDispatch() {
           <td style="white-space:nowrap">
             <button class="btn sm" data-dispatch="${esc(t.id)}">手动交接</button>
             ${canDispatch ? `<button class="btn sm primary" data-dispatch-api="${esc(t.id)}">官方接口派发</button>` : ''}
+            <button class="btn sm" data-race="${esc(t.id)}">双模型赛马</button>
             <button class="btn sm" data-split="${esc(t.id)}">拆解</button>
             <button class="btn sm" data-transfer="${esc(t.id)}">转交</button>
             ${canRetry ? `<button class="btn sm" data-retry="${esc(t.id)}">重试</button>` : ''}
@@ -279,6 +280,8 @@ function renderReview() {
         <td class="wrap">${esc(t.basis || '—')}</td>
         <td>${statusTag(t.review || '待确认')}</td>
         <td style="white-space:nowrap">
+          <button class="btn sm" data-race="${esc(t.id)}">双模型赛马</button>
+          <button class="btn sm" data-annotate="${esc(t.id)}">段落批注</button>
           <button class="btn sm" data-review="${esc(t.id)}" data-v="已确认">通过</button>
           <button class="btn sm" data-review="${esc(t.id)}" data-v="退回">退回</button>
         </td></tr>`).join('')}</tbody></table></div>`

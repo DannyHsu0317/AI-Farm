@@ -538,6 +538,74 @@ async function main() {
       try { fs.rmSync(srvDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
     }
 
+    console.log('\n--- 8. 双模型赛马与段落批注 IPC（mock 模型，不发真实请求）---');
+    ok('preload 暴露 taskRaceSelect 与 taskAnnotateReturn',
+      typeof exposedApi.taskRaceSelect === 'function' && typeof exposedApi.taskAnnotateReturn === 'function');
+    const untrustedRace = await handlers.get('task:raceSelect')(null, {});
+    const untrustedAnn = await handlers.get('task:annotateReturn')(null, {});
+    ok('task:raceSelect 与 task:annotateReturn 拒绝未授权来源',
+      !untrustedRace.ok && /未授权/.test(untrustedRace.error) &&
+      !untrustedAnn.ok && /未授权/.test(untrustedAnn.error));
+
+    const tRace = await handlers.get('task:create')(trustedEvent, {
+      owner: 'GPT', title: '赛马批注测试任务', workspace: 'engineering', expect: '对比报告', basis: '依据'
+    });
+    const crossRace = await handlers.get('task:raceSelect')(trustedEvent, {
+      taskId: tRace.task.id, candidate: { content: 'x' }, viewer: { accessRole: 'member', workspace: 'accounting' }
+    });
+    const crossAnn = await handlers.get('task:annotateReturn')(trustedEvent, {
+      taskId: tRace.task.id, previousResult: '段落', summaryNote: '退回', viewer: { accessRole: 'member', workspace: 'accounting' }
+    });
+    ok('跨工作区视图拒绝 task:raceSelect 与 task:annotateReturn', !crossRace.ok && !crossAnn.ok);
+
+    // 不足 2 个已启用模型服务商时按档位赛马给出明确引导
+    const raceInsufficient = await handlers.get('models:race')(trustedEvent, {
+      taskId: tRace.task.id, tiers: ['cheap', 'main']
+    });
+    ok('已启用服务商不足 2 个时 models:race 返回明确引导而非报错堆栈',
+      !raceInsufficient.ok && /不足 2 个/.test(raceInsufficient.error), raceInsufficient);
+
+    // mock callModel：一路成功、一路失败
+    const modelsCore = require('../src/core/models');
+    const origCallModel = modelsCore.callModel;
+    modelsCore.callModel = async (_reg, _dir, req) => {
+      if (req.providerId === 'glm') {
+        return { ok: true, model: 'glm-mock', content: '候选 A 完整输出', latencyMs: 120, usage: { promptTokens: 10, completionTokens: 20, totalTokens: 30 }, estimatedCostUsd: 0.001 };
+      }
+      return { ok: false, model: 'ds-mock', error: 'mock 失败', latencyMs: 80, usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 }, estimatedCostUsd: 0 };
+    };
+    let raceOut;
+    try {
+      raceOut = await handlers.get('models:race')(trustedEvent, {
+        taskId: tRace.task.id,
+        candidates: [{ providerId: 'glm', model: 'glm-mock' }, { providerId: 'deepseek', model: 'ds-mock' }]
+      });
+    } finally {
+      modelsCore.callModel = origCallModel;
+    }
+    ok('models:race 一路失败不影响另一路且不自动选胜',
+      raceOut.ok && raceOut.selectedIndex === null && raceOut.results[0].ok && !raceOut.results[1].ok, raceOut);
+
+    const pickRes = await handlers.get('task:raceSelect')(trustedEvent, {
+      taskId: tRace.task.id,
+      candidate: raceOut.results[0],
+      raceSummary: raceOut.comparisonMarkdown
+    });
+    ok('task:raceSelect 人工选胜写入结果并进入等待人工确认且记录 raceHistory',
+      pickRes.ok && pickRes.status === '等待人工确认' &&
+      Array.isArray(pickRes.task.raceHistory) && pickRes.task.raceHistory.length === 1 &&
+      pickRes.task.actualModel === 'glm-mock', pickRes);
+
+    const annRet = await handlers.get('task:annotateReturn')(trustedEvent, {
+      taskId: tRace.task.id,
+      previousResult: '第一段内容\n\n第二段内容',
+      annotations: [{ paragraphIndex: 2, kind: 'question', comment: '缺少依据来源' }],
+      summaryNote: '请补充来源后重交'
+    });
+    ok('task:annotateReturn 持久化 annotationRounds 并走现有退回流回到等待交接',
+      annRet.ok && annRet.returned === true && annRet.status === '等待交接' &&
+      Array.isArray(annRet.task.annotationRounds) && annRet.task.annotationRounds.length === 1 &&
+      annRet.revisionPrompt.includes('[P2][质疑]'), annRet);
     console.log('\n--- 8. 多项目文件夹切换与项目级隔离 ---');
     ok('preload 暴露 renameProject / archiveProject / setProjectMemberEnabled',
       typeof exposedApi.renameProject === 'function' &&

@@ -638,6 +638,28 @@ const d3 = wf.recordDispatch(loadedLedger, { projectId: 'p1', taskId: 'T-003', m
 ok('审核退回后关闭在途派发并允许再次派发（轮次+1）', d3.duplicate === false && d3.entry.attempt === 2);
 try { fs.unlinkSync(ledgerFile); } catch (e) {}
 
+// 段落批注 stance (kind) 与旧数据兼容
+const annMod = require('../src/core/annotations');
+const annRound = annMod.createAnnotationRound({
+  round: 1,
+  previousResult: '第一段正文\n\n第二段正文',
+  annotations: [
+    { paragraphIndex: 1, kind: 'agree', comment: '表述清晰' },
+    { paragraphIndex: 2, kind: 'question', comment: '缺少出处页码' },
+    { paragraphIndex: 2, comment: '补充表格对比' }
+  ]
+});
+const annPrompt = annMod.buildRevisionPrompt({ task: { id: 'T-ANN', title: '批注测试', workspace: 'accounting' }, annotationRound: annRound });
+ok('annotations 支持 agree/question/rewrite 立场标签且兼容缺省 kind',
+  annRound.annotations[0].kind === 'agree' && annRound.annotations[0].kindLabel === '同意' &&
+  annRound.annotations[1].kind === 'question' && annRound.annotations[1].kindLabel === '质疑' &&
+  annRound.annotations[2].kind === 'rewrite' && annRound.annotations[2].kindLabel === '改写要求' &&
+  annPrompt.includes('[P1][同意]') && annPrompt.includes('[P2][质疑]') && annPrompt.includes('[P2][改写要求]'));
+
+const tDefault = tasks.taskTemplate('T-NEW', 'GPT');
+ok('taskTemplate 含默认 raceHistory 与 annotationRounds 数组',
+  Array.isArray(tDefault.raceHistory) && Array.isArray(tDefault.annotationRounds));
+
 console.log('');
 console.log('结果: ' + pass + ' 通过, ' + fail + ' 失败');
 process.exit(fail? 1:0);

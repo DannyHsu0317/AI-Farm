@@ -102,6 +102,8 @@ contextBridge.exposeInMainWorld('api', {
   templatesPrompt: payload => ipcRenderer.invoke('templates:prompt', payload),
   tasksByWorkspace: payload => ipcRenderer.invoke('task:listByWorkspace', payload),
   taskAnnotate: payload => ipcRenderer.invoke('task:annotate', payload),
+  taskRaceSelect: payload => ipcRenderer.invoke('task:raceSelect', payload),
+  taskAnnotateReturn: payload => ipcRenderer.invoke('task:annotateReturn', payload),
 
   // 云端队列面板与执行器管理
   cloudConfigGet: () => ipcRenderer.invoke('cloud:configGet'),

@@ -2425,21 +2425,122 @@ ipc.handle('models:race', async (e, payload) => {
   const loaded = modelsMod.loadModels(ctx.userDataDir, appMain.ROOT);
   const proj = currentProject();
   const task = (p.taskId && proj) ? (tasks.findTask(proj, p.taskId) || { id: p.taskId }) : (p.task || {});
-  return raceMod.runDualModelRace({
-    registry: loaded.registry,
-    userDataDir: ctx.userDataDir,
-    task,
-    messages: Array.isArray(p.messages) ? p.messages : [],
-    candidates: Array.isArray(p.candidates) ? p.candidates : []
+  if (p.taskId && proj && task && task.workspace) {
+    const access = assertTaskWorkspaceAccess(task, p);
+    if (!access.ok) return fail(access.error);
+  }
+
+  let candidates = Array.isArray(p.candidates) ? p.candidates.filter(c => c && c.providerId).slice(0, 2) : [];
+  if (candidates.length < 2 && Array.isArray(p.tiers) && p.tiers.length >= 2) {
+    const enabled = ((loaded.registry && loaded.registry.providers) || []).filter(pr => pr && pr.enabled);
+    if (enabled.length < 2) {
+      return fail('当前已启用的模型服务商不足 2 个，请先在「模型服务」页启用至少 2 个服务商并配置环境变量密钥');
+    }
+    candidates = p.tiers.slice(0, 2).map((tier, idx) => {
+      const match = enabled.find(pr => pr.tier === tier) || enabled[idx % enabled.length];
+      return { providerId: match.id, model: match.defaultModel || '', tier: String(tier || 'main') };
+    });
+  }
+  if (candidates.length < 2) {
+    return fail('双模型赛马至少需要 2 个候选模型，请先在「模型服务」页启用至少 2 个服务商');
+  }
+
+  const messages = Array.isArray(p.messages) && p.messages.length
+    ? p.messages
+    : [{ role: 'user', content: tasks.buildPrompt(task, task.owner || '待定', proj || {}, {}) }];
+
+  try {
+    return await raceMod.runDualModelRace({
+      registry: loaded.registry,
+      userDataDir: ctx.userDataDir,
+      task,
+      messages,
+      candidates
+    });
+  } catch (err) {
+    return fail('双模型赛马执行失败：' + String((err && err.message) || err).slice(0, 160));
+  }
+});
+
+/** 人工选定双模型赛马胜者：写入结果进入「等待人工确认」并记录赛马历史与派发台账 */
+ipc.handle('task:raceSelect', (e, payload) => {
+  const p = payload || {};
+  const proj = currentProject();
+  if (!proj) return fail('没有当前项目');
+  if (proj.archived === true) return fail('已归档项目为只读，请先恢复后再操作');
+  const task = tasks.findTask(proj, p.taskId);
+  if (!task) return fail('任务不存在');
+  const access = assertTaskWorkspaceAccess(task, p);
+  if (!access.ok) return fail(access.error);
+  const cand = p.candidate || {};
+  const content = String(cand.content || '').trim();
+  if (!content) return fail('所选候选结果为空，无法写入');
+  const dirCheck = project.assertHandoffDirSafe(proj, paths.context().baseDir);
+  if (!dirCheck.ok) return fail('交接目录越界或为空，已拒绝写入：' + dirCheck.errors.join('；'));
+
+  const lr = safeLoadLedger();
+  if (!lr.ok) return fail(lr.error);
+  const ledger = lr.ledger;
+  const active = workflow.activeEntry(ledger, proj.id, task.id);
+  const st = config.zhStatus(task.status);
+  if (st === config.TASK.DONE || st === config.TASK.CANCELLED) {
+    return fail('终态任务（' + st + '）不可写入赛马结果，请先显式重开或重试');
+  }
+
+  const memberName = task.owner || '赛马选定';
+  const r = results.importResult(proj, task, memberName, content, '', paths.context().baseDir);
+  if (!r.ok) return fail(r.error);
+
+  const raceHistory = Array.isArray(task.raceHistory) ? task.raceHistory.slice(-9) : [];
+  raceHistory.push({
+    selectedAt: Date.now(),
+    providerId: String(cand.providerId || ''),
+    model: String(cand.model || ''),
+    latencyMs: Number(cand.latencyMs) || 0,
+    estimatedCostUsd: Number(cand.estimatedCostUsd) || 0,
+    tokenUsage: cand.usage || null,
+    summary: String(p.raceSummary || '').slice(0, 600)
   });
+  tasks.applyPatch(task, {
+    raceHistory,
+    actualProvider: String(cand.providerId || ''),
+    actualModel: String(cand.model || ''),
+    estimatedCostUsd: Number(cand.estimatedCostUsd) || 0,
+    tokenUsage: cand.usage || null
+  });
+
+  if (!active) {
+    workflow.recordDispatch(ledger, {
+      projectId: proj.id,
+      taskId: task.id,
+      member: memberName,
+      execMode: task.execMode || workflow.EXEC_MODE.API
+    });
+  }
+  const latest = workflow.activeEntry(ledger, proj.id, task.id);
+  if (latest) {
+    latest.status = workflow.LEDGER.AWAITING_REVIEW;
+    latest.resultPreview = content.replace(/\s+/g, ' ').trim().slice(0, 300);
+    latest.resultAt = Date.now();
+  }
+  const sr = safeSaveLedger(ledger);
+  if (!sr.ok) return fail(sr.error);
+  saveProjects();
+  logger.record('赛马选胜', task.id + ' → ' + String(cand.providerId || '') + '/' + String(cand.model || ''),
+    { taskId: task.id, member: memberName, projectId: proj.id, workspace: task.workspace || 'shared', level: logger.LEVEL.ACTION });
+  return { ok: true, file: r.file, status: task.status, task };
 });
 
 ipc.handle('task:annotate', (e, payload) => {
   const p = payload || {};
   const proj = currentProject();
   const task = (p.taskId && proj) ? (tasks.findTask(proj, p.taskId) || {}) : (p.task || {});
+  if (p.taskId && proj && task && task.workspace) {
+    const access = assertTaskWorkspaceAccess(task, p);
+    if (!access.ok) return fail(access.error);
+  }
   const round = annotationsMod.createAnnotationRound({
-    round: p.round || 1,
+    round: p.round || ((Array.isArray(task.annotationRounds) ? task.annotationRounds.length : 0) + 1),
     previousResult: p.previousResult || '',
     annotations: Array.isArray(p.annotations) ? p.annotations : []
   });
@@ -2449,6 +2550,67 @@ ipc.handle('task:annotate', (e, payload) => {
     summaryNote: p.summaryNote || ''
   });
   return { ok: true, round, prompt };
+});
+
+/** 段落批注汇总并打回重派：持久化 annotationRounds，若任务在待确认则走现有退回流 */
+ipc.handle('task:annotateReturn', (e, payload) => {
+  const p = payload || {};
+  const proj = currentProject();
+  if (!proj) return fail('没有当前项目');
+  if (proj.archived === true) return fail('已归档项目为只读，请先恢复后再操作');
+  const task = tasks.findTask(proj, p.taskId);
+  if (!task) return fail('任务不存在');
+  const access = assertTaskWorkspaceAccess(task, p);
+  if (!access.ok) return fail(access.error);
+
+  const existingRounds = Array.isArray(task.annotationRounds) ? task.annotationRounds : [];
+  const round = annotationsMod.createAnnotationRound({
+    round: existingRounds.length + 1,
+    previousResult: p.previousResult || '',
+    annotations: Array.isArray(p.annotations) ? p.annotations : []
+  });
+  const summaryNote = String(p.summaryNote || '').trim();
+  if (!round.annotations.length && !summaryNote) {
+    return fail('请至少填写一条段落批注或总体意见');
+  }
+  const revisionPrompt = annotationsMod.buildRevisionPrompt({
+    task,
+    annotationRound: round,
+    summaryNote
+  });
+  const nextRounds = existingRounds.slice(-19).concat([round]);
+  const returnSummary = summaryNote || round.annotations.map(a => `[${a.paragraphId}][${a.kindLabel}] ${a.comment}`).join('；');
+
+  let returned = false;
+  const st = config.zhStatus(task.status);
+  if (st === config.TASK.CONFIRM) {
+    const lr = safeLoadLedger();
+    if (!lr.ok) return fail(lr.error);
+    const ledger = lr.ledger;
+    const hasAwaiting = !!workflow.awaitingReviewEntry(ledger, proj.id, task.id);
+    if (hasAwaiting) {
+      const rv = results.applyReview(task, results.REVIEW.RETURNED, { reason: returnSummary });
+      if (!rv.ok) return fail(rv.error);
+      workflow.closeActive(ledger, proj.id, task.id, workflow.LEDGER.RETURNED, {
+        reviewVerdict: results.REVIEW.RETURNED,
+        reviewAt: Date.now(),
+        returnReason: task.returnReason
+      });
+      const sr = safeSaveLedger(ledger);
+      if (!sr.ok) return fail(sr.error);
+      if (task.owner) members.markHandoff(task.owner, task.id, task.title);
+      returned = true;
+    }
+  }
+
+  tasks.applyPatch(task, {
+    annotationRounds: nextRounds,
+    returnReason: returnSummary.slice(0, 500)
+  });
+  saveProjects();
+  logger.record('段落批注打回', task.id + '（第 ' + round.round + ' 轮，' + round.annotations.length + ' 条批注）',
+    { taskId: task.id, member: task.owner, projectId: proj.id, workspace: task.workspace || 'shared', level: logger.LEVEL.ACTION });
+  return { ok: true, round, revisionPrompt, returned, status: task.status, task };
 });
 
 // ============ 云端队列面板与执行器管理 ============

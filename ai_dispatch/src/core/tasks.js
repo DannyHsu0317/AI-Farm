@@ -41,11 +41,13 @@ function taskTemplate(id, owner) {
     actualTier: '',
     estimatedCostUsd: 0,
     tokenUsage: null,
-    // 协作闭环：验收标准 / 执行方式 / 退回原因 / 审核轮次（旧数据缺省自动兼容）
+    // 协作闭环：验收标准 / 执行方式 / 退回原因 / 审核轮次 / 赛马历史 / 段落批注（旧数据缺省自动兼容）
     acceptance: '',
     execMode: '',
     returnReason: '',
     reviewCount: 0,
+    raceHistory: [],
+    annotationRounds: [],
     assignedAt: null,
     startedAt: null,
     finishedAt: null,
@@ -115,7 +117,8 @@ const PATCHABLE = new Set([
   'taskType', 'parentTaskId', 'dependsOn',
   'workspace', 'templateId',
   'modelTier', 'important', 'actualModel', 'actualProvider', 'actualTier', 'estimatedCostUsd', 'tokenUsage',
-  'acceptance', 'execMode', 'returnReason', 'reviewCount'
+  'acceptance', 'execMode', 'returnReason', 'reviewCount',
+  'raceHistory', 'annotationRounds'
 ]);
 
 function applyPatch(task, patch) {
