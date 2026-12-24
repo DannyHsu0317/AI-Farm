@@ -79,7 +79,7 @@ AI-Farm/
 
 ```powershell
 cd ai_dispatch
-npm test                 # 9 套单元测试共 485 项（core/monitor/server/routing/workspaces/advanced/executor/ipc-contract/e2e）
+npm test                 # 9 套单元测试共 608 项（core/monitor/server/routing/workspaces/advanced/executor/ipc-contract/e2e）
 npm start -- --remote-debugging-port=19230               # 另开终端后：
 npm run test:regression  # 117 项（需开发实例）
 npm run test:responsive  # 17 项（需开发实例）

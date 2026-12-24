@@ -30,11 +30,11 @@
                                                      └─ 用户数据：%APPDATA%\AI 调度台(-开发)\
 ```
 
-## 3. 当前进度（v1.10.0，2026-12-24，main @ c2ec29c）
+## 3. 当前进度（v1.10.0，2026-12-24，main @ 08d5af6）
 
-- 已实现并合并：动态 Agent 与自定义模型服务商；规则化智能调度中心；平台适配器目录；`ai-bootstrap.js`；云端任务队列（按成员令牌、多工作区、租约/释放、用量聚合）；Windows 轮询执行器（API 通道）；三档模型路由；多成员隔离与业务任务模板；任务独立工作目录、双模型赛马、逐段批注（IPC/数据通路）；桌面端已打包覆盖安装验证。
-- 测试基线：单元 9 套 485 / CDP regression 117 / responsive 17 / check_swift 0 错误。
-- 进行中：P0+P1 安全加固（分支 `fix/security-p0-p1`，合并前不部署 VPS）；`feat/workflow-loop` 待 rebase 单独 PR。P2：Electron 大版本升级、Git 历史处理决策、iOS 细节。
+- 已实现并合并：动态 Agent 与自定义模型服务商；规则化智能调度中心；平台适配器目录；`ai-bootstrap.js`；云端任务队列（按成员令牌、多工作区、租约/释放、用量聚合）；Windows 轮询执行器（API 通道）；三档模型路由；多成员隔离与通用任务模板；任务独立工作目录、双模型赛马、逐段批注（IPC/数据通路）；桌面端已打包覆盖安装验证。
+- 测试基线：单元 9 套 608 / CDP regression 117 / responsive 17 / check_swift 0 错误。
+- 已合并：P0+P1 安全加固与模板通用化（PR #4，main @ 08d5af6）；VPS 部署门禁解除，部署时仍须成员独立令牌 + HTTPS。进行中：`feat/onboarding-profile`（PR #5）待 rebase 到最新 main 并修复复核项；`feat/workflow-loop` 待 rebase 单独 PR。P2：Electron 大版本升级、Git 历史处理决策、iOS 细节。
 - 部分实现 / 受外部条件阻塞：模型真实调用（无 API Key）、执行器 GUI 通道未接线、iOS 真机编译签名、VPS 未部署。
 - 未实现：WorkBuddy 桌面窗口/截图/脚本执行、APNs 推送；不要伪造这些状态。
 
@@ -53,7 +53,7 @@
 
 ```powershell
 cd ai_dispatch
-npm test                                      # 9 套单元测试共 485 项
+npm test                                      # 9 套单元测试共 608 项
 $env:OPENSSL_BIN="<PortableGit>\usr\bin\openssl.exe"; node tests/monitor.test.js   # 131 项
 npm start -- --remote-debugging-port=19230    # 启动开发实例（另开终端）
 node tests/regression.test.js                 # 117 项，CDP 19230
