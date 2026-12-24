@@ -360,6 +360,25 @@ async function main() {
       updatedP1.outputDir === 'projects/P1_new/02_输出_可写',
       { gpt: updatedGpt.connection, p1: updatedP1 });
 
+    // merge 部分确认：确认的 sourceDir 与现有未确认 outputDir 重叠时拒绝该目录，不写进只读原件区
+    const overlapBundle = {
+      format: 'ai-dispatch-bundle', members: [],
+      projects: [{
+        id: 'p1', name: 'P1', root: 'projects/P1_new',
+        sourceDir: 'projects/P1_new/02_输出_可写', outputDir: 'projects/P1_new/05_新输出',
+        handoffDir: 'projects/P1_new/03_交接记录', pendingDir: 'projects/P1_new/04_待确认', tasks: []
+      }]
+    };
+    const impOverlap = await handlers.get('config:import')(trustedEvent, {
+      bundle: overlapBundle, mode: 'merge', confirmedFields: ['project:p1:sourceDir']
+    });
+    const p1AfterOverlap = (await handlers.get('data:load')(trustedEvent)).projects.projects.find(p => p.id === 'p1');
+    ok('merge 部分确认目录与现有目录重叠时拒绝且保留原值',
+      impOverlap.ok === true &&
+      p1AfterOverlap.sourceDir === 'projects/P1_new/01_原件_只读' &&
+      p1AfterOverlap.outputDir === 'projects/P1_new/02_输出_可写',
+      { p1: p1AfterOverlap, diff: impOverlap.sensitiveDiff });
+
     // PR #4 复核轮三（4）：probe:all 跳过停用成员（含停用的 WorkBuddy）
     await handlers.get('member:update')(trustedEvent, {
       name: 'StrDisabled', patch: { enabled: false, connection: { mode: 'manual', url: 'https://example.com', detail: 'sentinel' } }

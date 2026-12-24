@@ -159,6 +159,7 @@ struct ModelUsageResponse: Codable {
 
 struct CurrentTask: Codable, Equatable {
     let id: String
+    let projectId: String?
     let title: String?
     let status: String?
     let startedAt: Double?

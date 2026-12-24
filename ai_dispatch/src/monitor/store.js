@@ -442,6 +442,7 @@ class MonitorStore {
       taskStatus: hideCurrentTask ? config.TASK.IDLE : (v.status || ''),
       currentTask: (!hideCurrentTask && v.taskId) ? {
         id: v.taskId, title: v.taskTitle || '', status: v.status,
+        projectId: matchingCurr.length === 1 ? (matchingCurr[0].projectId || null) : null,
         startedAt: v.startedAt || null,
         elapsedSec: v.startedAt ? Math.max(0, Math.round((now - v.startedAt) / 1000)) : null
       } : null,

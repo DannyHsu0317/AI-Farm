@@ -374,7 +374,7 @@ struct AgentDetailView: View {
             SectionHeader(title: "当前任务")
             if let ct = a.currentTask {
                 NavigationLink {
-                    TaskDetailView(taskId: ct.id)
+                    TaskDetailView(taskId: ct.id, projectId: ct.projectId)
                 } label: {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 8) {

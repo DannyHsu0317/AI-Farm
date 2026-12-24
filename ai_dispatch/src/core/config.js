@@ -613,6 +613,33 @@ function importBundle(bundle, current, mode, opts) {
       for (const dk of confirmedProjDirs) {
         if (p[dk]) mergedProj[dk] = p[dk];
       }
+      // 对合并后的最终目录组合校验；违规时只回退造成违规的已确认目录
+      const overlap = (a, b) => a && b && (a === b || a.startsWith(b + '/') || b.startsWith(a + '/'));
+      for (let guard = 0; guard < 6; guard++) {
+        const root = mergedProj.root ? normSeg(mergedProj.root) : '';
+        const src = mergedProj.sourceDir ? normSeg(mergedProj.sourceDir) : '';
+        let culprit = null;
+        for (const wk of ['outputDir', 'handoffDir', 'pendingDir']) {
+          if (src && mergedProj[wk] && overlap(normSeg(mergedProj[wk]), src)) {
+            culprit = confirmedProjDirs.has(wk) && !confirmedProjDirs.has('sourceDir') ? wk
+              : confirmedProjDirs.has('sourceDir') ? 'sourceDir' : wk;
+            break;
+          }
+        }
+        if (!culprit && root) {
+          for (const ck of ['sourceDir', 'outputDir', 'handoffDir', 'pendingDir']) {
+            if (mergedProj[ck] && !normSeg(mergedProj[ck]).startsWith(root + '/')) {
+              culprit = confirmedProjDirs.has(ck) && !confirmedProjDirs.has('root') ? ck
+                : confirmedProjDirs.has('root') ? 'root' : ck;
+              break;
+            }
+          }
+        }
+        if (!culprit) break;
+        sensitiveDiff.push({ kind: `project.${culprit}`, key: `project:${p.id}:${culprit}`, name: p.name || p.id, value: p[culprit], action: 'rejected_cleared' });
+        mergedProj[culprit] = exProj[culprit];
+        confirmedProjDirs.delete(culprit);
+      }
       projects.projects[idx] = mergedProj;
     } else if (idx < 0) projects.projects.push(p);
   }
