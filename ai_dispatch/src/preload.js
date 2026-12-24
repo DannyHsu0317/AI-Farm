@@ -7,7 +7,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
   // 数据
-  load: () => ipcRenderer.invoke('data:load'),
+  load: opts => ipcRenderer.invoke('data:load', opts),
 
   // 配置
   saveMembers: m => ipcRenderer.invoke('members:save', m),
@@ -29,6 +29,7 @@ contextBridge.exposeInMainWorld('api', {
   splitTask: payload => ipcRenderer.invoke('task:split', payload),
   transferTask: payload => ipcRenderer.invoke('task:transfer', payload),
   retryTask: payload => ipcRenderer.invoke('task:retry', payload),
+  reopenTask: payload => ipcRenderer.invoke('task:reopen', payload),
   aggregateProject: () => ipcRenderer.invoke('project:aggregate'),
   schedulerGet: () => ipcRenderer.invoke('scheduler:get'),
   schedulerSave: patch => ipcRenderer.invoke('scheduler:save', patch),
@@ -37,18 +38,19 @@ contextBridge.exposeInMainWorld('api', {
   platformsAdd: raw => ipcRenderer.invoke('platforms:add', raw),
 
   // 交接与执行
-  handoffPrompt: (projectId, taskId, member) =>
-    ipcRenderer.invoke('handoff:prompt', { taskId, member }),
-  markHandoff: (projectId, taskId, member) =>
-    ipcRenderer.invoke('handoff:mark', { taskId, member }),
-  dispatch: (projectId, taskId, member, prompt) =>
-    ipcRenderer.invoke('member:dispatch', { taskId, member, prompt }),
+  handoffPrompt: (projectId, taskId, member, execMode, viewer) =>
+    ipcRenderer.invoke('handoff:prompt', { taskId, member, execMode, viewer }),
+  markHandoff: (projectId, taskId, member, execMode, viewer) =>
+    ipcRenderer.invoke('handoff:mark', { taskId, member, execMode, viewer }),
+  dispatch: (projectId, taskId, member, prompt, execMode, viewer) =>
+    ipcRenderer.invoke('member:dispatch', { taskId, member, prompt, execMode, viewer }),
+  workflowGet: (taskId, viewer) => ipcRenderer.invoke('workflow:get', { taskId, viewer }),
 
   // 结果
-  importResult: (projectId, taskId, member, content, outputPath, authRecord) =>
-    ipcRenderer.invoke('result:import', { taskId, member, content, outputPath, authRecord }),
-  review: (projectId, taskId, verdict) =>
-    ipcRenderer.invoke('result:review', { taskId, verdict }),
+  importResult: (projectId, taskId, member, content, outputPath, authRecord, viewer) =>
+    ipcRenderer.invoke('result:import', { taskId, member, content, outputPath, authRecord, viewer }),
+  review: (projectId, taskId, verdict, reason, viewer) =>
+    ipcRenderer.invoke('result:review', { taskId, verdict, reason, viewer }),
 
   // 文件与目录（经由本机能力接口）
   writeOutput: (projectId, relPath, content) =>

@@ -53,6 +53,10 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   console.log('--- 5. 交接状态流转（不得直接置运行中）---');
   const mr=await evalJS(`(async()=>{
     var d=await window.api.load();
+    var pre=d.projects.projects[0].tasks.find(function(x){return x.id==='T-001';});
+    if(pre && (pre.status==='已完成'||pre.status==='已取消'||pre.status==='失败')){
+      await window.api.reopenTask({taskId:'T-001', reason:'回归前置重置'});
+    }
     var r=await window.api.markHandoff(d.currentProjectId,'T-001','Antigravity');
     var d2=await window.api.load();
     var t=d2.projects.projects[0].tasks.find(function(x){return x.id==='T-001';});
@@ -360,9 +364,11 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
     var r2=await window.api.createTask({title:'依赖测试任务',device:'EQ-TEST-01',owner:'GPT',expect:'x',basis:'y',dependsOn:[id1],parentTaskId:id1,taskType:'analyze'});
     var id2=r2.task.id;
     var d=await window.api.updateTask('',id2,{status:'等待交接'});
-    // 取消的任务可重新派发：已取消 → 等待交接 → 已完成
-    await window.api.updateTask('',id1,{status:'等待交接'});
-    var fin=await window.api.updateTask('',id1,{status:'已完成'});
+    // 取消的任务可重新派发并经审核完成：已取消 → retry → 等待交接 → 导入结果 → 审核通过 → 已完成
+    await window.api.retryTask({ taskId: id1 });
+    await window.api.markHandoff('', id1, 'GPT');
+    await window.api.importResult('', id1, 'GPT', '依赖前置回归结论', '');
+    var fin=await window.api.review('', id1, '已确认');
     var d2=await window.api.updateTask('',id2,{status:'等待交接'});
     // 非法流转演示：等待交接 → 已取消（合法）→ 等待人工确认（非法）
     await window.api.updateTask('',id2,{status:'已取消'});
@@ -373,7 +379,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
     return JSON.stringify({
       cancel:t1.status, cancelledAt:!!t1.finishedAt,
       depBlocked:(d||{}).error||'', depOk:(d2||{}).ok===true,
-      reDispatchOk:(fin||{}).ok===true && fin.task.status==='已完成',
+      reDispatchOk:(fin||{}).ok===true && fin.status==='已完成',
       parent:(r2.task||{}).parentTaskId, type:(r2.task||{}).taskType,
       illegalBlocked:(ill||{}).error||''
     });

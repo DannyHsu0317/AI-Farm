@@ -210,3 +210,18 @@ docs/18 存在一处与实际配置不符的描述）。
 - 按第二轮外部复核意见完成 18 项边界加固与体验修复（监控跨项目键与成员过滤、服务端/执行器护栏与短租约心跳、桌面端本地模型开关/域名绑定/导入确认 UI/模板下拉与文案通用化），并补充对应回归测试。
 - 全量测试结果：单元 9 套共 603 通过 / 0 失败（core 206 / monitor 152 / server 109 / routing 20 / workspaces 40 / advanced 10 / executor 20 / ipc-contract 38 / e2e 8），CDP 回归 117 通过 / 0 失败，响应式 17 通过 / 0 失败，`ios/tools/check_swift.js` 0 错误 0 警告。
 - 提交推送至 PR #4（未合并、未部署），等待外部复核。
+
+## feat/workflow-loop rebase（2026-12-24）
+
+- **协作闭环嫁接**：基于 `origin/main`（`5e6c1ff`）完成 `feat/workflow-loop` rebase，保留 `main` 侧 sender 中央校验、工作区鉴权、通用模板与 `GUARDRAIL_RULES`、本地模板加载、成员 `enabled`/路由上限、导入确认与目录校验、中性命名；嫁接 `src/core/workflow.js`、`dispatch-ledger.json` 持久化幂等台账、交接上下文组装、result 回收进入「等待人工确认」与退回再派发、`pages.js` 协作入口；清理含本机路径/旧术语的临时交接文档。
+- **权限与边界加固**：`workflow:get`、`handoff:prompt`、`handoff:mark`、`member:dispatch`、`result:import`、`result:review` 统一经 sender 校验包装并校验工作区归属、停用状态与路由上限（普通 `member` 不可派发 `review` 档位）；`handoff:prompt` 与 `result:import` 对越界 `handoffDir` 硬拒绝，受控工作区/模板任务强制注入 `GUARDRAIL_RULES`。
+- **测试结果**：`npm test` 11 套共 674 通过 / 0 失败（core 229 / monitor 152 / server 109 / routing 20 / workspaces 40 / advanced 10 / executor 20 / ipc-contract 42 / e2e 8 / onboarding 27 / workflow 17）；CDP `regression.test.js` 117 通过 / 0 失败、`responsive.test.js` 17 通过 / 0 失败；`ios/tools/check_swift.js` 0 错误 0 警告。
+- **状态**：推送更新 `feat/workflow-loop` 并单开 PR 等待复核，未合并、未部署。
+
+## PR #6 workflow-loop 修复轮（2026-12-24）
+
+- **身份口径与视图过滤（第 1 项）**：明确桌面端 IPC 为单操作者本机可信模型，`payload.viewer` 仅用于本地 UI 工作区视图过滤与规则提示，不作多用户安全鉴权（真实隔离在云端队列/监控 Bearer 令牌）；`review` 档位校验补齐到 `handoff:prompt`、`handoff:mark`、`member:dispatch` 三路；`data:load` 支持可选 `viewer` 过滤 `workflow` 列表并返回台账异常字段 `ledgerError`。
+- **目录与状态门禁（第 2–4 项及小项）**：新增 `project.assertHandoffDirSafe`（拒空串与指向根目录），统一用于 `handoff:prompt`、`member:dispatch`（记台账前及 await 后）与 `result:import`，`results.importResult` 同步拒绝空值与根目录；防重范围覆盖 `已派发 + 待审核`；`handoff:mark` / `member:dispatch` / `result:import` 启用严格状态白名单（终态禁复活、未派发/待审核禁重复导入、拒绝空内容与成员不一致）；`result:review` 仅限「等待人工确认」且存在待审核台账条目；新增 `task:reopen` 用于显式重开终态；`task:update` 禁止未经 `result:review` 直达已完成；`closeActive` 关闭全部在途条目，截断超过 `MAX_ENTRIES` 时保留全部在途条目。
+- **台账 fail-closed 与并发复核（第 5–7 项）**：`loadLedger` 区分文件缺失与解析/schema 非法，损坏时改名备份并落 `.quarantine` 隔离标记，持续拒绝派发与覆盖写；`member:dispatch` 在 `await` 后重读项目/任务/台账并核验负责人与 `attempt` 一致，冲突或任务已删除时丢弃结果且不写旧快照/不复活孤儿台账；`task:update` 改 `owner` 在存在在途派发或活跃状态时拒绝并引导走 `task:transfer`，渲染层智能指派与工作台返工入口同步对齐。
+- **测试结果**：`npm test` 11 套共 693 通过 / 0 失败（core 229 / monitor 152 / server 109 / routing 20 / workspaces 40 / advanced 10 / executor 20 / ipc-contract 42 / e2e 8 / onboarding 27 / workflow 36）；CDP `regression.test.js` 117 通过 / 0 失败；`ios/tools/check_swift.js` 0 错误 0 警告。
+- **状态**：提交推送更新 PR #6，未合并、未部署。

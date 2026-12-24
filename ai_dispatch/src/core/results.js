@@ -29,7 +29,15 @@ const REVIEW = {
  * 返回 { ok, file, outputPath, status, error }
  */
 function importResult(project, task, memberName, content, outputPath, baseDir) {
-  const handoffDir = path.resolve(baseDir, project.handoffDir);
+  const rawHandoff = project && project.handoffDir != null ? String(project.handoffDir).trim() : '';
+  if (!rawHandoff) {
+    return { ok: false, error: '项目交接目录（handoffDir）不能为空，已拒绝写入' };
+  }
+  const base = path.resolve(baseDir || '');
+  const handoffDir = path.resolve(base, rawHandoff);
+  if (handoffDir === base) {
+    return { ok: false, error: '项目交接目录不能指向数据根目录，已拒绝写入' };
+  }
   try {
     if (!fs.existsSync(handoffDir)) fs.mkdirSync(handoffDir, { recursive: true });
     const safeTaskId = sanitizeFileSegment(task && task.id, 'task');
@@ -57,6 +65,7 @@ function importResult(project, task, memberName, content, outputPath, baseDir) {
       output: outputPath || '',
       status: TASK.CONFIRM,
       finishedAt: Date.now(),
+      returnReason: '',
       log: '结果已回收，等待人工确认'
     });
     return {
@@ -73,16 +82,27 @@ function importResult(project, task, memberName, content, outputPath, baseDir) {
 /**
  * 审核动作。
  * 通过 → 审核状态「已确认」且任务状态「已完成」
- * 退回 → 审核状态「待确认」，任务回到「等待交接」等待返工
+ * 退回 → 审核状态「待确认」，任务回到「等待交接」等待返工；
+ *        退回原因写入 returnReason，供下一轮交接提示词携带。
  */
-function applyReview(task, verdict) {
+function applyReview(task, verdict, opts) {
+  const o = opts || {};
   if (verdict === REVIEW.APPROVED) {
-    applyPatch(task, { review: REVIEW.APPROVED, status: TASK.DONE });
+    task.reviewCount = (task.reviewCount || 0) + 1;
+    applyPatch(task, {
+      review: REVIEW.APPROVED, status: TASK.DONE,
+      returnReason: '', log: '审核通过，任务已完成'
+    });
     return { ok: true, review: task.review, status: task.status };
   }
   if (verdict === REVIEW.RETURNED) {
-    applyPatch(task, { review: REVIEW.PENDING, status: TASK.HANDOFF });
-    return { ok: true, review: task.review, status: task.status };
+    task.reviewCount = (task.reviewCount || 0) + 1;
+    applyPatch(task, {
+      review: REVIEW.PENDING, status: TASK.HANDOFF,
+      returnReason: String(o.reason || '审核退回，请按验收标准返工').slice(0, 500),
+      log: '审核退回，等待返工'
+    });
+    return { ok: true, review: task.review, status: task.status, returnReason: task.returnReason };
   }
   return { ok: false, error: '未知的审核结论：' + verdict };
 }
