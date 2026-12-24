@@ -2,8 +2,9 @@
 //
 // 职责：
 //   1. 解析数据目录、配置文件位置（默认 %APPDATA%\AI 调度台\monitor\config.json）
-//   2. 首次启动自动生成访问令牌（不写死任何密钥）
-//   3. 计算监听地址（默认仅回环 + Tailscale + 局域网私有地址，不监听公网网卡）
+//   2. 支持每成员独立令牌（tokens 数组：{ token, memberId, accessRole, workspace }）；
+//      保留旧版单 token 兼容为 admin 并打印迁移警告
+//   3. 计算监听地址（--insecure 强制仅绑定 127.0.0.1；0.0.0.0 或公网地址需显式确认）
 //   4. 校验 TLS 证书：启用 TLS 但缺证书时明确报错，绝不降级为明文
 'use strict';
 
@@ -13,6 +14,13 @@ const os = require('os');
 const crypto = require('crypto');
 
 const DEFAULT_PORT = 8443;
+const MIN_TOKEN_LENGTH = 32;
+const VALID_ROLES = new Set(['admin', 'member']);
+const VALID_WORKSPACES = new Set(['engineering', 'accounting', 'shared']);
+
+function tryChmod(file, mode) {
+  try { fs.chmodSync(file, mode); } catch (e) { /* ignore on Windows */ }
+}
 
 /** 默认用户数据目录（与调度台一致：安装版 %APPDATA%\AI 调度台） */
 function defaultUserDataDir() {
@@ -25,13 +33,21 @@ function defaultUserDataDir() {
   return path.join(os.homedir(), '.ai-dispatch');
 }
 
-/** 默认配置模板（首次运行写入磁盘） */
+/** 默认配置模板（首次运行写入磁盘，mode 0600） */
 function defaultConfig() {
   return {
-    _说明: 'AI Farm Monitor 只读监控服务配置。token 为访问令牌，请勿外泄；修改后需重启服务。',
+    _说明: 'AI Farm Monitor 只读监控服务配置。推荐使用 tokens 数组按成员签发独立令牌；修改后需重启服务。',
     port: DEFAULT_PORT,
     bind: 'auto',
-    token: crypto.randomBytes(24).toString('hex'),
+    allowPublicBind: false,
+    tokens: [
+      {
+        token: crypto.randomBytes(24).toString('hex'),
+        memberId: 'admin',
+        accessRole: 'admin',
+        workspace: 'shared'
+      }
+    ],
     tls: {
       enabled: true,
       certFile: 'certs/server.crt',
@@ -80,7 +96,7 @@ function listIPv4() {
 /**
  * 解析监听地址：
  *   'auto'（默认）→ 127.0.0.1 + 所有 Tailscale 地址 + 所有局域网私有地址
- *   显式字符串 / 数组 → 按给定地址监听（允许 0.0.0.0，但由调用方给出警告）
+ *   显式字符串 / 数组 → 按给定地址监听（0.0.0.0 或公网地址由调用方强制确认）
  */
 function resolveBind(bind, nics) {
   const list = nics || listIPv4();
@@ -103,9 +119,81 @@ function resolveBind(bind, nics) {
   return ips.length ? ips : ['127.0.0.1'];
 }
 
+function validateBindSafety(bindList, opts) {
+  const o = opts || {};
+  const list = Array.isArray(bindList) ? bindList : [];
+  if (o.insecure) {
+    return ['127.0.0.1'];
+  }
+  const risky = list.filter(ip => ip === '0.0.0.0' || classifyAddress(ip) === 'other');
+  if (risky.length > 0 && !o.allowPublicBind) {
+    throw new Error(
+      '拒绝绑定通配或公网地址（' + risky.join(', ') + '）；' +
+      '建议仅绑定 127.0.0.1 / Tailscale / 局域网地址。' +
+      '如确需监听，请显式传入 --allow-public-bind 或在配置中设置 allowPublicBind: true'
+    );
+  }
+  return list;
+}
+
+/**
+ * 解析 tokens 数组与兼容的旧版单 token，强制最小长度 32 字符。
+ */
+function resolveTokenEntries(cfg, configPath) {
+  const entries = [];
+  const warnings = [];
+  const seen = new Set();
+
+  function addEntry(item, label, isLegacy) {
+    const tok = String((item && item.token) || '').trim();
+    if (!tok) throw new Error(`令牌配置无效（${label}）：token 不能为空`);
+    if (tok.length < MIN_TOKEN_LENGTH) {
+      throw new Error(`访问令牌过短（${label}，至少 ${MIN_TOKEN_LENGTH} 个字符），请修改 ${configPath || 'config.json'}`);
+    }
+    const digestHex = crypto.createHash('sha256').update(tok, 'utf8').digest('hex');
+    if (seen.has(digestHex)) {
+      throw new Error(`令牌配置冲突（${label}）：存在重复的令牌`);
+    }
+    const memberId = String((item && item.memberId) || (isLegacy ? 'admin' : '')).trim();
+    if (!memberId) throw new Error(`令牌配置无效（${label}）：缺少 memberId`);
+    const rawRole = String((item && item.accessRole) || '').trim().toLowerCase();
+    const accessRole = VALID_ROLES.has(rawRole) ? rawRole : 'member';
+    const rawWs = String((item && item.workspace) || 'shared').trim().toLowerCase();
+    if (!VALID_WORKSPACES.has(rawWs)) {
+      throw new Error(`令牌配置无效（${label}）：workspace 必须是 engineering、accounting 或 shared`);
+    }
+    seen.add(digestHex);
+    entries.push({
+      token: tok,
+      digest: Buffer.from(digestHex, 'hex'),
+      principal: Object.freeze({ memberId, accessRole, workspace: rawWs, legacy: !!isLegacy })
+    });
+  }
+
+  if (Array.isArray(cfg.tokens) && cfg.tokens.length > 0) {
+    for (let i = 0; i < cfg.tokens.length; i++) {
+      addEntry(cfg.tokens[i], `tokens[${i}]`, false);
+    }
+  }
+
+  if (cfg.token) {
+    const legacyTok = String(cfg.token).trim();
+    const legacyHex = crypto.createHash('sha256').update(legacyTok, 'utf8').digest('hex');
+    if (!seen.has(legacyHex)) {
+      addEntry({ token: legacyTok, memberId: 'admin', accessRole: 'admin', workspace: 'shared' }, 'legacy token', true);
+      warnings.push('检测到旧版单 token 配置（映射为 admin）。建议迁移至 tokens 数组按成员签发独立令牌后移除 token 字段。');
+    }
+  }
+
+  if (entries.length === 0) {
+    throw new Error('监控服务缺少访问令牌配置（请在 tokens 数组中配置至少一个成员令牌）');
+  }
+  return { entries, warnings };
+}
+
 /**
  * 载入或创建配置。
- * opts: { configPath, userDataDir, port, bind, insecure, cert, key }
+ * opts: { configPath, userDataDir, port, bind, insecure, cert, key, allowPublicBind }
  */
 function loadConfig(opts) {
   const o = opts || {};
@@ -123,37 +211,47 @@ function loadConfig(opts) {
   } else {
     cfg = defaultConfig();
     created = true;
-    fs.mkdirSync(path.dirname(configPath), { recursive: true });
-    fs.writeFileSync(configPath, JSON.stringify(cfg, null, 2), 'utf8');
+    fs.mkdirSync(path.dirname(configPath), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(configPath, JSON.stringify(cfg, null, 2), { encoding: 'utf8', mode: 0o600 });
+    tryChmod(configPath, 0o600);
   }
 
-  // 补齐缺省字段（兼容旧配置）
+  // 补齐缺省字段（兼容旧配置，不覆盖已有 token / tokens）
   const def = defaultConfig();
   for (const k of Object.keys(def)) {
+    if (k === 'tokens') continue;
     if (cfg[k] === undefined) cfg[k] = def[k];
   }
   if (!cfg.tls || typeof cfg.tls !== 'object') cfg.tls = def.tls;
   if (cfg.tls.enabled === undefined) cfg.tls.enabled = true;
-  if (!cfg.token) cfg.token = crypto.randomBytes(24).toString('hex');
-  if (process.env.AIFARM_MONITOR_TOKEN) cfg.token = process.env.AIFARM_MONITOR_TOKEN;
+  if (!cfg.token && (!Array.isArray(cfg.tokens) || cfg.tokens.length === 0)) {
+    cfg.tokens = def.tokens;
+  }
+  if (process.env.AIFARM_MONITOR_TOKEN) {
+    cfg.token = process.env.AIFARM_MONITOR_TOKEN;
+  }
 
   // 命令行覆盖
   if (o.port !== undefined && o.port !== null) cfg.port = Number(o.port);
   if (o.bind !== undefined && o.bind !== null) cfg.bind = o.bind;
   if (o.cert) { cfg.tls.certFile = o.cert; cfg.tls.enabled = true; }
   if (o.key) cfg.tls.keyFile = o.key;
-  if (o.insecure) { cfg.tls.enabled = false; cfg.allowInsecureHttp = true; }
+  if (o.insecure) { cfg.tls.enabled = false; cfg.allowInsecureHttp = true; cfg.bind = '127.0.0.1'; }
+  if (o.allowPublicBind === true) cfg.allowPublicBind = true;
 
   if (!Number.isInteger(cfg.port) || cfg.port < 0 || cfg.port > 65535) {
     throw new Error('端口配置无效：' + cfg.port);
   }
-  cfg.token = String(cfg.token);
-  if (cfg.token.length < 16) {
-    throw new Error('访问令牌过短（至少 16 个字符），请修改 ' + configPath + ' 中的 token');
+
+  const resolvedTokens = resolveTokenEntries(cfg, configPath);
+  if (!cfg.token && resolvedTokens.entries[0]) {
+    cfg.token = resolvedTokens.entries[0].token;
   }
 
   return {
     config: cfg,
+    tokenEntries: resolvedTokens.entries,
+    warnings: resolvedTokens.warnings,
     configPath: configPath,
     monitorDir: path.dirname(configPath),
     userDataDir: userDataDir,
@@ -171,7 +269,6 @@ function resolveMonitorFile(monitorDir, file) {
 
 /**
  * 读取 TLS 证书。
- * 返回 { enabled, key, cert, certPath, keyPath, fingerprint256, subject, validTo, san }
  * 启用 TLS 但证书缺失/损坏时抛错（code = NO_CERT / BAD_CERT），不静默降级。
  */
 function loadTls(cfg, monitorDir) {
@@ -192,13 +289,9 @@ function loadTls(cfg, monitorDir) {
       '  证书路径：' + certPath + '\n' +
       '  私钥路径：' + keyPath + '\n' +
       '  解决方式（任选其一）：\n' +
-      '    1) 生成本机自签名证书（Tailscale IP + 局域网 IP 自动写入 SAN）：\n' +
-      '         node scripts/monitor-cert.js\n' +
-      '       然后把 certs/server.crt 安装到 iPhone 并在「证书信任设置」中开启完全信任；\n' +
-      '    2) 使用 Tailscale 官方证书（需在 Tailscale 管理后台开启 HTTPS）：\n' +
-      '         tailscale cert <主机名>.<tailnet>.ts.net\n' +
-      '       把生成的 .crt / .key 路径填到 config.json 的 tls.certFile / tls.keyFile；\n' +
-      '    3) 仅本机调试：node src/monitor/server.js --insecure（明文 HTTP，勿用于跨设备）');
+      '    1) 生成本机自签名证书：node scripts/monitor-cert.js\n' +
+      '    2) 使用 Tailscale 官方证书：tailscale cert <主机名>.<tailnet>.ts.net\n' +
+      '    3) 仅本机调试：node src/monitor/server.js --insecure（强制仅绑 127.0.0.1）');
     e.code = 'NO_CERT';
     throw e;
   }
@@ -224,6 +317,6 @@ function loadTls(cfg, monitorDir) {
 }
 
 module.exports = {
-  DEFAULT_PORT, defaultUserDataDir, defaultConfig, isIPv4, classifyAddress,
-  listIPv4, resolveBind, loadConfig, loadTls, resolveMonitorFile
+  DEFAULT_PORT, MIN_TOKEN_LENGTH, defaultUserDataDir, defaultConfig, isIPv4, classifyAddress,
+  listIPv4, resolveBind, validateBindSafety, resolveTokenEntries, loadConfig, loadTls, resolveMonitorFile
 };

@@ -199,6 +199,33 @@ class MonitorStore {
     return this._readCore().names;
   }
 
+  _isAdmin(viewer) {
+    return !!(viewer && viewer.accessRole === 'admin');
+  }
+
+  _visibleTasks(st, viewer) {
+    if (!viewer) return st.tasks;
+    if (this._isAdmin(viewer)) return st.tasks;
+    return st.tasks.filter(t => workspacesMod.canAccessWorkspace(viewer, t.workspace));
+  }
+
+  _canAccessEntry(entry, taskWsMap, viewer) {
+    if (!viewer || this._isAdmin(viewer)) return true;
+    const tid = entry && entry.taskId ? String(entry.taskId).trim() : '';
+    if (tid && taskWsMap.has(tid)) {
+      return workspacesMod.canAccessWorkspace(viewer, taskWsMap.get(tid));
+    }
+    const msg = String((entry && (entry.message || entry.content)) || '');
+    const m = /#([A-Za-z0-9_-]+)/.exec(msg);
+    if (m && taskWsMap.has(m[1])) {
+      return workspacesMod.canAccessWorkspace(viewer, taskWsMap.get(m[1]));
+    }
+    if (entry && entry.workspace) {
+      return workspacesMod.canAccessWorkspace(viewer, entry.workspace);
+    }
+    return true;
+  }
+
   // ---------- 调度台心跳 / 进程检测 ----------
   _readHeartbeat() {
     const hb = readJSON(this.heartbeatFile, null);
@@ -341,10 +368,13 @@ class MonitorStore {
   }
 
   // ---------- 成员视图 ----------
-  _agentView(st, name, now) {
+  _agentView(st, name, now, viewer) {
     const v = st.views[name] || {};
     const m = st.members[name] || {};
-    const mine = st.tasks.filter(t => t.owner === name);
+    const visible = this._visibleTasks(st, viewer);
+    const mine = visible.filter(t => t.owner === name);
+    const hideCurrentTask = viewer && !this._isAdmin(viewer) && v.taskId &&
+      !visible.some(t => t.id === v.taskId);
 
     let hbAt = 0, hbSource = '无';
     for (const t of mine) {
@@ -385,8 +415,8 @@ class MonitorStore {
       webUrl: v.webUrl || '',
 
       agentState: v.agentState || '',
-      taskStatus: v.status || '',
-      currentTask: v.taskId ? {
+      taskStatus: hideCurrentTask ? config.TASK.IDLE : (v.status || ''),
+      currentTask: (!hideCurrentTask && v.taskId) ? {
         id: v.taskId, title: v.taskTitle || '', status: v.status,
         startedAt: v.startedAt || null,
         elapsedSec: v.startedAt ? Math.max(0, Math.round((now - v.startedAt) / 1000)) : null
@@ -414,10 +444,10 @@ class MonitorStore {
     };
   }
 
-  async agents() {
+  async agents(viewer) {
     const st = this._readCore();
     const now = Date.now();
-    const items = st.names.map(n => this._agentView(st, n, now));
+    const items = st.names.map(n => this._agentView(st, n, now, viewer));
     const counts = {
       total: items.length,
       online: items.filter(a => a.agentState === config.AGENT_STATE.ONLINE || a.agentState === config.AGENT_STATE.EXECUTING || a.agentState === config.AGENT_STATE.WAITING_AUTH).length,
@@ -434,11 +464,12 @@ class MonitorStore {
    * 统一 Agent Adapter 视图（v1 API）。
    * 三态状态分离：模型服务 / 平台连接 / 执行环境，全部按配置与任务记录如实推导。
    */
-  async adapters() {
+  async adapters(viewer) {
     const st = this._readCore();
     const now = Date.now();
-    const agentsRes = await this.agents();
+    const agentsRes = await this.agents(viewer);
     const views = agentsRes.items;
+    const visible = this._visibleTasks(st, viewer);
     const runtimeByName = {};
     for (const v of views) {
       runtimeByName[v.name] = {
@@ -452,7 +483,7 @@ class MonitorStore {
     }
     return st.names.map(n => agentsMod.buildAgentView(n, st.members[n], {
       stats: st.stats,
-      tasks: st.tasks,
+      tasks: visible,
       taskHistory: {},
       records: {},
       modelProbe: null,
@@ -462,8 +493,8 @@ class MonitorStore {
   }
 
   /** 按 agentId 或名称取单个 adapter 视图 */
-  async agentById(idOrName) {
-    const list = await this.adapters();
+  async agentById(idOrName, viewer) {
+    const list = await this.adapters(viewer);
     const key = String(idOrName || '');
     return list.find(a => a.agentId === key || a.displayName === key) || null;
   }
@@ -508,7 +539,7 @@ class MonitorStore {
     });
   }
 
-  async tasks(query) {
+  async tasks(query, viewerOverride) {
     const q = query || {};
     const st = this._readCore();
     const now = Date.now();
@@ -516,16 +547,17 @@ class MonitorStore {
     const agent = q.agent && q.agent !== '全部' ? q.agent : '';
     const projectId = q.projectId || '';
     const workspace = q.workspace && q.workspace !== '全部' ? q.workspace : '';
-    const viewer = (q.viewerRole || q.viewerWorkspace)
+    // 服务端传入的 viewerOverride 始终优先；若未传且测试直接调用，才接受 query.viewerRole/viewerWorkspace
+    const viewer = viewerOverride || ((q.viewerRole || q.viewerWorkspace)
       ? { accessRole: q.viewerRole || 'member', workspace: q.viewerWorkspace || 'shared' }
-      : null;
+      : null);
+    const visible = this._visibleTasks(st, viewer);
     const kw = String(q.q || '').trim().toLowerCase();
-    let list = st.tasks.filter(t => {
+    let list = visible.filter(t => {
       if (status && t.status !== status) return false;
       if (agent && t.owner !== agent) return false;
       if (projectId && t.projectId !== projectId) return false;
       if (workspace && workspacesMod.normalizeWorkspace(t.workspace) !== workspacesMod.normalizeWorkspace(workspace)) return false;
-      if (viewer && !workspacesMod.canAccessWorkspace(viewer, t.workspace)) return false;
       if (kw) {
         const hay = [t.id, t.title, t.device, t.owner, t.expect].join(' ').toLowerCase();
         if (hay.indexOf(kw) < 0) return false;
@@ -540,7 +572,7 @@ class MonitorStore {
     const items = list.slice((page - 1) * pageSize, page * pageSize).map(t => this._taskView(t, now));
     return {
       serverTime: now, items: items, page: page, pageSize: pageSize, total: total, totalPages: totalPages,
-      counts: tasksMod.summarize(st.tasks), projectId: projectId
+      counts: tasksMod.summarize(visible), projectId: projectId
     };
   }
 
@@ -548,11 +580,14 @@ class MonitorStore {
     return st.history.filter(e => e && e.taskId === taskId);
   }
 
-  async taskDetail(id) {
+  async taskDetail(id, viewer) {
     const st = this._readCore();
     const now = Date.now();
     const t = st.tasks.find(x => x.id === id);
     if (!t) return null;
+    if (viewer && !this._isAdmin(viewer) && !workspacesMod.canAccessWorkspace(viewer, t.workspace)) {
+      return { forbidden: true };
+    }
     const proj = st.projects.find(p => p.id === t.projectId) || {};
     const events = this._historyForTask(st, id)
       .slice().sort((a, b) => (a.at || 0) - (b.at || 0));
@@ -698,8 +733,11 @@ class MonitorStore {
     return merged;
   }
 
-  async logs(query) {
+  async logs(query, viewer) {
     const q = query || {};
+    const st = this._readCore();
+    const taskWsMap = new Map();
+    for (const t of st.tasks) taskWsMap.set(t.id, t.workspace || 'shared');
     const all = this._readLogEntries();
     const agent = q.agent && q.agent !== '全部' ? q.agent : '';
     const taskId = q.taskId || '';
@@ -707,6 +745,7 @@ class MonitorStore {
     const category = q.category || '';
     const limit = Math.max(1, Math.min(200, Number(q.limit) || 50));
     const matched = all.filter(e => {
+      if (!this._canAccessEntry(e, taskWsMap, viewer)) return false;
       if (agent && e.agent !== agent) return false;
       if (taskId && e.taskId !== taskId) return false;
       if (level && e.level !== level) return false;
@@ -734,13 +773,17 @@ class MonitorStore {
     };
   }
 
-  /** WebSocket 增量日志：返回 (ts, id) 之后的新条目（升序） */
-  logsAfter(cursor, limit) {
+  /** WebSocket 增量日志：返回 (ts, id) 之后的新条目（升序，支持按 viewer 过滤） */
+  logsAfter(cursor, limit, viewer) {
     const c = cursor || { ts: 0, id: '' };
+    const st = this._readCore();
+    const taskWsMap = new Map();
+    for (const t of st.tasks) taskWsMap.set(t.id, t.workspace || 'shared');
     const all = this._readLogEntries();
     const out = [];
     for (const e of all) {
       if (e.ts > c.ts || (e.ts === c.ts && e.id > c.id)) {
+        if (!this._canAccessEntry(e, taskWsMap, viewer)) continue;
         out.push(e);
         if (out.length >= (limit || 100)) break;
       }
@@ -755,9 +798,11 @@ class MonitorStore {
   }
 
   // ---------- 历史 ----------
-  async history(query) {
+  async history(query, viewer) {
     const q = query || {};
     const st = this._readCore();
+    const taskWsMap = new Map();
+    for (const t of st.tasks) taskWsMap.set(t.id, t.workspace || 'shared');
     const agent = (q.agent && q.agent !== '全部' ? q.agent : '') || q.member || '';
     const taskId = q.taskId || '';
     const type = q.type && q.type !== '全部' ? q.type : '';
@@ -768,6 +813,7 @@ class MonitorStore {
       type: e.type || '', content: e.content || '', level: e.level || '', member: e.member || '',
       taskId: e.taskId || '', projectId: e.projectId || ''
     })).filter(e => {
+      if (!this._canAccessEntry(e, taskWsMap, viewer)) return false;
       if (agent && e.member !== agent) return false;
       if (taskId && e.taskId !== taskId) return false;
       if (type && e.type !== type) return false;
@@ -849,13 +895,14 @@ class MonitorStore {
     return out;
   }
 
-  async results(query) {
+  async results(query, viewer) {
     const q = query || {};
     const st = this._readCore();
+    const visible = this._visibleTasks(st, viewer);
     const status = q.status && q.status !== '全部' ? q.status : '';
     const agent = q.agent && q.agent !== '全部' ? q.agent : '';
     const kw = String(q.q || '').trim().toLowerCase();
-    const list = st.tasks.filter(t => {
+    const list = visible.filter(t => {
       const hasResult = t.status === config.TASK.DONE || t.status === config.TASK.FAILED ||
         (t.output && String(t.output).trim()) || t.review === '已确认';
       if (!hasResult) return false;
@@ -899,18 +946,18 @@ class MonitorStore {
       });
     }
     const counts = {
-      done: st.tasks.filter(t => t.status === config.TASK.DONE).length,
-      failed: st.tasks.filter(t => t.status === config.TASK.FAILED).length,
-      withOutput: st.tasks.filter(t => t.output && String(t.output).trim()).length
+      done: visible.filter(t => t.status === config.TASK.DONE).length,
+      failed: visible.filter(t => t.status === config.TASK.FAILED).length,
+      withOutput: visible.filter(t => t.output && String(t.output).trim()).length
     };
     return { serverTime: Date.now(), items: items, page: page, pageSize: pageSize, total: total, totalPages: totalPages, counts: counts };
   }
 
   /**
    * 只读预览项目内文件。
-   * 仅允许 02_输出_可写 / 03_交接记录 / 04_待确认 三个目录，拒绝绝对路径、.. 穿越与符号链接逃逸。
+   * 仅允许 02_输出_可写 / 03_交接记录 / 04_待确认 三个目录，拒绝绝对路径、.. 穿越、符号链接逃逸及跨工作区访问。
    */
-  filePreview(projectId, rel) {
+  filePreview(projectId, rel, viewer) {
     const st = this._readCore();
     const proj = st.projects.find(p => p.id === projectId);
     if (!proj) return { status: 404, body: { ok: false, error: '项目不存在：' + projectId } };
@@ -921,6 +968,19 @@ class MonitorStore {
     const norm = raw.replace(/\\/g, '/');
     if (norm.split('/').some(seg => seg === '..')) {
       return { status: 403, body: { ok: false, error: '拒绝访问：路径不允许包含 ..' } };
+    }
+    if (viewer && !this._isAdmin(viewer)) {
+      const projTasks = proj.tasks || [];
+      const baseName = path.basename(norm);
+      const matchedTask = projTasks.find(t =>
+        t.id && (baseName.indexOf(t.id + '_') === 0 || baseName.indexOf(t.id + '-') === 0 || norm.indexOf('/' + t.id + '/') >= 0)
+      );
+      if (matchedTask && !workspacesMod.canAccessWorkspace(viewer, matchedTask.workspace)) {
+        return { status: 403, body: { ok: false, error: '拒绝访问：无权查看其他工作区的文件' } };
+      }
+      if (!matchedTask && projTasks.length > 0 && !projTasks.some(t => workspacesMod.canAccessWorkspace(viewer, t.workspace))) {
+        return { status: 403, body: { ok: false, error: '拒绝访问：无权查看该项目文件' } };
+      }
     }
     const allowed = this._projectDirs(proj);
     const candidate = path.resolve(this.userDataDir, proj.root || '', norm);
@@ -981,16 +1041,17 @@ class MonitorStore {
     return { dataUpdatedAt: dataUpdatedAt || null, dataAgeSec: dataAgeSec, stale: stale, staleThresholdSec: this.staleDataSec };
   }
 
-  async overview() {
+  async overview(viewer) {
     const st = this._readCore();
     const now = Date.now();
     const dispatch = await this.dispatchStatus();
     const fresh = this._freshness(st, dispatch, now);
-    const agentsRes = await this.agents();
-    const counts = tasksMod.summarize(st.tasks);
+    const agentsRes = await this.agents(viewer);
+    const visible = this._visibleTasks(st, viewer);
+    const counts = tasksMod.summarize(visible);
     const dayStart = startOfToday(now);
     let todayCompleted = 0;
-    for (const t of st.tasks) {
+    for (const t of visible) {
       if (t.status === config.TASK.DONE) {
         const ts = t.finishedAt || t.updatedAt || 0;
         if (ts >= dayStart && ts <= now) todayCompleted++;
@@ -1036,14 +1097,14 @@ class MonitorStore {
   }
 
   // ---------- 系统健康 ----------
-  async system() {
+  async system(viewer) {
     const st = this._readCore();
     const now = Date.now();
     this._sampleCpu();
     const dispatch = await this.dispatchStatus();
     const ts = await this.tailscaleStatus();
     const fresh = this._freshness(st, dispatch, now);
-    const agentsRes = await this.agents();
+    const agentsRes = await this.agents(viewer);
     const totalMem = os.totalmem(), freeMem = os.freemem();
     let disk = null;
     try {
@@ -1095,18 +1156,19 @@ class MonitorStore {
   }
 
   // ---------- 快照（WebSocket 全量同步 & 变更检测） ----------
-  async snapshot() {
-    const overview = await this.overview();
-    const agents = await this.agents();
-    const tasks = await this.tasks({ page: 1, pageSize: 100 });
-    // 快照包含全部任务（上限 500），超过时如实标注
+  async snapshot(viewer) {
+    const overview = await this.overview(viewer);
+    const agents = await this.agents(viewer);
+    const tasks = await this.tasks({ page: 1, pageSize: 100 }, viewer);
+    // 快照包含全部可见任务（上限 500），超过时如实标注
     let allTasks = tasks.items;
     if (tasks.total > tasks.pageSize) {
       const st = this._readCore();
+      const visible = this._visibleTasks(st, viewer);
       const now = Date.now();
-      allTasks = this._sortTasks(st.tasks, 'updatedAt').slice(0, 500).map(t => this._taskView(t, now));
+      allTasks = this._sortTasks(visible, 'updatedAt').slice(0, 500).map(t => this._taskView(t, now));
     }
-    const system = await this.system();
+    const system = await this.system(viewer);
     return {
       serverTime: Date.now(),
       overview: overview,
