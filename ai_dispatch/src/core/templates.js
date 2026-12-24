@@ -6,7 +6,19 @@
 //   3. 发现异常只标注不自动修正
 'use strict';
 
+const fs = require('fs');
+const path = require('path');
 const { WORKSPACE, canAccessWorkspace } = require('./workspaces');
+
+const LOCAL_TEMPLATES_FILE = 'templates.local.json';
+const MAX_LOCAL_TEMPLATES_BYTES = 256 * 1024;
+const MAX_LOCAL_TEMPLATES = 50;
+const MAX_LIST_ITEMS = 100;
+const MAX_ITEM_TEXT_LEN = 300;
+const MAX_NAME_LEN = 80;
+const MAX_DESC_LEN = 500;
+const MAX_OUTPUT_FMT_LEN = 400;
+const MAX_GUARDRAILS = 20;
 
 const GUARDRAIL_RULES = Object.freeze([
   '所有关键数据必须可追溯到原始文件位置',
@@ -118,22 +130,140 @@ function resolveTemplateId(templateId) {
     : id;
 }
 
-function getTemplate(templateId) {
+const BUILTIN_IDS = new Set(TEMPLATES.map(t => t.id));
+
+function sanitizeChecklistArray(rawArr, fieldName) {
+  if (!Array.isArray(rawArr)) return [];
+  const out = [];
+  for (const el of rawArr.slice(0, MAX_LIST_ITEMS)) {
+    if (typeof el === 'string') {
+      const s = el.trim().slice(0, MAX_ITEM_TEXT_LEN);
+      if (s) out.push(s);
+    } else if (el && typeof el === 'object' && !Array.isArray(el)) {
+      const title = String(el.title || el.name || '').trim().slice(0, MAX_ITEM_TEXT_LEN);
+      if (!title) continue;
+      if (fieldName === 'items') {
+        out.push({
+          index: Number.isInteger(el.index) ? el.index : out.length + 1,
+          title,
+          status: String(el.status || '待提供').trim().slice(0, 40),
+          sourceRef: String(el.sourceRef || '').trim().slice(0, MAX_ITEM_TEXT_LEN),
+          note: String(el.note || '').trim().slice(0, MAX_ITEM_TEXT_LEN)
+        });
+      } else {
+        out.push({
+          id: String(el.id || `item-${out.length + 1}`).trim().slice(0, 64),
+          title,
+          description: String(el.description || '').trim().slice(0, MAX_ITEM_TEXT_LEN)
+        });
+      }
+    }
+  }
+  return out;
+}
+
+function appendOnlyGuardrails(rawGuardrails) {
+  // 护栏只能追加不能替换：内置通用护栏永远排在最前
+  const merged = GUARDRAIL_RULES.slice();
+  if (Array.isArray(rawGuardrails)) {
+    for (const g of rawGuardrails) {
+      if (typeof g !== 'string') continue;
+      const s = g.trim().slice(0, MAX_ITEM_TEXT_LEN);
+      if (!s || merged.includes(s)) continue;
+      if (merged.length >= MAX_GUARDRAILS) break;
+      merged.push(s);
+    }
+  }
+  return merged;
+}
+
+function normalizeLocalTemplate(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const id = String(raw.id || '').trim();
+  const name = String(raw.name || '').trim().slice(0, MAX_NAME_LEN);
+  if (!id || !name) return null;
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) return null;
+  // 本地模板不得覆盖内置模板（含旧 ID 别名解析后）
+  if (BUILTIN_IDS.has(id) || BUILTIN_IDS.has(resolveTemplateId(id))) return null;
+
+  const ws = String(raw.workspace || WORKSPACE.SHARED).trim().toLowerCase();
+  const workspace = Object.values(WORKSPACE).includes(ws) ? ws : WORKSPACE.SHARED;
+  const tier = String(raw.defaultTier || 'cheap').trim().toLowerCase();
+  const defaultTier = ['cheap', 'main', 'review'].includes(tier) ? tier : 'cheap';
+  const out = {
+    id,
+    name,
+    workspace,
+    defaultTier,
+    description: String(raw.description || '').trim().slice(0, MAX_DESC_LEN),
+    outputFormat: String(raw.outputFormat || '结构化输出清单（含原始文件位置与待人工确认项）').trim().slice(0, MAX_OUTPUT_FMT_LEN),
+    guardrails: appendOnlyGuardrails(raw.guardrails),
+    source: 'local'
+  };
+  if (Array.isArray(raw.items)) out.items = sanitizeChecklistArray(raw.items, 'items');
+  if (Array.isArray(raw.checks)) out.checks = sanitizeChecklistArray(raw.checks, 'checks');
+  if (Array.isArray(raw.modules)) out.modules = sanitizeChecklistArray(raw.modules, 'modules');
+  return out;
+}
+
+/** 从用户数据目录读取本地专属模板（不入仓库；超限或损坏时明确报错） */
+function loadLocalTemplates(userDataDir) {
+  if (!userDataDir) return [];
+  const file = path.join(userDataDir, LOCAL_TEMPLATES_FILE);
+  if (!fs.existsSync(file)) return [];
+  const st = fs.statSync(file);
+  if (st.size > MAX_LOCAL_TEMPLATES_BYTES) {
+    throw new Error(`本地模板文件超过大小上限（${MAX_LOCAL_TEMPLATES_BYTES} 字节）：${LOCAL_TEMPLATES_FILE}`);
+  }
+  let parsed = null;
+  try {
+    parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (e) {
+    throw new Error(`本地模板文件损坏，无法解析 JSON：${LOCAL_TEMPLATES_FILE}`);
+  }
+  const list = Array.isArray(parsed)
+    ? parsed
+    : (parsed && typeof parsed === 'object' && Array.isArray(parsed.templates) ? parsed.templates : null);
+  if (!list) {
+    throw new Error(`本地模板文件格式无效（需为数组或含 templates 数组的对象）：${LOCAL_TEMPLATES_FILE}`);
+  }
+  if (list.length > MAX_LOCAL_TEMPLATES) {
+    throw new Error(`本地模板数量超过上限（${MAX_LOCAL_TEMPLATES}）：${LOCAL_TEMPLATES_FILE}`);
+  }
+  return list.map(normalizeLocalTemplate).filter(Boolean);
+}
+
+/** 合并内置模板与本地模板（内置优先，本地模板不得覆盖内置或旧别名 ID） */
+function mergeTemplates(userDataDir) {
+  const local = loadLocalTemplates(userDataDir);
+  if (!local.length) return TEMPLATES.slice();
+  const byId = new Map();
+  for (const t of TEMPLATES) byId.set(t.id, t);
+  for (const lt of local) {
+    if (BUILTIN_IDS.has(lt.id) || BUILTIN_IDS.has(resolveTemplateId(lt.id))) continue;
+    if (!byId.has(lt.id)) byId.set(lt.id, lt);
+  }
+  return Array.from(byId.values());
+}
+
+function getTemplate(templateId, opts) {
   const id = resolveTemplateId(templateId);
-  return TEMPLATES.find(t => t.id === id) || null;
+  const pool = (opts && opts.userDataDir) ? mergeTemplates(opts.userDataDir) : TEMPLATES;
+  return pool.find(t => t.id === id) || null;
 }
 
 /** 按成员权限列出可见模板（仅列规范新 ID；fail-closed：无 viewer 时仅返回 shared 模板） */
-function listTemplates(viewer) {
+function listTemplates(viewer, opts) {
+  const pool = (opts && opts.userDataDir) ? mergeTemplates(opts.userDataDir) : TEMPLATES.slice();
   if (!viewer || typeof viewer !== 'object') {
-    return TEMPLATES.filter(t => t.workspace === WORKSPACE.SHARED);
+    return pool.filter(t => t.workspace === WORKSPACE.SHARED);
   }
-  return TEMPLATES.filter(t => canAccessWorkspace(viewer, t.workspace));
+  return pool.filter(t => canAccessWorkspace(viewer, t.workspace));
 }
 
-/** 生成模板任务提示词；受控模板强制写入通用护栏规则；传入 viewer 时强制校验工作区权限 */
-function buildTemplatePrompt(templateId, context, viewer) {
-  const tpl = getTemplate(templateId);
+/** 生成模板任务提示词；受控模板强制写入通用护栏规则；缺字段安全降级 */
+function buildTemplatePrompt(templateId, context, viewer, opts) {
+  const tpl = getTemplate(templateId, opts);
   if (!tpl) throw new Error(`未知模板：${templateId}`);
   if (viewer !== undefined) {
     if (!viewer || !canAccessWorkspace(viewer, tpl.workspace)) {
@@ -142,41 +272,63 @@ function buildTemplatePrompt(templateId, context, viewer) {
   }
   const ctx = context || {};
   const lines = [];
-  lines.push(`【模板】${tpl.name}（${tpl.id}）`);
-  lines.push(`【工作区】${tpl.workspace}`);
-  lines.push(`【建议档位】${tpl.defaultTier}`);
+  lines.push(`【模板】${tpl.name || tpl.id}（${tpl.id}）`);
+  lines.push(`【工作区】${tpl.workspace || WORKSPACE.SHARED}`);
+  lines.push(`【建议档位】${tpl.defaultTier || 'cheap'}`);
   if (ctx.title) lines.push(`【任务标题】${ctx.title}`);
   if (ctx.period) lines.push(`【期间】${ctx.period}`);
   if (Array.isArray(ctx.inputs) && ctx.inputs.length) {
     lines.push('【原始文件】\n- ' + ctx.inputs.join('\n- '));
   }
-  lines.push(`【说明】${tpl.description}`);
+  if (tpl.description) lines.push(`【说明】${tpl.description}`);
 
-  if (tpl.id === 'doc-checklist-tracking') {
+  if (tpl.id === 'doc-checklist-tracking' && Array.isArray(tpl.items)) {
     lines.push('【资料清单条目】');
     for (const item of tpl.items) {
-      lines.push(`- ${item.title} [${item.status}]`);
+      if (item && typeof item === 'object') lines.push(`- ${item.title || ''} [${item.status || '待提供'}]`);
+      else if (typeof item === 'string') lines.push(`- ${item}`);
     }
-  } else if (tpl.id === 'monthly-task-pack') {
+  } else if (tpl.id === 'monthly-task-pack' && Array.isArray(tpl.modules)) {
     lines.push('【四项月度模块】');
     for (const mod of tpl.modules) {
-      lines.push(`- ${mod.title}：${mod.description}`);
+      if (mod && typeof mod === 'object') lines.push(`- ${mod.title || ''}：${mod.description || ''}`);
+      else if (typeof mod === 'string') lines.push(`- ${mod}`);
     }
-  } else if (tpl.id === 'claim-review-checks') {
+  } else if (tpl.id === 'claim-review-checks' && Array.isArray(tpl.checks)) {
     lines.push('【申报审核四查】');
     for (const chk of tpl.checks) {
-      lines.push(`- ${chk.title}：${chk.description}`);
+      if (chk && typeof chk === 'object') lines.push(`- ${chk.title || ''}：${chk.description || ''}`);
+      else if (typeof chk === 'string') lines.push(`- ${chk}`);
     }
-  } else if (Array.isArray(tpl.checks)) {
-    lines.push('【核对要点】');
-    for (const c of tpl.checks) lines.push(`- ${c}`);
+  } else {
+    if (Array.isArray(tpl.items) && tpl.items.length) {
+      lines.push('【资料清单条目】');
+      for (const item of tpl.items) {
+        if (item && typeof item === 'object') lines.push(`- ${item.title || ''} [${item.status || '待提供'}]`);
+        else if (typeof item === 'string') lines.push(`- ${item}`);
+      }
+    }
+    if (Array.isArray(tpl.modules) && tpl.modules.length) {
+      lines.push('【模块清单】');
+      for (const mod of tpl.modules) {
+        if (mod && typeof mod === 'object') lines.push(`- ${mod.title || ''}：${mod.description || ''}`);
+        else if (typeof mod === 'string') lines.push(`- ${mod}`);
+      }
+    }
+    if (Array.isArray(tpl.checks) && tpl.checks.length) {
+      lines.push('【核对要点】');
+      for (const c of tpl.checks) {
+        if (c && typeof c === 'object') lines.push(`- ${c.title || ''}：${c.description || ''}`);
+        else if (typeof c === 'string') lines.push(`- ${c}`);
+      }
+    }
   }
 
-  lines.push(`【输出要求】${tpl.outputFormat}`);
+  lines.push(`【输出要求】${tpl.outputFormat || '结构化输出清单（含原始文件位置与待人工确认项）'}`);
 
-  const rules = (Array.isArray(tpl.guardrails) && tpl.guardrails.length)
-    ? tpl.guardrails
-    : (tpl.workspace === WORKSPACE.ACCOUNTING ? GUARDRAIL_RULES : []);
+  const rules = (tpl.source === 'local' || tpl.workspace === WORKSPACE.ACCOUNTING)
+    ? appendOnlyGuardrails(tpl.guardrails)
+    : (Array.isArray(tpl.guardrails) ? tpl.guardrails : []);
   if (rules.length) {
     lines.push('');
     lines.push('【通用护栏规则（不可违反）】');
@@ -189,13 +341,20 @@ function buildTemplatePrompt(templateId, context, viewer) {
 }
 
 module.exports = {
+  LOCAL_TEMPLATES_FILE,
+  MAX_LOCAL_TEMPLATES_BYTES,
+  MAX_LOCAL_TEMPLATES,
   GUARDRAIL_RULES,
   CHECKLIST_ITEMS,
   MONTHLY_TASK_MODULES,
   CLAIM_REVIEW_CHECKS,
   TEMPLATE_ID_ALIASES,
   TEMPLATES,
+  BUILTIN_IDS,
   resolveTemplateId,
+  normalizeLocalTemplate,
+  loadLocalTemplates,
+  mergeTemplates,
   getTemplate,
   listTemplates,
   buildTemplatePrompt

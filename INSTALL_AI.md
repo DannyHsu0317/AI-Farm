@@ -36,7 +36,25 @@ $env:OPENSSL_BIN="C:\Program Files\Git\usr\bin\openssl.exe"
 node tests/monitor.test.js
 ```
 
-## 3. 向用户询问的问题（逐项确认）
+## 3. 用户背景与场景访谈（先于 Agent 配置）
+
+在询问具体模型和 Agent 之前，先逐项确认以下背景信息（除敏感程度外均可跳过）：
+
+1. **职业与主要工作**（可选，可跳过）：例如研发、运营、分析、法务、设计或通用办公。跳过时将生成通用配置与通用核对护栏。
+2. **日常最重复耗时的三件事**：用于自动生成本地专属模板（写入用户数据目录 `templates.local.json`，不进仓库）。
+3. **使用人数与隔离需求**：单人使用，还是多人共用且需要按工作区隔离权限？
+4. **已有 AI 订阅/API 与预算倾向**：有哪些现成渠道，预算偏低/均衡/宽松？用于给出 `cheap` / `main` / `review` 分档建议。**绝不询问或接收任何 API Key / Token 值**。
+5. **数据敏感程度**（`low` / `medium` / `high`）：高敏感数据默认开启**隐私模式**（纯本地运行、不建议启用云端队列，并写入 `monitor/config.json` 将监控服务 `bind` 设为 `127.0.0.1`）。
+6. **设备环境与扩展需求**：主力设备情况，以及是否需要手机只读监控或云端队列服务。
+
+访谈与初始化底线：
+- 先运行 `--dry-run` 预览完整方案（工作区、本地模板、护栏规则、分档建议、隐私模式与覆盖提示），经用户确认后才落盘。
+- 已有配置（`data/members.json` / `models.json` / `scheduler.json` / `scheduling-plan.md` / `templates.local.json` / `monitor/config.json`）默认拒绝覆盖；仅在显式加 `--force` 时自动备份全部已有原文件后再写入。
+- `answers.json` **请放在仓库目录之外，或在初始化完成后立即删除**，绝不上传或提交到仓库；访谈生成的本地模板仅保存在本机用户数据目录。
+- 跳过职业信息时自动生成通用配置，不会报错。
+- 全程绝不接收、不回显、不写入任何密钥或令牌值。
+
+## 4. 向用户询问 Agent 配置（逐项确认）
 
 1. 需要接入多少个 AI / Agent？分别叫什么名称、担任什么角色？
 2. 每个 Agent 使用哪个平台或模型？（OpenAI 兼容 API / 本机客户端 / 网页手动交接 / 纯手动）
@@ -46,7 +64,7 @@ node tests/monitor.test.js
 6. 使用哪种模型服务商？接口地址、默认模型、密钥对应的**环境变量名**是什么？
 7. 使用开发版数据目录还是安装版数据目录？是否保留默认 6 个示例成员？
 
-## 4. 生成配置（不写密钥）
+## 5. 生成配置（不写密钥）
 
 先把 `scripts/ai-bootstrap.js template` 输出的 JSON 复制为 `answers.json` 并按用户回答修改，然后：
 
@@ -71,6 +89,19 @@ node scripts/ai-bootstrap.js init --input answers.json --force
 {
   "mode": "dev",
   "includeDefaultExamples": false,
+  "profile": {
+    "occupation": "通用办公",
+    "primaryWork": "文档整理与常规核对",
+    "topRepetitiveTasks": ["资料清单整理", "常规记录核对", "周期摘要汇总"],
+    "teamSize": 1,
+    "isolationNeeded": false,
+    "existingSubscriptions": [],
+    "budgetLevel": "low",
+    "dataSensitivity": "medium",
+    "devices": ["windows-desktop"],
+    "needMobileMonitor": false,
+    "needCloudQueue": false
+  },
   "scheduler": { "coordinator": "调度官", "parallelLimit": 2, "autoRecommend": true },
   "providers": [{
     "id": "my_llm", "name": "我的模型服务",
@@ -95,7 +126,7 @@ node scripts/ai-bootstrap.js init --input answers.json --force
 
 约束：服务商接口必须 `https://`（本机回环可用 `http://localhost`）；`apiKeyEnv` 只能是环境变量名，误填真实密钥会被拒绝；平台协议必须是真实已实现类型（见 `config/platforms.default.json`）；手动/网页模式默认未验证，不伪造在线。
 
-## 5. 配置模型密钥（由用户在本机操作）
+## 6. 配置模型密钥（由用户在本机操作）
 
 PowerShell 示例（值由用户自己填写，不要回显）：
 
@@ -106,7 +137,7 @@ setx MY_LLM_API_KEY "<用户自己的密钥>"
 
 随后在桌面端「模型服务」页启用 Provider 并点「探测」；没有密钥时探针会如实返回"未配置密钥"。
 
-## 6. 启动与验证
+## 7. 启动与验证
 
 ```powershell
 npm start

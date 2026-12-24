@@ -18,6 +18,7 @@ const config = require(path.join(ROOT, 'src', 'core', 'config'));
 const modelsMod = require(path.join(ROOT, 'src', 'core', 'models'));
 const schedulerMod = require(path.join(ROOT, 'src', 'core', 'scheduler'));
 const platformsMod = require(path.join(ROOT, 'src', 'core', 'platforms'));
+const templatesMod = require(path.join(ROOT, 'src', 'core', 'templates'));
 
 function defaultUserDataDir(mode, env) {
   const e = env || process.env;
@@ -79,11 +80,150 @@ function runCheck(opts) {
   };
 }
 
+const MAX_OCCUPATION_LEN = 80;
+const MAX_PRIMARY_WORK_LEN = 200;
+const MAX_TOP_TASKS = 10;
+const MAX_TASK_TEXT_LEN = 120;
+const MAX_SUBSCRIPTIONS = 20;
+const MAX_SUB_LEN = 80;
+
+function containsSecretLikeValue(val) {
+  if (val === null || val === undefined) return false;
+  if (typeof val === 'string') {
+    const s = val.trim();
+    if (!s) return false;
+    return /\b(sk|pk|rk)[_-][A-Za-z0-9_-]{8,}/i.test(s) ||
+      /\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AIza[0-9A-Za-z_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b/.test(s) ||
+      /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/.test(s) ||
+      /Bearer\s+[A-Za-z0-9._-]{16,}/i.test(s) ||
+      /-----BEGIN\s+[A-Z ]*PRIVATE KEY-----/.test(s) ||
+      /\b[0-9a-f]{40,}\b/i.test(s);
+  }
+  if (Array.isArray(val)) return val.some(containsSecretLikeValue);
+  if (typeof val === 'object') return Object.entries(val).some(([k, v]) => containsSecretLikeValue(k) || containsSecretLikeValue(v));
+  return false;
+}
+
+/** 基于访谈 profile 生成工作区、本地专属模板、护栏规则、分档建议与隐私模式 */
+function buildProfilePlan(rawProfile) {
+  const p = (rawProfile && typeof rawProfile === 'object') ? rawProfile : {};
+  const occupation = String(p.occupation || '').trim().slice(0, MAX_OCCUPATION_LEN);
+  const primaryWork = String(p.primaryWork || '').trim().slice(0, MAX_PRIMARY_WORK_LEN);
+  const skippedOccupation = !occupation;
+  const topTasks = Array.isArray(p.topRepetitiveTasks)
+    ? p.topRepetitiveTasks.map(x => String(x || '').trim().slice(0, MAX_TASK_TEXT_LEN)).filter(Boolean).slice(0, MAX_TOP_TASKS)
+    : [];
+  const teamSize = Math.max(1, Math.min(50, Math.floor(Number(p.teamSize) || 1)));
+  const isolationNeeded = p.isolationNeeded === true || teamSize > 1;
+  const budgetLevel = ['low', 'standard', 'high'].includes(String(p.budgetLevel || '').toLowerCase())
+    ? String(p.budgetLevel).toLowerCase()
+    : 'low';
+  const dataSensitivity = ['low', 'medium', 'high'].includes(String(p.dataSensitivity || '').toLowerCase())
+    ? String(p.dataSensitivity).toLowerCase()
+    : 'medium';
+  const privacyMode = dataSensitivity === 'high';
+  const existingSubscriptions = Array.isArray(p.existingSubscriptions)
+    ? p.existingSubscriptions.map(x => String(x || '').trim().slice(0, MAX_SUB_LEN)).filter(Boolean).slice(0, MAX_SUBSCRIPTIONS)
+    : [];
+  const devices = Array.isArray(p.devices)
+    ? p.devices.map(x => String(x || '').trim()).filter(Boolean)
+    : [];
+  const needMobileMonitor = p.needMobileMonitor === true;
+  const needCloudQueue = privacyMode ? false : (p.needCloudQueue === true);
+
+  const workspaces = isolationNeeded
+    ? ['engineering', 'accounting', 'shared']
+    : ['shared'];
+
+  const guardrails = [
+    '所有关键数据必须可追溯到原始文件位置',
+    'AI 只出初稿和异常清单，不做最终审批或确认决定',
+    '发现异常只标注不自动修正'
+  ];
+  if (privacyMode) {
+    guardrails.push('高敏感数据默认纯本地处理，禁止未经确认发送至外部云端队列');
+  }
+  if (!skippedOccupation) {
+    guardrails.push(`涉及「${occupation}」领域的关键结论需人工复核后采纳`);
+  }
+
+  const tierRecommendations = budgetLevel === 'low'
+    ? {
+      cheap: '默认档：用于整理、摘要、翻译、初稿与格式转换',
+      main: '按需升级：仅在 cheap 失败或复杂处理时使用',
+      review: '严格受限：仅重要任务或 cheap/main 均失败时使用'
+    }
+    : (budgetLevel === 'high'
+      ? {
+        cheap: '批量草稿与快速初筛',
+        main: '日常主力分析与核对任务',
+        review: '关键交付物与疑难复核优先使用'
+      }
+      : {
+        cheap: '整理、摘要、初稿与格式转换',
+        main: '常规分析与核对任务主力',
+        review: '重要任务终审与异常复核'
+      });
+
+  const defaultWs = isolationNeeded ? 'engineering' : 'shared';
+  const localTemplates = topTasks.map((taskName, idx) => ({
+    id: `local-task-${idx + 1}`,
+    name: taskName.slice(0, 60),
+    workspace: defaultWs,
+    defaultTier: idx === 0 ? 'main' : 'cheap',
+    description: skippedOccupation
+      ? `基于访谈生成的通用重复任务模板：${taskName}`
+      : `基于「${occupation}」场景生成的本地专属模板：${taskName}`,
+    checks: [
+      '确认原始输入文件与版本位置',
+      '执行常规整理/核对并标注异常',
+      '输出待人工确认事项清单'
+    ],
+    guardrails,
+    outputFormat: '结构化结果清单（项号 / 结果摘要 / 原始文件位置 / 异常说明 / 待人工确认）',
+    source: 'local'
+  }));
+
+  return {
+    occupation: occupation || '通用',
+    skippedOccupation,
+    primaryWork,
+    teamSize,
+    isolationNeeded,
+    workspaces,
+    existingSubscriptions,
+    budgetLevel,
+    dataSensitivity,
+    privacyMode,
+    monitorBind: privacyMode ? '127.0.0.1' : 'auto',
+    needMobileMonitor,
+    needCloudQueue,
+    cloudQueueRecommended: !privacyMode && needCloudQueue,
+    devices,
+    guardrails,
+    tierRecommendations,
+    localTemplates
+  };
+}
+
 /** 示例回答模板（给 AI 助理填写，也可复制为 answers.json） */
 function answerTemplate() {
   return {
     mode: 'dev',
     includeDefaultExamples: false,
+    profile: {
+      occupation: '',
+      primaryWork: '',
+      topRepetitiveTasks: ['资料清单整理', '常规记录核对', '周期摘要汇总'],
+      teamSize: 1,
+      isolationNeeded: false,
+      existingSubscriptions: [],
+      budgetLevel: 'low',
+      dataSensitivity: 'medium',
+      devices: ['windows-desktop'],
+      needMobileMonitor: false,
+      needCloudQueue: false
+    },
     scheduler: {
       coordinator: '调度官',
       parallelLimit: 2,
@@ -137,7 +277,67 @@ function buildFromAnswers(answers, opts) {
   const a = answers || {};
   const o = opts || {};
   const errors = [];
+  if (containsSecretLikeValue(a)) {
+    errors.push('answers 中检测到疑似 API Key、令牌或私钥值；请移除后仅保留环境变量名');
+    return { ok: false, errors, members: {}, providers: [], scheduler: null, profilePlan: null, answers: a };
+  }
+  let profilePlan = null;
+  if (a.profile !== undefined && a.profile !== null) {
+    if (typeof a.profile !== 'object' || Array.isArray(a.profile)) {
+      errors.push('answers.profile 必须是对象');
+    } else {
+      const rp = a.profile;
+      if (rp.occupation !== undefined && String(rp.occupation || '').trim().length > MAX_OCCUPATION_LEN) {
+        errors.push(`profile.occupation 超过长度上限（${MAX_OCCUPATION_LEN} 字符）`);
+      }
+      if (rp.primaryWork !== undefined && String(rp.primaryWork || '').trim().length > MAX_PRIMARY_WORK_LEN) {
+        errors.push(`profile.primaryWork 超过长度上限（${MAX_PRIMARY_WORK_LEN} 字符）`);
+      }
+      if (Array.isArray(rp.topRepetitiveTasks)) {
+        if (rp.topRepetitiveTasks.length > MAX_TOP_TASKS) {
+          errors.push(`profile.topRepetitiveTasks 数量超过上限（${MAX_TOP_TASKS} 项）`);
+        }
+        rp.topRepetitiveTasks.forEach((t, idx) => {
+          if (typeof t !== 'string' || t.trim().length > MAX_TASK_TEXT_LEN) {
+            errors.push(`profile.topRepetitiveTasks[${idx}] 须为不超过 ${MAX_TASK_TEXT_LEN} 字符的字符串`);
+          }
+        });
+      }
+      if (Array.isArray(rp.existingSubscriptions) && rp.existingSubscriptions.length > MAX_SUBSCRIPTIONS) {
+        errors.push(`profile.existingSubscriptions 数量超过上限（${MAX_SUBSCRIPTIONS} 项）`);
+      }
+      if (!errors.length) profilePlan = buildProfilePlan(rp);
+    }
+  }
   let agentsIn = Array.isArray(a.agents) ? a.agents.slice() : [];
+  if (!agentsIn.length && profilePlan && a.includeDefaultExamples !== true) {
+    agentsIn = [
+      {
+        name: '通用助手', id: 'general_01', platform: '手动交接（网页/客户端）', type: '总指挥',
+        role: '任务拆解、核对汇总与人工确认前初稿', duty: '任务拆解、核对汇总与人工确认前初稿',
+        specialties: ['资料整理', '核对汇总'], capabilities: ['任务规划', '结果汇总'],
+        taskTypes: ['analyze', 'write', 'review'], suitableFor: ['整理', '汇总', '初稿'],
+        notSuitableFor: ['未经确认的最终决策'], permission: '只读', accessRole: 'admin',
+        workspace: profilePlan.isolationNeeded ? 'engineering' : 'shared',
+        tools: [], avatar: 'members/gpt.png', enabled: true, schedulingPriority: 8, maxConcurrency: 1,
+        costLimit: { monthlyTokens: 0, maxTokensPerCall: 0 },
+        connection: { mode: 'manual', providerId: '', client: '', url: '', model: '', env: '' }
+      }
+    ];
+    if (profilePlan.isolationNeeded) {
+      agentsIn.push({
+        name: '协作助手', id: 'member_01', platform: '手动交接（网页/客户端）', type: '执行',
+        role: '受控工作区常规任务初稿与异常清单', duty: '受控工作区常规任务初稿与异常清单',
+        specialties: ['清单核对', '异常标注'], capabilities: ['资料整理'],
+        taskTypes: ['write', 'analyze'], suitableFor: ['核对', '清单'],
+        notSuitableFor: ['跨工作区访问'], permission: '只读', accessRole: 'member',
+        workspace: 'accounting',
+        tools: [], avatar: 'members/doubao.png', enabled: true, schedulingPriority: 6, maxConcurrency: 1,
+        costLimit: { monthlyTokens: 0, maxTokensPerCall: 0 },
+        connection: { mode: 'manual', providerId: '', client: '', url: '', model: '', env: '' }
+      });
+    }
+  }
   if (a.includeDefaultExamples === true) {
     const def = config.readJSON(path.join(ROOT, 'config', 'members.default.json'), {});
     for (const k of Object.keys(def)) {
@@ -239,7 +439,7 @@ function buildFromAnswers(answers, opts) {
     autoRecommend: scIn.autoRecommend
   }, config.readJSON(path.join(ROOT, 'config', 'scheduler.default.json'), schedulerMod.DEFAULT_SCHEDULER));
 
-  return { ok: errors.length === 0, errors: errors, members: members, providers: providers, scheduler: scheduler, answers: a };
+  return { ok: errors.length === 0, errors: errors, members: members, providers: providers, scheduler: scheduler, profilePlan: profilePlan, answers: a };
 }
 
 /** 与 core/members.classifyMember 保持一致的 Node 侧连接分类（不探测网络） */
@@ -288,11 +488,29 @@ function initFromAnswers(answers, opts) {
   const membersFile = path.join(dataDir, 'members.json');
   const modelsFile = path.join(userDataDir, 'models.json');
   const schedulerFile = path.join(userDataDir, 'scheduler.json');
+  const localTemplatesFile = path.join(userDataDir, templatesMod.LOCAL_TEMPLATES_FILE);
   const planFile = path.join(userDataDir, 'scheduling-plan.md');
+  const monitorConfigFile = path.join(userDataDir, 'monitor', 'config.json');
   const hasProvidersKey = Array.isArray(ans.providers);
+  const hasLocalTemplates = !!(built.profilePlan && built.profilePlan.localTemplates.length > 0);
+  const privacyMode = !!(built.profilePlan && built.profilePlan.privacyMode === true);
   const existing = fs.existsSync(membersFile);
-  if (existing && !o.force) {
-    return { ok: false, errors: ['目标位置已存在成员配置：' + membersFile + '；为避免覆盖现有数据已停止。确认要覆盖请加 --force（会先备份原文件）'], dryRun: !!o.dryRun, userDataDir: userDataDir };
+
+  const targetFiles = [membersFile]
+    .concat(hasProvidersKey ? [modelsFile] : [])
+    .concat(hasLocalTemplates ? [localTemplatesFile] : [])
+    .concat(privacyMode ? [monitorConfigFile] : [])
+    .concat([schedulerFile, planFile]);
+  const existingFiles = targetFiles.filter(f => fs.existsSync(f));
+
+  if (!o.dryRun && existingFiles.length > 0 && !o.force) {
+    return {
+      ok: false,
+      errors: ['目标位置已存在配置（' + existingFiles.join(', ') + '）；为避免覆盖现有数据已停止。确认要覆盖请加 --force（会先备份全部原文件）'],
+      dryRun: false,
+      existingFiles,
+      userDataDir: userDataDir
+    };
   }
 
   const plan = [];
@@ -319,6 +537,17 @@ function initFromAnswers(answers, opts) {
   plan.push('');
   plan.push(built.scheduler.rulesDoc || schedulerMod.DEFAULT_SCHEDULER.rulesDoc || '');
   plan.push('');
+  if (built.profilePlan) {
+    const pp = built.profilePlan;
+    plan.push('## 用户场景与隐私配置（仅留本机，不上传）');
+    plan.push('');
+    plan.push('- 场景定位：' + (pp.skippedOccupation ? '通用（已跳过职业填写）' : pp.occupation));
+    plan.push('- 工作区划分：' + pp.workspaces.join(' / '));
+    plan.push('- 数据敏感程度：' + pp.dataSensitivity + (pp.privacyMode ? '（已启用隐私模式：纯本地，监控仅绑 127.0.0.1，不建议启用云端队列）' : ''));
+    plan.push('- 预算档位：' + pp.budgetLevel + '（cheap=' + pp.tierRecommendations.cheap + '；main=' + pp.tierRecommendations.main + '；review=' + pp.tierRecommendations.review + '）');
+    plan.push('- 本地专属模板数量：' + pp.localTemplates.length);
+    plan.push('');
+  }
   plan.push('> 自动拆解 / 自动派发默认不开启：需要模型服务与密钥由用户自行配置并验证后，在界面中手动触发；未接入的平台保持手动交接并如实显示未验证。');
   plan.push('> 密钥不会写入任何生成文件；请按 INSTALL_AI.md 在系统环境变量中设置，重启调度台后生效。');
   const planText = plan.join('\n') + '\n';
@@ -326,24 +555,47 @@ function initFromAnswers(answers, opts) {
   if (o.dryRun) {
     return {
       ok: true, dryRun: true, userDataDir: userDataDir,
-      wouldWrite: [membersFile].concat(hasProvidersKey ? [modelsFile] : []).concat([schedulerFile, planFile]),
+      wouldWrite: targetFiles,
+      wouldOverwrite: existingFiles.length > 0,
+      existingFiles,
       agentCount: Object.keys(built.members).length,
       coordinator: built.scheduler.coordinator,
+      profilePlan: built.profilePlan,
       members: built.members, providers: built.providers, scheduler: built.scheduler
     };
   }
 
   try {
     if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
-    if (existing && o.force) {
-      const bak = membersFile + '.bak-' + Date.now();
-      fs.copyFileSync(membersFile, bak);
+    const backups = [];
+    if (o.force && existingFiles.length > 0) {
+      const ts = Date.now();
+      for (const ef of existingFiles) {
+        const bak = ef + '.bak-' + ts;
+        fs.copyFileSync(ef, bak);
+        backups.push(bak);
+      }
     }
     // 写成员：直接使用 config.saveMembers（带墓碑清理，保存为应用原生格式）
     const tomb = existing && o.force ? [] : config.loadDeletedMemberNames(membersFile);
     config.saveMembers(membersFile, built.members, tomb);
     if (hasProvidersKey) {
       modelsMod.saveModels(userDataDir, { schemaVersion: 1, providers: built.providers });
+    }
+    if (hasLocalTemplates) {
+      config.writeJSON(localTemplatesFile, {
+        schemaVersion: 1,
+        generatedAt: new Date().toISOString(),
+        templates: built.profilePlan.localTemplates
+      });
+    }
+    if (privacyMode) {
+      const monDir = path.dirname(monitorConfigFile);
+      if (!fs.existsSync(monDir)) fs.mkdirSync(monDir, { recursive: true, mode: 0o700 });
+      const prevMon = fs.existsSync(monitorConfigFile) ? (config.readJSON(monitorConfigFile, {}) || {}) : {};
+      const nextMon = Object.assign({}, prevMon, { bind: '127.0.0.1' });
+      fs.writeFileSync(monitorConfigFile, JSON.stringify(nextMon, null, 2), { encoding: 'utf8', mode: 0o600 });
+      try { fs.chmodSync(monitorConfigFile, 0o600); } catch (e) { /* ignore on Windows */ }
     }
     schedulerMod.saveScheduler(userDataDir, {
       coordinator: built.scheduler.coordinator,
@@ -353,11 +605,14 @@ function initFromAnswers(answers, opts) {
     fs.writeFileSync(planFile, planText, 'utf8');
     return {
       ok: true, dryRun: false, userDataDir: userDataDir,
-      written: [membersFile].concat(hasProvidersKey ? [modelsFile] : []).concat([schedulerFile, planFile]),
+      written: targetFiles,
+      backups,
       agentCount: Object.keys(built.members).length,
       coordinator: built.scheduler.coordinator,
       providerCount: built.providers.length,
-      note: '成员/模型/调度配置已写入用户数据目录；未写入任何密钥；首次启动前请设置所需环境变量。'
+      localTemplateCount: hasLocalTemplates ? built.profilePlan.localTemplates.length : 0,
+      profilePlan: built.profilePlan,
+      note: '成员/模型/调度/本地模板配置已写入用户数据目录；未写入任何密钥；首次启动前请设置所需环境变量。'
     };
   } catch (err) {
     return { ok: false, errors: ['写入配置失败：' + String(err.message || err)], userDataDir: userDataDir };
@@ -442,6 +697,6 @@ function main(argv) {
   return 2;
 }
 
-module.exports = { runCheck, answerTemplate, buildFromAnswers, initFromAnswers, parseArgs, defaultUserDataDir, findOpenssl };
+module.exports = { runCheck, answerTemplate, buildProfilePlan, buildFromAnswers, initFromAnswers, parseArgs, defaultUserDataDir, findOpenssl };
 
 if (require.main === module) process.exit(main());
