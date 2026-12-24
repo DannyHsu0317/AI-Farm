@@ -18,7 +18,17 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { readJSON, writeJSON } = require('./config');
-const { validateApiUrl, validateApiKeyEnv, validateProviderHost } = require('./net-guard');
+const { validateApiUrl, validateApiKeyEnv, validateProviderHost, isLoopbackHost } = require('./net-guard');
+
+function isLocalNoAuthAllowed(p) {
+  if (!p || p.allowLocalHttp !== true) return false;
+  if (String(p.apiKeyEnv || '').trim()) return false;
+  try {
+    return isLoopbackHost(new URL(String(p.baseUrl || '')).hostname);
+  } catch (e) {
+    return false;
+  }
+}
 
 const MAX_RESPONSE_BYTES = 5 * 1024 * 1024; // 5 MB
 
@@ -347,12 +357,6 @@ async function probeProvider(provider, userDataDir) {
   if (!ev.ok) {
     return { status: '配置不安全', detail: ev.error, at, latencyMs: 0 };
   }
-  const key = apiKeyOf(p);
-  if (!key.present) {
-    // 无密钥也留下审计记录（不发起网络请求）
-    appendUsage(userDataDir, { ts: at, providerId: p.id, model: (p.defaultModel || '') + '（探针）', ok: false, latencyMs: 0, error: '未配置密钥' });
-    return { status: '未配置密钥', detail: key.env ? ('请设置环境变量 ' + key.env) : '缺少 apiKeyEnv 配置', at, latencyMs: 0 };
-  }
   const uv = validateApiUrl(p.baseUrl, { allowLocalHttp: p.allowLocalHttp === true, requireLocalOptIn: true });
   if (!uv.ok) {
     return { status: '配置不安全', detail: uv.error, at, latencyMs: 0 };
@@ -361,9 +365,17 @@ async function probeProvider(provider, userDataDir) {
   if (!hv.ok) {
     return { status: '配置不安全', detail: hv.error, at, latencyMs: 0 };
   }
+  const key = apiKeyOf(p);
+  const noAuthLocal = !key.present && isLocalNoAuthAllowed(p);
+  if (!key.present && !noAuthLocal) {
+    // 无密钥也留下审计记录（不发起网络请求）
+    appendUsage(userDataDir, { ts: at, providerId: p.id, model: (p.defaultModel || '') + '（探针）', ok: false, latencyMs: 0, error: '未配置密钥' });
+    return { status: '未配置密钥', detail: key.env ? ('请设置环境变量 ' + key.env) : '缺少 apiKeyEnv 配置', at, latencyMs: 0 };
+  }
+  const headers = noAuthLocal ? {} : { Authorization: 'Bearer ' + key.value };
   const t0 = Date.now();
   try {
-    const r = await postJson(p.baseUrl, { Authorization: 'Bearer ' + key.value }, {
+    const r = await postJson(p.baseUrl, headers, {
       model: p.defaultModel,
       messages: [{ role: 'user', content: 'ping' }],
       max_tokens: 1,
@@ -410,10 +422,12 @@ async function callModel(registry, userDataDir, params) {
     return { ok: false, error: hv.error, status: '配置不安全', providerId: p.id };
   }
   const key = apiKeyOf(p);
-  if (!key.present) {
+  const noAuthLocal = !key.present && isLocalNoAuthAllowed(p);
+  if (!key.present && !noAuthLocal) {
     appendUsage(userDataDir, { ts: Date.now(), providerId: p.id, model: p.defaultModel || '', ok: false, latencyMs: 0, error: '未配置密钥' });
     return { ok: false, error: key.env ? ('未配置密钥：请设置环境变量 ' + key.env) : '未配置密钥', status: '未配置密钥', providerId: p.id };
   }
+  const authHeaders = noAuthLocal ? {} : { Authorization: 'Bearer ' + key.value };
   const model = params.modelOverride || p.defaultModel;
   if (!model) return { ok: false, error: '未指定模型（defaultModel 为空）', status: '未配置', providerId: p.id };
 
@@ -439,7 +453,7 @@ async function callModel(registry, userDataDir, params) {
     }
     const t0 = Date.now();
     try {
-      const r = await postJson(p.baseUrl, { Authorization: 'Bearer ' + key.value }, body, timeoutMs, params.signal, p.allowLocalHttp === true);
+      const r = await postJson(p.baseUrl, authHeaders, body, timeoutMs, params.signal, p.allowLocalHttp === true);
       const latencyMs = Date.now() - t0;
       if (r.status >= 200 && r.status < 300) {
         const ext = extractCompletion(r.json);
@@ -489,7 +503,7 @@ function providerView(p, probe) {
     retry: p.retry,
     usageTracking: p.usageTracking,
     enabled: p.enabled,
-    modelStatus: probe ? probe.status : (key.present ? '未探测' : '未配置密钥'),
+    modelStatus: probe ? probe.status : ((key.present || isLocalNoAuthAllowed(p)) ? '未探测' : '未配置密钥'),
     probeAt: probe ? probe.at : null,
     probeDetail: probe ? probe.detail : '',
     note: p.note

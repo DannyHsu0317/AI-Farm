@@ -387,6 +387,31 @@ ok('importBundle 拒绝 outputDir=. 并标记 hostChanged，升级记录缺失 w
     Array.isArray(upMig._migratedWorkspaces) && upMig._migratedWorkspaces.some(x => x.name === 'Legacy' && x.to === 'engineering') &&
     badWsThrew;
 })());
+ok('loadMembers 保留原始 workspace：缺失/空串记录迁移、大小写归一、非法非空抛错', (() => {
+  const wsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-farm-load-ws-'));
+  const f1 = path.join(wsDir, 'm1.json');
+  fs.writeFileSync(f1, JSON.stringify({
+    MissWs: { name: 'MissWs' },
+    EmptyWs: { name: 'EmptyWs', workspace: '   ' },
+    CaseWs: { name: 'CaseWs', workspace: ' ENGINEERING ' }
+  }), 'utf8');
+  const loaded1 = config.loadMembers(f1, { MissWs: { name: 'MissWs', workspace: 'accounting' } });
+  const migs = loaded1._migratedWorkspaces || [];
+  const f2 = path.join(wsDir, 'm2.json');
+  fs.writeFileSync(f2, JSON.stringify({ BadWs: { name: 'BadWs', workspace: 'bogus' } }), 'utf8');
+  let threwWithDef = false;
+  try { config.loadMembers(f2, { BadWs: { name: 'BadWs' } }); } catch (e) { threwWithDef = /workspace/.test(e.message); }
+  let threwNoDef = false;
+  try { config.loadMembers(f2); } catch (e) { threwNoDef = /workspace/.test(e.message); }
+  try { fs.rmSync(wsDir, { recursive: true, force: true }); } catch (e) {}
+  return loaded1.MissWs.workspace === 'accounting' &&
+    loaded1.EmptyWs.workspace === 'shared' &&
+    loaded1.CaseWs.workspace === 'engineering' &&
+    migs.some(x => x.name === 'MissWs') &&
+    migs.some(x => x.name === 'EmptyWs') &&
+    !migs.some(x => x.name === 'CaseWs') &&
+    threwWithDef && threwNoDef;
+})());
 ok('net-guard 拒绝任意系统环境变量、通用密钥名与服务令牌变量',
   !netGuard.validateApiKeyEnv('PATH', 'custom').ok &&
   !netGuard.validateApiKeyEnv('AI_FARM_TOKEN', 'custom').ok &&

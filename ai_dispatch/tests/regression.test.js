@@ -41,7 +41,8 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   const hr=await evalJS(`(async()=>{
     var d=await window.api.load();
     var r=await window.api.handoffPrompt(d.currentProjectId,'T-001','Antigravity');
-    return JSON.stringify(r.ok?{len:r.prompt.length, hasDevice:r.prompt.indexOf('设备编号')>=0, hasStd:r.prompt.indexOf('UL')>=0, file:!!r.file}:r);
+    var std=(d.projects.projects[0].standards&&d.projects.projects[0].standards[0])||'SPEC-A';
+    return JSON.stringify(r.ok?{len:r.prompt.length, hasDevice:r.prompt.indexOf('设备编号')>=0, hasStd:r.prompt.indexOf(std)>=0, file:!!r.file}:r);
   })()`);
   const hrj=JSON.parse(hr);
   ok('交接提示词生成', hrj.len>100, hrj);

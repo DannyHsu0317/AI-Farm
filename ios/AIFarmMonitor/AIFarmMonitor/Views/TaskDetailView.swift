@@ -4,6 +4,7 @@ import SwiftUI
 struct TaskDetailView: View {
     @EnvironmentObject var store: FarmStore
     let taskId: String
+    var projectId: String? = nil
 
     @State private var detail: TaskDetail?
     @State private var loading: Bool = false
@@ -85,7 +86,7 @@ struct TaskDetailView: View {
         guard let api = store.api else { return }
         if !silent { loading = true }
         do {
-            let d = try await api.taskDetail(id: taskId)
+            let d = try await api.taskDetail(id: taskId, projectId: projectId)
             detail = d
             errorText = nil
         } catch {

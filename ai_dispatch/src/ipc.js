@@ -253,9 +253,9 @@ async function probeAll() {
   const ms = project.loadMembers();
   const names = Object.keys(ms);
 
-  // WorkBuddy 走官方 CLI 通道（真实探测）
-  const wb = await members.probeWorkBuddy(ms['WorkBuddy'] && ms['WorkBuddy'].connection.client);
-  if (ms['WorkBuddy']) {
+  // WorkBuddy 走官方 CLI 通道（真实探测；停用成员跳过）
+  if (ms['WorkBuddy'] && ms['WorkBuddy'].enabled !== false) {
+    const wb = await members.probeWorkBuddy(ms['WorkBuddy'].connection.client);
     ms['WorkBuddy'].connection.conn = wb.conn;
     ms['WorkBuddy'].connection.source = wb.source;
     ms['WorkBuddy'].connection.detail = wb.detail;
@@ -264,14 +264,15 @@ async function probeAll() {
       ? config.ACCESS.API : config.ACCESS.MANUAL;
   }
 
-  // 其余成员按配置判定
+  // 其余启用成员按配置判定（停用成员跳过）
   for (const n of names) {
     if (n === 'WorkBuddy') continue;
+    if (ms[n].enabled === false) continue;
     ms[n].connection = members.classifyMember(ms[n]);
   }
   project.saveMembers(ms);
   broadcast('probe:done', null);
-  logger.record('接入探测', '已完成 ' + names.length + ' 个成员的通道探测',
+  logger.record('接入探测', '已完成启用成员的通道探测',
     { level: logger.LEVEL.INFO });
   return true;
 }

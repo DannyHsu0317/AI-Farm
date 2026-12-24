@@ -626,13 +626,13 @@ class MonitorStore {
     const pid = String(projectId || '').trim();
     const matches = st.tasks.filter(x => x.id === id && (!pid || x.projectId === pid));
     if (!matches.length) return null;
-    if (viewer && !this._isAdmin(viewer)) {
-      // 无 projectId 且跨项目存在多个同号任务时，任一候选无权访问即 fail-closed
-      if (matches.some(x => !workspacesMod.canAccessWorkspace(viewer, x.workspace))) {
-        return { forbidden: true };
-      }
-    }
-    const t = matches[0];
+    const accessible = (viewer && !this._isAdmin(viewer))
+      ? matches.filter(x => workspacesMod.canAccessWorkspace(viewer, x.workspace))
+      : matches;
+    if (!accessible.length) return { forbidden: true };
+    // 无 projectId 且存在多个可访问候选时，返回 404 防止串区
+    if (!pid && accessible.length > 1) return { forbidden: true };
+    const t = accessible[0];
     const proj = st.projects.find(p => p.id === t.projectId) || {};
     const events = this._historyForTask(st, id, t.projectId)
       .slice().sort((a, b) => (a.at || 0) - (b.at || 0));

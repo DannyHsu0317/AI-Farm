@@ -839,6 +839,9 @@ async function run() {
     const dupDetailNoPid = await dreq('GET', '/api/monitor/tasks/T-001', { token: engTok });
     const dupDetailEng = await dreq('GET', '/api/monitor/tasks/T-001?projectId=proj-eng', { token: engTok });
     const dupDetailAcc = await dreq('GET', '/api/monitor/tasks/T-001?projectId=proj-acc', { token: engTok });
+    const dupAdmNoPid = await dreq('GET', '/api/monitor/tasks/T-001', { token: legTok });
+    const dupAdmEng = await dreq('GET', '/api/monitor/tasks/T-001?projectId=proj-eng', { token: legTok });
+    const dupAdmAcc = await dreq('GET', '/api/monitor/tasks/T-001?projectId=proj-acc', { token: legTok });
     const dupAgAcc = await dreq('GET', '/api/v1/monitor/agents/acc_bot', { token: engTok });
     const dupAgAccCap = await dreq('GET', '/api/v1/monitor/agents/acc_bot/capabilities', { token: engTok });
     const dupAgEng = await dreq('GET', '/api/v1/monitor/agents/eng_bot', { token: engTok });
@@ -849,9 +852,14 @@ async function run() {
       dupHist.json.items.length === 1 && dupHist.json.items[0].projectId === 'proj-eng' &&
       dupUsage.json.totalTokens === 111,
       { logs: dupLogs.json.items.length, hist: dupHist.json.items.length, usage: dupUsage.json.totalTokens });
-    ok('双项目同号 taskDetail 无 projectId 跨区 fail-closed（404），带 projectId 精确隔离',
-      dupDetailNoPid.status === 404 && dupDetailEng.status === 200 && dupDetailEng.json.projectId === 'proj-eng' && dupDetailAcc.status === 404,
-      [dupDetailNoPid.status, dupDetailEng.status, dupDetailAcc.status]);
+    ok('双项目同号 taskDetail：member 无 projectId 取唯一可访问候选（200），admin 多候选无 pid 返回 404，带 projectId 精确不串区',
+      dupDetailNoPid.status === 200 && dupDetailNoPid.json.projectId === 'proj-eng' &&
+      dupDetailEng.status === 200 && dupDetailEng.json.projectId === 'proj-eng' &&
+      dupDetailAcc.status === 404 &&
+      dupAdmNoPid.status === 404 &&
+      dupAdmEng.status === 200 && dupAdmEng.json.projectId === 'proj-eng' &&
+      dupAdmAcc.status === 200 && dupAdmAcc.json.projectId === 'proj-acc',
+      [dupDetailNoPid.status, dupDetailEng.status, dupDetailAcc.status, dupAdmNoPid.status, dupAdmEng.status, dupAdmAcc.status]);
     ok('v1 agent 详情与 capabilities 按 viewer 过滤（跨区统一 404，本区 200）',
       dupAgAcc.status === 404 && dupAgAccCap.status === 404 && dupAgEng.status === 200 && dupAgEng.json.agentId === 'eng_bot',
       [dupAgAcc.status, dupAgAccCap.status, dupAgEng.status]);

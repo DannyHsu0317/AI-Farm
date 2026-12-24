@@ -211,8 +211,10 @@ function normalizeMember(raw, fallbackName) {
     accessRole: (a.accessRole === ACCOUNT_ROLE.ADMIN || a.accessRole === ACCOUNT_ROLE.MEMBER)
       ? a.accessRole
       : ((a.role === ACCOUNT_ROLE.ADMIN || a.role === ACCOUNT_ROLE.MEMBER) ? a.role : ACCOUNT_ROLE.MEMBER),
-    workspace: (a.workspace === WORKSPACE.ENGINEERING || a.workspace === WORKSPACE.ACCOUNTING || a.workspace === WORKSPACE.SHARED)
-      ? a.workspace : WORKSPACE.SHARED,
+    workspace: (() => {
+      const w = String(a.workspace || '').trim().toLowerCase();
+      return (w === WORKSPACE.ENGINEERING || w === WORKSPACE.ACCOUNTING || w === WORKSPACE.SHARED) ? w : WORKSPACE.SHARED;
+    })(),
     tools: Array.isArray(a.tools) ? a.tools : [],
     avatar: a.avatar || '',
     enabled: a.enabled !== false && a.enabled !== 'false',
@@ -272,16 +274,38 @@ function denormalizeMember(m) {
 function loadMembers(file, defaults) {
   const raw = readJSON(file, {});
   const deleted = Array.isArray(raw._deleted) ? raw._deleted.map(String) : [];
-  const out = {};
+  const rawMap = {};
   for (const key of Object.keys(raw)) {
     if (key.charAt(0) === '_') continue;
-    const m = normalizeMember(raw[key], key);
-    out[m.name] = m;
+    const entry = (raw[key] && typeof raw[key] === 'object') ? raw[key] : {};
+    const name = entry.name || key || '未命名成员';
+    rawMap[name] = Object.assign({}, entry, { name });
   }
   if (defaults && Object.keys(defaults).length) {
-    return upgradeMembers(out, defaults, deleted);
+    return upgradeMembers(rawMap, defaults, deleted);
   }
-  for (const name of deleted) delete out[name];
+  const validWs = new Set([WORKSPACE.ENGINEERING, WORKSPACE.ACCOUNTING, WORKSPACE.SHARED]);
+  const migratedWorkspaces = [];
+  const out = {};
+  for (const name of Object.keys(rawMap)) {
+    if (deleted.includes(name)) continue;
+    const entry = rawMap[name];
+    const rawWs = entry.workspace;
+    let resolvedWs = WORKSPACE.SHARED;
+    if (rawWs === undefined || rawWs === null || String(rawWs).trim() === '') {
+      migratedWorkspaces.push({ name, from: '', to: WORKSPACE.SHARED });
+    } else {
+      const normWs = String(rawWs).trim().toLowerCase();
+      if (!validWs.has(normWs)) {
+        throw new Error(`成员 ${name} 的 workspace 无效：${String(rawWs)}`);
+      }
+      resolvedWs = normWs;
+    }
+    out[name] = normalizeMember(Object.assign({}, entry, { workspace: resolvedWs }), name);
+  }
+  if (migratedWorkspaces.length) {
+    Object.defineProperty(out, '_migratedWorkspaces', { value: migratedWorkspaces, enumerable: false });
+  }
   return out;
 }
 
@@ -437,6 +461,8 @@ function importBundle(bundle, current, mode, opts) {
   for (const raw of incoming) {
     const nm = normalizeMember(raw, raw.name);
     const existing = members[nm.name];
+    let memberHasUnconfirmedDiff = false;
+    const memberConfirmedFields = new Set();
 
     if (nm.connection.client) {
       const sameClient = !!(existing && existing.connection && existing.connection.client === nm.connection.client);
@@ -445,6 +471,9 @@ function importBundle(bundle, current, mode, opts) {
         sensitiveDiff.push({ kind: 'member.client', key, name: nm.name, value: nm.connection.client, action: 'cleared_and_disabled' });
         nm.connection.client = '';
         nm.enabled = false;
+        memberHasUnconfirmedDiff = true;
+      } else if (!sameClient && confirmed.has(key)) {
+        memberConfirmedFields.add('client');
       }
     }
     // 全模式（api 与 manual）均校验 url 与 env（含 host 变更标记）
@@ -464,6 +493,9 @@ function importBundle(bundle, current, mode, opts) {
         sensitiveDiff.push({ kind: 'member.url', key, name: nm.name, value: nm.connection.url, hostChanged, action: 'cleared_and_disabled' });
         nm.connection.url = '';
         nm.enabled = false;
+        memberHasUnconfirmedDiff = true;
+      } else if (!sameUrl && confirmed.has(key)) {
+        memberConfirmedFields.add('url');
       }
     }
     if (nm.connection.env) {
@@ -473,6 +505,9 @@ function importBundle(bundle, current, mode, opts) {
         sensitiveDiff.push({ kind: 'member.env', key, name: nm.name, value: nm.connection.env, action: 'cleared_and_disabled' });
         nm.connection.env = '';
         nm.enabled = false;
+        memberHasUnconfirmedDiff = true;
+      } else if (!sameEnv && confirmed.has(key)) {
+        memberConfirmedFields.add('env');
       }
     }
     if (nm.accessRole === ACCOUNT_ROLE.ADMIN) {
@@ -481,6 +516,9 @@ function importBundle(bundle, current, mode, opts) {
       if (!sameAdmin && !confirmed.has(key)) {
         sensitiveDiff.push({ kind: 'member.accessRole', key, name: nm.name, value: ACCOUNT_ROLE.ADMIN, action: 'downgraded_to_member' });
         nm.accessRole = ACCOUNT_ROLE.MEMBER;
+        memberHasUnconfirmedDiff = true;
+      } else if (!sameAdmin && confirmed.has(key)) {
+        memberConfirmedFields.add('accessRole');
       }
     }
     if (nm.permission === PERMISSION.ADMIN) {
@@ -489,12 +527,33 @@ function importBundle(bundle, current, mode, opts) {
       if (!samePerm && !confirmed.has(key)) {
         sensitiveDiff.push({ kind: 'member.permission', key, name: nm.name, value: PERMISSION.ADMIN, action: 'downgraded_to_readonly' });
         nm.permission = PERMISSION.READONLY;
+        memberHasUnconfirmedDiff = true;
+      } else if (!samePerm && confirmed.has(key)) {
+        memberConfirmedFields.add('permission');
       }
     }
 
     if (m === 'replace') members[nm.name] = nm;
     else if (m === 'merge' && !members[nm.name]) members[nm.name] = nm;
-    else if (m === 'append') {
+    else if (m === 'merge' && existing && memberConfirmedFields.size > 0) {
+      // merge 模式下，对同名成员已显式确认的敏感字段执行更新，不再静默丢弃
+      const updated = JSON.parse(JSON.stringify(existing));
+      updated.connection = Object.assign({}, updated.connection || {});
+      if (memberConfirmedFields.has('client')) updated.connection.client = nm.connection.client;
+      if (memberConfirmedFields.has('url')) updated.connection.url = nm.connection.url;
+      if (memberConfirmedFields.has('env')) updated.connection.env = nm.connection.env;
+      if (memberConfirmedFields.has('url') || memberConfirmedFields.has('env')) {
+        updated.connection.mode = nm.connection.mode;
+        if (nm.connection.model) updated.connection.model = nm.connection.model;
+        if (nm.connection.providerId) updated.connection.providerId = nm.connection.providerId;
+        updated.connection.allowLocalHttp = nm.connection.allowLocalHttp === true;
+        updated.connection.allowCustomHost = nm.connection.allowCustomHost === true;
+      }
+      if (memberConfirmedFields.has('accessRole')) updated.accessRole = nm.accessRole;
+      if (memberConfirmedFields.has('permission')) updated.permission = nm.permission;
+      if (!memberHasUnconfirmedDiff) updated.enabled = nm.enabled;
+      members[nm.name] = updated;
+    } else if (m === 'append') {
       const key = nm.name + ' (导入)';
       nm.name = key;
       members[key] = nm;
@@ -507,6 +566,7 @@ function importBundle(bundle, current, mode, opts) {
     const p = JSON.parse(JSON.stringify(rawP || {}));
     const idx = projects.projects.findIndex(x => x.id === p.id);
     const exProj = idx >= 0 ? projects.projects[idx] : null;
+    const confirmedProjDirs = new Set();
     for (const dk of dirKeys) {
       if (!p[dk]) continue;
       const val = String(p[dk]).trim();
@@ -521,6 +581,8 @@ function importBundle(bundle, current, mode, opts) {
       } else if (!sameDir && !confirmed.has(key)) {
         sensitiveDiff.push({ kind: `project.${dk}`, key, name: p.name || p.id, value: val, action: 'cleared' });
         p[dk] = '';
+      } else if (!sameDir && confirmed.has(key)) {
+        confirmedProjDirs.add(dk);
       }
     }
     // 对保留的目录组合再执行与 assertProjectDirsSafe 等价的边界与重叠校验
@@ -532,6 +594,7 @@ function importBundle(bundle, current, mode, opts) {
         const key = `project:${p.id}:${wk}`;
         sensitiveDiff.push({ kind: `project.${wk}`, key, name: p.name || p.id, value: p[wk], action: 'rejected_cleared' });
         p[wk] = '';
+        confirmedProjDirs.delete(wk);
       }
     }
     if (pRoot) {
@@ -540,11 +603,18 @@ function importBundle(bundle, current, mode, opts) {
           const key = `project:${p.id}:${ck}`;
           sensitiveDiff.push({ kind: `project.${ck}`, key, name: p.name || p.id, value: p[ck], action: 'rejected_cleared' });
           p[ck] = '';
+          confirmedProjDirs.delete(ck);
         }
       }
     }
     if (idx >= 0 && m === 'replace') projects.projects[idx] = p;
-    else if (idx < 0) projects.projects.push(p);
+    else if (idx >= 0 && m === 'merge' && confirmedProjDirs.size > 0) {
+      const mergedProj = JSON.parse(JSON.stringify(exProj));
+      for (const dk of confirmedProjDirs) {
+        if (p[dk]) mergedProj[dk] = p[dk];
+      }
+      projects.projects[idx] = mergedProj;
+    } else if (idx < 0) projects.projects.push(p);
   }
 
   // 未提供 mcp 字段时保留现有登记，不清空
@@ -677,17 +747,20 @@ function upgradeMembers(members, defaults, deleted) {
   for (const name of Object.keys(members)) {
     const rawM = members[name] || {};
     const rawWs = rawM.workspace;
-    if (rawWs !== undefined && rawWs !== null && String(rawWs).trim() !== '' &&
-        !validWs.has(String(rawWs).trim().toLowerCase())) {
-      throw new Error(`成员 ${name} 的 workspace 无效：${String(rawWs)}`);
-    }
-    const cur = normalizeMember(rawM, name);
-    const d = normalizeMember(def[name], name);
-    let resolvedWs = cur.workspace;
+    let resolvedWs = '';
     if (rawWs === undefined || rawWs === null || String(rawWs).trim() === '') {
-      resolvedWs = (d.workspace && validWs.has(d.workspace)) ? d.workspace : WORKSPACE.SHARED;
+      const defWs = String((def[name] && def[name].workspace) || '').trim().toLowerCase();
+      resolvedWs = validWs.has(defWs) ? defWs : WORKSPACE.SHARED;
       migratedWorkspaces.push({ name, from: '', to: resolvedWs });
+    } else {
+      const normWs = String(rawWs).trim().toLowerCase();
+      if (!validWs.has(normWs)) {
+        throw new Error(`成员 ${name} 的 workspace 无效：${String(rawWs)}`);
+      }
+      resolvedWs = normWs;
     }
+    const cur = normalizeMember(Object.assign({}, rawM, { workspace: resolvedWs }), name);
+    const d = normalizeMember(def[name], name);
     out[name] = Object.assign({}, d, cur, {
       // 角色与职责：用户改过就保留用户的，没改就用默认的
       role: (cur.role && cur.role !== '未命名成员') ? cur.role : d.role,

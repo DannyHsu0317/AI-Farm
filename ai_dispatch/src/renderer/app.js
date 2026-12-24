@@ -1065,6 +1065,8 @@ async function editMember(name) {
     '<input type="text" id="fClient" value="' + esc(conn.client || a.client || '') + '">' +
     '<label class="field">接口地址 / 网页入口地址（https 网址；只填 https 且为手动模式视为网页入口）</label>' +
     '<input type="text" id="fUrl" value="' + esc(conn.url || a.url || '') + '">' +
+    '<label class="field"><input type="checkbox" id="fAllowLocalHttp" ' + ((conn.allowLocalHttp || a.allowLocalHttp) ? 'checked' : '') + '> 允许本机回环 HTTP（仅限 localhost / 127.0.0.1 / ::1，用于本地无鉴权或本地模型）</label>' +
+    '<label class="field"><input type="checkbox" id="fAllowCustomHost" ' + ((conn.allowCustomHost || a.allowCustomHost) ? 'checked' : '') + '> 允许自定义域名（官方服务商/密钥使用自建网关或反代时需显式确认）</label>' +
     '<label class="field">模型名称（接口模式必填）</label>' +
     '<input type="text" id="fModel" value="' + esc(conn.model || a.model || '') + '">' +
     '<label class="field">密钥环境变量名（可选，只填变量名，不要填密钥）</label>' +
@@ -1100,6 +1102,8 @@ async function editMember(name) {
           providerId: $('fProvider').value,
           client: $('fClient').value.trim(),
           url: $('fUrl').value.trim(),
+          allowLocalHttp: !!($('fAllowLocalHttp') && $('fAllowLocalHttp').checked),
+          allowCustomHost: !!($('fAllowCustomHost') && $('fAllowCustomHost').checked),
           model: $('fModel').value.trim(),
           env: $('fEnv').value.trim()
         }

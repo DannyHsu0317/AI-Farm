@@ -302,6 +302,85 @@ async function main() {
     ok('member:create 将 enabled: "false" 归一为布尔 false', strDisCreate.ok === true && strDisCreate.member.enabled === false, strDisCreate);
     const askDis = await handlers.get('ask')(trustedEvent, 'StrDisabled', 'hello');
     ok('ask 拒绝已停用成员', askDis.ok === false && /停用/.test(askDis.error || ''), askDis);
+
+    // PR #4 复核轮三（2）：本地无鉴权模型（allowLocalHttp + 回环 + 无 apiKeyEnv）真实 probe 与 call 成功
+    const http = require('http');
+    const mockSrv = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', c => { body += c; });
+      req.on('end', () => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ choices: [{ message: { content: 'local-ok' } }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }));
+      });
+    });
+    await new Promise(resolve => mockSrv.listen(0, '127.0.0.1', resolve));
+    const mockPort = mockSrv.address().port;
+    try {
+      const svNoAuth = await handlers.get('models:save')(trustedEvent, {
+        id: 'local_noauth', create: true, name: 'Local NoAuth',
+        baseUrl: `http://127.0.0.1:${mockPort}/v1/chat/completions`,
+        allowLocalHttp: true, apiKeyEnv: '', defaultModel: 'llama3', enabled: true
+      });
+      await handlers.get('models:save')(trustedEvent, { id: 'local_ollama', delete: true });
+      const prNoAuth = await handlers.get('models:probe')(trustedEvent);
+      const callNoAuth = await handlers.get('models:call')(trustedEvent, { providerId: 'local_noauth', prompt: 'hi' });
+      ok('本地无鉴权模型（allowLocalHttp + 回环 + 无 apiKeyEnv）probe 与 call 均成功',
+        svNoAuth.ok === true &&
+        prNoAuth.providers && prNoAuth.providers.local_noauth && prNoAuth.providers.local_noauth.status === '可用' &&
+        callNoAuth.ok === true && callNoAuth.content === 'local-ok',
+        { probe: prNoAuth.providers && prNoAuth.providers.local_noauth, call: callNoAuth });
+    } finally {
+      await new Promise(resolve => mockSrv.close(resolve));
+    }
+
+    // PR #4 复核轮三（3）：merge 导入已有同名成员/项目，全勾选 confirmedFields 后字段更新为新值
+    const preBundle = {
+      format: 'ai-dispatch-bundle',
+      members: [{
+        name: 'GPT', accessRole: 'admin', permission: '管理员', enabled: true,
+        connection: { mode: 'api', url: 'https://new.example.com/v1', env: 'NEW_GPT_API_KEY', model: 'gpt-new' }
+      }],
+      projects: [{
+        id: 'p1', name: 'P1', root: 'projects/P1_new',
+        sourceDir: 'projects/P1_new/01_原件_只读', outputDir: 'projects/P1_new/02_输出_可写',
+        handoffDir: 'projects/P1_new/03_交接记录', pendingDir: 'projects/P1_new/04_待确认', tasks: []
+      }]
+    };
+    const prevR3 = await handlers.get('config:import')(trustedEvent, { bundle: preBundle, mode: 'merge', previewOnly: true });
+    const confirmKeys = (prevR3.sensitiveDiff || []).filter(d => d.action !== 'rejected_cleared').map(d => d.key);
+    const impR3 = await handlers.get('config:import')(trustedEvent, { bundle: preBundle, mode: 'merge', confirmedFields: confirmKeys });
+    const afterLoad = await handlers.get('data:load')(trustedEvent);
+    const updatedGpt = afterLoad.agents.GPT;
+    const updatedP1 = afterLoad.projects.projects.find(p => p.id === 'p1');
+    ok('merge 导入同名成员与项目勾选 confirmedFields 后更新为新值',
+      impR3.ok === true &&
+      updatedGpt.connection.url === 'https://new.example.com/v1' &&
+      updatedGpt.connection.env === 'NEW_GPT_API_KEY' &&
+      updatedP1.root === 'projects/P1_new' &&
+      updatedP1.outputDir === 'projects/P1_new/02_输出_可写',
+      { gpt: updatedGpt.connection, p1: updatedP1 });
+
+    // PR #4 复核轮三（4）：probe:all 跳过停用成员（含停用的 WorkBuddy）
+    await handlers.get('member:update')(trustedEvent, {
+      name: 'StrDisabled', patch: { enabled: false, connection: { mode: 'manual', url: 'https://example.com', detail: 'sentinel' } }
+    });
+    const beforeProbe = (await handlers.get('data:load')(trustedEvent)).agents.StrDisabled.connection.detail;
+    await handlers.get('member:update')(trustedEvent, { name: 'WorkBuddy', patch: { enabled: false } });
+    const membersCore = require('../src/core/members');
+    const origProbeWB = membersCore.probeWorkBuddy;
+    let wbProbed = false;
+    membersCore.probeWorkBuddy = async () => { wbProbed = true; return { conn: '未验证', source: '真实探测', detail: 'probed' }; };
+    try {
+      await handlers.get('probe:all')(trustedEvent);
+    } finally {
+      membersCore.probeWorkBuddy = origProbeWB;
+    }
+    const afterProbeAgents = (await handlers.get('data:load')(trustedEvent)).agents;
+    ok('probe:all 跳过停用成员（含停用的 WorkBuddy，不修改其连接判定）',
+      !wbProbed &&
+      afterProbeAgents.StrDisabled.connection.detail === beforeProbe &&
+      afterProbeAgents.WorkBuddy.enabled === false,
+      { wbProbed, before: beforeProbe, after: afterProbeAgents.StrDisabled.connection.detail });
   } finally {
     Module._load = origLoad;
     void mainStubPath;

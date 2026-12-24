@@ -316,6 +316,7 @@ module.exports = {
   validateExternalHttpsUrl,
   sanitizeFileSegment,
   normalizeHostname,
+  isLoopbackHost,
   isPrivateOrReservedIPv4,
   isPrivateOrReservedIPv6
 };

@@ -90,7 +90,7 @@ struct TasksView: View {
                     } else {
                         ForEach(list) { t in
                             NavigationLink {
-                                TaskDetailView(taskId: t.id)
+                                TaskDetailView(taskId: t.id, projectId: t.projectId)
                             } label: {
                                 TaskRow(task: t)
                             }

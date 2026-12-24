@@ -453,7 +453,7 @@ struct AgentDetailView: View {
             SectionHeader(title: "最近完成与错误")
             if let lc = a.lastCompletedTask {
                 NavigationLink {
-                    TaskDetailView(taskId: lc.id)
+                    TaskDetailView(taskId: lc.id, projectId: lc.projectId)
                 } label: {
                     HStack(alignment: .top, spacing: 8) {
                         Image(systemName: "checkmark.seal.fill")
@@ -483,7 +483,7 @@ struct AgentDetailView: View {
             }
             if let le = a.lastError {
                 NavigationLink {
-                    TaskDetailView(taskId: le.taskId)
+                    TaskDetailView(taskId: le.taskId, projectId: le.projectId)
                 } label: {
                     HStack(alignment: .top, spacing: 8) {
                         Image(systemName: "exclamationmark.triangle.fill")

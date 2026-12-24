@@ -214,9 +214,11 @@ final class APIClient {
         return try await get("/api/monitor/tasks", query: query, as: TasksResponse.self)
     }
 
-    func taskDetail(id: String) async throws -> TaskDetail {
+    func taskDetail(id: String, projectId: String? = nil) async throws -> TaskDetail {
         let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
-        return try await get("/api/monitor/tasks/\(encoded)", as: TaskDetail.self)
+        var query: [String: String?] = [:]
+        if let pid = projectId, !pid.isEmpty { query["projectId"] = pid }
+        return try await get("/api/monitor/tasks/\(encoded)", query: query, as: TaskDetail.self)
     }
 
     func logs(agent: String? = nil, taskId: String? = nil, level: String? = nil, category: String? = nil,
