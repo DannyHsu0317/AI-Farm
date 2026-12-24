@@ -108,6 +108,13 @@ mixed-port: 7897
 allow-lan: false
 mode: rule
 log-level: info
+geodata-mode: true
+geo-auto-update: true
+geo-update-interval: 24
+geox-url:
+  geoip: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geoip.dat
+  geosite: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geosite.dat
+  mmdb: https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/country.mmdb
 proxies:
   - name: RackNerd-LA
     type: vless
@@ -128,6 +135,12 @@ proxy-groups:
     type: select
     proxies: [RackNerd-LA, DIRECT]
 rules:
+  - GEOSITE,private,DIRECT
+  - GEOSITE,category-ads-all,REJECT
+  - GEOSITE,google,PROXY
+  - GEOSITE,openai,PROXY
+  - GEOSITE,cn,DIRECT
+  - GEOIP,private,DIRECT,no-resolve
   - GEOIP,CN,DIRECT
   - MATCH,PROXY
 EOF2
