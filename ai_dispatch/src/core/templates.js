@@ -6,7 +6,11 @@
 //   3. 发现异常只标注不自动修正
 'use strict';
 
+const fs = require('fs');
+const path = require('path');
 const { WORKSPACE, canAccessWorkspace } = require('./workspaces');
+
+const LOCAL_TEMPLATES_FILE = 'templates.local.json';
 
 const GUARDRAIL_RULES = Object.freeze([
   '所有关键数据必须可追溯到原始文件位置',
@@ -118,22 +122,79 @@ function resolveTemplateId(templateId) {
     : id;
 }
 
-function getTemplate(templateId) {
+function normalizeLocalTemplate(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = String(raw.id || '').trim();
+  const name = String(raw.name || '').trim();
+  if (!id || !name) return null;
+  const ws = String(raw.workspace || WORKSPACE.SHARED).trim().toLowerCase();
+  const workspace = Object.values(WORKSPACE).includes(ws) ? ws : WORKSPACE.SHARED;
+  const tier = String(raw.defaultTier || 'cheap').trim().toLowerCase();
+  const defaultTier = ['cheap', 'main', 'review'].includes(tier) ? tier : 'cheap';
+  const out = {
+    id,
+    name,
+    workspace,
+    defaultTier,
+    description: String(raw.description || '').trim(),
+    outputFormat: String(raw.outputFormat || '结构化输出清单（含原始文件位置与待人工确认项）').trim(),
+    source: 'local'
+  };
+  if (Array.isArray(raw.items)) out.items = raw.items;
+  if (Array.isArray(raw.checks)) out.checks = raw.checks;
+  if (Array.isArray(raw.modules)) out.modules = raw.modules;
+  if (Array.isArray(raw.guardrails)) {
+    out.guardrails = raw.guardrails.map(String).map(s => s.trim()).filter(Boolean);
+  }
+  return out;
+}
+
+/** 从用户数据目录读取本地专属模板（不入仓库） */
+function loadLocalTemplates(userDataDir) {
+  if (!userDataDir) return [];
+  const file = path.join(userDataDir, LOCAL_TEMPLATES_FILE);
+  if (!fs.existsSync(file)) return [];
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const list = Array.isArray(parsed)
+      ? parsed
+      : (parsed && Array.isArray(parsed.templates) ? parsed.templates : []);
+    return list.map(normalizeLocalTemplate).filter(Boolean);
+  } catch (e) {
+    return [];
+  }
+}
+
+/** 合并内置模板与本地模板 */
+function mergeTemplates(userDataDir) {
+  const local = loadLocalTemplates(userDataDir);
+  if (!local.length) return TEMPLATES.slice();
+  const byId = new Map();
+  for (const t of TEMPLATES) byId.set(t.id, t);
+  for (const lt of local) {
+    if (!byId.has(resolveTemplateId(lt.id))) byId.set(lt.id, lt);
+  }
+  return Array.from(byId.values());
+}
+
+function getTemplate(templateId, opts) {
   const id = resolveTemplateId(templateId);
-  return TEMPLATES.find(t => t.id === id) || null;
+  const pool = (opts && opts.userDataDir) ? mergeTemplates(opts.userDataDir) : TEMPLATES;
+  return pool.find(t => t.id === id) || null;
 }
 
 /** 按成员权限列出可见模板（仅列规范新 ID；fail-closed：无 viewer 时仅返回 shared 模板） */
-function listTemplates(viewer) {
+function listTemplates(viewer, opts) {
+  const pool = (opts && opts.userDataDir) ? mergeTemplates(opts.userDataDir) : TEMPLATES.slice();
   if (!viewer || typeof viewer !== 'object') {
-    return TEMPLATES.filter(t => t.workspace === WORKSPACE.SHARED);
+    return pool.filter(t => t.workspace === WORKSPACE.SHARED);
   }
-  return TEMPLATES.filter(t => canAccessWorkspace(viewer, t.workspace));
+  return pool.filter(t => canAccessWorkspace(viewer, t.workspace));
 }
 
 /** 生成模板任务提示词；受控模板强制写入通用护栏规则；传入 viewer 时强制校验工作区权限 */
-function buildTemplatePrompt(templateId, context, viewer) {
-  const tpl = getTemplate(templateId);
+function buildTemplatePrompt(templateId, context, viewer, opts) {
+  const tpl = getTemplate(templateId, opts);
   if (!tpl) throw new Error(`未知模板：${templateId}`);
   if (viewer !== undefined) {
     if (!viewer || !canAccessWorkspace(viewer, tpl.workspace)) {
@@ -189,6 +250,7 @@ function buildTemplatePrompt(templateId, context, viewer) {
 }
 
 module.exports = {
+  LOCAL_TEMPLATES_FILE,
   GUARDRAIL_RULES,
   CHECKLIST_ITEMS,
   MONTHLY_TASK_MODULES,
@@ -196,6 +258,9 @@ module.exports = {
   TEMPLATE_ID_ALIASES,
   TEMPLATES,
   resolveTemplateId,
+  normalizeLocalTemplate,
+  loadLocalTemplates,
+  mergeTemplates,
   getTemplate,
   listTemplates,
   buildTemplatePrompt

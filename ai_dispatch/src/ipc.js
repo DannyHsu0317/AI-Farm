@@ -939,7 +939,14 @@ ipc.handle('task:create', (e, spec) => {
   if (s.parentTaskId) t.parentTaskId = String(s.parentTaskId);
   if (Array.isArray(s.dependsOn)) t.dependsOn = s.dependsOn.filter(x => x && x !== id).slice(0, 20);
   // 云端化扩展：模板 / 工作区 / 模型三档路由 / important
-  const tpl = s.templateId ? templatesMod.getTemplate(s.templateId) : null;
+  let tpl = null;
+  if (s.templateId) {
+    try {
+      tpl = templatesMod.getTemplate(s.templateId, { userDataDir: paths.context().userDataDir });
+    } catch (err) {
+      return fail(String(err.message || err));
+    }
+  }
   if (s.workspace !== undefined && s.workspace !== null && String(s.workspace).trim() !== '') {
     const parsedWs = workspacesMod.parseWorkspaceStrict(s.workspace);
     if (!parsedWs) return fail('workspace 无效，仅允许 engineering / accounting / shared');
@@ -1706,14 +1713,18 @@ ipc.handle('models:usage', () => {
 
 ipc.handle('templates:list', (e, viewer) => {
   const v = (viewer && (viewer.accessRole || viewer.workspace)) ? viewer : null;
-  return { ok: true, templates: templatesMod.listTemplates(v) };
+  try {
+    return { ok: true, templates: templatesMod.listTemplates(v, { userDataDir: paths.context().userDataDir }) };
+  } catch (err) {
+    return fail(String(err.message || err));
+  }
 });
 
 ipc.handle('templates:prompt', (e, payload) => {
   const p = payload || {};
   const v = (p.viewer && (p.viewer.accessRole || p.viewer.workspace)) ? p.viewer : null;
   try {
-    const prompt = templatesMod.buildTemplatePrompt(p.templateId, p.context || {}, v);
+    const prompt = templatesMod.buildTemplatePrompt(p.templateId, p.context || {}, v, { userDataDir: paths.context().userDataDir });
     return { ok: true, prompt };
   } catch (err) {
     return fail(String(err.message || err));
