@@ -1,4 +1,4 @@
-// 项目管理：项目载入、目录骨架创建、任务集合操作
+// 项目管理：项目载入、目录骨架创建、目录边界校验、任务集合操作
 'use strict';
 
 const fs = require('fs');
@@ -7,22 +7,73 @@ const path = require('path');
 const config = require('./core/config');
 const paths = require('./paths');
 const logger = require('./core/logger');
+const bridge = require('./core/bridge');
 
-/** 载入全部项目 */
+const PROJECT_DIR_KEYS = ['root', 'sourceDir', 'outputDir', 'handoffDir', 'pendingDir'];
+
+function validateProjectName(raw) {
+  const name = String(raw == null ? '' : raw).trim();
+  if (!name) return { ok: false, error: '项目名称不能为空' };
+  if (name.length > 60) return { ok: false, error: '项目名称不能超过 60 个字符' };
+  if (name === '.' || name === '..' || name.includes('..')) {
+    return { ok: false, error: '项目名称不允许包含 ..' };
+  }
+  if (/[\u0000-\u001f\u007f\\/:*?"<>|]/.test(name)) {
+    return { ok: false, error: '项目名称不允许包含路径分隔符或特殊字符' };
+  }
+  if (name.startsWith('.') || name.endsWith('.')) {
+    return { ok: false, error: '项目名称不允许以点号开头或结尾' };
+  }
+  return { ok: true, name };
+}
+
+/**
+ * 校验项目全部目录字段严格位于 baseDir 内（拒绝绝对路径、.. 与 symlink/junction）。
+ */
+function assertProjectDirsSafe(proj, baseDir, opts) {
+  const p = proj || {};
+  const base = path.resolve(baseDir || paths.context().baseDir || '');
+  const confirmed = (opts && opts.confirmedDirs) || new Set();
+  const errors = [];
+
+  for (const key of PROJECT_DIR_KEYS) {
+    const val = p[key];
+    if (val === undefined || val === null || val === '') continue;
+    const s = String(val).trim();
+    if (!s) continue;
+    if (/[\u0000-\u001f\u007f]/.test(s)) {
+      errors.push(`${key} 包含非法控制字符`);
+      continue;
+    }
+    const isAbs = path.isAbsolute(s) || /^[a-zA-Z]:/.test(s) || /^(\\\\|\/\/)/.test(s);
+    if (isAbs && !confirmed.has(s)) {
+      errors.push(`${key} 不允许使用未确认的绝对路径`);
+      continue;
+    }
+    const norm = s.replace(/\\/g, '/');
+    if (norm.split('/').some(seg => seg === '..')) {
+      errors.push(`${key} 不允许包含 ..`);
+      continue;
+    }
+    const resolved = path.resolve(base, s);
+    if (!bridge.isWithinRealRoots(resolved, [base])) {
+      errors.push(`${key} 超出项目基准目录或包含符号链接/联接`);
+    }
+  }
+  return { ok: errors.length === 0, errors };
+}
+
 function loadProjects() {
   return config.loadProjects(paths.context().files.projects);
 }
 
-/** 保存全部项目 */
 function saveProjects(p) {
   config.saveProjects(paths.context().files.projects, p);
 }
 
-/** 载入成员集合（标准化结构，并用默认配置补齐缺失字段） */
 function loadMembers() {
   const defaults = config.readJSON(
     path.join(paths.context().appDir, 'config', 'members.default.json'), {});
-  // 去掉说明字段
   const def = {};
   for (const k of Object.keys(defaults)) {
     if (k.charAt(0) !== '_') def[k] = defaults[k];
@@ -30,25 +81,24 @@ function loadMembers() {
   return config.loadMembers(paths.context().files.agents, def);
 }
 
-/** 保存成员集合（可传入被删除的默认成员名，防止升级逻辑把它们补回） */
 function saveMembers(m, deleted) {
   config.saveMembers(paths.context().files.agents, m, deleted);
 }
 
-/** 读取用户主动删除的成员名 */
 function loadDeletedMembers() {
   return config.loadDeletedMemberNames(paths.context().files.agents);
 }
 
-/**
- * 创建项目目录骨架。
- * 原件目录与输出目录在项目根下，四类目录由配置定义。
- */
 function ensureDirs() {
   const ctx = paths.context();
   const base = ctx.baseDir;
   const projects = loadProjects();
   for (const p of projects.projects || []) {
+    const check = assertProjectDirsSafe(p, base);
+    if (!check.ok) {
+      logger.record('目录校验失败', (p.name || p.id) + '：' + check.errors.join('；'), { level: logger.LEVEL.WARN });
+      continue;
+    }
     for (const d of [p.sourceDir, p.outputDir, p.handoffDir, p.pendingDir]) {
       if (!d) continue;
       try {
@@ -60,47 +110,49 @@ function ensureDirs() {
   }
 }
 
-/**
- * 新建项目。
- * 项目 ID 用时间戳 + 名称派生，避免与既有项目冲突。
- */
 function createProject(spec) {
   const s = spec || {};
-  if (!s.name) return { ok: false, error: '项目名称不能为空' };
+  const vn = validateProjectName(s.name);
+  if (!vn.ok) return { ok: false, error: vn.error };
   const projects = loadProjects();
   const id = s.id || ('proj-' + Date.now().toString(36));
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(String(id))) {
+    return { ok: false, error: '项目 ID 仅支持字母、数字、下划线和连字符' };
+  }
   if (projects.projects.some(p => p.id === id)) {
     return { ok: false, error: '项目 ID 已存在：' + id };
   }
-  const root = 'projects/' + s.name;
+  const root = 'projects/' + vn.name;
   const proj = {
     id: id,
-    name: s.name,
+    name: vn.name,
     root: root,
     sourceDir: root + '/01_原件_只读',
     outputDir: root + '/02_输出_可写',
     handoffDir: root + '/03_交接记录',
     pendingDir: root + '/04_待确认',
-    standards: s.standards || [],
-    description: s.description || '',
+    standards: Array.isArray(s.standards) ? s.standards.map(String) : [],
+    description: String(s.description || '').slice(0, 500),
     tasks: []
   };
+  const base = paths.context().baseDir;
+  const dirCheck = assertProjectDirsSafe(proj, base);
+  if (!dirCheck.ok) {
+    return { ok: false, error: '项目目录校验失败：' + dirCheck.errors.join('；') };
+  }
   projects.projects.push(proj);
   saveProjects(projects);
-  const base = paths.context().baseDir;
   for (const d of [proj.sourceDir, proj.outputDir, proj.handoffDir, proj.pendingDir]) {
-    try { fs.mkdirSync(path.resolve(base, d), { recursive: true }); } catch (e) { /* 忽略 */ }
+    try { fs.mkdirSync(path.resolve(base, d), { recursive: true }); } catch (e) { /* ignore */ }
   }
-  logger.record('新建项目', s.name, { projectId: id, level: logger.LEVEL.ACTION });
+  logger.record('新建项目', vn.name, { projectId: id, level: logger.LEVEL.ACTION });
   return { ok: true, project: proj };
 }
 
-/** 按 id 查找项目 */
 function findProject(projects, projectId) {
   return (projects.projects || []).find(p => p.id === projectId) || null;
 }
 
-/** 删除项目（只删目录，保留任务记录在历史中） */
 function deleteProject(projectId) {
   const projects = loadProjects();
   const idx = (projects.projects || []).findIndex(p => p.id === projectId);
@@ -113,6 +165,9 @@ function deleteProject(projectId) {
 }
 
 module.exports = {
+  PROJECT_DIR_KEYS,
+  validateProjectName,
+  assertProjectDirsSafe,
   loadProjects, saveProjects, loadMembers, saveMembers, loadDeletedMembers,
   ensureDirs, createProject, findProject, deleteProject
 };

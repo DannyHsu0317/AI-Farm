@@ -341,6 +341,47 @@ ok('允许本机 localhost http 接口', modelsMod.validateProvider({ id: 'x2', 
 ok('apiKeyEnv 误填密钥被拒绝且不回显密钥', modelsMod.validateProvider({ id: 'x3', name: 'X', baseUrl: 'https://a.example.com/v1', defaultModel: 'm', apiKeyEnv: 'sk-abc123secretvalue' }).errors.join(';').indexOf('环境变量名') >= 0);
 ok('服务商 ID 格式受校验', modelsMod.validateProvider({ id: 'Bad ID!', name: 'X', baseUrl: 'https://a.example.com/v1', defaultModel: 'm' }).ok === false);
 
+// net-guard 回归：userinfo / fragment / 私网 / 元数据 / 任意环境变量
+const netGuard = require('../src/core/net-guard');
+ok('net-guard 拒绝 userinfo URL', !netGuard.validateApiUrl('https://user:pass@api.example.com/v1').ok);
+ok('net-guard 拒绝 fragment URL', !netGuard.validateApiUrl('https://api.example.com/v1#frag').ok);
+ok('net-guard 拒绝云元数据地址', !netGuard.validateApiUrl('https://169.254.169.254/latest/meta-data').ok);
+ok('net-guard 拒绝私网 HTTPS 地址', !netGuard.validateApiUrl('https://10.0.0.5/v1').ok && !netGuard.validateApiUrl('https://192.168.1.2/v1').ok);
+ok('net-guard 拒绝任意系统环境变量与服务令牌变量', !netGuard.validateApiKeyEnv('PATH', 'custom').ok && !netGuard.validateApiKeyEnv('AI_FARM_TOKEN', 'custom').ok);
+ok('net-guard 绑定已知服务商 apiKeyEnv', netGuard.validateApiKeyEnv('OPENAI_API_KEY', 'openai').ok && !netGuard.validateApiKeyEnv('DEEPSEEK_API_KEY', 'openai').ok);
+ok('web URL 校验拒绝空白/控制字符/userinfo/http',
+  !netGuard.validateExternalHttpsUrl('https://exa mple.com').ok &&
+  !netGuard.validateExternalHttpsUrl('https://u:p@example.com').ok &&
+  !netGuard.validateExternalHttpsUrl('http://example.com').ok &&
+  netGuard.validateExternalHttpsUrl('https://example.com').ok);
+ok('client:open 路径校验拒绝 UNC、相对路径与 .bat',
+  !bridge.validateClientExePath('\\\\server\\share\\app.exe').ok &&
+  !bridge.validateClientExePath('relative\\app.exe').ok &&
+  !bridge.validateClientExePath('C:\\Tools\\run.bat').ok);
+ok('sanitizeFileSegment 净化路径分隔符', netGuard.sanitizeFileSegment('..\\T-001/evil', 't') === 'T-001_evil');
+ok('配置导入恶意 bundle 被拒（绝对路径/UNC/userinfo）', (() => {
+  const bad = config.validateBundle({
+    format: 'ai-dispatch-bundle',
+    members: [{ name: 'Bad', mode: 'api', url: 'https://u:p@evil.example.com/v1', client: '\\\\evil\\a.exe' }],
+    projects: [{ id: 'p1', name: 'P', root: 'C:\\Windows' }]
+  });
+  return bad.ok === false && bad.errors.length >= 3;
+})());
+ok('配置导入敏感字段默认禁用/清空并返回 sensitiveDiff', (() => {
+  const imp = config.importBundle({
+    format: 'ai-dispatch-bundle',
+    members: [{ name: 'NewApi', connection: { mode: 'api', url: 'https://api.example.com/v1', env: 'MY_API_KEY', client: 'C:\\Fake\\a.exe' }, enabled: true }],
+    projects: [{ id: 'np', name: 'NP', root: 'projects/NP' }],
+    mcp: { capabilities: [] }
+  }, { members: {}, projects: { projects: [] }, mcp: { capabilities: [] } }, 'merge');
+  return imp.members.NewApi.enabled === false &&
+    imp.members.NewApi.connection.url === '' &&
+    imp.members.NewApi.connection.client === '' &&
+    imp.projects.projects[0].root === '' &&
+    imp.sensitiveDiff.length >= 3;
+})());
+ok('memberId 唯一性校验检出重复 ID', !config.validateUniqueMemberIds({ A: { id: 'dup' }, B: { id: 'dup' } }).ok);
+
 const emptyModelsDir = path.join(os.tmpdir(), 'ai-dispatch-models-' + process.pid);
 fs.mkdirSync(emptyModelsDir, { recursive: true });
 fs.writeFileSync(path.join(emptyModelsDir, 'models.json'), JSON.stringify({ schemaVersion: 1, providers: [] }), 'utf8');

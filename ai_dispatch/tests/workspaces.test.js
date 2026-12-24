@@ -50,7 +50,7 @@ function getJson(url, headers) {
 async function main() {
   console.log('--- 1. 成员角色与工作区字段兼容 ---');
   const legacy = config.normalizeMember({ name: '旧成员', role: '技术审查', duty: '审查' }, '旧成员');
-  ok('旧成员缺省 accessRole=admin, workspace=shared', legacy.accessRole === 'admin' && legacy.workspace === 'shared');
+  ok('旧成员缺省 accessRole=member, workspace=shared（fail-closed）', legacy.accessRole === 'member' && legacy.workspace === 'shared');
   ok('不破坏原有中文 role 字段', legacy.role === '技术审查');
 
   const wife = config.normalizeMember({ name: '会计成员', role: '财务核对', accessRole: 'member', workspace: 'accounting' }, '会计成员');
@@ -105,6 +105,11 @@ async function main() {
     ok('队列 API: admin 看 3 条', rAdmin.status === 200 && rAdmin.json.tasks.length === 3);
     ok('队列 API: engineering member 看 2 条且无 accounting', rEng.json.tasks.length === 2 && !rEng.json.tasks.some(t => t.workspace === 'accounting'));
     ok('队列 API: accounting member 看 2 条且无 engineering', rAcc.json.tasks.length === 2 && !rAcc.json.tasks.some(t => t.workspace === 'engineering'));
+
+    // fail-closed: 空 viewer 仅允许 shared；非法 workspace 返回 null
+    ok('allowedWorkspacesFor(null) 仅返回 shared', workspaces.allowedWorkspacesFor(null).join(',') === 'shared');
+    ok('normalizeAccessRole 空值返回 member', workspaces.normalizeAccessRole('') === 'member');
+    ok('parseWorkspaceStrict 非法值返回 null', workspaces.parseWorkspaceStrict('invalid-ws') === null);
 
     console.log('\n--- 4. MonitorStore 按成员权限过滤 ---');
     const dataDir = path.join(tmpDir, 'mon', 'data');
@@ -162,6 +167,10 @@ async function main() {
   ok('engineering 成员仅看到工程模板', templates.listTemplates(engMember).every(t => t.workspace === 'engineering'));
   ok('accounting 成员仅看到会计模板', templates.listTemplates(accMember).every(t => t.workspace === 'accounting'));
   ok('admin 可见全部 4 个模板', templates.listTemplates(admin).length === 4);
+  ok('无 viewer 调用 listTemplates fail-closed（不返回工程/会计私有模板）', templates.listTemplates(null).length === 0);
+  let tplBlocked = false;
+  try { templates.buildTemplatePrompt('expense-audit-four-checks', {}, engMember); } catch (e) { tplBlocked = e.status === 403; }
+  ok('跨工作区 buildTemplatePrompt 被拒绝（403）', tplBlocked);
 
   console.log(`\n结果: ${pass} 通过, ${fail} 失败`);
   process.exit(fail ? 1 : 0);

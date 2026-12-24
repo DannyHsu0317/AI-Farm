@@ -91,8 +91,8 @@ function memberView(name, member, opts) {
     suitableFor: member.suitableFor || [],
     notSuitableFor: member.notSuitableFor || [],
     tools: member.tools || [],
-    permission: member.permission || PERMISSION.EDITOR,
-    accessRole: member.accessRole || 'admin',
+    permission: member.permission || PERMISSION.READONLY,
+    accessRole: member.accessRole || 'member',
     workspace: member.workspace || 'shared',
     avatar: member.avatar || '',
 
@@ -309,48 +309,106 @@ function nodeBin() {
   return null;
 }
 
-/** 执行 CLI 并归一化错误语义 */
-function runCli(args, timeoutMs) {
+const CLI_ENV_ALLOWLIST = [
+  'PATH', 'PATHEXT', 'SystemRoot', 'SYSTEMROOT', 'TEMP', 'TMP',
+  'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'ComSpec',
+  'LANG', 'LC_ALL', 'NO_COLOR'
+];
+const MAX_CLI_OUTPUT_BYTES = 2 * 1024 * 1024; // 2 MB
+
+function buildCliEnv(asNode) {
+  const env = {};
+  for (const k of CLI_ENV_ALLOWLIST) {
+    if (process.env[k] !== undefined) env[k] = process.env[k];
+  }
+  if (asNode) env.ELECTRON_RUN_AS_NODE = '1';
+  else delete env.ELECTRON_RUN_AS_NODE;
+  return env;
+}
+
+function killProcessTree(child) {
+  if (!child || !child.pid) return;
+  try {
+    if (process.platform === 'win32') {
+      spawn('taskkill', ['/T', '/F', '/PID', String(child.pid)], { windowsHide: true, stdio: 'ignore' });
+    } else {
+      try { process.kill(-child.pid, 'SIGKILL'); } catch (e) { child.kill('SIGKILL'); }
+    }
+  } catch (e) {
+    try { child.kill(); } catch (e2) { /* ignore */ }
+  }
+}
+
+/** 执行 CLI 并归一化错误语义（最小环境变量白名单 / 独立工作目录 / 进程树超时清理 / 输出上限） */
+function runCli(args, timeoutMs, opts) {
+  const o = opts || {};
   const cli = findWBCli();
   if (!cli) return Promise.reject(new Error('未找到 WorkBuddy CLI'));
   const node = nodeBin();
   if (!node) return Promise.reject(new Error('未找到 Node 运行时'));
   return new Promise((resolve, reject) => {
-    // 用 Electron 可执行文件充当 Node 时，必须显式打开 ELECTRON_RUN_AS_NODE；
-    // 用真正的 node.exe 时则要清空该变量，避免宿主环境残留值干扰。
-    const asNode = path.resolve(node) === path.resolve(process.execPath) ? '1' : '';
-    // 清掉宿主进程可能带入的 NODE_OPTIONS（例如其它客户端注入的 require 垫片），
-    // 否则会影响 CLI 自身对 Node 版本的判断。
-    const env = Object.assign({}, process.env, { ELECTRON_RUN_AS_NODE: asNode });
-    delete env.NODE_OPTIONS;
-    const child = spawn(node, [cli].concat(args), {
-      cwd: path.dirname(cli),
+    const asNode = path.resolve(node) === path.resolve(process.execPath);
+    const env = buildCliEnv(asNode);
+    const cwd = (o.cwd && fs.existsSync(o.cwd)) ? o.cwd : path.dirname(cli);
+    const spawnOpts = {
+      cwd,
       env,
       windowsHide: true
-    });
-    let out = '', err = '';
-    const timer = setTimeout(() => {
-      child.kill();
-      reject(new Error('CLI 超时'));
-    }, timeoutMs || 90000);
-    child.stdout.on('data', d => { out += d; });
-    child.stderr.on('data', d => { err += d; });
-    child.on('close', code => {
+    };
+    if (process.platform !== 'win32') spawnOpts.detached = true;
+
+    let settled = false;
+    const finish = (err, val) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
+      if (err) reject(err);
+      else resolve(val);
+    };
+
+    const child = spawn(node, [cli].concat(args), spawnOpts);
+    let out = '', err = '';
+    let outBytes = 0, errBytes = 0;
+
+    const timer = setTimeout(() => {
+      killProcessTree(child);
+      finish(new Error('CLI 超时'));
+    }, Math.max(1000, Math.min(300000, Number(timeoutMs) || 90000)));
+
+    child.on('error', e => {
+      finish(new Error('CLI 启动失败：' + String((e && e.message) || e).slice(0, 120)));
+    });
+    child.stdout.on('data', d => {
+      const buf = Buffer.isBuffer(d) ? d : Buffer.from(d);
+      if (outBytes < MAX_CLI_OUTPUT_BYTES) {
+        const slice = buf.slice(0, MAX_CLI_OUTPUT_BYTES - outBytes);
+        out += slice.toString('utf8');
+        outBytes += slice.length;
+      }
+    });
+    child.stderr.on('data', d => {
+      const buf = Buffer.isBuffer(d) ? d : Buffer.from(d);
+      if (errBytes < MAX_CLI_OUTPUT_BYTES) {
+        const slice = buf.slice(0, MAX_CLI_OUTPUT_BYTES - errBytes);
+        err += slice.toString('utf8');
+        errBytes += slice.length;
+      }
+    });
+    child.on('close', code => {
       const txt = out + '\n' + err;
       if (/Authentication required|use \/login/i.test(txt)) {
-        reject(Object.assign(new Error('CLI 需要独立登录（/login 或 API Key）'), { code: 'AUTH_REQUIRED' }));
+        finish(Object.assign(new Error('CLI 需要独立登录（/login 或 API Key）'), { code: 'AUTH_REQUIRED' }));
         return;
       }
       if (/No mapping found/i.test(txt)) {
-        reject(Object.assign(new Error('当前桌面端内置 CLI 不支持该接口'), { code: 'UNSUPPORTED' }));
+        finish(Object.assign(new Error('当前桌面端内置 CLI 不支持该接口'), { code: 'UNSUPPORTED' }));
         return;
       }
       if (code !== 0) {
-        reject(new Error((err || out || ('退出码 ' + code)).slice(0, 300)));
+        finish(new Error((err || out || ('退出码 ' + code)).slice(0, 300)));
         return;
       }
-      resolve(out);
+      finish(null, out);
     });
   });
 }

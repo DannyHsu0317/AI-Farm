@@ -109,16 +109,23 @@ function getTemplate(templateId) {
   return TEMPLATES.find(t => t.id === id) || null;
 }
 
-/** 按成员权限列出可见模板（无 viewer 时返回全部） */
+/** 按成员权限列出可见模板（fail-closed：无 viewer 时仅返回 shared 模板） */
 function listTemplates(viewer) {
-  if (!viewer) return TEMPLATES.slice();
+  if (!viewer || typeof viewer !== 'object') {
+    return TEMPLATES.filter(t => t.workspace === WORKSPACE.SHARED);
+  }
   return TEMPLATES.filter(t => canAccessWorkspace(viewer, t.workspace));
 }
 
-/** 生成模板任务提示词；会计模板强制写入三条硬性约束 */
-function buildTemplatePrompt(templateId, context) {
+/** 生成模板任务提示词；会计模板强制写入三条硬性约束；传入 viewer 时强制校验工作区权限 */
+function buildTemplatePrompt(templateId, context, viewer) {
   const tpl = getTemplate(templateId);
   if (!tpl) throw new Error(`未知模板：${templateId}`);
+  if (viewer !== undefined) {
+    if (!viewer || !canAccessWorkspace(viewer, tpl.workspace)) {
+      throw Object.assign(new Error(`无权访问工作区 ${tpl.workspace} 的模板：${tpl.id}`), { status: 403 });
+    }
+  }
   const ctx = context || {};
   const lines = [];
   lines.push(`【模板】${tpl.name}（${tpl.id}）`);

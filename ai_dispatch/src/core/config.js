@@ -204,10 +204,11 @@ function normalizeMember(raw, fallbackName) {
       env: conn.env || a.env || '',
       providerId: conn.providerId || a.providerId || ''
     },
-    permission: a.permission || PERMISSION.EDITOR,
+    permission: (a.permission === PERMISSION.READONLY || a.permission === PERMISSION.EDITOR || a.permission === PERMISSION.ADMIN)
+      ? a.permission : PERMISSION.READONLY,
     accessRole: (a.accessRole === ACCOUNT_ROLE.ADMIN || a.accessRole === ACCOUNT_ROLE.MEMBER)
       ? a.accessRole
-      : ((a.role === ACCOUNT_ROLE.ADMIN || a.role === ACCOUNT_ROLE.MEMBER) ? a.role : ACCOUNT_ROLE.ADMIN),
+      : ((a.role === ACCOUNT_ROLE.ADMIN || a.role === ACCOUNT_ROLE.MEMBER) ? a.role : ACCOUNT_ROLE.MEMBER),
     workspace: (a.workspace === WORKSPACE.ENGINEERING || a.workspace === WORKSPACE.ACCOUNTING || a.workspace === WORKSPACE.SHARED)
       ? a.workspace : WORKSPACE.SHARED,
     tools: Array.isArray(a.tools) ? a.tools : [],
@@ -251,8 +252,8 @@ function denormalizeMember(m) {
     conn: m.connection.conn,
     connSource: m.connection.source,
     connDetail: m.connection.detail,
-    permission: m.permission,
-    accessRole: m.accessRole || ACCOUNT_ROLE.ADMIN,
+    permission: m.permission || PERMISSION.READONLY,
+    accessRole: (m.accessRole === ACCOUNT_ROLE.ADMIN || m.accessRole === ACCOUNT_ROLE.MEMBER) ? m.accessRole : ACCOUNT_ROLE.MEMBER,
     workspace: m.workspace || WORKSPACE.SHARED,
     tools: m.tools,
     avatar: m.avatar,
@@ -391,23 +392,85 @@ function exportBundle({ members, mcp, projects }, opts) {
 }
 
 /**
+ * 校验成员配置中非空 id 是否唯一。
+ */
+function validateUniqueMemberIds(membersMap) {
+  const seen = new Map();
+  const duplicates = [];
+  for (const name of Object.keys(membersMap || {})) {
+    if (name.charAt(0) === '_') continue;
+    const m = membersMap[name];
+    const id = String((m && m.id) || '').trim();
+    if (!id) continue;
+    if (seen.has(id)) duplicates.push({ id, members: [seen.get(id), name] });
+    else seen.set(id, name);
+  }
+  return { ok: duplicates.length === 0, duplicates };
+}
+
+/**
+ * 显式迁移流程：将指定本地成员设为 admin（不在 normalizeMember 里静默赋权）。
+ */
+function setFirstLocalAdmin(file, memberName) {
+  const ms = loadMembers(file);
+  const name = String(memberName || '').trim();
+  if (!name || !ms[name]) return { ok: false, error: '成员不存在：' + name };
+  ms[name].accessRole = ACCOUNT_ROLE.ADMIN;
+  saveMembers(file, ms);
+  return { ok: true, name };
+}
+
+/**
  * 导入配置包：按 mode 决定合并策略。
  * mode: 'replace' 覆盖同名条目 / 'merge' 只补充缺失项 / 'append' 全部追加
- * 导入时不会携带任何凭证（env 字段保留环境变量名，不含密钥）。
+ * 安全策略：对于与 current 不同（或新增）的敏感字段（client、API url/env、项目目录），
+ * 若未出现在 opts.confirmedFields 中，默认清空/禁用并返回 sensitiveDiff 供 UI 展示确认。
  */
-function importBundle(bundle, current, mode) {
+function importBundle(bundle, current, mode, opts) {
   const m = mode || 'merge';
+  const o = opts || {};
+  const confirmed = new Set(Array.isArray(o.confirmedFields) ? o.confirmedFields : []);
   const members = Object.assign({}, current.members || {});
-  // 复制一份项目列表再改，避免直接改动调用方传入的当前数据
-  const projects = {
-    projects: (current.projects && Array.isArray(current.projects.projects))
-      ? current.projects.projects.slice() : []
-  };
+  const curProjects = (current.projects && Array.isArray(current.projects.projects))
+    ? current.projects.projects : [];
+  const projects = { projects: curProjects.slice() };
   const mcp = { capabilities: [] };
+  const sensitiveDiff = [];
 
   const incoming = Array.isArray(bundle.members) ? bundle.members : [];
   for (const raw of incoming) {
     const nm = normalizeMember(raw, raw.name);
+    const existing = members[nm.name];
+    const isApi = nm.connection.mode === 'api';
+
+    if (nm.connection.client) {
+      const sameClient = !!(existing && existing.connection && existing.connection.client === nm.connection.client);
+      const key = `member:${nm.name}:client`;
+      if (!sameClient && !confirmed.has(key)) {
+        sensitiveDiff.push({ kind: 'member.client', key, name: nm.name, value: nm.connection.client, action: 'cleared_and_disabled' });
+        nm.connection.client = '';
+        nm.enabled = false;
+      }
+    }
+    if (isApi && nm.connection.url) {
+      const sameUrl = !!(existing && existing.connection && existing.connection.url === nm.connection.url);
+      const key = `member:${nm.name}:url`;
+      if (!sameUrl && !confirmed.has(key)) {
+        sensitiveDiff.push({ kind: 'member.url', key, name: nm.name, value: nm.connection.url, action: 'cleared_and_disabled' });
+        nm.connection.url = '';
+        nm.enabled = false;
+      }
+    }
+    if (isApi && nm.connection.env) {
+      const sameEnv = !!(existing && existing.connection && existing.connection.env === nm.connection.env);
+      const key = `member:${nm.name}:env`;
+      if (!sameEnv && !confirmed.has(key)) {
+        sensitiveDiff.push({ kind: 'member.env', key, name: nm.name, value: nm.connection.env, action: 'cleared_and_disabled' });
+        nm.connection.env = '';
+        nm.enabled = false;
+      }
+    }
+
     if (m === 'replace') members[nm.name] = nm;
     else if (m === 'merge' && !members[nm.name]) members[nm.name] = nm;
     else if (m === 'append') {
@@ -418,41 +481,124 @@ function importBundle(bundle, current, mode) {
   }
 
   const incProjects = Array.isArray(bundle.projects) ? bundle.projects : [];
-  for (const p of incProjects) {
+  const dirKeys = ['root', 'sourceDir', 'outputDir', 'handoffDir', 'pendingDir'];
+  for (const rawP of incProjects) {
+    const p = JSON.parse(JSON.stringify(rawP || {}));
     const idx = projects.projects.findIndex(x => x.id === p.id);
+    const exProj = idx >= 0 ? projects.projects[idx] : null;
+    for (const dk of dirKeys) {
+      if (!p[dk]) continue;
+      const val = String(p[dk]).trim();
+      const sameDir = !!(exProj && exProj[dk] === val);
+      const key = `project:${p.id}:${dk}`;
+      const isBad = path.isAbsolute(val) || /^[a-zA-Z]:/.test(val) || /^(\\\\|\/\/)/.test(val) ||
+        val.replace(/\\/g, '/').split('/').some(seg => seg === '..');
+      if (isBad) {
+        sensitiveDiff.push({ kind: `project.${dk}`, key, name: p.name || p.id, value: val, action: 'rejected_cleared' });
+        p[dk] = '';
+      } else if (!sameDir && !confirmed.has(key)) {
+        sensitiveDiff.push({ kind: `project.${dk}`, key, name: p.name || p.id, value: val, action: 'cleared' });
+        p[dk] = '';
+      }
+    }
     if (idx >= 0 && m === 'replace') projects.projects[idx] = p;
     else if (idx < 0) projects.projects.push(p);
   }
 
   if (bundle.mcp && Array.isArray(bundle.mcp.capabilities)) {
-    mcp.capabilities = bundle.mcp.capabilities;
+    mcp.capabilities = bundle.mcp.capabilities.filter(c => c && typeof c === 'object' && c.id && c.name).map(c => ({
+      id: String(c.id).trim(),
+      name: String(c.name).trim(),
+      impl: String(c.impl || '').trim(),
+      source: String(c.source || '').trim(),
+      scope: String(c.scope || '').trim(),
+      state: String(c.state || '待验证').trim()
+    }));
   }
-  return { members, projects, mcp };
+  return { members, projects, mcp, sensitiveDiff };
 }
 
 /**
- * 校验配置包结构，给出可读的错误列表。
- * 返回 { ok, errors[], warnings[] }
+ * 校验配置包结构（逐项 schema 校验），给出可读的错误列表。
  */
 function validateBundle(bundle) {
   const errors = [];
   const warnings = [];
-  if (!bundle || typeof bundle !== 'object') {
+  if (!bundle || typeof bundle !== 'object' || Array.isArray(bundle)) {
     return { ok: false, errors: ['文件不是有效的 JSON 对象'], warnings };
   }
   if (bundle.format !== 'ai-dispatch-bundle') {
     errors.push('不是本调度台的配置包（format 应为 ai-dispatch-bundle）');
   }
-  if (bundle.members && !Array.isArray(bundle.members)) {
+  if (bundle.members !== undefined && !Array.isArray(bundle.members)) {
     errors.push('members 字段必须是数组');
   }
   for (const m of (Array.isArray(bundle.members) ? bundle.members : [])) {
-    if (!m.name) errors.push('存在缺少 name 的成员条目');
-    if (m.connection && m.connection.env && /^[A-Za-z0-9_]{1,64}$/.test(m.connection.env) === false)
-      warnings.push(`成员 ${m.name} 的密钥环境变量名格式异常：${m.connection.env}`);
+    if (!m || typeof m !== 'object') { errors.push('存在非对象的成员条目'); continue; }
+    if (!m.name || typeof m.name !== 'string') errors.push('存在缺少 name 的成员条目');
+    const conn = m.connection || {};
+    const mode = conn.mode !== undefined ? conn.mode : m.mode;
+    if (mode !== undefined && mode !== 'manual' && mode !== 'api') {
+      errors.push(`成员 ${m.name} 的 connection.mode 无效（仅支持 manual / api）`);
+    }
+    const envName = conn.env !== undefined ? conn.env : m.env;
+    if (envName && typeof envName !== 'string') {
+      errors.push(`成员 ${m.name} 的 env 必须是字符串`);
+    } else if (envName && looksLikeSecret(envName)) {
+      errors.push(`成员 ${m.name} 的 env 字段疑似填入密钥值`);
+    } else if (envName && /^[A-Za-z0-9_]{1,64}$/.test(envName) === false) {
+      warnings.push(`成员 ${m.name} 的密钥环境变量名格式异常：${envName}`);
+    }
+    const urlVal = conn.url !== undefined ? conn.url : m.url;
+    if (urlVal) {
+      try {
+        const u = new URL(String(urlVal));
+        if (u.username || u.password) errors.push(`成员 ${m.name} 的接口地址不允许包含账号密码`);
+        if (u.protocol !== 'https:' && !(u.protocol === 'http:' && ['localhost', '127.0.0.1', '::1'].includes(u.hostname))) {
+          errors.push(`成员 ${m.name} 的接口地址必须使用 https（或本机回环 http）`);
+        }
+      } catch (e) {
+        errors.push(`成员 ${m.name} 的接口地址不是有效的 URL`);
+      }
+    }
+    const clientVal = conn.client !== undefined ? conn.client : m.client;
+    if (clientVal !== undefined && clientVal !== '' && typeof clientVal !== 'string') {
+      errors.push(`成员 ${m.name} 的 client 必须是字符串`);
+    } else if (clientVal) {
+      const cs = String(clientVal).trim();
+      if (/^(\\\\|\/\/)/.test(cs)) errors.push(`成员 ${m.name} 的 client 不允许使用 UNC 网络路径`);
+      if (!/\.exe$/i.test(cs)) errors.push(`成员 ${m.name} 的 client 必须是 .exe 文件路径`);
+    }
   }
-  if (bundle.projects && !Array.isArray(bundle.projects)) {
+  if (bundle.projects !== undefined && !Array.isArray(bundle.projects)) {
     errors.push('projects 字段必须是数组');
+  }
+  const dirKeys = ['root', 'sourceDir', 'outputDir', 'handoffDir', 'pendingDir'];
+  for (const p of (Array.isArray(bundle.projects) ? bundle.projects : [])) {
+    if (!p || typeof p !== 'object') { errors.push('存在非对象的项目条目'); continue; }
+    if (!p.id || !p.name) errors.push('项目条目缺少 id 或 name');
+    for (const dk of dirKeys) {
+      const v = p[dk];
+      if (!v) continue;
+      if (typeof v !== 'string') { errors.push(`项目 ${p.name || p.id} 的 ${dk} 必须是字符串`); continue; }
+      if (path.isAbsolute(v) || /^[a-zA-Z]:/.test(v) || /^(\\\\|\/\/)/.test(v) ||
+          v.replace(/\\/g, '/').split('/').some(seg => seg === '..')) {
+        errors.push(`项目 ${p.name || p.id} 的 ${dk} 目录不安全（必须是相对路径且不含 ..）`);
+      }
+    }
+  }
+  if (bundle.mcp !== undefined) {
+    if (!bundle.mcp || typeof bundle.mcp !== 'object' || Array.isArray(bundle.mcp)) {
+      errors.push('mcp 字段必须是对象');
+    } else if (bundle.mcp.capabilities !== undefined && !Array.isArray(bundle.mcp.capabilities)) {
+      errors.push('mcp.capabilities 必须是数组');
+    } else {
+      for (const c of (bundle.mcp.capabilities || [])) {
+        if (!c || typeof c !== 'object' || !c.id || !c.name) {
+          errors.push('mcp.capabilities 存在缺少 id 或 name 的条目');
+        }
+      }
+    }
   }
   return { ok: errors.length === 0, errors, warnings };
 }
@@ -484,11 +630,11 @@ function upgradeMembers(members, defaults, deleted) {
       // 角色与职责：用户改过就保留用户的，没改就用默认的
       role: (cur.role && cur.role !== '未命名成员') ? cur.role : d.role,
       duty: (cur.duty && cur.duty !== '未命名成员') ? cur.duty : d.duty,
-      // 结构化字段：只在用户没设置时才用默认值
+      // 结构化字段：只在用户没设置时才用默认值（保留旧配置原有显式权限与角色）
       type: cur.type && cur.type !== MEMBER_TYPE.WORKER ? cur.type : (d.type || cur.type),
-      permission: cur.permission && cur.permission !== PERMISSION.EDITOR
-        ? cur.permission : (d.permission || cur.permission),
-      accessRole: cur.accessRole || d.accessRole || ACCOUNT_ROLE.ADMIN,
+      permission: (members[name] && members[name].permission) ? cur.permission : (d.permission || PERMISSION.READONLY),
+      accessRole: (members[name] && (members[name].accessRole === ACCOUNT_ROLE.ADMIN || members[name].accessRole === ACCOUNT_ROLE.MEMBER))
+        ? cur.accessRole : (d.accessRole || ACCOUNT_ROLE.MEMBER),
       workspace: cur.workspace || d.workspace || WORKSPACE.SHARED,
       tools: (cur.tools && cur.tools.length) ? cur.tools : (d.tools || []),
       avatar: cur.avatar || d.avatar || '',
@@ -534,6 +680,7 @@ module.exports = {
   zhStatus, expandPath, readJSON, writeJSON,
   normalizeMember, denormalizeMember, upgradeMembers, normalizeCostLimit,
   loadMembers, saveMembers, loadDeletedMemberNames, loadProjects, saveProjects, loadMcp, saveMcp,
+  validateUniqueMemberIds, setFirstLocalAdmin,
   exportBundle, importBundle, validateBundle, looksLikeSecret, stripUrlCredentials,
   fmtDuration
 };

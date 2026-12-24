@@ -179,6 +179,39 @@ async function main() {
       if (!buildFiles.has(rel)) htmlMissing.push(rel);
     }
     ok('build.files 覆盖 index.html 引用的全部 src/ 资源', htmlMissing.length === 0, htmlMissing);
+
+    console.log('\n--- 7. 安全纵深防御静态与运行时断言 ---');
+    const mainSrc = fs.readFileSync(path.join(appRoot, 'src/main.js'), 'utf8');
+    ok('main.js 显式开启 sandbox/webSecurity 并禁用 webviewTag',
+      mainSrc.includes('sandbox: true') && mainSrc.includes('webSecurity: true') && mainSrc.includes('webviewTag: false') &&
+      mainSrc.includes('setWindowOpenHandler') && mainSrc.includes('will-navigate') && mainSrc.includes('setPermissionRequestHandler'));
+    ok('index.html 包含 CSP meta 标签',
+      html.includes('Content-Security-Policy') && html.includes("script-src 'self'") && html.includes("object-src 'none'"));
+    const compSrc = fs.readFileSync(path.join(appRoot, 'src/renderer/components.js'), 'utf8');
+    ok('esc() 转义单引号', compSrc.includes('&#39;'));
+
+    // IPC senderFrame 校验拒绝非 index.html 来源
+    const badFrameRes = await handlers.get('data:load')({ senderFrame: { url: 'https://evil.example.com/x.html' } });
+    ok('IPC 中央包装拒绝非本地 index.html 来源', badFrameRes && badFrameRes.ok === false && /未授权/.test(badFrameRes.error));
+
+    // client:open 拒绝未登记路径
+    const unregClient = await handlers.get('client:open')(null, { client: 'C:\\Windows\\System32\\cmd.exe' });
+    ok('client:open 拒绝未登记客户端路径', unregClient.ok === false);
+
+    // members:save 校验拒绝恶意 URL
+    const badMembersSave = await handlers.get('members:save')(null, {
+      Evil: { name: 'Evil', connection: { mode: 'api', url: 'https://u:p@evil.example.com/v1', env: 'PATH' } }
+    });
+    ok('members:save 校验拒绝 userinfo URL / 恶意 env', badMembersSave.ok === false);
+
+    // task:create 严格拒绝非法 workspace
+    const badWsTask = await handlers.get('task:create')(null, { owner: 'GPT', title: 'badws', workspace: 'not-a-ws' });
+    ok('task:create 拒绝非法 workspace', badWsTask.ok === false);
+
+    // project:create 拒绝含 .. 的项目名
+    const projectMod = require('../src/project');
+    ok('project.validateProjectName 拒绝 .. 与路径分隔符',
+      !projectMod.validateProjectName('../evil').ok && !projectMod.validateProjectName('a/b').ok);
   } finally {
     Module._load = origLoad;
     void mainStubPath;

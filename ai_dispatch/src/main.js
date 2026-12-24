@@ -4,7 +4,8 @@
 // IPC 注册在 src/ipc.js。
 'use strict';
 
-const { app, BrowserWindow, Tray, Menu, nativeImage, screen, shell } = require('electron');
+const { app, BrowserWindow, Tray, Menu, nativeImage, screen, shell, session } = require('electron');
+const { pathToFileURL } = require('url');
 const fs = require('fs');
 const path = require('path');
 
@@ -134,6 +135,8 @@ let isQuitting = false;
 let monitorBeat = null;
 
 function createWindow() {
+  const indexHtmlPath = path.join(ROOT, 'index.html');
+  const indexFileUrl = pathToFileURL(indexHtmlPath).href.toLowerCase();
   win = new BrowserWindow({
     width: 1400, height: 860, minWidth: 1040, minHeight: 660,
     title: 'AI 调度台', icon: appIcon(), frame: false,
@@ -141,10 +144,25 @@ function createWindow() {
     webPreferences: {
       preload: path.join(ROOT, 'src', 'preload.js'),
       contextIsolation: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+      webviewTag: false
     }
   });
-  win.loadFile(path.join(ROOT, 'index.html'));
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    try {
+      const { validateExternalHttpsUrl } = require('./core/net-guard');
+      const v = validateExternalHttpsUrl(url);
+      if (v.ok) shell.openExternal(v.url);
+    } catch (e) { /* ignore */ }
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (e, url) => {
+    const norm = String(url || '').split('#')[0].split('?')[0].toLowerCase();
+    if (norm !== indexFileUrl) e.preventDefault();
+  });
+  win.loadFile(indexHtmlPath);
   // 关闭按钮 = 隐藏到托盘，不退出
   win.on('close', e => { if (!isQuitting) { e.preventDefault(); win.hide(); } });
   win.on('closed', () => { win = null; });
@@ -236,9 +254,19 @@ app.disableHardwareAcceleration();
 app.whenReady().then(() => {
   if (!isPrimaryInstance) return;
   Menu.setApplicationMenu(null);
+  try {
+    session.defaultSession.setPermissionRequestHandler((_wc, _perm, callback) => callback(false));
+  } catch (e) { /* ignore */ }
   migrateLegacy();
   logger.init({ eventsFile: FILES.history, logDir: LOG_DIR });
   paths.init({ appDir: ROOT, baseDir: BASE, userDataDir: USER_DIR, dataDir: DATA_DIR, files: FILES });
+  try {
+    const cfgMod = require('./core/config');
+    const idCheck = cfgMod.validateUniqueMemberIds(require('./project').loadMembers());
+    if (!idCheck.ok) {
+      logger.record('成员ID冲突', JSON.stringify(idCheck.duplicates), { level: logger.LEVEL.WARN });
+    }
+  } catch (e) { /* ignore */ }
 
   // 只读监控服务心跳：每 5 秒写一次，供 AI Farm Monitor 判断调度台是否在运行
   monitorBeat = require('./monitor/heartbeat').start({ dataDir: DATA_DIR, version: app.getVersion() });
