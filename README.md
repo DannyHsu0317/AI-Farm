@@ -111,7 +111,7 @@ sudo git clone https://github.com/DannyHsu0317/AI-Farm.git /opt/ai-farm
 sudo cp /opt/ai-farm/deploy/ai-farm.env.example /etc/ai-farm/ai-farm.env
 TOKEN_ADMIN="$(openssl rand -hex 32)"
 TOKEN_MEMBER="$(openssl rand -hex 32)"
-MEMBER_JSON="{\"${TOKEN_ADMIN}\":{\"memberId\":\"admin\",\"accessRole\":\"admin\",\"workspace\":\"team-a\"},\"${TOKEN_MEMBER}\":{\"memberId\":\"member1\",\"accessRole\":\"member\",\"workspace\":\"team-b\"}}"
+MEMBER_JSON="{\"${TOKEN_ADMIN}\":{\"memberId\":\"admin\",\"accessRole\":\"admin\",\"workspace\":\"engineering\"},\"${TOKEN_MEMBER}\":{\"memberId\":\"member1\",\"accessRole\":\"member\",\"workspace\":\"shared\"}}"
 echo "AI_FARM_MEMBER_TOKENS=${MEMBER_JSON}" | sudo tee -a /etc/ai-farm/ai-farm.env > /dev/null
 sudo sed -i "s|^AI_FARM_TOKEN=.*|# AI_FARM_TOKEN=|" /etc/ai-farm/ai-farm.env
 sudo chown root:aifarm /etc/ai-farm/ai-farm.env
