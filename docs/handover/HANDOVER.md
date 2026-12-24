@@ -18,7 +18,7 @@
 
 - 发行目录：`AI-Farm`（独立于原始开发目录，原始项目与原始 Git 历史完整保留未改动）
 - 已合并：PR #1 `feat/cloud-ready`、PR #2 `fix/desktop-regression`、PR #4 `fix/security-p0-p1`、PR #5 `feat/onboarding-profile`、PR #6 `feat/workflow-loop`、PR #7 `fix/executor-idle-exit`；`v1.9.0` 标签仍为 `3a15c8c` 未动。
-- 当前小修分支：`fix/backlog-2026-12-24`（补充执行器空闲存活回归测试、修复 `task:update` 终态离开清 `review`、任务 ID 单调递增不复用、文档与 IPC 注释同步；单元 698 / CDP 回归 117 / Swift 静态 0 错误）。
+- 当前功能分支：`feat/desktop-cloud-panel`（桌面端只读云端队列面板、safeStorage 加密令牌配置、执行器子进程启停与脱敏日志；单元 706 / CDP 回归 117 / 响应式 17 / Swift 静态 0 错误）。
 - 远程：`https://github.com/DannyHsu0317/AI-Farm.git`（公开仓库；协作走分支 + PR，不直推 main）
 - `.gitignore` 排除依赖、构建产物、运行数据、密钥证书、日志、个人助手记忆、旧备份
 

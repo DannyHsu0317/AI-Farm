@@ -6,7 +6,7 @@
 //   3. 返回值统一为 { ok, ... } 或 { ok:false, error }，错误一律给中文可读信息
 'use strict';
 
-const { ipcMain, shell, dialog } = require('electron');
+const { ipcMain, shell, dialog, safeStorage } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -32,6 +32,8 @@ const annotationsMod = require('./core/annotations');
 const taskWorkdirMod = require('./core/task-workdir');
 const netGuard = require('./core/net-guard');
 const workflow = require('./core/workflow');
+const cloudMod = require('./core/cloud');
+const { ExecutorManager } = require('./core/executor-manager');
 const ai = require('./core/ai');
 const project = require('./project');
 const appMain = require('./main');
@@ -91,6 +93,8 @@ const ipc = {
 let currentProjectId = null;
 /** 项目数据缓存：保证「改对象 → 存盘」作用于同一份数据 */
 let projectsCache = null;
+/** 桌面端执行器子进程管理器 */
+const executorManager = new ExecutorManager();
 
 /** 取当前项目对象（带缓存，返回的是可安全修改的引用） */
 function currentProject() {
@@ -2358,4 +2362,67 @@ ipc.handle('task:annotate', (e, payload) => {
   return { ok: true, round, prompt };
 });
 
-module.exports = { probeAll, broadcast, currentProject };
+// ============ 云端队列面板与执行器管理 ============
+
+ipc.handle('cloud:configGet', () => {
+  const ctx = paths.context();
+  return { ok: true, config: cloudMod.getPublicConfig(ctx.userDataDir, safeStorage) };
+});
+
+ipc.handle('cloud:configSave', (e, patch) => {
+  const ctx = paths.context();
+  const r = cloudMod.saveConfig(ctx.userDataDir, patch || {}, safeStorage);
+  if (r.ok) {
+    logger.record('保存云端队列配置', 'url=' + (r.config.serverUrl || '（空）') + ' · handler=' + r.config.handlerMode,
+      { level: logger.LEVEL.ACTION });
+  }
+  return r;
+});
+
+ipc.handle('cloud:status', async () => {
+  const ctx = paths.context();
+  return cloudMod.fetchCloudStatus(ctx.userDataDir, safeStorage);
+});
+
+ipc.handle('cloud:executorStatus', () => {
+  return { ok: true, status: executorManager.getStatus() };
+});
+
+ipc.handle('cloud:executorStart', (e, opts) => {
+  const ctx = paths.context();
+  const o = opts || {};
+  const secrets = cloudMod.getDecryptedSecrets(ctx.userDataDir, safeStorage);
+  if (!secrets.serverUrl) return fail('尚未配置云端服务器 URL');
+  if (secrets.decryptError && !secrets.executorToken) return fail(secrets.decryptError);
+  if (!secrets.executorToken) return fail('尚未配置执行器令牌');
+  const handlerMode = (o.handlerMode === 'echo' || o.handlerMode === 'default')
+    ? o.handlerMode : secrets.handlerMode;
+  const r = executorManager.start({
+    appDir: ctx.appDir || appMain.ROOT,
+    userDataDir: ctx.userDataDir,
+    serverUrl: secrets.serverUrl,
+    executorToken: secrets.executorToken,
+    adminToken: secrets.adminToken,
+    handlerMode,
+    onStatus: st => broadcast('executor:status', st)
+  });
+  if (r.ok) {
+    logger.record('启动执行器', 'handler=' + handlerMode + ' · url=' + secrets.serverUrl,
+      { level: logger.LEVEL.ACTION });
+  }
+  return r;
+});
+
+ipc.handle('cloud:executorStop', async () => {
+  const r = await executorManager.stop(5000);
+  logger.record('停止执行器', '已发送优雅退出信号', { level: logger.LEVEL.ACTION });
+  return r;
+});
+
+module.exports = {
+  probeAll,
+  broadcast,
+  currentProject,
+  stopExecutor: () => executorManager.stop(3000),
+  _executorManager: executorManager
+};

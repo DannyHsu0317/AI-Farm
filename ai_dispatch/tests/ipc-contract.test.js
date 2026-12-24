@@ -33,6 +33,21 @@ async function main() {
 
   const handlers = new Map();
   let exposedApi = null;
+  const fakeKey = require('crypto').randomBytes(16);
+  const xorBuf = buf => {
+    const out = Buffer.alloc(buf.length);
+    for (let i = 0; i < buf.length; i++) out[i] = buf[i] ^ fakeKey[i % fakeKey.length];
+    return out;
+  };
+  const fakeSafeStorage = {
+    isEncryptionAvailable: () => true,
+    encryptString: s => Buffer.concat([Buffer.from('ENC:'), xorBuf(Buffer.from(String(s), 'utf8'))]),
+    decryptString: b => {
+      const buf = Buffer.isBuffer(b) ? b : Buffer.from(b);
+      if (buf.subarray(0, 4).toString('utf8') !== 'ENC:') throw new Error('bad cipher');
+      return xorBuf(buf.subarray(4)).toString('utf8');
+    }
+  };
   const fakeElectron = {
     ipcMain: { handle: (ch, fn) => handlers.set(ch, fn) },
     ipcRenderer: {
@@ -42,6 +57,7 @@ async function main() {
     contextBridge: { exposeInMainWorld: (_name, api) => { exposedApi = api; } },
     shell: { openPath: async () => '', openExternal: async () => {} },
     dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
+    safeStorage: fakeSafeStorage,
     app: { getPath: () => tmpDir, getVersion: () => '1.9.0', isPackaged: false }
   };
 
@@ -400,6 +416,127 @@ async function main() {
       afterProbeAgents.StrDisabled.connection.detail === beforeProbe &&
       afterProbeAgents.WorkBuddy.enabled === false,
       { wbProbed, before: beforeProbe, after: afterProbeAgents.StrDisabled.connection.detail });
+
+    console.log('\n--- 7. 云端队列面板与执行器启停（阶段一 + 阶段二）---');
+    const cloudPreload = ['cloudConfigGet', 'cloudConfigSave', 'cloudStatus', 'cloudExecutorStatus', 'cloudExecutorStart', 'cloudExecutorStop', 'onExecutorStatus'];
+    ok('preload 暴露全部 7 个云端面板与执行器 API',
+      cloudPreload.every(k => !!exposedApi && typeof exposedApi[k] === 'function'),
+      cloudPreload.filter(k => !exposedApi || typeof exposedApi[k] !== 'function'));
+
+    const cloudChannels = ['cloud:configGet', 'cloud:configSave', 'cloud:status', 'cloud:executorStatus', 'cloud:executorStart', 'cloud:executorStop'];
+    const untrustedCloud = await Promise.all(cloudChannels.map(ch => handlers.get(ch)(null, {})));
+    ok('全部 6 个 cloud:* IPC 通道拒绝未授权来源',
+      untrustedCloud.every(r => r && r.ok === false && /未授权/.test(r.error)));
+
+    const crypto = require('crypto');
+    const { createCloudServer } = require('../src/server/server');
+    const cloudAdmTok = 'cp-adm-' + crypto.randomBytes(18).toString('hex');
+    const cloudExecTok = 'cp-exe-' + crypto.randomBytes(18).toString('hex');
+    const srvDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-farm-cloudpanel-srv-'));
+    const cloudSrv = await createCloudServer({
+      token: cloudAdmTok,
+      memberTokens: {
+        [cloudExecTok]: { memberId: 'win-exec-test', accessRole: 'executor', workspace: 'shared' }
+      },
+      dataDir: srvDir,
+      host: '127.0.0.1',
+      port: 0,
+      sweepMs: 5000
+    });
+    const ipcMod = require('../src/ipc');
+    try {
+      const saveRes = await handlers.get('cloud:configSave')(trustedEvent, {
+        serverUrl: cloudSrv.url,
+        adminToken: cloudAdmTok,
+        executorToken: cloudExecTok,
+        handlerMode: 'echo',
+        autoRefresh: false,
+        refreshIntervalSec: 5 // should clamp >= 15
+      });
+      const getRes = await handlers.get('cloud:configGet')(trustedEvent);
+      const rawDisk = fs.readFileSync(path.join(tmpDir, 'cloud-panel.json'), 'utf8');
+      ok('cloud:configSave 加密落盘且磁盘不含明文令牌，刷新间隔钳制 >=15s',
+        saveRes.ok && getRes.ok &&
+        getRes.config.adminTokenConfigured === true &&
+        getRes.config.executorTokenConfigured === true &&
+        getRes.config.refreshIntervalSec === 15 &&
+        !rawDisk.includes(cloudAdmTok) && !rawDisk.includes(cloudExecTok),
+        { config: getRes.config });
+
+      const createdTask = cloudSrv.queue.create({ title: '云端面板测试任务', workspace: 'shared' }).task;
+      const stRes = await handlers.get('cloud:status')(trustedEvent);
+      const leaked = [saveRes, getRes, stRes].some(obj => {
+        const s = JSON.stringify(obj || {});
+        return s.includes(cloudAdmTok) || s.includes(cloudExecTok);
+      });
+      ok('cloud:status 返回真实 healthz/tasks/usage 且任何 IPC 响应均不含令牌',
+        stRes.ok && stRes.health.ok && stRes.tasks.ok && stRes.usage.ok && typeof stRes.usage.totalCalls === 'number' &&
+        stRes.tasks.items.some(t => t.id === createdTask.id) && !leaked,
+        { ok: stRes.ok, h: stRes.health && stRes.health.status, tCount: stRes.tasks && stRes.tasks.items.length, leaked });
+
+      // 令牌错误与网络错误如实回报，不伪造数据
+      const wrongTok = 'cp-bad-' + crypto.randomBytes(18).toString('hex');
+      await handlers.get('cloud:configSave')(trustedEvent, { adminToken: wrongTok });
+      const st401 = await handlers.get('cloud:status')(trustedEvent);
+      const s401Str = JSON.stringify(st401);
+      ok('管理员令牌错误如实返回 401 且不泄漏令牌',
+        !st401.ok && st401.health.statusCode === 401 && !s401Str.includes(wrongTok),
+        { ok: st401.ok, code: st401.health && st401.health.statusCode });
+
+      // 恢复管理员令牌，启动真实 echo 子进程，验证防重入、完成任务、日志脱敏与停止
+      await handlers.get('cloud:configSave')(trustedEvent, { adminToken: cloudAdmTok });
+      const exStart1 = await handlers.get('cloud:executorStart')(trustedEvent, { handlerMode: 'echo' });
+      const exStartDup = await handlers.get('cloud:executorStart')(trustedEvent, { handlerMode: 'echo' });
+      let doneTask = null;
+      for (let i = 0; i < 40; i++) {
+        await new Promise(r => setTimeout(r, 100));
+        const cur = cloudSrv.queue.get(createdTask.id);
+        if (cur && cur.status === 'done') { doneTask = cur; break; }
+      }
+      const exSt = await handlers.get('cloud:executorStatus')(trustedEvent);
+      const exStop = await handlers.get('cloud:executorStop')(trustedEvent);
+      const exLogsStr = JSON.stringify([exStart1, exStartDup, exSt, exStop]);
+      ok('executor 一键启停真实执行 echo 任务、防重入且日志不含令牌',
+        exStart1.ok && !exStartDup.ok && !!doneTask &&
+        exStop.ok && exStop.status.state === 'stopped' &&
+        !exLogsStr.includes(cloudExecTok) && !exLogsStr.includes(cloudAdmTok),
+        { startOk: exStart1.ok, dupBlocked: !exStartDup.ok, taskStatus: doneTask && doneTask.status, stopState: exStop.status.state });
+
+      // 阶段二崩溃测试：子进程异常退出标记 crashed，不自动重启
+      const { ExecutorManager } = require('../src/core/executor-manager');
+      const crashMgr = new ExecutorManager();
+      crashMgr.start({
+        appDir: path.resolve(__dirname, '..'),
+        userDataDir: tmpDir,
+        serverUrl: 'http://127.0.0.1:1',
+        executorToken: cloudExecTok,
+        handlerMode: 'invalid-never-used'
+      });
+      // 用不存在的 appDir 触发子进程快速非零退出，验证 crashed 且不重启
+      const crashMgr2 = new ExecutorManager();
+      const crashStart = crashMgr2.start({
+        appDir: path.join(tmpDir, 'nonexistent-app-dir'),
+        userDataDir: tmpDir,
+        serverUrl: cloudSrv.url,
+        executorToken: cloudExecTok,
+        handlerMode: 'echo'
+      });
+      await new Promise(r => setTimeout(r, 400));
+      const crashSt = crashMgr2.getStatus();
+      await crashMgr.stop(1000);
+      ok('executor 子进程异常退出标记 crashed 且不自动重启',
+        crashStart.ok && crashSt.state === 'crashed' && !crashSt.running && /未自动重启/.test(crashSt.lastError),
+        { state: crashSt.state, lastError: crashSt.lastError });
+
+      // safeStorage 不可用时拒绝写入明文令牌
+      const cloudCore = require('../src/core/cloud');
+      const noEncSave = cloudCore.saveConfig(tmpDir, { adminToken: 'plain-should-reject' }, { isEncryptionAvailable: () => false });
+      ok('safeStorage 不可用时拒绝保存令牌（禁止明文落盘）', !noEncSave.ok && /safeStorage/.test(noEncSave.error));
+    } finally {
+      await ipcMod.stopExecutor();
+      await cloudSrv.close();
+      try { fs.rmSync(srvDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+    }
   } finally {
     Module._load = origLoad;
     void mainStubPath;

@@ -76,6 +76,8 @@
       "src/core/task-workdir.js",
       "src/core/net-guard.js",
       "src/core/workflow.js",
+      "src/core/cloud.js",
+      "src/core/executor-manager.js",
       "src/server/auth.js",
       "src/server/queue.js",
       "src/server/server.js",
