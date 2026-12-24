@@ -102,6 +102,37 @@ if command -v ufw >/dev/null; then
   ufw status | grep -E "$PORT|Status" || true
 fi
 
+# 生成可直接导入 Clash Verge 的本地配置文件（root-only，含凭据）
+cat > "$CONF_DIR/clash.yaml" <<EOF2
+mixed-port: 7897
+allow-lan: false
+mode: rule
+log-level: info
+proxies:
+  - name: RackNerd-LA
+    type: vless
+    server: 192.129.151.73
+    port: $PORT
+    uuid: $UUID
+    network: tcp
+    tls: true
+    udp: true
+    flow: xtls-rprx-vision
+    servername: $SNI
+    client-fingerprint: chrome
+    reality-opts:
+      public-key: $PUB
+      short-id: $SID
+proxy-groups:
+  - name: PROXY
+    type: select
+    proxies: [RackNerd-LA, DIRECT]
+rules:
+  - GEOIP,CN,DIRECT
+  - MATCH,PROXY
+EOF2
+chmod 600 "$CONF_DIR/clash.yaml"
+
 IP="$(curl -fsS4 --max-time 10 https://api.ipify.org || hostname -I | awk '{print $1}')"
 if [ "$NEW" = "1" ]; then
   cat <<EOF
