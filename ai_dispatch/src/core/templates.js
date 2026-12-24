@@ -1,65 +1,72 @@
-// 内置任务模板（工程 / 会计）
+// 内置通用任务模板
 //
-// 会计硬性规则（不可篡改，Object.freeze）：
-//   1. 数字必须可追溯到原始文件位置
-//   2. AI 只出初稿和异常清单，不做最终入账决定
-//   3. 异常不自动修正
+// 通用护栏规则（不可篡改，Object.freeze）：
+//   1. 所有关键数据必须可追溯到原始文件位置
+//   2. AI 只出初稿和异常清单，不做最终审批或确认决定
+//   3. 发现异常只标注不自动修正
 'use strict';
 
 const { WORKSPACE, canAccessWorkspace } = require('./workspaces');
 
-const ACCOUNTING_GUARDRAILS = Object.freeze([
-  '数字必须可追溯到原始文件位置',
-  'AI 只出初稿和异常清单，不做最终入账决定',
-  '异常不自动修正'
+const GUARDRAIL_RULES = Object.freeze([
+  '所有关键数据必须可追溯到原始文件位置',
+  'AI 只出初稿和异常清单，不做最终审批或确认决定',
+  '发现异常只标注不自动修正'
 ]);
 
-const NA_CERT_21_ITEMS = Object.freeze([
-  '01. 设备铭牌与电气参数汇总',
-  '02. 整机与控制柜外形尺寸图',
-  '03. 电气原理图（主电路与控制电路）',
-  '04. 接线图与端子排图',
-  '05. 关键元器件清单（BOM，含认证号）',
-  '06. 电源规格与过流保护计算',
-  '07. 短路电流额定值（SCCR）说明',
-  '08. 接地与等电位联结说明',
-  '09. 安全联锁与急停回路说明',
-  '10. 保护罩/防护等级（IP/NEMA）说明',
-  '11. 气动/液压原理图（如适用）',
-  '12. 危险能量隔离与 LOTO 说明',
-  '13. 警告标签与铭牌布置图',
-  '14. 电缆/导线规格与温升依据',
-  '15. 控制柜温升与散热说明',
-  '16. PLC/安全控制器功能说明',
-  '17. 出厂检验记录与测试报告',
-  '18. 风险评估与安全对策表',
-  '19. 安装、操作与维护手册（英文版）',
-  '20. 现场照片（铭牌/柜内/急停/标签）',
+const CHECKLIST_ITEMS = Object.freeze([
+  '01. 基础信息与参数汇总表',
+  '02. 总体布局与尺寸说明',
+  '03. 核心结构/流程说明图',
+  '04. 接口与连接清单',
+  '05. 关键组成条目清单（含参考编号）',
+  '06. 规格计算与能力说明',
+  '07. 边界条件与限值说明',
+  '08. 安全防护与合规声明',
+  '09. 异常处理与应急预案',
+  '10. 环境适应性与防护等级说明',
+  '11. 辅助系统说明（如适用）',
+  '12. 风险控制与隔离指引',
+  '13. 标识与标签布置说明',
+  '14. 配套材料规格依据',
+  '15. 性能与稳定性评估',
+  '16. 自动化与控制逻辑说明',
+  '17. 检验记录与测试报告',
+  '18. 综合风险评估与对策表',
+  '19. 安装、操作与维护手册',
+  '20. 现场实拍照片与佐证附件',
   '21. 历次整改回复与闭环证据'
 ]);
 
-const MONTHLY_ACCOUNTING_MODULES = Object.freeze([
-  { id: 'statements', title: '报表', description: '资产负债表、利润表、现金流量表初稿编制与勾稽检查' },
-  { id: 'reconciliation', title: '核对', description: '银行流水、应收应付、往来科目与库存台账逐项核对' },
-  { id: 'vouchers', title: '凭证', description: '当月记账凭证摘要、科目与附件索引初稿整理' },
-  { id: 'expense-compare', title: '费用对比', description: '当月与上月/预算费用分类对比，标注大额波动项' }
+const MONTHLY_TASK_MODULES = Object.freeze([
+  { id: 'reports', title: '报表汇总', description: '月度核心报表初稿汇总编制与勾稽检查' },
+  { id: 'reconciliation', title: '数据核对', description: '多源流水、往来台账与汇总数据逐项核对' },
+  { id: 'documents', title: '单据整理', description: '当月常规单据摘要、分类与附件索引初稿整理' },
+  { id: 'expense-compare', title: '费用对比', description: '当月与上月/预算分类对比，标注大额波动项' }
 ]);
 
-const EXPENSE_AUDIT_FOUR_CHECKS = Object.freeze([
-  { id: 'receipt-completeness', title: '票据完整性', description: '检查发票、收据、行程单、付款凭证是否齐全且对应' },
-  { id: 'amount-accuracy', title: '金额正确性', description: '复核单价、税额、合计、币种与汇率换算是否一致' },
-  { id: 'duplicate-claim', title: '重复报销', description: '比对发票代码/号码、日期、金额、收款方识别疑似重复提交' },
-  { id: 'approval-chain', title: '审批链完整性', description: '核对申请人、直属主管、财务复核、超额审批节点是否齐备' }
+const CLAIM_REVIEW_CHECKS = Object.freeze([
+  { id: 'doc-completeness', title: '单据完整性', description: '检查主单据、附件、佐证材料与关联记录是否齐全且对应' },
+  { id: 'value-accuracy', title: '数值正确性', description: '复核单价、明细、合计、单位与换算是否一致' },
+  { id: 'duplicate-claim', title: '重复申报', description: '比对单据编号、日期、数值与关联对象识别疑似重复提交' },
+  { id: 'approval-chain', title: '审批链完整性', description: '核对发起人、复核人、审批人及升级审批节点是否齐备' }
 ]);
+
+const TEMPLATE_ID_ALIASES = Object.freeze({
+  'na-cert-21': 'doc-checklist-tracking',
+  'bom-cert-check': 'parts-list-verification',
+  'monthly-accounting-pack': 'monthly-task-pack',
+  'expense-audit-four-checks': 'claim-review-checks'
+});
 
 const TEMPLATES = Object.freeze([
   {
-    id: 'na-cert-21',
-    name: '北美认证 21 项资料清单状态跟踪',
+    id: 'doc-checklist-tracking',
+    name: '资料清单状态跟踪',
     workspace: WORKSPACE.ENGINEERING,
     defaultTier: 'cheap',
-    description: '逐项跟踪北美认证（UL/NFPA/NEC/ETL）21 项提交资料的齐套状态、缺项与责任人',
-    items: NA_CERT_21_ITEMS.map((title, idx) => ({
+    description: '逐项跟踪项目提交资料清单的齐套状态、缺项与责任人',
+    items: CHECKLIST_ITEMS.map((title, idx) => ({
       index: idx + 1,
       title,
       status: '待提供',
@@ -69,56 +76,70 @@ const TEMPLATES = Object.freeze([
     outputFormat: '状态跟踪表（项号 / 资料名称 / 当前状态 / 文件位置 / 缺项说明 / 责任人）'
   },
   {
-    id: 'bom-cert-check',
-    name: 'BOM 证书核对',
+    id: 'parts-list-verification',
+    name: '清单条目核对',
     workspace: WORKSPACE.ENGINEERING,
     defaultTier: 'main',
-    description: '对照关键元器件清单（BOM）与认证证书，核对型号、额定参数、证书编号与有效期一致性',
+    description: '对照主清单与证明参考文件，核对条目编号、规格参数、证明编号与有效期一致性',
     checks: [
-      '型号与制造商一致性',
-      '额定电压/电流/频率/温度参数匹配',
-      '认证编号与适用标准版本有效',
-      '替代料与未认证件标红列出'
+      '条目名称与来源一致性',
+      '关键规格与额定参数匹配',
+      '证明编号与适用标准版本有效',
+      '替代项与未确认项标红列出'
     ],
-    outputFormat: '核对差异表（BOM 行号 / 器件型号 / 证书编号 / 差异描述 / 原始文件页码 / 待确认项）'
+    outputFormat: '核对差异表（清单行号 / 条目编号 / 证明编号 / 差异描述 / 原始文件页码 / 待确认项）'
   },
   {
-    id: 'monthly-accounting-pack',
-    name: '月度会计任务包',
+    id: 'monthly-task-pack',
+    name: '月度任务包',
     workspace: WORKSPACE.ACCOUNTING,
     defaultTier: 'main',
-    description: '覆盖报表、核对、凭证、费用对比四项月度常规动作，仅输出初稿与异常清单',
-    modules: MONTHLY_ACCOUNTING_MODULES,
-    guardrails: ACCOUNTING_GUARDRAILS,
-    outputFormat: '四模块初稿 + 异常清单（金额 / 科目 / 原始文件位置 / 差异说明 / 需人工确认）'
+    description: '覆盖报表汇总、数据核对、单据整理、费用对比四项月度常规动作，仅输出初稿与异常清单',
+    modules: MONTHLY_TASK_MODULES,
+    guardrails: GUARDRAIL_RULES,
+    outputFormat: '四模块初稿 + 异常清单（数值 / 分类 / 原始文件位置 / 差异说明 / 需人工确认）'
   },
   {
-    id: 'expense-audit-four-checks',
-    name: '报销审核四查',
+    id: 'claim-review-checks',
+    name: '申报审核四查',
     workspace: WORKSPACE.ACCOUNTING,
     defaultTier: 'main',
-    description: '围绕票据完整性、金额正确性、重复报销、审批链完整性四查，输出异常清单',
-    checks: EXPENSE_AUDIT_FOUR_CHECKS,
-    guardrails: ACCOUNTING_GUARDRAILS,
-    outputFormat: '异常清单（报销单号 / 检查项 / 异常类型 / 原始文件位置 / 涉及金额 / 需人工复核）'
+    description: '围绕单据完整性、数值正确性、重复申报、审批链完整性四查，输出异常清单',
+    checks: CLAIM_REVIEW_CHECKS,
+    guardrails: GUARDRAIL_RULES,
+    outputFormat: '异常清单（申报单号 / 检查项 / 异常类型 / 原始文件位置 / 涉及数值 / 需人工复核）'
   }
 ]);
 
-function getTemplate(templateId) {
+function resolveTemplateId(templateId) {
   const id = String(templateId || '').trim();
+  return Object.prototype.hasOwnProperty.call(TEMPLATE_ID_ALIASES, id)
+    ? TEMPLATE_ID_ALIASES[id]
+    : id;
+}
+
+function getTemplate(templateId) {
+  const id = resolveTemplateId(templateId);
   return TEMPLATES.find(t => t.id === id) || null;
 }
 
-/** 按成员权限列出可见模板（无 viewer 时返回全部） */
+/** 按成员权限列出可见模板（仅列规范新 ID；fail-closed：无 viewer 时仅返回 shared 模板） */
 function listTemplates(viewer) {
-  if (!viewer) return TEMPLATES.slice();
+  if (!viewer || typeof viewer !== 'object') {
+    return TEMPLATES.filter(t => t.workspace === WORKSPACE.SHARED);
+  }
   return TEMPLATES.filter(t => canAccessWorkspace(viewer, t.workspace));
 }
 
-/** 生成模板任务提示词；会计模板强制写入三条硬性约束 */
-function buildTemplatePrompt(templateId, context) {
+/** 生成模板任务提示词；受控模板强制写入通用护栏规则；传入 viewer 时强制校验工作区权限 */
+function buildTemplatePrompt(templateId, context, viewer) {
   const tpl = getTemplate(templateId);
   if (!tpl) throw new Error(`未知模板：${templateId}`);
+  if (viewer !== undefined) {
+    if (!viewer || !canAccessWorkspace(viewer, tpl.workspace)) {
+      throw Object.assign(new Error(`无权访问工作区 ${tpl.workspace} 的模板：${tpl.id}`), { status: 403 });
+    }
+  }
   const ctx = context || {};
   const lines = [];
   lines.push(`【模板】${tpl.name}（${tpl.id}）`);
@@ -131,18 +152,18 @@ function buildTemplatePrompt(templateId, context) {
   }
   lines.push(`【说明】${tpl.description}`);
 
-  if (tpl.id === 'na-cert-21') {
-    lines.push('【21 项资料清单】');
+  if (tpl.id === 'doc-checklist-tracking') {
+    lines.push('【资料清单条目】');
     for (const item of tpl.items) {
       lines.push(`- ${item.title} [${item.status}]`);
     }
-  } else if (tpl.id === 'monthly-accounting-pack') {
+  } else if (tpl.id === 'monthly-task-pack') {
     lines.push('【四项月度模块】');
     for (const mod of tpl.modules) {
       lines.push(`- ${mod.title}：${mod.description}`);
     }
-  } else if (tpl.id === 'expense-audit-four-checks') {
-    lines.push('【报销审核四查】');
+  } else if (tpl.id === 'claim-review-checks') {
+    lines.push('【申报审核四查】');
     for (const chk of tpl.checks) {
       lines.push(`- ${chk.title}：${chk.description}`);
     }
@@ -153,10 +174,13 @@ function buildTemplatePrompt(templateId, context) {
 
   lines.push(`【输出要求】${tpl.outputFormat}`);
 
-  if (tpl.workspace === WORKSPACE.ACCOUNTING) {
+  const rules = (Array.isArray(tpl.guardrails) && tpl.guardrails.length)
+    ? tpl.guardrails
+    : (tpl.workspace === WORKSPACE.ACCOUNTING ? GUARDRAIL_RULES : []);
+  if (rules.length) {
     lines.push('');
-    lines.push('【会计硬性约束（不可违反）】');
-    ACCOUNTING_GUARDRAILS.forEach((rule, idx) => {
+    lines.push('【通用护栏规则（不可违反）】');
+    rules.forEach((rule, idx) => {
       lines.push(`${idx + 1}. ${rule}`);
     });
   }
@@ -165,11 +189,13 @@ function buildTemplatePrompt(templateId, context) {
 }
 
 module.exports = {
-  ACCOUNTING_GUARDRAILS,
-  NA_CERT_21_ITEMS,
-  MONTHLY_ACCOUNTING_MODULES,
-  EXPENSE_AUDIT_FOUR_CHECKS,
+  GUARDRAIL_RULES,
+  CHECKLIST_ITEMS,
+  MONTHLY_TASK_MODULES,
+  CLAIM_REVIEW_CHECKS,
+  TEMPLATE_ID_ALIASES,
   TEMPLATES,
+  resolveTemplateId,
   getTemplate,
   listTemplates,
   buildTemplatePrompt

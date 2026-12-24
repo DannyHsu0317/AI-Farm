@@ -25,7 +25,7 @@
 ## 4. 当前运行状态
 
 - cloud-ready 全部阶段已合并进 main；2026-12-24 全量验证：单元 485 + CDP 回归 117 + 响应式 17 全绿，新版桌面端已覆盖安装并启动，原有数据完整（已备份）
-- 2026-12-24 完成独立安全审计（报告不入公开仓库）；P0+P1 安全加固在分支 `fix/security-p0-p1` 进行中，合并前不部署 VPS。P2 待办：Electron 大版本升级、Git 历史敏感串处理决策、iOS 细节打磨
+- 2026-12-24 完成独立安全审计（报告不入公开仓库）；P0+P1 安全加固及两轮外部复核修复在分支 `fix/security-p0-p1` 完成待合并（单元 603 / CDP 回归 117 / 响应式 17 全绿，`check_swift.js` 0 错误），合并前不部署 VPS。P2 待办：Electron 大版本升级、Git 历史敏感串处理决策、iOS 细节打磨
 - 未配置真实模型 API Key，未执行真实模型网络调用；VPS 与域名已备好但队列服务未部署；执行器 GUI 通道未接线（API messages 通道可用）
 - iOS 云构建尚未首跑，无 Apple Secrets，未真机验证
 
@@ -35,7 +35,7 @@
 | --- | --- |
 | 优先级 1：云端化地基（`bridge.js` 去 Electron、`src/server/` 纯 Node 队列服务、Bearer `timingSafeEqual`、JSON 原子写与租约超时、systemd/Caddy 示例与 README 部署说明） | `core.test.js` + `server.test.js`（38 项） |
 | 优先级 2：三档模型路由（`src/core/router.js`、`cheap/main/review` 升级链、估算成本与 `GET /api/monitor/usage`） | `routing.test.js`（20 项，含 HTTP 只读校验） |
-| 优先级 3：多成员工作区隔离与 4 个内置示例任务模板（`workspaces.js`、`templates.js`、冻结的模板护栏规则） | `workspaces.test.js`（30 项） |
+| 优先级 3：多成员工作区隔离与 4 个内置通用模板（`workspaces.js`、`templates.js`、冻结的 3 条通用护栏规则 `GUARDRAIL_RULES`） | `workspaces.test.js` |
 | 优先级 4：单任务独立工作目录（`task-workdir.js`）、双模型赛马并排对比（`race.js`）、逐段批注打回修订（`annotations.js`） | `advanced.test.js`（10 项） |
 | 稳定性修复：`monitor.test.js` 启动前刷新心跳、`monitor-cert.js` `findOpenssl()` 去重与 `stdio`/15s 超时 | `monitor.test.js`（131 项） |
 | 测试基线（实测） | core 185 / monitor 131 / server 38 / routing 20 / workspaces 30 / advanced 10 / Swift 静态 0 错误 |

@@ -13,6 +13,7 @@
 
 const modelsMod = require('../core/models');
 const routerMod = require('../core/router');
+const templatesMod = require('../core/templates');
 
 function createEchoHandler() {
   return async function echoHandler(task, ctx) {
@@ -33,6 +34,26 @@ function createEchoHandler() {
   };
 }
 
+function enforceGuardrailMessages(task, rawMessages) {
+  const tpl = task && task.templateId ? templatesMod.getTemplate(task.templateId) : null;
+  const isControlledWs = String((task && task.workspace) || '').toLowerCase() === 'accounting';
+  if (!tpl && !isControlledWs) return rawMessages;
+
+  // 剥离客户端可能伪造的 system / developer 消息（先 trim 再转小写），统一前置权威护栏消息
+  const filtered = (Array.isArray(rawMessages) ? rawMessages : []).filter(m => {
+    const role = String((m && m.role) || '').trim().toLowerCase();
+    return role !== 'system' && role !== 'developer';
+  });
+  const sysParts = [];
+  if (tpl) {
+    // 不把不可信的 task.title 拼入权威 system 护栏消息
+    sysParts.push(templatesMod.buildTemplatePrompt(tpl.id, { title: '' }));
+  } else {
+    sysParts.push('【通用护栏规则（不可违反）】\n' + templatesMod.GUARDRAIL_RULES.map((r, i) => `${i + 1}. ${r}`).join('\n'));
+  }
+  return [{ role: 'system', content: sysParts.join('\n\n') }].concat(filtered);
+}
+
 function createDefaultHandler(options) {
   const o = options || {};
   const dataDir = o.dataDir || '';
@@ -45,6 +66,16 @@ function createDefaultHandler(options) {
     }
     const payload = (task && task.payload) || {};
     if (Array.isArray(payload.messages) && payload.messages.length > 0 && dataDir) {
+      // 受控工作区护栏：必须携带合法工作区受控模板 ID 或由 admin 创建，才允许执行 payload.messages
+      if (String(task.workspace || '').toLowerCase() === 'accounting') {
+        const tpl = task.templateId ? templatesMod.getTemplate(task.templateId) : null;
+        const isControlledTemplate = !!(tpl && tpl.workspace === 'accounting');
+        const isAdminTask = task.createdByRole === 'admin';
+        if (!isControlledTemplate && !isAdminTask) {
+          throw new Error('受控工作区任务必须绑定合法工作区受控模板或由 admin 创建，拒绝直接执行 payload.messages');
+        }
+      }
+      const messages = enforceGuardrailMessages(task, payload.messages);
       const loaded = modelsMod.loadModels(dataDir, appDir);
       const hasReadyProvider = callFn || loaded.registry.providers.some(
         p => p.enabled && modelsMod.apiKeyOf(p).present
@@ -56,7 +87,8 @@ function createDefaultHandler(options) {
         registry: loaded.registry,
         userDataDir: dataDir,
         task,
-        messages: payload.messages,
+        messages,
+        signal: ctx && ctx.signal,
         callFn
       });
       if (!res.ok) {
@@ -84,4 +116,4 @@ function createDefaultHandler(options) {
   };
 }
 
-module.exports = { createEchoHandler, createDefaultHandler };
+module.exports = { createEchoHandler, createDefaultHandler, enforceGuardrailMessages };

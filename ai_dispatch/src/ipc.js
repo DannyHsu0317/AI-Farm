@@ -9,6 +9,8 @@
 const { ipcMain, shell, dialog } = require('electron');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
+const { pathToFileURL } = require('url');
 
 const config = require('./core/config');
 const paths = require('./paths');
@@ -27,9 +29,62 @@ const templatesMod = require('./core/templates');
 const routerMod = require('./core/router');
 const raceMod = require('./core/race');
 const annotationsMod = require('./core/annotations');
+const taskWorkdirMod = require('./core/task-workdir');
+const netGuard = require('./core/net-guard');
 const ai = require('./core/ai');
 const project = require('./project');
 const appMain = require('./main');
+
+/** 中央 IPC 包装：fail-closed，必须来自主窗口本地 index.html */
+function isTrustedIpcEvent(event) {
+  if (!event || !event.senderFrame || !event.senderFrame.url) return false;
+  if (appMain.win && !appMain.win.isDestroyed()) {
+    if (!event.sender || event.sender !== appMain.win.webContents) return false;
+  }
+  const norm = String(event.senderFrame.url).split('#')[0].split('?')[0].toLowerCase();
+  const expected = pathToFileURL(path.join(appMain.ROOT, 'index.html')).href.toLowerCase();
+  return norm === expected;
+}
+
+/** 统一校验成员连接配置（member:create / member:update / members:save 共用） */
+function validateMemberConnection(conn, memberName) {
+  const c = conn || {};
+  const mode = c.mode === 'api' ? 'api' : 'manual';
+  if (c.url) {
+    if (mode === 'api') {
+      const uv = netGuard.validateApiUrl(c.url, { allowLocalHttp: c.allowLocalHttp === true, requireLocalOptIn: true });
+      if (!uv.ok) return { ok: false, error: `成员 ${memberName} 接口地址无效：${uv.error}` };
+    } else {
+      const wv = netGuard.validateExternalHttpsUrl(c.url);
+      if (!wv.ok) return { ok: false, error: `成员 ${memberName} 网页入口地址无效：${wv.error}` };
+    }
+  }
+  if (c.env) {
+    const ev = netGuard.validateApiKeyEnv(c.env, c.providerId || '');
+    if (!ev.ok) return { ok: false, error: `成员 ${memberName} 环境变量无效：${ev.error}` };
+  }
+  if (c.url && mode === 'api') {
+    const hv = netGuard.validateProviderHost(c.url, c.providerId || '', c.env || '', { allowCustomHost: c.allowCustomHost === true });
+    if (!hv.ok) return { ok: false, error: `成员 ${memberName} 接口域名不匹配：${hv.error}` };
+  }
+  if (c.client) {
+    const cv = bridge.validateClientExePath(c.client);
+    if (!cv.ok) return { ok: false, error: `成员 ${memberName} 客户端路径无效：${cv.error}` };
+  }
+  return { ok: true };
+}
+
+const rawIpcHandle = ipcMain.handle.bind(ipcMain);
+const ipc = {
+  handle(channel, fn) {
+    return rawIpcHandle(channel, (event, ...args) => {
+      if (!isTrustedIpcEvent(event)) {
+        return { ok: false, error: 'IPC 调用来源未授权' };
+      }
+      return fn(event, ...args);
+    });
+  }
+};
 
 /** 当前项目 ID（界面切换项目时更新） */
 let currentProjectId = null;
@@ -90,7 +145,9 @@ function mergeConnection(base, input) {
     url: i.url !== undefined ? String(i.url || '').trim() : (b.url || ''),
     model: i.model !== undefined ? String(i.model || '').trim() : (b.model || ''),
     env: i.env !== undefined ? String(i.env || '').trim() : (b.env || ''),
-    providerId: i.providerId !== undefined ? String(i.providerId || '').trim() : (b.providerId || '')
+    providerId: i.providerId !== undefined ? String(i.providerId || '').trim() : (b.providerId || ''),
+    allowLocalHttp: i.allowLocalHttp !== undefined ? i.allowLocalHttp === true : (b.allowLocalHttp === true),
+    allowCustomHost: i.allowCustomHost !== undefined ? i.allowCustomHost === true : (b.allowCustomHost === true)
   };
   if (c.providerId) {
     const ctx = paths.context();
@@ -100,6 +157,8 @@ function mergeConnection(base, input) {
       if (!c.url) c.url = pr.baseUrl || '';
       if (!c.model) c.model = pr.defaultModel || '';
       if (!c.env) c.env = pr.apiKeyEnv || '';
+      if (i.allowLocalHttp === undefined && pr.allowLocalHttp === true) c.allowLocalHttp = true;
+      if (i.allowCustomHost === undefined && pr.allowCustomHost === true) c.allowCustomHost = true;
     }
   }
   return c;
@@ -194,9 +253,9 @@ async function probeAll() {
   const ms = project.loadMembers();
   const names = Object.keys(ms);
 
-  // WorkBuddy 走官方 CLI 通道（真实探测）
-  const wb = await members.probeWorkBuddy(ms['WorkBuddy'] && ms['WorkBuddy'].connection.client);
-  if (ms['WorkBuddy']) {
+  // WorkBuddy 走官方 CLI 通道（真实探测；停用成员跳过）
+  if (ms['WorkBuddy'] && ms['WorkBuddy'].enabled !== false) {
+    const wb = await members.probeWorkBuddy(ms['WorkBuddy'].connection.client);
     ms['WorkBuddy'].connection.conn = wb.conn;
     ms['WorkBuddy'].connection.source = wb.source;
     ms['WorkBuddy'].connection.detail = wb.detail;
@@ -205,21 +264,22 @@ async function probeAll() {
       ? config.ACCESS.API : config.ACCESS.MANUAL;
   }
 
-  // 其余成员按配置判定
+  // 其余启用成员按配置判定（停用成员跳过）
   for (const n of names) {
     if (n === 'WorkBuddy') continue;
+    if (ms[n].enabled === false) continue;
     ms[n].connection = members.classifyMember(ms[n]);
   }
   project.saveMembers(ms);
   broadcast('probe:done', null);
-  logger.record('接入探测', '已完成 ' + names.length + ' 个成员的通道探测',
+  logger.record('接入探测', '已完成启用成员的通道探测',
     { level: logger.LEVEL.INFO });
   return true;
 }
 
 // ============ 数据读取 ============
 
-ipcMain.handle('data:load', () => {
+ipc.handle('data:load', () => {
   const ms = project.loadMembers();
   const ps = (projectsCache = projectsCache || project.loadProjects());
   const mcp = mcpMod.load(paths.context().files.mcp);
@@ -263,22 +323,54 @@ ipcMain.handle('data:load', () => {
 
 // ============ 接入探测 ============
 
-ipcMain.handle('probe:all', async () => {
+ipc.handle('probe:all', async () => {
   await probeAll();
   return { ok: true };
 });
 
 // ============ 配置写入 ============
 
-ipcMain.handle('members:save', (e, m) => {
-  project.saveMembers(m);
-  logger.record('保存成员配置', '共 ' + Object.keys(m || {}).filter(k => k.charAt(0) !== '_').length + ' 名成员',
+ipc.handle('members:save', (e, m) => {
+  if (!m || typeof m !== 'object' || Array.isArray(m)) {
+    return fail('成员配置必须是对象');
+  }
+  const clean = {};
+  for (const key of Object.keys(m)) {
+    if (key.charAt(0) === '_') continue;
+    const raw = m[key];
+    if (!raw || typeof raw !== 'object') return fail('成员条目格式无效：' + key);
+    const vn = validateMemberName(raw.name || key);
+    if (!vn.ok) return fail(vn.error);
+    const conn = raw.connection || {};
+    const urlVal = conn.url !== undefined ? conn.url : raw.url;
+    const modeVal = conn.mode !== undefined ? conn.mode : raw.mode;
+    const envVal = conn.env !== undefined ? conn.env : raw.env;
+    const clientVal = conn.client !== undefined ? conn.client : raw.client;
+    const vc = validateMemberConnection({
+      mode: modeVal,
+      url: urlVal,
+      env: envVal,
+      client: clientVal,
+      providerId: conn.providerId || raw.providerId || '',
+      allowLocalHttp: conn.allowLocalHttp === true || raw.allowLocalHttp === true,
+      allowCustomHost: conn.allowCustomHost === true || raw.allowCustomHost === true
+    }, vn.name);
+    if (!vc.ok) return fail(vc.error);
+    clean[vn.name] = config.normalizeMember(Object.assign({}, raw, {
+      name: vn.name,
+      avatar: sanitizeAvatar(raw.avatar)
+    }), vn.name);
+  }
+  const idCheck = config.validateUniqueMemberIds(clean);
+  if (!idCheck.ok) return fail('成员 ID 重复：' + idCheck.duplicates.map(d => d.id).join(', '));
+  project.saveMembers(clean);
+  logger.record('保存成员配置', '共 ' + Object.keys(clean).length + ' 名成员',
     { level: logger.LEVEL.ACTION });
   return { ok: true };
 });
 
 /** 新增 Agent（名称/ID 唯一，数量不固定为 6） */
-ipcMain.handle('member:create', (e, spec) => {
+ipc.handle('member:create', (e, spec) => {
   const s = spec || {};
   const vn = validateMemberName(s.name);
   if (!vn.ok) return fail(vn.error);
@@ -292,11 +384,13 @@ ipcMain.handle('member:create', (e, spec) => {
     mode: 'manual', access: config.ACCESS.MANUAL, conn: config.CONN.UNVERIFIED,
     source: config.CONN_SOURCE.MANUAL, detail: ''
   }, s.connection || {});
+  const vc = validateMemberConnection(conn, vn.name);
+  if (!vc.ok) return fail(vc.error);
   const raw = Object.assign({}, s, {
     name: vn.name,
     id: id,
     avatar: sanitizeAvatar(s.avatar),
-    enabled: s.enabled !== false,
+    enabled: s.enabled !== false && s.enabled !== 'false',
     role: s.role || s.duty || '',
     duty: s.duty || s.role || '',
     platform: s.platform || '',
@@ -316,7 +410,7 @@ ipcMain.handle('member:create', (e, spec) => {
 });
 
 /** 编辑 Agent（支持改名、头像、角色、连接方式、模型服务商、任务分配规则等） */
-ipcMain.handle('member:update', (e, payload) => {
+ipc.handle('member:update', (e, payload) => {
   const { name, patch } = payload || {};
   const p = patch || {};
   const ms = project.loadMembers();
@@ -345,8 +439,11 @@ ipcMain.handle('member:update', (e, payload) => {
   }
   const target = ms[newName];
   const arrays = ['capabilities', 'specialties', 'taskTypes', 'suitableFor', 'notSuitableFor', 'tools', 'deliverables'];
-  for (const k of ['type', 'role', 'duty', 'permission', 'enabled', 'platform']) {
+  for (const k of ['type', 'role', 'duty', 'permission', 'platform']) {
     if (p[k] !== undefined) target[k] = String(p[k] == null ? '' : p[k]).trim();
+  }
+  if (p.enabled !== undefined) {
+    target.enabled = (p.enabled === true || p.enabled === 'true');
   }
   for (const k of ['schedulingPriority', 'maxConcurrency']) {
     if (p[k] !== undefined) target[k] = p[k];
@@ -365,7 +462,10 @@ ipcMain.handle('member:update', (e, payload) => {
   }
   if (p.avatar !== undefined) target.avatar = sanitizeAvatar(p.avatar);
   if (p.connection !== undefined) {
-    target.connection = mergeConnection(target.connection, p.connection);
+    const mergedConn = mergeConnection(target.connection, p.connection);
+    const vc = validateMemberConnection(mergedConn, newName);
+    if (!vc.ok) return fail(vc.error);
+    target.connection = mergedConn;
   }
   if (p.mode !== undefined && (!p.connection || p.connection.mode === undefined)) {
     target.connection.mode = p.mode === 'api' ? 'api' : 'manual';
@@ -383,7 +483,7 @@ ipcMain.handle('member:update', (e, payload) => {
 });
 
 /** 删除 Agent（进行中任务需先处理；默认 Agent 删除后不会被升级逻辑补回） */
-ipcMain.handle('member:delete', (e, payload) => {
+ipc.handle('member:delete', (e, payload) => {
   const name = String((payload && payload.name) || '');
   const ms = project.loadMembers();
   if (!ms[name]) return fail('成员不存在：' + name);
@@ -406,7 +506,7 @@ ipcMain.handle('member:delete', (e, payload) => {
 });
 
 /** 选择本地图片作为自定义头像（仅读取图片为 data URL，不复制/不改写源文件） */
-ipcMain.handle('member:pickAvatar', async () => {
+ipc.handle('member:pickAvatar', async () => {
   try {
     const r = await dialog.showOpenDialog(appMain.win || null, {
       title: '选择 Agent 头像',
@@ -427,18 +527,77 @@ ipcMain.handle('member:pickAvatar', async () => {
   }
 });
 
-ipcMain.handle('projects:save', (e, p) => {
-  projectsCache = p;
-  project.saveProjects(p);
+ipc.handle('projects:save', (e, p) => {
+  if (!p || typeof p !== 'object' || !Array.isArray(p.projects)) {
+    return fail('项目配置格式无效');
+  }
+  const base = paths.context().baseDir;
+  const cleanProjects = [];
+  for (const raw of p.projects) {
+    if (!raw || typeof raw !== 'object') return fail('存在无效的项目条目');
+    const vn = project.validateProjectName(raw.name);
+    if (!vn.ok) return fail(vn.error);
+    for (const dk of ['root', 'sourceDir', 'outputDir', 'handoffDir', 'pendingDir']) {
+      if (!String(raw[dk] || '').trim()) {
+        return fail(`项目 ${vn.name} 缺少必填目录：${dk}`);
+      }
+    }
+    const dirCheck = project.assertProjectDirsSafe(raw, base);
+    if (!dirCheck.ok) return fail(`项目 ${vn.name} 目录校验失败：${dirCheck.errors.join('；')}`);
+    const cleanTasks = [];
+    for (const t of (Array.isArray(raw.tasks) ? raw.tasks : [])) {
+      if (!t || typeof t !== 'object' || !t.id) continue;
+      if (t.workspace !== undefined && t.workspace !== null && String(t.workspace).trim() !== '') {
+        if (!workspacesMod.parseWorkspaceStrict(t.workspace)) {
+          return fail(`任务 ${t.id} 的 workspace 无效：${String(t.workspace)}`);
+        }
+      }
+      const baseTask = tasks.taskTemplate(String(t.id), String(t.owner || ''));
+      tasks.applyPatch(baseTask, t);
+      cleanTasks.push(baseTask);
+    }
+    cleanProjects.push({
+      id: String(raw.id || '').trim(),
+      name: vn.name,
+      root: raw.root || '',
+      sourceDir: raw.sourceDir || '',
+      outputDir: raw.outputDir || '',
+      handoffDir: raw.handoffDir || '',
+      pendingDir: raw.pendingDir || '',
+      standards: Array.isArray(raw.standards) ? raw.standards.map(String) : [],
+      description: String(raw.description || '').slice(0, 500),
+      tasks: cleanTasks
+    });
+  }
+  const next = { projects: cleanProjects };
+  projectsCache = next;
+  project.saveProjects(next);
   return { ok: true };
 });
 
-ipcMain.handle('mcp:save', (e, m) => {
-  mcpMod.save(paths.context().files.mcp, m);
+ipc.handle('mcp:save', (e, m) => {
+  if (!m || typeof m !== 'object' || !Array.isArray(m.capabilities)) {
+    return fail('MCP 配置格式无效');
+  }
+  const cleanCaps = [];
+  for (const c of m.capabilities) {
+    if (!c || typeof c !== 'object' || !c.id || !c.name) {
+      return fail('MCP 能力条目缺少 id 或 name');
+    }
+    cleanCaps.push({
+      id: String(c.id).trim().slice(0, 64),
+      name: String(c.name).trim().slice(0, 80),
+      impl: String(c.impl || '').trim().slice(0, 120),
+      source: String(c.source || '').trim().slice(0, 80),
+      scope: String(c.scope || '').trim().slice(0, 80),
+      state: String(c.state || '待验证').trim().slice(0, 40)
+    });
+  }
+  mcpMod.save(paths.context().files.mcp, { capabilities: cleanCaps });
   return { ok: true };
 });
 
-ipcMain.handle('project:select', (e, id) => {
+ipc.handle('project:select', (e, id) => {
   const ps = currentProjects();
   const proj = ps.projects.find(p => p.id === id);
   if (!proj) return fail('项目不存在');
@@ -447,7 +606,7 @@ ipcMain.handle('project:select', (e, id) => {
   return { ok: true, projectId: id };
 });
 
-ipcMain.handle('project:create', (e, spec) => {
+ipc.handle('project:create', (e, spec) => {
   const r = project.createProject(spec);
   if (r.ok) {
     // 新建项目写盘后同步缓存，避免下一次 data:load 读到旧缓存
@@ -457,7 +616,7 @@ ipcMain.handle('project:create', (e, spec) => {
   return r;
 });
 
-ipcMain.handle('project:delete', (e, id) => {
+ipc.handle('project:delete', (e, id) => {
   const r = project.deleteProject(id);
   if (r.ok) {
     projectsCache = project.loadProjects();
@@ -468,7 +627,7 @@ ipcMain.handle('project:delete', (e, id) => {
 
 // ============ 任务操作 ============
 
-ipcMain.handle('task:update', (e, payload) => {
+ipc.handle('task:update', (e, payload) => {
   const { taskId, patch } = payload || {};
   const proj = currentProject();
   if (!proj) return fail('没有当前项目');
@@ -494,10 +653,15 @@ ipcMain.handle('task:update', (e, payload) => {
     if (!om) return fail('负责人不存在：' + patch.owner);
     if (om.enabled === false) return fail('该 Agent 已停用，无法接收任务：' + patch.owner);
   }
+  if (patch && 'workspace' in patch) {
+    const parsedWs = workspacesMod.parseWorkspaceStrict(patch.workspace);
+    if (!parsedWs) return fail('workspace 无效，仅允许 engineering / accounting / shared');
+    patch.workspace = parsedWs;
+  }
   tasks.applyPatch(task, patch);
   saveProjects();
   logger.record('更新任务', taskId + '：' + Object.keys(patch || {}).join(','),
-    { taskId, member: task.owner, level: logger.LEVEL.ACTION });
+    { taskId, member: task.owner, workspace: task.workspace || '', level: logger.LEVEL.ACTION });
   return { ok: true, task };
 });
 
@@ -513,12 +677,12 @@ function schedulerBundle() {
   return { loaded: loaded, ms: ms, ctx: sc, usage: usage };
 }
 
-ipcMain.handle('scheduler:get', () => {
+ipc.handle('scheduler:get', () => {
   const b = schedulerBundle();
   return { ok: true, settings: b.loaded.settings, source: b.loaded.source, context: b.ctx };
 });
 
-ipcMain.handle('scheduler:save', (e, patch) => {
+ipc.handle('scheduler:save', (e, patch) => {
   const p = patch || {};
   const ctx = paths.context();
   const ms = project.loadMembers();
@@ -542,7 +706,7 @@ ipcMain.handle('scheduler:save', (e, patch) => {
 });
 
 /** 规则推荐：返回可解释的打分与是否可参与调度（不自动写负责人） */
-ipcMain.handle('scheduler:recommend', (e, payload) => {
+ipc.handle('scheduler:recommend', (e, payload) => {
   const p = payload || {};
   const b = schedulerBundle();
   const proj = currentProject();
@@ -563,13 +727,13 @@ ipcMain.handle('scheduler:recommend', (e, payload) => {
   return { ok: true, settings: b.loaded.settings, results: results };
 });
 
-ipcMain.handle('platforms:list', () => {
+ipc.handle('platforms:list', () => {
   const ctx = paths.context();
   const loaded = platformsMod.loadPlatforms(ctx.userDataDir, appMain.ROOT);
   return { ok: true, source: loaded.source, adapters: loaded.adapters };
 });
 
-ipcMain.handle('platforms:add', (e, raw) => {
+ipc.handle('platforms:add', (e, raw) => {
   const ctx = paths.context();
   const r = platformsMod.addPlatform(ctx.userDataDir, appMain.ROOT, raw);
   if (r.ok) logger.record('新增平台适配器配置', r.adapter.id + ' · ' + r.adapter.connectionType, { level: logger.LEVEL.ACTION });
@@ -578,7 +742,7 @@ ipcMain.handle('platforms:add', (e, raw) => {
 
 // ============ 任务拆解 / 转交 / 重试 / 结果汇总 ============
 
-ipcMain.handle('task:split', (e, payload) => {
+ipc.handle('task:split', (e, payload) => {
   const proj = currentProject();
   if (!proj) return fail('没有当前项目');
   const p = payload || {};
@@ -669,7 +833,7 @@ ipcMain.handle('task:split', (e, payload) => {
   };
 });
 
-ipcMain.handle('task:transfer', (e, payload) => {
+ipc.handle('task:transfer', (e, payload) => {
   const proj = currentProject();
   if (!proj) return fail('没有当前项目');
   const { taskId, to, reason } = payload || {};
@@ -698,7 +862,7 @@ ipcMain.handle('task:transfer', (e, payload) => {
   return { ok: true, task: task, from: from, to: target, resetStatus: wasActive };
 });
 
-ipcMain.handle('task:retry', (e, payload) => {
+ipc.handle('task:retry', (e, payload) => {
   const proj = currentProject();
   if (!proj) return fail('没有当前项目');
   const taskId = payload && payload.taskId;
@@ -713,7 +877,7 @@ ipcMain.handle('task:retry', (e, payload) => {
   return { ok: true, task: task };
 });
 
-ipcMain.handle('project:aggregate', (e) => {
+ipc.handle('project:aggregate', (e) => {
   const proj = currentProject();
   if (!proj) return fail('没有当前项目');
   const list = proj.tasks || [];
@@ -752,7 +916,7 @@ ipcMain.handle('project:aggregate', (e) => {
   }
 });
 
-ipcMain.handle('task:create', (e, spec) => {
+ipc.handle('task:create', (e, spec) => {
   const proj = currentProject();
   if (!proj) return fail('没有当前项目');
   const s = spec || {};
@@ -776,24 +940,31 @@ ipcMain.handle('task:create', (e, spec) => {
   if (Array.isArray(s.dependsOn)) t.dependsOn = s.dependsOn.filter(x => x && x !== id).slice(0, 20);
   // 云端化扩展：模板 / 工作区 / 模型三档路由 / important
   const tpl = s.templateId ? templatesMod.getTemplate(s.templateId) : null;
+  if (s.workspace !== undefined && s.workspace !== null && String(s.workspace).trim() !== '') {
+    const parsedWs = workspacesMod.parseWorkspaceStrict(s.workspace);
+    if (!parsedWs) return fail('workspace 无效，仅允许 engineering / accounting / shared');
+    t.workspace = parsedWs;
+  } else if (tpl) {
+    t.workspace = tpl.workspace;
+  } else {
+    t.workspace = 'shared';
+  }
   if (tpl) {
     t.templateId = tpl.id;
-    t.workspace = workspacesMod.normalizeWorkspace(s.workspace || tpl.workspace);
     t.modelTier = routerMod.normalizeTier(s.modelTier || tpl.defaultTier);
     if (!t.expect && tpl.outputFormat) t.expect = tpl.outputFormat;
   } else {
     if (s.templateId) t.templateId = String(s.templateId).slice(0, 60);
-    t.workspace = workspacesMod.normalizeWorkspace(s.workspace || 'shared');
     t.modelTier = routerMod.normalizeTier(s.modelTier || 'cheap');
   }
   t.important = s.important === true;
   proj.tasks.push(t);
   saveProjects();
-  logger.record('创建任务', id + ' ' + t.title, { taskId: id, member: t.owner, level: logger.LEVEL.ACTION });
+  logger.record('创建任务', id + ' ' + t.title, { taskId: id, member: t.owner, workspace: t.workspace || '', level: logger.LEVEL.ACTION });
   return { ok: true, task: t };
 });
 
-ipcMain.handle('task:delete', (e, taskId) => {
+ipc.handle('task:delete', (e, taskId) => {
   const proj = currentProject();
   if (!proj) return fail('没有当前项目');
   const idx = proj.tasks.findIndex(t => t.id === taskId);
@@ -816,7 +987,7 @@ ipcMain.handle('task:delete', (e, taskId) => {
 
 // ============ 交接与执行 ============
 
-ipcMain.handle('handoff:prompt', (e, payload) => {
+ipc.handle('handoff:prompt', (e, payload) => {
   const { taskId, member: memberName } = payload || {};
   const proj = currentProject();
   if (!proj) return fail('没有当前项目');
@@ -831,12 +1002,29 @@ ipcMain.handle('handoff:prompt', (e, payload) => {
 
   const prompt = tasks.buildPrompt(task, memberName, proj);
 
-  // 记录交接日志到 03_交接记录
+  // 记录交接日志到 03_交接记录（净化文件名组件 + 边界断言 + 独占创建）
   try {
     const dir = path.resolve(paths.context().baseDir, proj.handoffDir);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    const fname = task.id + '_' + memberName + '_' + Date.now() + '.md';
-    fs.writeFileSync(path.join(dir, fname), prompt, 'utf8');
+    const safeId = netGuard.sanitizeFileSegment(task.id, 'task');
+    const safeMember = netGuard.sanitizeFileSegment(memberName, 'member');
+    let fname = `${safeId}_${safeMember}_${Date.now()}.md`;
+    let fullPath = path.resolve(dir, fname);
+    if (!bridge.isWithinRealRoots(fullPath, [dir])) {
+      return fail('交接文件路径越界，已拒绝写入');
+    }
+    try {
+      fs.writeFileSync(fullPath, prompt, { encoding: 'utf8', flag: 'wx' });
+    } catch (e) {
+      if (e && e.code === 'EEXIST') {
+        fname = `${safeId}_${safeMember}_${Date.now()}_${crypto.randomBytes(2).toString('hex')}.md`;
+        fullPath = path.resolve(dir, fname);
+        if (!bridge.isWithinRealRoots(fullPath, [dir])) return fail('交接文件路径越界，已拒绝写入');
+        fs.writeFileSync(fullPath, prompt, { encoding: 'utf8', flag: 'wx' });
+      } else {
+        throw e;
+      }
+    }
     logger.record('生成交接', task.id + ' → ' + memberName,
       { taskId, member: memberName, projectId: proj.id, level: logger.LEVEL.ACTION });
     return { ok: true, prompt, file: path.join(proj.handoffDir, fname), warnings: v.errors };
@@ -845,7 +1033,7 @@ ipcMain.handle('handoff:prompt', (e, payload) => {
   }
 });
 
-ipcMain.handle('handoff:mark', (e, payload) => {
+ipc.handle('handoff:mark', (e, payload) => {
   const { taskId, member: memberName } = payload || {};
   const proj = currentProject();
   const task = proj && tasks.findTask(proj, taskId);
@@ -874,7 +1062,7 @@ ipcMain.handle('handoff:mark', (e, payload) => {
  * 官方接口派发。
  * 未授权时如实返回失败原因，不伪装成功，不产生虚假进度。
  */
-ipcMain.handle('member:dispatch', async (e, payload) => {
+ipc.handle('member:dispatch', async (e, payload) => {
   const { taskId, member: memberName } = payload || {};
   const proj = currentProject();
   const task = proj && tasks.findTask(proj, taskId);
@@ -899,7 +1087,16 @@ ipcMain.handle('member:dispatch', async (e, payload) => {
   broadcast('member:update', members.memberView(memberName, m));
 
   try {
-    const out = await ai.dispatchViaCli(members.runCli, prompt, {});
+    let taskCwd = '';
+    try {
+      const dirs = taskWorkdirMod.ensureTaskWorkdir(paths.context().userDataDir, taskId);
+      taskCwd = dirs && dirs.root ? String(dirs.root) : '';
+    } catch (e) { taskCwd = ''; }
+    const out = await ai.dispatchViaCli(members.runCli, prompt, {
+      cwd: taskCwd,
+      explicitPath: (m.connection && m.connection.client) || '',
+      allowEdits: payload.allowEdits === true
+    });
     // 收到真实结果 → 才允许置为已完成
     members.markDone(memberName, (out.raw || '').slice(0, 2000));
     tasks.applyPatch(task, { status: config.TASK.DONE, finishedAt: Date.now() });
@@ -927,7 +1124,7 @@ ipcMain.handle('member:dispatch', async (e, payload) => {
 
 // ============ 结果回收与审核 ============
 
-ipcMain.handle('result:import', (e, payload) => {
+ipc.handle('result:import', (e, payload) => {
   const { taskId, member: memberName, content, outputPath, authRecord } = payload || {};
   const proj = currentProject();
   if (!proj) return fail('没有当前项目');
@@ -959,7 +1156,7 @@ ipcMain.handle('result:import', (e, payload) => {
   return { ok: true, file: r.file, status: r.status };
 });
 
-ipcMain.handle('result:review', (e, payload) => {
+ipc.handle('result:review', (e, payload) => {
   const { taskId, verdict } = payload || {};
   const proj = currentProject();
   if (!proj) return fail('没有当前项目');
@@ -983,12 +1180,16 @@ ipcMain.handle('result:review', (e, payload) => {
 
 // ============ 文件与目录（经由本机能力接口） ============
 
-ipcMain.handle('file:write', (e, payload) => {
+ipc.handle('file:write', (e, payload) => {
   const { relPath, content } = payload || {};
   const proj = currentProject();
   if (!proj) return fail('没有当前项目');
   try {
-    const abs = path.resolve(paths.context().baseDir, proj.outputDir, relPath || '');
+    const outRoot = path.resolve(paths.context().baseDir, proj.outputDir);
+    const abs = path.resolve(outRoot, relPath || '');
+    if (!bridge.isWithinRealRoots(abs, [outRoot])) {
+      return fail('写入路径越界或包含符号链接');
+    }
     const target = bridge.writeFile(proj, abs, content);
     return { ok: true, path: paths.relative(paths.context().baseDir, target) };
   } catch (err) {
@@ -996,7 +1197,7 @@ ipcMain.handle('file:write', (e, payload) => {
   }
 });
 
-ipcMain.handle('file:list', (e, payload) => {
+ipc.handle('file:list', (e, payload) => {
   const { which } = payload || {};
   const proj = currentProject();
   if (!proj) return fail('没有当前项目');
@@ -1005,14 +1206,18 @@ ipcMain.handle('file:list', (e, payload) => {
     handoff: proj.handoffDir, pending: proj.pendingDir
   };
   const dir = path.resolve(paths.context().baseDir, map[which] || proj.outputDir);
-  return {
-    ok: true,
-    items: bridge.listDir(dir),
-    dir: paths.relative(paths.context().baseDir, dir)
-  };
+  try {
+    return {
+      ok: true,
+      items: bridge.listDir(proj, dir),
+      dir: paths.relative(paths.context().baseDir, dir)
+    };
+  } catch (err) {
+    return fail(err.message);
+  }
 });
 
-ipcMain.handle('folder:open', (e, payload) => {
+ipc.handle('folder:open', (e, payload) => {
   const { which } = payload || {};
   const proj = currentProject();
   if (!proj) return fail('没有当前项目');
@@ -1021,7 +1226,16 @@ ipcMain.handle('folder:open', (e, payload) => {
     handoff: proj.handoffDir, pending: proj.pendingDir
   };
   const abs = path.resolve(paths.context().baseDir, map[which] || proj.outputDir);
-  if (!fs.existsSync(abs)) fs.mkdirSync(abs, { recursive: true });
+  const check = project.assertProjectDirsSafe(proj, paths.context().baseDir);
+  if (!check.ok) return fail('项目目录校验失败：' + check.errors.join('；'));
+  try {
+    bridge.assertReadable(proj, abs);
+    if (!fs.existsSync(abs)) fs.mkdirSync(abs, { recursive: true });
+    const st = fs.statSync(abs);
+    if (!st.isDirectory()) return fail('目标路径不是目录');
+  } catch (err) {
+    return fail(err.message);
+  }
   shell.openPath(abs);
   logger.record('打开目录', which, { projectId: proj.id, level: logger.LEVEL.ACTION });
   return { ok: true, dir: paths.relative(paths.context().baseDir, abs) };
@@ -1029,9 +1243,19 @@ ipcMain.handle('folder:open', (e, payload) => {
 
 // ============ 客户端启动 ============
 
-ipcMain.handle('client:open', (e, payload) => {
+ipc.handle('client:open', (e, payload) => {
   const { client } = payload || {};
-  const r = bridge.launchClient(client);
+  const v = bridge.validateClientExePath(client);
+  if (!v.ok) return fail(v.error);
+  const ms = project.loadMembers();
+  const registered = Object.values(ms).some(m => {
+    const mc = m && m.connection && m.connection.client;
+    if (!mc) return false;
+    const mv = bridge.validateClientExePath(mc);
+    return mv.ok && mv.resolved.toLowerCase() === v.resolved.toLowerCase();
+  });
+  if (!registered) return fail('仅允许启动已登记成员的客户端可执行文件');
+  const r = bridge.launchClient(v.resolved);
   if (r.ok) {
     logger.record('启动客户端', client, { level: logger.LEVEL.ACTION });
   }
@@ -1039,41 +1263,40 @@ ipcMain.handle('client:open', (e, payload) => {
 });
 
 /**
- * 打开网页端入口（仅 https）。
- * 只负责在系统默认浏览器里打开地址；打开网页不等于连接成功，也不代表已登录。
+ * 打开网页端入口（仅 https，使用 new URL() 严格解析）。
  */
-ipcMain.handle('web:open', (e, payload) => {
-  const url = String((payload && payload.url) || '').trim();
-  if (!/^https:\/\//i.test(url)) return fail('仅支持打开 https 网页入口');
+ipc.handle('web:open', (e, payload) => {
+  const v = netGuard.validateExternalHttpsUrl((payload && payload.url) || '');
+  if (!v.ok) return fail(v.error);
   try {
-    shell.openExternal(url);
+    shell.openExternal(v.url);
   } catch (err) {
     return fail('打开网页入口失败：' + String(err.message || err).slice(0, 120));
   }
-  logger.record('打开网页入口', url, { level: logger.LEVEL.ACTION });
+  logger.record('打开网页入口', v.url, { level: logger.LEVEL.ACTION });
   return { ok: true, note: '已在浏览器打开网页入口；调度台无法验证登录状态，不代表已连接' };
 });
 
-ipcMain.handle('client:detect', () => {
+ipc.handle('client:detect', () => {
   return { ok: true, found: bridge.detectClients() };
 });
 
 // ============ MCP 管理 ============
 
-ipcMain.handle('mcp:register', (e, cap) => {
+ipc.handle('mcp:register', (e, cap) => {
   const r = mcpMod.register(paths.context().files.mcp, cap);
   if (r.ok) logger.record('登记 MCP 能力', cap.name || cap.id, { level: logger.LEVEL.ACTION });
   return r;
 });
 
-ipcMain.handle('mcp:update', (e, payload) => {
+ipc.handle('mcp:update', (e, payload) => {
   const { id, patch } = payload || {};
   const r = mcpMod.update(paths.context().files.mcp, id, patch);
   if (r.ok) logger.record('更新 MCP 能力', id, { level: logger.LEVEL.ACTION });
   return r;
 });
 
-ipcMain.handle('mcp:reset', () => {
+ipc.handle('mcp:reset', () => {
   mcpMod.resetToDefault(paths.context().files.mcp);
   logger.record('恢复默认 MCP 清单', '', { level: logger.LEVEL.ACTION });
   return { ok: true };
@@ -1081,7 +1304,7 @@ ipcMain.handle('mcp:reset', () => {
 
 // ============ 配置导入导出与备份 ============
 
-ipcMain.handle('config:export', (e, opts) => {
+ipc.handle('config:export', (e, opts) => {
   const o = opts || {};
   const bundle = config.exportBundle({
     members: project.loadMembers(),
@@ -1091,8 +1314,8 @@ ipcMain.handle('config:export', (e, opts) => {
   return { ok: true, bundle };
 });
 
-ipcMain.handle('config:import', (e, payload) => {
-  const { bundle, mode } = payload || {};
+ipc.handle('config:import', (e, payload) => {
+  const { bundle, mode, previewOnly, confirmedFields } = payload || {};
   const v = config.validateBundle(bundle);
   if (!v.ok) return fail('配置包校验失败：' + v.errors.join('；'));
   const cur = {
@@ -1100,11 +1323,13 @@ ipcMain.handle('config:import', (e, payload) => {
     projects: currentProjects(),
     mcp: mcpMod.load(paths.context().files.mcp)
   };
-  const next = config.importBundle(bundle, cur, mode || 'merge');
+  const next = config.importBundle(bundle, cur, mode || 'merge', { confirmedFields });
+  if (previewOnly === true) {
+    return { ok: true, preview: true, warnings: v.warnings, sensitiveDiff: next.sensitiveDiff };
+  }
   project.saveMembers(next.members);
   project.saveProjects(next.projects);
   mcpMod.save(paths.context().files.mcp, next.mcp);
-  // 同步内存缓存，保证导入结果立即可见且不会被旧缓存覆盖
   projectsCache = next.projects;
   if (currentProjectId && !(next.projects.projects || []).some(p => p.id === currentProjectId)) {
     currentProjectId = null;
@@ -1112,10 +1337,10 @@ ipcMain.handle('config:import', (e, payload) => {
   logger.record('导入配置', '模式：' + (mode || 'merge') +
     '，成员 ' + Object.keys(next.members).length + ' 名',
     { level: logger.LEVEL.ACTION });
-  return { ok: true, warnings: v.warnings };
+  return { ok: true, warnings: v.warnings, sensitiveDiff: next.sensitiveDiff };
 });
 
-ipcMain.handle('config:resetMembers', () => {
+ipc.handle('config:resetMembers', () => {
   const seed = config.readJSON(path.join(appMain.ROOT, 'config', 'members.default.json'), {});
   const m = {};
   for (const k of Object.keys(seed)) {
@@ -1127,7 +1352,7 @@ ipcMain.handle('config:resetMembers', () => {
   return { ok: true, count: Object.keys(m).length };
 });
 
-ipcMain.handle('config:resetProjects', () => {
+ipc.handle('config:resetProjects', () => {
   const seed = config.readJSON(path.join(appMain.ROOT, 'config', 'projects.default.json'), { projects: [] });
   project.saveProjects(seed);
   // 清空缓存，下次读取时从磁盘重新载入默认项目
@@ -1137,7 +1362,7 @@ ipcMain.handle('config:resetProjects', () => {
   return { ok: true };
 });
 
-ipcMain.handle('config:backup', (e, opts) => {
+ipc.handle('config:backup', (e, opts) => {
   const o = opts || {};
   const ps = currentProjects();
   const data = {
@@ -1161,7 +1386,7 @@ ipcMain.handle('config:backup', (e, opts) => {
   }
 });
 
-ipcMain.handle('config:backupList', () => {
+ipc.handle('config:backupList', () => {
   const dir = path.join(paths.context().userDataDir, 'backups');
   try {
     const items = fs.existsSync(dir)
@@ -1178,10 +1403,11 @@ ipcMain.handle('config:backupList', () => {
 
 // ============ AI 调用 ============
 
-ipcMain.handle('ask', async (e, name, prompt) => {
+ipc.handle('ask', async (e, name, prompt) => {
   const ms = project.loadMembers();
   const m = ms[name];
   if (!m) return fail('成员不存在：' + name);
+  if (m.enabled === false) return fail('该 Agent 已停用：' + name);
   const a = Object.assign({}, m.connection, { name });
   try {
     const out = await ai.ask(a, prompt);
@@ -1197,7 +1423,7 @@ ipcMain.handle('ask', async (e, name, prompt) => {
 
 // ============ 系统信息 ============
 
-ipcMain.handle('system:info', () => {
+ipc.handle('system:info', () => {
   const info = bridge.systemInfo();
   info.paths = {
     appDir: appMain.ROOT,
@@ -1212,24 +1438,24 @@ ipcMain.handle('system:info', () => {
 
 // ============ 窗口控制 ============
 
-ipcMain.handle('win:fold', () => {
+ipc.handle('win:fold', () => {
   const r = appMain.foldWindow();
   return r || { ok: false };
 });
-ipcMain.handle('win:expand', () => { appMain.expandWindow(); return { ok: true }; });
-ipcMain.handle('win:pin', () => ({ ok: true, pinned: appMain.togglePin() }));
-ipcMain.handle('win:hide', () => { if (appMain.win) appMain.win.hide(); return { ok: true }; });
-ipcMain.handle('win:maximize', () => {
+ipc.handle('win:expand', () => { appMain.expandWindow(); return { ok: true }; });
+ipc.handle('win:pin', () => ({ ok: true, pinned: appMain.togglePin() }));
+ipc.handle('win:hide', () => { if (appMain.win) appMain.win.hide(); return { ok: true }; });
+ipc.handle('win:maximize', () => {
   const w = appMain.win;
   if (!w) return { ok: false };
   if (w.isMaximized()) w.unmaximize(); else w.maximize();
   return { ok: true };
 });
-ipcMain.handle('win:quit', () => {
+ipc.handle('win:quit', () => {
   require('electron').app.quit();
   return { ok: true };
 });
-ipcMain.handle('win:state', () => ({
+ipc.handle('win:state', () => ({
   ok: true, folded: appMain.folded, pinned: appMain.pinned
 }));
 
@@ -1276,9 +1502,9 @@ function buildAdapters() {
   }));
 }
 
-ipcMain.handle('agents:adapter', () => buildAdapters());
+ipc.handle('agents:adapter', () => buildAdapters());
 
-ipcMain.handle('models:list', () => {
+ipc.handle('models:list', () => {
   const ctx = paths.context();
   const loaded = modelsMod.loadModels(ctx.userDataDir, appMain.ROOT);
   return {
@@ -1295,14 +1521,16 @@ ipcMain.handle('models:list', () => {
  * 真实探测：模型服务商 + API 直连成员。
  * 无密钥的服务商返回「未配置密钥」，绝不伪造可用。
  */
-ipcMain.handle('models:probe', async () => {
+ipc.handle('models:probe', async () => {
   const ctx = paths.context();
   const loaded = modelsMod.loadModels(ctx.userDataDir, appMain.ROOT);
   for (const p of loaded.registry.providers) {
+    if (!p.enabled) continue;
     modelProbes.providers[p.id] = await modelsMod.probeProvider(p, ctx.userDataDir);
   }
   const ms = project.loadMembers();
   for (const n of Object.keys(ms)) {
+    if (ms[n].enabled === false) continue;
     const c = ms[n].connection;
     if (c.mode !== 'api' || !c.url || !c.model) continue;
     modelProbes.members[n] = await modelsMod.probeProvider({
@@ -1310,6 +1538,8 @@ ipcMain.handle('models:probe', async () => {
       name: n,
       baseUrl: c.url,
       apiKeyEnv: c.env || '',
+      allowLocalHttp: c.allowLocalHttp === true,
+      allowCustomHost: c.allowCustomHost === true,
       defaultModel: c.model,
       capabilities: [],
       timeoutMs: 20000,
@@ -1327,7 +1557,7 @@ ipcMain.handle('models:probe', async () => {
  * 工具（tools）仅透传给模型；返回的 toolCalls 一律交回调度中心 / 人工审批，
  * 本层与渲染层都不会自动执行任何工具。
  */
-ipcMain.handle('models:call', async (e, params) => {
+ipc.handle('models:call', async (e, params) => {
   const ctx = paths.context();
   const loaded = modelsMod.loadModels(ctx.userDataDir, appMain.ROOT);
   const p = params || {};
@@ -1358,6 +1588,8 @@ ipcMain.handle('models:call', async (e, params) => {
       name: p.memberName + '（成员接口）',
       baseUrl: c.url,
       apiKeyEnv: c.env || '',
+      allowLocalHttp: c.allowLocalHttp === true,
+      allowCustomHost: c.allowCustomHost === true,
       defaultModel: c.model,
       capabilities: ['chat', 'function-calling'],
       timeoutMs: 60000,
@@ -1397,7 +1629,7 @@ ipcMain.handle('models:call', async (e, params) => {
   return r;
 });
 
-ipcMain.handle('models:save', (e, patch) => {
+ipc.handle('models:save', (e, patch) => {
   const ctx = paths.context();
   const p = patch || {};
   const loaded = modelsMod.loadModels(ctx.userDataDir, appMain.ROOT);
@@ -1434,6 +1666,8 @@ ipcMain.handle('models:save', (e, patch) => {
     name: p.name !== undefined ? p.name : base.name,
     baseUrl: p.baseUrl !== undefined ? p.baseUrl : base.baseUrl,
     apiKeyEnv: p.apiKeyEnv !== undefined ? p.apiKeyEnv : base.apiKeyEnv,
+    allowLocalHttp: p.allowLocalHttp !== undefined ? p.allowLocalHttp === true : base.allowLocalHttp === true,
+    allowCustomHost: p.allowCustomHost !== undefined ? p.allowCustomHost === true : base.allowCustomHost === true,
     defaultModel: p.defaultModel !== undefined ? p.defaultModel : base.defaultModel,
     models: p.models !== undefined ? p.models : base.models,
     capabilities: p.capabilities !== undefined ? p.capabilities : base.capabilities,
@@ -1460,7 +1694,7 @@ ipcMain.handle('models:save', (e, patch) => {
   return { ok: true, created: isCreate, source: 'user', file: path.join(ctx.userDataDir, 'models.json') };
 });
 
-ipcMain.handle('models:usage', () => {
+ipc.handle('models:usage', () => {
   const ctx = paths.context();
   return {
     summary: modelsMod.usageSummary(ctx.userDataDir),
@@ -1470,41 +1704,43 @@ ipcMain.handle('models:usage', () => {
 
 // ============ 模板 / 工作区隔离 / 三档路由 / 赛马 / 逐段批注（IPC 数据通路） ============
 
-ipcMain.handle('templates:list', (e, viewer) => {
+ipc.handle('templates:list', (e, viewer) => {
   const v = (viewer && (viewer.accessRole || viewer.workspace)) ? viewer : null;
   return { ok: true, templates: templatesMod.listTemplates(v) };
 });
 
-ipcMain.handle('templates:prompt', (e, payload) => {
+ipc.handle('templates:prompt', (e, payload) => {
   const p = payload || {};
+  const v = (p.viewer && (p.viewer.accessRole || p.viewer.workspace)) ? p.viewer : null;
   try {
-    const prompt = templatesMod.buildTemplatePrompt(p.templateId, p.context || {});
+    const prompt = templatesMod.buildTemplatePrompt(p.templateId, p.context || {}, v);
     return { ok: true, prompt };
   } catch (err) {
     return fail(String(err.message || err));
   }
 });
 
-ipcMain.handle('task:listByWorkspace', (e, payload) => {
+ipc.handle('task:listByWorkspace', (e, payload) => {
   const proj = currentProject();
   if (!proj) return fail('没有当前项目');
   const p = payload || {};
   const list = Array.isArray(proj.tasks) ? proj.tasks : [];
-  if (p.viewerRole || p.viewerWorkspace) {
+  if (p.viewerRole || p.viewerWorkspace || (p.viewer && (p.viewer.accessRole || p.viewer.workspace))) {
+    const vRole = p.viewerRole || (p.viewer && p.viewer.accessRole) || 'member';
+    const rawVw = p.viewerWorkspace !== undefined ? p.viewerWorkspace : (p.viewer && p.viewer.workspace);
+    const parsedVw = rawVw ? workspacesMod.parseWorkspaceStrict(rawVw) : 'shared';
+    if (!parsedVw) return fail('viewerWorkspace 无效');
     const filtered = workspacesMod.filterTasksForMember(list, {
-      accessRole: p.viewerRole || 'member',
-      workspace: p.viewerWorkspace || 'shared'
+      accessRole: vRole,
+      workspace: parsedVw
     });
     return { ok: true, tasks: filtered };
   }
-  if (p.workspace && p.workspace !== '全部' && p.workspace !== 'all') {
-    const target = workspacesMod.normalizeWorkspace(p.workspace);
-    return { ok: true, tasks: list.filter(t => workspacesMod.normalizeWorkspace(t.workspace) === target) };
-  }
-  return { ok: true, tasks: list.slice() };
+  // 无显式 viewer 时 fail-closed 直接拒绝
+  return fail('缺少有效的 viewer 身份参数');
 });
 
-ipcMain.handle('models:route', async (e, payload) => {
+ipc.handle('models:route', async (e, payload) => {
   const p = payload || {};
   const ctx = paths.context();
   const loaded = modelsMod.loadModels(ctx.userDataDir, appMain.ROOT);
@@ -1525,7 +1761,7 @@ ipcMain.handle('models:route', async (e, payload) => {
   return res;
 });
 
-ipcMain.handle('models:race', async (e, payload) => {
+ipc.handle('models:race', async (e, payload) => {
   const p = payload || {};
   const ctx = paths.context();
   const loaded = modelsMod.loadModels(ctx.userDataDir, appMain.ROOT);
@@ -1540,7 +1776,7 @@ ipcMain.handle('models:race', async (e, payload) => {
   });
 });
 
-ipcMain.handle('task:annotate', (e, payload) => {
+ipc.handle('task:annotate', (e, payload) => {
   const p = payload || {};
   const proj = currentProject();
   const task = (p.taskId && proj) ? (tasks.findTask(proj, p.taskId) || {}) : (p.task || {});

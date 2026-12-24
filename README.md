@@ -99,6 +99,7 @@ cd ..; node ios/tools/check_swift.js   # Swift 静态检查
 sudo useradd --system --home /var/lib/ai-farm --shell /usr/sbin/nologin aifarm
 sudo mkdir -p /opt/ai-farm /var/lib/ai-farm /etc/ai-farm
 sudo chown -R aifarm:aifarm /var/lib/ai-farm
+sudo chmod 700 /var/lib/ai-farm
 
 sudo git clone https://github.com/DannyHsu0317/AI-Farm.git /opt/ai-farm
 ```
@@ -187,8 +188,9 @@ curl -H "Authorization: Bearer ${TOKEN}" https://farm.dannyhsu.top/healthz
 ```powershell
 cd ai_dispatch
 $env:AI_FARM_SERVER_URL = "https://farm.dannyhsu.top"
-$env:AI_FARM_EXECUTOR_TOKEN = "<成员或 admin 令牌>"
-$env:AI_FARM_WORKER_ID = "win-office-01"
+$env:AI_FARM_EXECUTOR_TOKEN = "<对应工作区的 executor 令牌>"
+# 可选：留空自动使用令牌绑定的 memberId；填写时必须与令牌 memberId 一致
+# $env:AI_FARM_WORKER_ID = "win-eng-01"
 $env:AI_FARM_POLL_MS = "3000"
 # 仅队列联调时可开启 echo 处理器：
 # $env:AI_FARM_HANDLER = "echo"

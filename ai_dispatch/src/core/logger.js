@@ -51,7 +51,8 @@ function record(type, content, extra) {
     level: x.level || LEVEL.ACTION,
     member: x.member || '',
     taskId: x.taskId || '',
-    projectId: x.projectId || ''
+    projectId: x.projectId || '',
+    workspace: x.workspace || ''
   };
   events.push(entry);
   if (eventsFile) {

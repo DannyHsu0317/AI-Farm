@@ -362,7 +362,7 @@ function renderSettings() {
 
   <div class="card"><div class="sec-title"><img src="${A}review.png" alt=""><h2>项目目录与权限</h2></div>
     <div class="hint" style="margin-bottom:9px">
-      仅开放本项目目录：原件只读，输出目录可写。暂不接入 MES、PLC、设备控制网络与公司邮箱。</div>
+      仅开放本项目目录：原件只读，输出目录可写。暂不接入外部生产系统、控制网络与公司邮箱。</div>
     <table><tbody>${dirRows(p)}</tbody></table>
   </div>
 

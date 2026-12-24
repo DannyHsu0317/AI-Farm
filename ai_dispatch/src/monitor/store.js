@@ -199,6 +199,56 @@ class MonitorStore {
     return this._readCore().names;
   }
 
+  _isAdmin(viewer) {
+    return !!(viewer && viewer.accessRole === 'admin');
+  }
+
+  _visibleTasks(st, viewer) {
+    if (!viewer) return st.tasks;
+    if (this._isAdmin(viewer)) return st.tasks;
+    return st.tasks.filter(t => workspacesMod.canAccessWorkspace(viewer, t.workspace));
+  }
+
+  _buildTaskWsIndex(st) {
+    const byKey = new Map();
+    const byTaskId = new Map();
+    for (const t of (st && st.tasks) || []) {
+      const ws = t.workspace || 'shared';
+      const pid = t.projectId || '';
+      const tid = String(t.id || '').trim();
+      if (!tid) continue;
+      byKey.set(`${pid}::${tid}`, ws);
+      if (!byTaskId.has(tid)) byTaskId.set(tid, new Set());
+      byTaskId.get(tid).add(ws);
+    }
+    return { byKey, byTaskId };
+  }
+
+  _canAccessEntry(entry, taskIndex, viewer) {
+    if (!viewer || this._isAdmin(viewer)) return true;
+    if (entry && entry.workspace) {
+      return workspacesMod.canAccessWorkspace(viewer, entry.workspace);
+    }
+    const tid = entry && entry.taskId ? String(entry.taskId).trim() : '';
+    if (tid) {
+      const pid = entry && entry.projectId ? String(entry.projectId).trim() : '';
+      if (pid) {
+        const key = `${pid}::${tid}`;
+        if (!taskIndex || !taskIndex.byKey || !taskIndex.byKey.has(key)) return false;
+        return workspacesMod.canAccessWorkspace(viewer, taskIndex.byKey.get(key));
+      }
+      // 无 projectId 时检查全部同名 taskId 候选；若跨工作区存在不可见候选则 fail-closed
+      const wsSet = taskIndex && taskIndex.byTaskId ? taskIndex.byTaskId.get(tid) : null;
+      if (!wsSet || wsSet.size === 0) return false;
+      for (const ws of wsSet) {
+        if (!workspacesMod.canAccessWorkspace(viewer, ws)) return false;
+      }
+      return true;
+    }
+    // 无 workspace 且无 taskId 的日志对非 admin 默认拒绝（已移除正文 #编号 回退归属）
+    return false;
+  }
+
   // ---------- 调度台心跳 / 进程检测 ----------
   _readHeartbeat() {
     const hb = readJSON(this.heartbeatFile, null);
@@ -341,10 +391,14 @@ class MonitorStore {
   }
 
   // ---------- 成员视图 ----------
-  _agentView(st, name, now) {
+  _agentView(st, name, now, viewer) {
     const v = st.views[name] || {};
     const m = st.members[name] || {};
-    const mine = st.tasks.filter(t => t.owner === name);
+    const visible = this._visibleTasks(st, viewer);
+    const mine = visible.filter(t => t.owner === name);
+    const matchingCurr = v.taskId ? st.tasks.filter(t => t.id === v.taskId) : [];
+    const hideCurrentTask = !!(viewer && !this._isAdmin(viewer) && v.taskId &&
+      (matchingCurr.length === 0 || matchingCurr.some(t => !workspacesMod.canAccessWorkspace(viewer, t.workspace))));
 
     let hbAt = 0, hbSource = '无';
     for (const t of mine) {
@@ -385,9 +439,10 @@ class MonitorStore {
       webUrl: v.webUrl || '',
 
       agentState: v.agentState || '',
-      taskStatus: v.status || '',
-      currentTask: v.taskId ? {
+      taskStatus: hideCurrentTask ? config.TASK.IDLE : (v.status || ''),
+      currentTask: (!hideCurrentTask && v.taskId) ? {
         id: v.taskId, title: v.taskTitle || '', status: v.status,
+        projectId: matchingCurr.length === 1 ? (matchingCurr[0].projectId || null) : null,
         startedAt: v.startedAt || null,
         elapsedSec: v.startedAt ? Math.max(0, Math.round((now - v.startedAt) / 1000)) : null
       } : null,
@@ -408,16 +463,25 @@ class MonitorStore {
         failReason: failed.failReason || '', at: failed.finishedAt || failed.updatedAt || null
       } : null,
 
-      completedCount: v.completedCount || 0,
-      lastRunAt: v.lastRunAt || null,
+      completedCount: mine.filter(t => t.status === config.TASK.DONE).length,
+      lastRunAt: mine.reduce((acc, t) => {
+        const ts = t.finishedAt || t.updatedAt || t.startedAt || 0;
+        return ts > acc ? ts : acc;
+      }, 0) || null,
       updatedAt: v.updatedAt || null
     };
   }
 
-  async agents() {
+  async agents(viewer) {
     const st = this._readCore();
     const now = Date.now();
-    const items = st.names.map(n => this._agentView(st, n, now));
+    const names = (viewer && !this._isAdmin(viewer))
+      ? st.names.filter(n => {
+        const m = st.members[n] || {};
+        return !m.workspace || workspacesMod.canAccessWorkspace(viewer, m.workspace);
+      })
+      : st.names;
+    const items = names.map(n => this._agentView(st, n, now, viewer));
     const counts = {
       total: items.length,
       online: items.filter(a => a.agentState === config.AGENT_STATE.ONLINE || a.agentState === config.AGENT_STATE.EXECUTING || a.agentState === config.AGENT_STATE.WAITING_AUTH).length,
@@ -434,11 +498,12 @@ class MonitorStore {
    * 统一 Agent Adapter 视图（v1 API）。
    * 三态状态分离：模型服务 / 平台连接 / 执行环境，全部按配置与任务记录如实推导。
    */
-  async adapters() {
+  async adapters(viewer) {
     const st = this._readCore();
     const now = Date.now();
-    const agentsRes = await this.agents();
+    const agentsRes = await this.agents(viewer);
     const views = agentsRes.items;
+    const visible = this._visibleTasks(st, viewer);
     const runtimeByName = {};
     for (const v of views) {
       runtimeByName[v.name] = {
@@ -450,20 +515,20 @@ class MonitorStore {
         updatedAt: v.updatedAt
       };
     }
-    return st.names.map(n => agentsMod.buildAgentView(n, st.members[n], {
+    return views.map(v => agentsMod.buildAgentView(v.name, st.members[v.name], {
       stats: st.stats,
-      tasks: st.tasks,
+      tasks: visible,
       taskHistory: {},
       records: {},
       modelProbe: null,
-      runtime: runtimeByName[n],
+      runtime: runtimeByName[v.name],
       now: now
     }));
   }
 
   /** 按 agentId 或名称取单个 adapter 视图 */
-  async agentById(idOrName) {
-    const list = await this.adapters();
+  async agentById(idOrName, viewer) {
+    const list = await this.adapters(viewer);
     const key = String(idOrName || '');
     return list.find(a => a.agentId === key || a.displayName === key) || null;
   }
@@ -508,7 +573,7 @@ class MonitorStore {
     });
   }
 
-  async tasks(query) {
+  async tasks(query, viewerOverride) {
     const q = query || {};
     const st = this._readCore();
     const now = Date.now();
@@ -516,16 +581,17 @@ class MonitorStore {
     const agent = q.agent && q.agent !== '全部' ? q.agent : '';
     const projectId = q.projectId || '';
     const workspace = q.workspace && q.workspace !== '全部' ? q.workspace : '';
-    const viewer = (q.viewerRole || q.viewerWorkspace)
+    // 服务端传入的 viewerOverride 始终优先；若未传且测试直接调用，才接受 query.viewerRole/viewerWorkspace
+    const viewer = viewerOverride || ((q.viewerRole || q.viewerWorkspace)
       ? { accessRole: q.viewerRole || 'member', workspace: q.viewerWorkspace || 'shared' }
-      : null;
+      : null);
+    const visible = this._visibleTasks(st, viewer);
     const kw = String(q.q || '').trim().toLowerCase();
-    let list = st.tasks.filter(t => {
+    let list = visible.filter(t => {
       if (status && t.status !== status) return false;
       if (agent && t.owner !== agent) return false;
       if (projectId && t.projectId !== projectId) return false;
       if (workspace && workspacesMod.normalizeWorkspace(t.workspace) !== workspacesMod.normalizeWorkspace(workspace)) return false;
-      if (viewer && !workspacesMod.canAccessWorkspace(viewer, t.workspace)) return false;
       if (kw) {
         const hay = [t.id, t.title, t.device, t.owner, t.expect].join(' ').toLowerCase();
         if (hay.indexOf(kw) < 0) return false;
@@ -540,21 +606,36 @@ class MonitorStore {
     const items = list.slice((page - 1) * pageSize, page * pageSize).map(t => this._taskView(t, now));
     return {
       serverTime: now, items: items, page: page, pageSize: pageSize, total: total, totalPages: totalPages,
-      counts: tasksMod.summarize(st.tasks), projectId: projectId
+      counts: tasksMod.summarize(visible), projectId: projectId
     };
   }
 
-  _historyForTask(st, taskId) {
-    return st.history.filter(e => e && e.taskId === taskId);
+  _historyForTask(st, taskId, projectId) {
+    const pid = String(projectId || '').trim();
+    const sameIdCount = st.tasks.filter(x => x.id === taskId).length;
+    return st.history.filter(e => {
+      if (!e || e.taskId !== taskId) return false;
+      const ePid = String(e.projectId || '').trim();
+      if (ePid) return !pid || ePid === pid;
+      return sameIdCount <= 1;
+    });
   }
 
-  async taskDetail(id) {
+  async taskDetail(id, viewer, projectId) {
     const st = this._readCore();
     const now = Date.now();
-    const t = st.tasks.find(x => x.id === id);
-    if (!t) return null;
+    const pid = String(projectId || '').trim();
+    const matches = st.tasks.filter(x => x.id === id && (!pid || x.projectId === pid));
+    if (!matches.length) return null;
+    const accessible = (viewer && !this._isAdmin(viewer))
+      ? matches.filter(x => workspacesMod.canAccessWorkspace(viewer, x.workspace))
+      : matches;
+    if (!accessible.length) return { forbidden: true };
+    // 无 projectId 且存在多个可访问候选时，返回 404 防止串区
+    if (!pid && accessible.length > 1) return { forbidden: true };
+    const t = accessible[0];
     const proj = st.projects.find(p => p.id === t.projectId) || {};
-    const events = this._historyForTask(st, id)
+    const events = this._historyForTask(st, id, t.projectId)
       .slice().sort((a, b) => (a.at || 0) - (b.at || 0));
     const files = this.filesForTask(proj, t);
     const resultFiles = files.filter(f => /_result_/.test(f.name));
@@ -660,6 +741,7 @@ class MonitorStore {
         ts: ts, iso: ts ? new Date(ts).toISOString() : '',
         level: e.level || '信息', category: e.type || '',
         agent: e.member || '', taskId: e.taskId || '', projectId: e.projectId || '',
+        workspace: e.workspace || '',
         message: String(e.content == null ? '' : e.content), source: '事件流'
       });
     }
@@ -698,17 +780,22 @@ class MonitorStore {
     return merged;
   }
 
-  async logs(query) {
+  async logs(query, viewer) {
     const q = query || {};
+    const st = this._readCore();
+    const taskIndex = this._buildTaskWsIndex(st);
     const all = this._readLogEntries();
     const agent = q.agent && q.agent !== '全部' ? q.agent : '';
     const taskId = q.taskId || '';
+    const projectId = q.projectId || '';
     const level = q.level && q.level !== '全部' ? q.level : '';
     const category = q.category || '';
     const limit = Math.max(1, Math.min(200, Number(q.limit) || 50));
     const matched = all.filter(e => {
+      if (!this._canAccessEntry(e, taskIndex, viewer)) return false;
       if (agent && e.agent !== agent) return false;
       if (taskId && e.taskId !== taskId) return false;
+      if (projectId && e.projectId !== projectId) return false;
       if (level && e.level !== level) return false;
       if (category && e.category !== category) return false;
       return true;
@@ -734,13 +821,16 @@ class MonitorStore {
     };
   }
 
-  /** WebSocket 增量日志：返回 (ts, id) 之后的新条目（升序） */
-  logsAfter(cursor, limit) {
+  /** WebSocket 增量日志：返回 (ts, id) 之后的新条目（升序，支持按 viewer 过滤） */
+  logsAfter(cursor, limit, viewer) {
     const c = cursor || { ts: 0, id: '' };
+    const st = this._readCore();
+    const taskIndex = this._buildTaskWsIndex(st);
     const all = this._readLogEntries();
     const out = [];
     for (const e of all) {
       if (e.ts > c.ts || (e.ts === c.ts && e.id > c.id)) {
+        if (!this._canAccessEntry(e, taskIndex, viewer)) continue;
         out.push(e);
         if (out.length >= (limit || 100)) break;
       }
@@ -755,21 +845,26 @@ class MonitorStore {
   }
 
   // ---------- 历史 ----------
-  async history(query) {
+  async history(query, viewer) {
     const q = query || {};
     const st = this._readCore();
+    const taskIndex = this._buildTaskWsIndex(st);
     const agent = (q.agent && q.agent !== '全部' ? q.agent : '') || q.member || '';
     const taskId = q.taskId || '';
+    const projectId = q.projectId || '';
     const type = q.type && q.type !== '全部' ? q.type : '';
     const from = q.from ? Number(q.from) : null;
     const to = q.to ? Number(q.to) : null;
     let list = st.history.map((e, i) => ({
       id: 'h' + i + '-' + (e.at || 0), at: e.at || null, iso: e.at ? new Date(e.at).toISOString() : '',
       type: e.type || '', content: e.content || '', level: e.level || '', member: e.member || '',
+      workspace: e.workspace || '',
       taskId: e.taskId || '', projectId: e.projectId || ''
     })).filter(e => {
+      if (!this._canAccessEntry(e, taskIndex, viewer)) return false;
       if (agent && e.member !== agent) return false;
       if (taskId && e.taskId !== taskId) return false;
+      if (projectId && e.projectId !== projectId) return false;
       if (type && e.type !== type) return false;
       if (from !== null && Number.isFinite(from) && (e.at || 0) < from) return false;
       if (to !== null && Number.isFinite(to) && (e.at || 0) > to) return false;
@@ -832,30 +927,35 @@ class MonitorStore {
     return files;
   }
 
-  /** 找出与任务相关的文件（按任务编号或设备编号匹配，只读列举） */
+  /** 找出与任务精确归属的文件（按任务编号前缀/子目录或精确 output 路径，禁用设备编号子串匹配） */
   filesForTask(proj, task) {
     if (!proj || !task) return [];
     const all = this._scanProject(proj);
-    const tid = String(task.id || '');
-    const dev = String(task.device || '');
-    const devUsable = dev && dev.indexOf('待补') < 0 && dev.length >= 3;
+    const tid = String(task.id || '').trim();
+    const outNorm = String(task.output || '').replace(/\\/g, '/').replace(/^\/+/, '');
+    const rootNorm = String(proj.root || '').replace(/\\/g, '/').replace(/\/+$/, '');
+    const outRel = (rootNorm && outNorm.indexOf(rootNorm + '/') === 0) ? outNorm.slice(rootNorm.length + 1) : outNorm;
     const out = [];
     for (const f of all) {
       let matchedBy = '';
-      if (tid && (f.name.indexOf(tid + '_') === 0 || f.name.indexOf(tid + '-') === 0 || f.rel.indexOf('/' + tid + '/') >= 0)) matchedBy = '任务编号';
-      else if (devUsable && (f.name.indexOf(dev) >= 0 || f.rel.indexOf('/' + dev + '/') >= 0)) matchedBy = '设备编号';
+      if (tid && (f.name.indexOf(tid + '_') === 0 || f.name.indexOf(tid + '-') === 0 || f.rel.indexOf('/' + tid + '/') >= 0)) {
+        matchedBy = '任务编号';
+      } else if (outRel && f.rel === outRel) {
+        matchedBy = '产物路径';
+      }
       if (matchedBy) out.push(Object.assign({ matchedBy: matchedBy }, f));
     }
     return out;
   }
 
-  async results(query) {
+  async results(query, viewer) {
     const q = query || {};
     const st = this._readCore();
+    const visible = this._visibleTasks(st, viewer);
     const status = q.status && q.status !== '全部' ? q.status : '';
     const agent = q.agent && q.agent !== '全部' ? q.agent : '';
     const kw = String(q.q || '').trim().toLowerCase();
-    const list = st.tasks.filter(t => {
+    const list = visible.filter(t => {
       const hasResult = t.status === config.TASK.DONE || t.status === config.TASK.FAILED ||
         (t.output && String(t.output).trim()) || t.review === '已确认';
       if (!hasResult) return false;
@@ -899,18 +999,18 @@ class MonitorStore {
       });
     }
     const counts = {
-      done: st.tasks.filter(t => t.status === config.TASK.DONE).length,
-      failed: st.tasks.filter(t => t.status === config.TASK.FAILED).length,
-      withOutput: st.tasks.filter(t => t.output && String(t.output).trim()).length
+      done: visible.filter(t => t.status === config.TASK.DONE).length,
+      failed: visible.filter(t => t.status === config.TASK.FAILED).length,
+      withOutput: visible.filter(t => t.output && String(t.output).trim()).length
     };
     return { serverTime: Date.now(), items: items, page: page, pageSize: pageSize, total: total, totalPages: totalPages, counts: counts };
   }
 
   /**
    * 只读预览项目内文件。
-   * 仅允许 02_输出_可写 / 03_交接记录 / 04_待确认 三个目录，拒绝绝对路径、.. 穿越与符号链接逃逸。
+   * 仅允许 02_输出_可写 / 03_交接记录 / 04_待确认 三个目录，拒绝绝对路径、.. 穿越、符号链接逃逸及跨工作区访问。
    */
-  filePreview(projectId, rel) {
+  filePreview(projectId, rel, viewer) {
     const st = this._readCore();
     const proj = st.projects.find(p => p.id === projectId);
     if (!proj) return { status: 404, body: { ok: false, error: '项目不存在：' + projectId } };
@@ -921,6 +1021,27 @@ class MonitorStore {
     const norm = raw.replace(/\\/g, '/');
     if (norm.split('/').some(seg => seg === '..')) {
       return { status: 403, body: { ok: false, error: '拒绝访问：路径不允许包含 ..' } };
+    }
+    if (viewer && !this._isAdmin(viewer)) {
+      const projTasks = Array.isArray(proj.tasks) ? proj.tasks : [];
+      const baseName = path.basename(norm);
+      const rootNorm = String(proj.root || '').replace(/\\/g, '/').replace(/\/+$/, '');
+      const matchedTask = projTasks.find(t => {
+        if (!t) return false;
+        if (t.id && (baseName.indexOf(t.id + '_') === 0 || baseName.indexOf(t.id + '-') === 0 || norm.indexOf('/' + t.id + '/') >= 0)) {
+          return true;
+        }
+        if (t.output) {
+          const outNorm = String(t.output).replace(/\\/g, '/').replace(/^\/+/, '');
+          const outRel = (rootNorm && outNorm.indexOf(rootNorm + '/') === 0) ? outNorm.slice(rootNorm.length + 1) : outNorm;
+          if (outRel && norm === outRel) return true;
+        }
+        return false;
+      });
+      // 归属不明或项目任务已删空时，非 admin 一律拒绝（fail-closed）
+      if (!matchedTask || !workspacesMod.canAccessWorkspace(viewer, matchedTask.workspace)) {
+        return { status: 404, body: { ok: false, error: '资源不存在或无权访问' } };
+      }
     }
     const allowed = this._projectDirs(proj);
     const candidate = path.resolve(this.userDataDir, proj.root || '', norm);
@@ -960,17 +1081,54 @@ class MonitorStore {
     return { status: 200, body: Object.assign(base, { previewable: true, mime: 'text/plain; charset=utf-8', content: content, truncated: false }) };
   }
 
-  // ---------- 本月模型通道用量 ----------
-  monthlyUsage() {
-    const s = modelsMod.usageSummary(this.userDataDir);
-    return {
-      month: s.month,
-      calls: s.monthlyCalls,
-      totalTokens: s.monthlyTotalTokens,
-      estimatedCostUsd: s.monthlyEstimatedCostUsd,
-      byProvider: s.monthlyByProvider,
-      byTier: s.monthlyByTier
-    };
+  // ---------- 本月模型通道用量（按 viewer 工作区过滤，非 admin 对未知归属 fail-closed） ----------
+  monthlyUsage(viewer) {
+    if (!viewer || this._isAdmin(viewer)) {
+      const s = modelsMod.usageSummary(this.userDataDir);
+      return {
+        month: s.month,
+        calls: s.monthlyCalls,
+        totalTokens: s.monthlyTotalTokens,
+        estimatedCostUsd: s.monthlyEstimatedCostUsd,
+        byProvider: s.monthlyByProvider,
+        byTier: s.monthlyByTier
+      };
+    }
+    const st = this._readCore();
+    const taskIndex = this._buildTaskWsIndex(st);
+    const now = new Date();
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+    const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const entries = modelsMod.readUsage(this.userDataDir);
+    let calls = 0, totalTokens = 0, estimatedCostUsd = 0;
+    const byProvider = {};
+    const byTier = {};
+    for (const e of entries) {
+      if (!e || (e.ts || 0) < monthStart) continue;
+      if (!this._canAccessEntry(e, taskIndex, viewer)) continue;
+      const tokens = Number.isFinite(e.totalTokens)
+        ? e.totalTokens
+        : ((e.promptTokens || 0) + (e.completionTokens || 0));
+      const cost = Number.isFinite(Number(e.estimatedCostUsd)) ? Number(e.estimatedCostUsd) : 0;
+      const pid = e.providerId || '(unknown)';
+      calls += 1;
+      totalTokens += tokens;
+      estimatedCostUsd = Math.round((estimatedCostUsd + cost) * 1e6) / 1e6;
+      const bp = byProvider[pid] = byProvider[pid] || { calls: 0, tokens: 0, failures: 0, estimatedCostUsd: 0, lastAt: null };
+      bp.calls += 1;
+      bp.tokens += tokens;
+      bp.estimatedCostUsd = Math.round((bp.estimatedCostUsd + cost) * 1e6) / 1e6;
+      if (!e.ok) bp.failures += 1;
+      bp.lastAt = e.ts;
+      if (e.tier) {
+        const bt = byTier[e.tier] = byTier[e.tier] || { calls: 0, tokens: 0, failures: 0, estimatedCostUsd: 0 };
+        bt.calls += 1;
+        bt.tokens += tokens;
+        bt.estimatedCostUsd = Math.round((bt.estimatedCostUsd + cost) * 1e6) / 1e6;
+        if (!e.ok) bt.failures += 1;
+      }
+    }
+    return { month, calls, totalTokens, estimatedCostUsd, byProvider, byTier };
   }
 
   // ---------- 总览 ----------
@@ -981,16 +1139,17 @@ class MonitorStore {
     return { dataUpdatedAt: dataUpdatedAt || null, dataAgeSec: dataAgeSec, stale: stale, staleThresholdSec: this.staleDataSec };
   }
 
-  async overview() {
+  async overview(viewer) {
     const st = this._readCore();
     const now = Date.now();
     const dispatch = await this.dispatchStatus();
     const fresh = this._freshness(st, dispatch, now);
-    const agentsRes = await this.agents();
-    const counts = tasksMod.summarize(st.tasks);
+    const agentsRes = await this.agents(viewer);
+    const visible = this._visibleTasks(st, viewer);
+    const counts = tasksMod.summarize(visible);
     const dayStart = startOfToday(now);
     let todayCompleted = 0;
-    for (const t of st.tasks) {
+    for (const t of visible) {
       if (t.status === config.TASK.DONE) {
         const ts = t.finishedAt || t.updatedAt || 0;
         if (ts >= dayStart && ts <= now) todayCompleted++;
@@ -1027,7 +1186,7 @@ class MonitorStore {
       dataAgeSec: fresh.dataAgeSec,
       stale: fresh.stale,
       staleThresholdSec: fresh.staleThresholdSec,
-      modelUsage: this.monthlyUsage()
+      modelUsage: this.monthlyUsage(viewer)
     };
   }
 
@@ -1036,14 +1195,14 @@ class MonitorStore {
   }
 
   // ---------- 系统健康 ----------
-  async system() {
+  async system(viewer) {
     const st = this._readCore();
     const now = Date.now();
     this._sampleCpu();
     const dispatch = await this.dispatchStatus();
     const ts = await this.tailscaleStatus();
     const fresh = this._freshness(st, dispatch, now);
-    const agentsRes = await this.agents();
+    const agentsRes = await this.agents(viewer);
     const totalMem = os.totalmem(), freeMem = os.freemem();
     let disk = null;
     try {
@@ -1090,23 +1249,24 @@ class MonitorStore {
       stale: fresh.stale,
       staleThresholdSec: fresh.staleThresholdSec,
       tls: { enabled: this.tlsEnabled },
-      modelUsage: this.monthlyUsage()
+      modelUsage: this.monthlyUsage(viewer)
     };
   }
 
   // ---------- 快照（WebSocket 全量同步 & 变更检测） ----------
-  async snapshot() {
-    const overview = await this.overview();
-    const agents = await this.agents();
-    const tasks = await this.tasks({ page: 1, pageSize: 100 });
-    // 快照包含全部任务（上限 500），超过时如实标注
+  async snapshot(viewer) {
+    const overview = await this.overview(viewer);
+    const agents = await this.agents(viewer);
+    const tasks = await this.tasks({ page: 1, pageSize: 100 }, viewer);
+    // 快照包含全部可见任务（上限 500），超过时如实标注
     let allTasks = tasks.items;
     if (tasks.total > tasks.pageSize) {
       const st = this._readCore();
+      const visible = this._visibleTasks(st, viewer);
       const now = Date.now();
-      allTasks = this._sortTasks(st.tasks, 'updatedAt').slice(0, 500).map(t => this._taskView(t, now));
+      allTasks = this._sortTasks(visible, 'updatedAt').slice(0, 500).map(t => this._taskView(t, now));
     }
-    const system = await this.system();
+    const system = await this.system(viewer);
     return {
       serverTime: Date.now(),
       overview: overview,

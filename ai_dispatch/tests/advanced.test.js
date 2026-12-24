@@ -53,7 +53,7 @@ async function main() {
     const raceRes = await race.runDualModelRace({
       registry: reg,
       task: { id: 'T-099', important: true, owner: 'GPT' },
-      messages: [{ role: 'user', content: '核对 BOM' }],
+      messages: [{ role: 'user', content: '核对清单条目' }],
       candidates: [{ providerId: 'candA' }, { providerId: 'candB' }],
       callFn: async (_reg, _dir, p) => {
         if (p.providerId === 'candA') {
@@ -86,20 +86,20 @@ async function main() {
       round: 2,
       previousResult: prev,
       annotations: [
-        { paragraphIndex: 1, comment: '请注明原始发票文件名和页码', author: '财务审核' },
-        { paragraphIndex: 2, comment: '列为异常项，不要自动补填', author: '财务审核' }
+        { paragraphIndex: 1, comment: '请注明原始单据文件名和页码', author: '复核员' },
+        { paragraphIndex: 2, comment: '列为异常项，不要自动补填', author: '复核员' }
       ]
     });
     const revPrompt = annotations.buildRevisionPrompt({
-      task: { id: 'T-200', title: '12月报销审核', workspace: 'accounting' },
+      task: { id: 'T-200', title: '12月申报审核', workspace: 'accounting' },
       annotationRound: round1,
       summaryNote: '仅修改有批注的段落'
     });
-    ok('修订提示词含轮次、原段落与批注', revPrompt.includes('第 2 轮批注打回') && revPrompt.includes('[P1]') && revPrompt.includes('请注明原始发票文件名和页码') && revPrompt.includes('[P2]'));
-    ok('accounting 任务修订提示词保留三条会计硬性约束',
-      revPrompt.includes('数字必须可追溯到原始文件位置') &&
-      revPrompt.includes('AI 只出初稿和异常清单，不做最终入账决定') &&
-      revPrompt.includes('异常不自动修正'));
+    ok('修订提示词含轮次、原段落与批注', revPrompt.includes('第 2 轮批注打回') && revPrompt.includes('[P1]') && revPrompt.includes('请注明原始单据文件名和页码') && revPrompt.includes('[P2]'));
+    ok('受控工作区任务修订提示词保留三条通用护栏规则',
+      revPrompt.includes('所有关键数据必须可追溯到原始文件位置') &&
+      revPrompt.includes('AI 只出初稿和异常清单，不做最终审批或确认决定') &&
+      revPrompt.includes('发现异常只标注不自动修正'));
   } finally {
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   }

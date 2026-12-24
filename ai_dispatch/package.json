@@ -72,6 +72,7 @@
       "src/core/race.js",
       "src/core/annotations.js",
       "src/core/task-workdir.js",
+      "src/core/net-guard.js",
       "src/server/auth.js",
       "src/server/queue.js",
       "src/server/server.js",

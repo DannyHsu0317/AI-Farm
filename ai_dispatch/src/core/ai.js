@@ -1,29 +1,26 @@
 // AI 调用封装：OpenAI 兼容的 Chat Completions 通道
 //
-// 沿用项目初始版本既有的调用方式，未新增任何 AI 服务接口。
 // 关键约束：
 //   1. 密钥只从环境变量读取，绝不写进配置文件
-//   2. 仅允许 HTTPS 或本机回环地址（http://localhost / http://127.0.0.1）
-//   3. API 调用只发送文本，不具备本机文件访问能力
+//   2. 与 models.js 共用 net-guard 校验 URL 与 apiKeyEnv
+//   3. 响应体大小上限 5 MB
+//   4. CLI 默认只读/确认权限模式（acceptEdits 需显式开启 allowEdits: true）
 'use strict';
 
 const https = require('https');
 const http = require('http');
+const { validateApiUrl, validateApiKeyEnv, validateProviderHost } = require('./net-guard');
 
-/** 允许的地址前缀 */
-const LOCAL_PREFIXES = ['http://localhost:', 'http://127.0.0.1:'];
+const MAX_RESPONSE_BYTES = 5 * 1024 * 1024; // 5 MB
 
-/** 判断地址是否合规 */
-function isAllowedUrl(url) {
-  if (!url) return false;
-  if (url.startsWith('https://')) return true;
-  return LOCAL_PREFIXES.some(p => url.startsWith(p));
+/** 判断地址是否合规（委托给共享 net-guard，本机 http 同样要求显式 opt-in） */
+function isAllowedUrl(url, opts) {
+  return validateApiUrl(url, opts || { allowLocalHttp: false, requireLocalOptIn: true }).ok;
 }
 
 /**
  * 调用 AI 接口。
- * agent: { name, mode, url, model, env }
- * 失败时抛出带 code 的错误，便于上层区分「未配置 / 未授权 / 网络失败」。
+ * agent: { name, mode, url, model, env, providerId?, allowLocalHttp?, allowCustomHost? }
  */
 function ask(agent, prompt) {
   return new Promise((resolve, reject) => {
@@ -37,11 +34,21 @@ function ask(agent, prompt) {
       reject(Object.assign(new Error('请先配置接口地址和模型'), { code: 'NOT_CONFIGURED' }));
       return;
     }
-    if (!isAllowedUrl(url)) {
-      reject(Object.assign(new Error('请使用 HTTPS 或本机接口'), { code: 'UNSAFE_URL' }));
+    const uv = validateApiUrl(url, { allowLocalHttp: a.allowLocalHttp === true, requireLocalOptIn: true });
+    if (!uv.ok) {
+      reject(Object.assign(new Error(uv.error), { code: 'UNSAFE_URL' }));
       return;
     }
-    // 密钥只从环境变量取，配置文件里只有变量名
+    const ev = validateApiKeyEnv(a.env || '', a.providerId || '');
+    if (!ev.ok) {
+      reject(Object.assign(new Error(ev.error), { code: 'UNSAFE_ENV' }));
+      return;
+    }
+    const hv = validateProviderHost(url, a.providerId || '', a.env || '', { allowCustomHost: a.allowCustomHost === true });
+    if (!hv.ok) {
+      reject(Object.assign(new Error(hv.error), { code: 'UNSAFE_HOST' }));
+      return;
+    }
     const key = a.env ? (process.env[a.env] || '') : '';
     if (a.env && !key) {
       reject(Object.assign(new Error('未找到环境变量 ' + a.env), { code: 'NO_CREDENTIAL' }));
@@ -52,16 +59,33 @@ function ask(agent, prompt) {
       model: a.model,
       messages: [{ role: 'user', content: prompt }]
     });
-    const headers = { 'Content-Type': 'application/json' };
+    const headers = {
+      'Content-Type': 'application/json',
+      'Content-Length': Buffer.byteLength(body)
+    };
     if (key) headers['Authorization'] = 'Bearer ' + key;
 
-    const lib = url.startsWith('https://') ? https : http;
+    const u = new URL(uv.url);
+    const lib = u.protocol === 'https:' ? https : http;
     const req = lib.request(url + '/chat/completions', {
       method: 'POST', headers, timeout: 120000
     }, res => {
-      let data = '';
-      res.on('data', c => { data += c; });
+      const chunks = [];
+      let total = 0;
+      let tooBig = false;
+      res.on('data', c => {
+        if (tooBig) return;
+        total += c.length;
+        if (total > MAX_RESPONSE_BYTES) {
+          tooBig = true;
+          req.destroy(Object.assign(new Error('响应体超过大小上限'), { code: 'RESPONSE_TOO_LARGE' }));
+          return;
+        }
+        chunks.push(c);
+      });
       res.on('end', () => {
+        if (tooBig) return;
+        const data = Buffer.concat(chunks).toString('utf8');
         if (res.statusCode >= 400) {
           reject(Object.assign(new Error('接口返回 HTTP ' + res.statusCode), { code: 'HTTP_' + res.statusCode }));
           return;
@@ -83,18 +107,19 @@ function ask(agent, prompt) {
 }
 
 /**
- * 通过 WorkBuddy CLI 派发任务（仅在 CLI 已授权时可用）。
- * 未授权会返回 AUTH_REQUIRED，由上层如实展示，不做任何伪装。
+ * 通过 WorkBuddy CLI 派发任务（默认只读/需确认模式，acceptEdits 需用户显式开启 allowEdits: true）。
  */
 async function dispatchViaCli(runCli, prompt, opts) {
   const o = opts || {};
-  const out = await runCli(
-    ['-p', prompt, '--output-format', 'json', '--permission-mode', 'acceptEdits'],
-    o.timeout || 180000
-  );
+  const permMode = o.allowEdits === true ? 'acceptEdits' : 'default';
+  const args = ['-p', prompt, '--output-format', 'json', '--permission-mode', permMode];
+  const out = await runCli(args, o.timeout || 180000, {
+    cwd: typeof o.cwd === 'string' ? o.cwd : '',
+    explicitPath: typeof o.explicitPath === 'string' ? o.explicitPath : ''
+  });
   let payload = null;
   try { payload = JSON.parse(out); } catch (e) { /* 非 JSON 也接受原始文本 */ }
   return { raw: out, payload };
 }
 
-module.exports = { ask, dispatchViaCli, isAllowedUrl };
+module.exports = { ask, dispatchViaCli, isAllowedUrl, MAX_RESPONSE_BYTES };

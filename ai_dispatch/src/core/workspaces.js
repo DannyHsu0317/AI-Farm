@@ -22,8 +22,8 @@ const VALID_ROLES = new Set(Object.values(ACCOUNT_ROLE));
 const VALID_WORKSPACES = new Set(Object.values(WORKSPACE));
 
 function normalizeAccessRole(val) {
-  const r = String(val || ACCOUNT_ROLE.ADMIN).trim().toLowerCase();
-  return VALID_ROLES.has(r) ? r : ACCOUNT_ROLE.MEMBER;
+  const r = String(val == null ? '' : val).trim().toLowerCase();
+  return r === ACCOUNT_ROLE.ADMIN ? ACCOUNT_ROLE.ADMIN : ACCOUNT_ROLE.MEMBER;
 }
 
 function normalizeWorkspace(val) {
@@ -31,14 +31,23 @@ function normalizeWorkspace(val) {
   return VALID_WORKSPACES.has(w) ? w : WORKSPACE.SHARED;
 }
 
-/** 计算某个成员/角色允许访问的工作区集合 */
+/** 严格解析工作区：合法返回规范值，非法非空值返回 null，空值返回 '' */
+function parseWorkspaceStrict(val) {
+  if (val === undefined || val === null || String(val).trim() === '') return '';
+  const w = String(val).trim().toLowerCase();
+  return VALID_WORKSPACES.has(w) ? w : null;
+}
+
+/** 计算某个成员/角色允许访问的工作区集合（fail-closed：空 viewer 仅允许 shared） */
 function allowedWorkspacesFor(viewer) {
-  const v = viewer || {};
-  const role = normalizeAccessRole(v.accessRole || v.role);
+  if (!viewer || typeof viewer !== 'object') {
+    return [WORKSPACE.SHARED];
+  }
+  const role = normalizeAccessRole(viewer.accessRole || viewer.role);
   if (role === ACCOUNT_ROLE.ADMIN) {
     return [WORKSPACE.ENGINEERING, WORKSPACE.ACCOUNTING, WORKSPACE.SHARED];
   }
-  const ws = normalizeWorkspace(v.workspace);
+  const ws = normalizeWorkspace(viewer.workspace);
   if (ws === WORKSPACE.SHARED) return [WORKSPACE.SHARED];
   return [ws, WORKSPACE.SHARED];
 }
@@ -61,6 +70,7 @@ module.exports = {
   WORKSPACE,
   normalizeAccessRole,
   normalizeWorkspace,
+  parseWorkspaceStrict,
   allowedWorkspacesFor,
   canAccessWorkspace,
   filterTasksForMember

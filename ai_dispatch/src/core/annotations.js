@@ -4,11 +4,11 @@
 //   1. 将上轮输出按段落拆分并编号（P1, P2, ...）
 //   2. 人工对指定段落写批注并打回
 //   3. 构建新一轮修订提示词，携带原文段落、批注与轮次信息
-//   4. 若任务属 accounting 工作区，强制附加三条会计硬性约束
+//   4. 若任务属受控工作区，强制附加通用护栏规则
 'use strict';
 
 const { WORKSPACE } = require('./workspaces');
-const { ACCOUNTING_GUARDRAILS } = require('./templates');
+const { GUARDRAIL_RULES } = require('./templates');
 
 function splitParagraphs(text) {
   const raw = String(text || '').replace(/\r\n/g, '\n').trim();
@@ -82,8 +82,8 @@ function buildRevisionPrompt(options) {
 
   if (String(task.workspace || '').toLowerCase() === WORKSPACE.ACCOUNTING) {
     lines.push('');
-    lines.push('【会计硬性约束（不可违反）】');
-    ACCOUNTING_GUARDRAILS.forEach((rule, idx) => {
+    lines.push('【通用护栏规则（不可违反）】');
+    GUARDRAIL_RULES.forEach((rule, idx) => {
       lines.push(`${idx + 1}. ${rule}`);
     });
   }

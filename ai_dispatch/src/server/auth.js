@@ -9,7 +9,7 @@
 
 const crypto = require('crypto');
 
-const VALID_ROLES = new Set(['admin', 'member']);
+const VALID_ROLES = new Set(['admin', 'member', 'executor']);
 const VALID_WORKSPACES = new Set(['engineering', 'accounting', 'shared']);
 const MIN_TOKEN_LENGTH = 32;
 
@@ -56,6 +56,7 @@ function verifyBearerRequest(req, expectedToken) {
 function parseMemberTokens(rawMemberTokens, legacyAdminToken) {
   const entries = [];
   const seenDigests = new Set();
+  const seenMemberIds = new Set();
 
   function addEntry(token, info, indexLabel) {
     const t = String(token || '').trim();
@@ -73,21 +74,25 @@ function parseMemberTokens(rawMemberTokens, legacyAdminToken) {
     }
     const memberId = String((info && info.memberId) || '').trim();
     if (!memberId) throw new Error(`令牌配置无效（${indexLabel}）：缺少 memberId`);
-    const accessRole = String((info && info.accessRole) || '').trim().toLowerCase();
-    if (!VALID_ROLES.has(accessRole)) {
-      throw new Error(`令牌配置无效（${indexLabel}）：accessRole 必须是 admin 或 member`);
+    if (seenMemberIds.has(memberId)) {
+      throw new Error(`令牌配置冲突（${indexLabel}）：存在重复的 memberId（${memberId}）`);
     }
-    const workspace = String((info && info.workspace) || 'shared').trim().toLowerCase();
-    if (!VALID_WORKSPACES.has(workspace)) {
+    const rawRole = String((info && info.accessRole) || '').trim().toLowerCase();
+    if (!rawRole || !VALID_ROLES.has(rawRole)) {
+      throw new Error(`令牌配置无效（${indexLabel}）：accessRole 必须是 admin、member 或 executor`);
+    }
+    const rawWs = String((info && info.workspace) || '').trim().toLowerCase();
+    if (!rawWs || !VALID_WORKSPACES.has(rawWs)) {
       throw new Error(`令牌配置无效（${indexLabel}）：workspace 必须是 engineering、accounting 或 shared`);
     }
     seenDigests.add(hex);
+    seenMemberIds.add(memberId);
     entries.push({
       digest,
       principal: Object.freeze({
         memberId,
-        accessRole,
-        workspace,
+        accessRole: rawRole,
+        workspace: rawWs,
         legacy: info && info.legacy === true
       })
     });

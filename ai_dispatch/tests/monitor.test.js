@@ -46,7 +46,7 @@ function buildFixture(userDataDir) {
   const dataDir = path.join(userDataDir, 'data');
   const logsDir = path.join(userDataDir, 'logs');
   const projDir = path.join(userDataDir, 'projects', '示例项目');
-  for (const d of [dataDir, logsDir, path.join(projDir, '01_原件_只读'), path.join(projDir, '02_输出_可写', 'EQ-2024-001'), path.join(projDir, '03_交接记录'), path.join(projDir, '04_待确认')]) {
+  for (const d of [dataDir, logsDir, path.join(projDir, '01_原件_只读'), path.join(projDir, '02_输出_可写', 'ITEM-001'), path.join(projDir, '03_交接记录'), path.join(projDir, '04_待确认')]) {
     fs.mkdirSync(d, { recursive: true });
   }
   const now = Date.now();
@@ -88,7 +88,7 @@ function buildFixture(userDataDir) {
       name: 'Meta Muse', id: 'meta_muse', type: '外部 AI Agent', mode: 'manual', url: 'https://muse.ai', model: '', env: '',
       role: '长期事务执行员 / 跨应用事务助理', duty: '网页调研、供应商信息与比价、邮件与日程',
       deliverables: ['调研对比表'], capabilities: ['浏览器', '事务管理', '资料整理', '日程', '长期任务'],
-      suitableFor: ['网页调研', '比价'], notSuitableFor: ['Windows 本机操作', 'PLC', '本地源码修改'],
+      suitableFor: ['网页调研', '比价'], notSuitableFor: ['Windows 本机操作', '底层硬件控制', '本地源码修改'],
       client: '', access: '手动交接', conn: '未验证', connSource: '手动交接',
       connDetail: '网页端 Agent：无官方接口，需在网页/客户端内人工操作（调度台无法验证登录状态）',
       permission: '只读', tools: ['search'], avatar: 'members/meta_muse.png', enabled: true
@@ -103,17 +103,17 @@ function buildFixture(userDataDir) {
   }, extra || {});
   const tasks = [
     mk('T-001', 'Antigravity', 'PDF 拆分与目录提取', '已完成', {
-      device: 'EQ-2024-001', output: 'projects/示例项目/02_输出_可写/EQ-2024-001/目录清单.md',
+      device: 'ITEM-001', output: 'projects/示例项目/02_输出_可写/ITEM-001/目录清单.md',
       review: '已确认', assignedAt: T(7200000), startedAt: T(7000000), finishedAt: T(1000), updatedAt: T(1000),
       log: '审核通过，任务已完成'
     }),
     mk('T-002', 'Antigravity', 'OCR 文本提取', '等待人工确认', {
-      device: 'EQ-2024-001', output: 'projects/示例项目/02_输出_可写/EQ-2024-001/OCR文本.txt',
+      device: 'ITEM-001', output: 'projects/示例项目/02_输出_可写/ITEM-001/OCR文本.txt',
       assignedAt: T(3600000), startedAt: T(3500000), finishedAt: T(1800000), updatedAt: T(1800000),
       log: '结果已回收，等待人工确认'
     }),
-    mk('T-003', 'WorkBuddy', '送审图册排版', '运行中', {
-      device: 'EQ-2024-002', assignedAt: T(700000), startedAt: T(600000), updatedAt: T(20000), log: '已开始执行'
+    mk('T-003', 'WorkBuddy', '标准文档排版', '运行中', {
+      device: 'ITEM-002', assignedAt: T(700000), startedAt: T(600000), updatedAt: T(20000), log: '已开始执行'
     }),
     mk('T-004', 'WorkBuddy', '缺项表整理', '等待交接', {
       assignedAt: T(120000), startedAt: T(120000), updatedAt: T(120000), log: '已生成交接提示词'
@@ -134,7 +134,7 @@ function buildFixture(userDataDir) {
       outputDir: 'projects/示例项目/02_输出_可写',
       handoffDir: 'projects/示例项目/03_交接记录',
       pendingDir: 'projects/示例项目/04_待确认',
-      standards: ['UL', 'NFPA'], tasks: tasks
+      standards: ['SPEC-A', 'SPEC-B'], tasks: tasks
     }]
   }, null, 2), 'utf8');
 
@@ -163,12 +163,12 @@ function buildFixture(userDataDir) {
 
   // 项目文件
   fs.writeFileSync(path.join(projDir, '01_原件_只读', 'spec.txt'), '原件只读内容', 'utf8');
-  fs.writeFileSync(path.join(projDir, '02_输出_可写', 'EQ-2024-001', '目录清单.md'), '# 目录清单\n\n- 第 1 页 封面\n- 第 2 页 参数表\n', 'utf8');
-  fs.writeFileSync(path.join(projDir, '02_输出_可写', 'EQ-2024-001', 'OCR文本.txt'), 'OCR 文本内容\n', 'utf8');
+  fs.writeFileSync(path.join(projDir, '02_输出_可写', 'ITEM-001', '目录清单.md'), '# 目录清单\n\n- 第 1 页 封面\n- 第 2 页 参数表\n', 'utf8');
+  fs.writeFileSync(path.join(projDir, '02_输出_可写', 'ITEM-001', 'OCR文本.txt'), 'OCR 文本内容\n', 'utf8');
   fs.writeFileSync(path.join(projDir, '03_交接记录', 'T-001_Antigravity_1797899701484.md'), '# 交接提示词\n任务 T-001\n', 'utf8');
   fs.writeFileSync(path.join(projDir, '03_交接记录', 'T-001_Antigravity_result_1797899702718.md'), '# T-001 结果报告\n\n已完成 PDF 拆分，共 12 页。\n', 'utf8');
   fs.writeFileSync(path.join(projDir, '03_交接记录', 'T-002_Antigravity_result_1797899703000.md'), '# T-002 结果报告\n\nOCR 完成，共 3 页。\n', 'utf8');
-  fs.writeFileSync(path.join(projDir, '02_输出_可写', 'EQ-2024-001', 'preview.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]));
+  fs.writeFileSync(path.join(projDir, '02_输出_可写', 'ITEM-001', 'preview.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]));
 
   // 调度台心跳（新鲜）
   fs.writeFileSync(path.join(dataDir, 'monitor-heartbeat.json'), JSON.stringify({ pid: process.pid, at: now, version: '1.7.0-test', app: 'AI 调度台' }), 'utf8');
@@ -204,7 +204,8 @@ function makeHttp(port, useTls) {
 
 // ---------- 极简 WebSocket 测试客户端（TLS + 手写握手/帧，复用 ws.js 编解码） ----------
 function wsConnect(port, urlPath, useTls, opts) {
-  const noAutoPong = !!(opts && opts.noAutoPong);
+  const o = opts || {};
+  const noAutoPong = !!o.noAutoPong;
   return new Promise((resolve, reject) => {
     const socket = useTls
       ? tls.connect({ host: '127.0.0.1', port: port, rejectUnauthorized: false })
@@ -212,14 +213,24 @@ function wsConnect(port, urlPath, useTls, opts) {
     const state = { upgraded: false, buf: Buffer.alloc(0), messages: [], closed: null, error: null };
     const onConnect = () => {
       const key = crypto.randomBytes(16).toString('base64');
-      socket.write('GET ' + urlPath + ' HTTP/1.1\r\nHost: 127.0.0.1:' + port +
+      let reqHead = 'GET ' + urlPath + ' HTTP/1.1\r\nHost: 127.0.0.1:' + port +
         '\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ' + key +
-        '\r\nSec-WebSocket-Version: 13\r\nUser-Agent: aifarm-test\r\n\r\n');
+        '\r\nSec-WebSocket-Version: 13\r\nUser-Agent: aifarm-test\r\n';
+      if (o.token) reqHead += 'Authorization: Bearer ' + o.token + '\r\n';
+      if (o.protocol) reqHead += 'Sec-WebSocket-Protocol: ' + o.protocol + '\r\n';
+      reqHead += '\r\n';
+      socket.write(reqHead);
     };
     if (useTls) socket.on('secureConnect', onConnect); else socket.on('connect', onConnect);
     const client = {
       state: state,
-      send: function (obj) { socket.write(encodeFrame(0x1, JSON.stringify(obj))); },
+      send: function (obj) {
+        const maskKey = crypto.randomBytes(4);
+        socket.write(encodeFrame(0x1, JSON.stringify(obj), maskKey));
+      },
+      sendUnmasked: function (obj) {
+        socket.write(encodeFrame(0x1, JSON.stringify(obj)));
+      },
       close: function () { try { socket.end(); } catch (e) { /* ignore */ } },
       waitFor: async function (pred, timeoutMs) {
         const deadline = Date.now() + (timeoutMs || 4000);
@@ -261,7 +272,7 @@ function wsConnect(port, urlPath, useTls, opts) {
         for (const f of r.frames) {
           if (f.opcode === 0x1) { try { state.messages.push(JSON.parse(f.payload.toString('utf8'))); } catch (e) { /* ignore */ } }
           else if (f.opcode === 0x8) { state.closed = { code: f.payload.length >= 2 ? f.payload.readUInt16BE(0) : 0, reason: f.payload.slice(2).toString('utf8') }; }
-          else if (f.opcode === 0x9) { if (!noAutoPong) socket.write(encodeFrame(0xA, f.payload)); }
+          else if (f.opcode === 0x9) { if (!noAutoPong) socket.write(encodeFrame(0xA, f.payload, crypto.randomBytes(4))); }
         }
       } catch (e) { state.error = e; }
     });
@@ -344,9 +355,9 @@ async function run() {
     r = await req('GET', '/api/monitor/overview', { token: 'wrong-token-000000000000' });
     ok('错误令牌 → 401', r.status === 401, r.status);
     r = await req('GET', '/api/monitor/overview', { headers: { 'X-Monitor-Token': token } });
-    ok('X-Monitor-Token 头可用 → 200', r.status === 200 && r.json.ok === true, r.status);
+    ok('X-Monitor-Token 头不再接受 → 401', r.status === 401, r.status);
     r = await req('GET', '/api/monitor/overview?token=' + encodeURIComponent(token));
-    ok('查询参数 token 可用 → 200', r.status === 200, r.status);
+    ok('查询参数 token 不再接受 → 401', r.status === 401, r.status);
     r = await req('POST', '/api/monitor/tasks', { token: token, body: { title: 'hack' } });
     ok('POST → 405 且 Allow: GET', r.status === 405 && String(r.headers.allow || '') === 'GET', r.status);
     r = await req('PUT', '/api/monitor/tasks/T-001', { token: token, body: { status: '空闲' } });
@@ -464,9 +475,9 @@ async function run() {
     ok('结果统计：已完成 1 / 失败 1', r.json.counts.done === 1 && r.json.counts.failed === 1, r.json.counts);
     r = await req('GET', '/api/monitor/file?projectId=sample-project&rel=' + encodeURIComponent('03_交接记录/T-001_Antigravity_result_1797899702718.md'), { token: token });
     ok('文件预览：读取交接记录（只读）', r.status === 200 && r.json.previewable === true && r.json.readOnly === true && r.json.content.indexOf('已完成 PDF 拆分') >= 0, r.status);
-    r = await req('GET', '/api/monitor/file?projectId=sample-project&rel=' + encodeURIComponent('02_输出_可写/EQ-2024-001/目录清单.md'), { token: token });
+    r = await req('GET', '/api/monitor/file?projectId=sample-project&rel=' + encodeURIComponent('02_输出_可写/ITEM-001/目录清单.md'), { token: token });
     ok('文件预览：读取输出目录', r.status === 200 && r.json.content.indexOf('目录清单') >= 0, r.status);
-    r = await req('GET', '/api/monitor/file?projectId=sample-project&rel=' + encodeURIComponent('02_输出_可写/EQ-2024-001/preview.png'), { token: token });
+    r = await req('GET', '/api/monitor/file?projectId=sample-project&rel=' + encodeURIComponent('02_输出_可写/ITEM-001/preview.png'), { token: token });
     ok('文件预览：非文本文件返回 previewable=false（不泄露二进制）', r.status === 200 && r.json.previewable === false, r.json);
     r = await req('GET', '/api/monitor/file?projectId=sample-project&rel=' + encodeURIComponent('01_原件_只读/spec.txt'), { token: token });
     ok('文件预览：原件目录被拒绝（403）', r.status === 403, r.status);
@@ -498,9 +509,11 @@ async function run() {
     try { await wsConnect(port, '/ws/monitor?token=bad', useTls); wsRejected = null; } catch (e) { wsRejected = e.statusLine || String(e.message); }
     ok('WS 错误令牌被拒绝（401）', !!wsRejected && wsRejected.indexOf('401') >= 0, wsRejected);
 
-    const ws = await wsConnect(port, '/ws/monitor?token=' + encodeURIComponent(token), useTls);
+    try { await wsConnect(port, '/ws/monitor?token=' + encodeURIComponent(token), useTls); wsRejected = null; } catch (e) { wsRejected = e.statusLine || String(e.message); }
+    ok('WS 查询参数 ?token= 被拒绝（401）', !!wsRejected && wsRejected.indexOf('401') >= 0, wsRejected);
+    const ws = await wsConnect(port, '/ws/monitor', useTls, { protocol: 'aifarm-token.' + token });
     const hello = await ws.waitFor(m => m.type === 'hello', 4000);
-    ok('WS 连接成功并收到 hello', !!hello && hello.protocol === 1 && hello.tls === useTls, hello);
+    ok('WS 子协议鉴权连接成功并收到 hello', !!hello && hello.protocol === 1 && hello.tls === useTls, hello);
     const snap = await ws.waitFor(m => m.type === 'snapshot', 6000);
     ok('连接后立即收到全量快照（overview/agents/tasks/system）', !!snap && snap.data && snap.data.overview && snap.data.agents.length === 6 && snap.data.tasks.items.length === 9 && snap.data.system, snap && { a: snap.data && snap.data.agents && snap.data.agents.length });
     ok('快照中农场状态为 部分异常', snap && snap.data.overview.farm.code === 'degraded');
@@ -537,10 +550,10 @@ async function run() {
     // 断线重连 → 全量同步
     ws.close();
     await sleep(100);
-    const ws2 = await wsConnect(port, '/ws/monitor?token=' + encodeURIComponent(token), useTls);
+    const ws2 = await wsConnect(port, '/ws/monitor', useTls, { token: token });
     const hello2 = await ws2.waitFor(m => m.type === 'hello', 4000);
     const snap3 = await ws2.waitFor(m => m.type === 'snapshot', 6000);
-    ok('断开后重连：重新收到 hello + 最新全量快照', !!hello2 && !!snap3 && snap3.data.tasks.items.find(t => t.id === 'T-004').status === '运行中' && snap3.data.agents.find(a => a.name === 'WorkBuddy').currentTask.id === 'T-004', snap3 && snap3.seq);
+    ok('断开后重连（Bearer 头）：重新收到 hello + 最新全量快照', !!hello2 && !!snap3 && snap3.data.tasks.items.find(t => t.id === 'T-004').status === '运行中' && snap3.data.agents.find(a => a.name === 'WorkBuddy').currentTask.id === 'T-004', snap3 && snap3.seq);
     ws2.close();
 
     // 心跳超时：短超时实例
@@ -550,7 +563,7 @@ async function run() {
       heartbeatIntervalMs: 200, heartbeatTimeoutMs: 650,
       tailscaleExe: path.join(tmp, 'no-tailscale.exe')
     });
-    const ws3 = await wsConnect(srv2.port, '/ws/monitor?token=' + encodeURIComponent(token), useTls, { noAutoPong: true });
+    const ws3 = await wsConnect(srv2.port, '/ws/monitor', useTls, { token: token, noAutoPong: true });
     await ws3.waitFor(m => m.type === 'hello', 4000);
     const hb = await ws3.waitFor(m => m.type === 'heartbeat', 3000);
     ok('服务端定时下发 heartbeat', !!hb && hb.ts > 0, hb);
@@ -635,6 +648,264 @@ async function run() {
     ok('旧路径保持兼容且不注入版本字段（向后兼容）', vr.status === 200 && vr.json.apiVersion === undefined && vr.json.schemaVersion === undefined, Object.keys(vr.json).slice(0, 6));
     vr = await req('POST', '/api/v1/monitor/tasks', { token: token, body: { x: 1 } });
     ok('v1 同样只读（POST → 405）', vr.status === 405, vr.status);
+
+    section('15. 监控安全加固（每成员令牌隔离 / 自报角色无效 / WS 掩码 / 绑定约束）');
+    const secDir = path.join(tmp, 'sec-mon');
+    const secData = path.join(secDir, 'data');
+    fs.mkdirSync(secData, { recursive: true });
+    fs.writeFileSync(path.join(secData, 'members.json'), '{}', 'utf8');
+    fs.writeFileSync(path.join(secData, 'history.json'), JSON.stringify([
+      { type: '派发', content: '工程日志', at: Date.now(), level: '信息', member: 'GPT', taskId: 'T-ENG', projectId: 'p1' },
+      { type: '派发', content: '会计秘密日志', at: Date.now(), level: '信息', member: 'GPT', taskId: 'T-ACC', projectId: 'p1' }
+    ]), 'utf8');
+    fs.writeFileSync(path.join(secData, 'projects.json'), JSON.stringify({
+      projects: [{
+        id: 'p1', name: 'P1', root: 'projects/P1',
+        outputDir: 'projects/P1/02_输出_可写',
+        handoffDir: 'projects/P1/03_交接记录',
+        pendingDir: 'projects/P1/04_待确认',
+        tasks: [
+          { id: 'T-ENG', title: '清单核对', workspace: 'engineering', status: '空闲' },
+          { id: 'T-ACC', title: '会计凭证', workspace: 'accounting', status: '空闲' },
+          { id: 'T-SHR', title: '共享公告', workspace: 'shared', status: '空闲' }
+        ]
+      }]
+    }), 'utf8');
+    const engTok = 'mon-eng-' + crypto.randomBytes(20).toString('hex');
+    const accTok = 'mon-acc-' + crypto.randomBytes(20).toString('hex');
+    const legTok = 'mon-leg-' + crypto.randomBytes(20).toString('hex');
+    fs.mkdirSync(path.join(secDir, 'monitor'), { recursive: true });
+    const secCfgPath = path.join(secDir, 'monitor', 'config.json');
+    fs.writeFileSync(secCfgPath, JSON.stringify({
+      port: 0, bind: '127.0.0.1', allowInsecureHttp: true, tls: { enabled: false },
+      token: legTok,
+      tokens: [
+        { token: engTok, memberId: 'member-a', accessRole: 'member', workspace: 'engineering' },
+        { token: accTok, memberId: 'member-b', accessRole: 'member', workspace: 'accounting' }
+      ]
+    }), 'utf8');
+    const monWarnings = [];
+    const secSrv = await createMonitorServer({
+      userDataDir: secDir, appDir: ROOT, configPath: secCfgPath, port: 0,
+      insecure: true, processCheck: false, maxWsClients: 1, heavyRateLimit: 30,
+      warn: m => monWarnings.push(m)
+    });
+    ok('旧版单 token 兼容触发启动警告', monWarnings.some(w => w.includes('tokens 数组')));
+    const sreq = makeHttp(secSrv.port, false);
+
+    // 伪造 viewerRole=admin 无效
+    const sp1 = await sreq('GET', '/api/monitor/tasks?viewerRole=admin&viewerWorkspace=accounting', { token: engTok });
+    ok('监控自报 viewerRole=admin 无效，engineering member 看不到 accounting 任务',
+      sp1.status === 200 && sp1.json.items.length === 2 && !sp1.json.items.some(t => t.workspace === 'accounting'), sp1.json);
+
+    // 跨工作区单任务详情返回统一 404（不泄露存在性）
+    const spDetail = await sreq('GET', '/api/monitor/tasks/T-ACC', { token: engTok });
+    ok('监控跨工作区单任务详情返回统一 404', spDetail.status === 404, spDetail.status);
+
+    // 归属不明文件预览 fail-closed（非 admin 拒绝，admin 允许）
+    const p1Out = path.join(secData, '..', 'projects', 'P1', '02_输出_可写');
+    fs.mkdirSync(p1Out, { recursive: true });
+    fs.writeFileSync(path.join(p1Out, 'unowned.txt'), 'secret-unowned', 'utf8');
+    const unownedMember = await sreq('GET', '/api/monitor/file?projectId=p1&rel=' + encodeURIComponent('02_输出_可写/unowned.txt'), { token: engTok });
+    const unownedAdmin = await sreq('GET', '/api/monitor/file?projectId=p1&rel=' + encodeURIComponent('02_输出_可写/unowned.txt'), { token: legTok });
+    ok('归属不明文件对 member fail-closed（404）而 admin 可读', unownedMember.status === 404 && unownedAdmin.status === 200, [unownedMember.status, unownedAdmin.status]);
+
+    // logs / history 缺 taskId 且无 workspace 对 member fail-closed
+    const histNow = JSON.parse(fs.readFileSync(path.join(secData, 'history.json'), 'utf8'));
+    histNow.push({ type: '系统', content: '无归属敏感条目', at: Date.now(), level: '信息', member: 'GPT', taskId: '', projectId: '' });
+    fs.writeFileSync(path.join(secData, 'history.json'), JSON.stringify(histNow), 'utf8');
+    const spLogsFailClosed = await sreq('GET', '/api/monitor/logs', { token: engTok });
+    const spHistFailClosed = await sreq('GET', '/api/monitor/history', { token: engTok });
+    ok('logs 与 history 过滤缺 taskId/workspace 的无归属条目',
+      !spLogsFailClosed.json.items.some(e => (e.message || e.content || '').includes('无归属敏感条目')) &&
+      !spHistFailClosed.json.items.some(e => (e.content || '').includes('无归属敏感条目')));
+
+    // usage / overview / agents 按工作区隔离
+    fs.writeFileSync(path.join(secDir, 'model-usage.json'), [
+      JSON.stringify({ ts: Date.now(), providerId: 'p_eng', tier: 'cheap', taskId: 'T-ENG', workspace: 'engineering', totalTokens: 100 }),
+      JSON.stringify({ ts: Date.now(), providerId: 'p_acc', tier: 'main', taskId: 'T-ACC', workspace: 'accounting', totalTokens: 500 }),
+      JSON.stringify({ ts: Date.now(), providerId: 'p_unk', tier: 'cheap', taskId: 'T-UNK', totalTokens: 900 })
+    ].join('\n') + '\n', 'utf8');
+    const engUsage = await sreq('GET', '/api/monitor/usage', { token: engTok });
+    ok('监控 usage 按工作区过滤且拒绝无归属记录（eng=100）', engUsage.status === 200 && engUsage.json.totalTokens === 100, engUsage.json);
+
+    // 鉴权失败计数不被一次成功认证清零
+    const rlDir2 = path.join(tmp, 'sec-mon-authfail');
+    fs.mkdirSync(path.join(rlDir2, 'data'), { recursive: true });
+    fs.writeFileSync(path.join(rlDir2, 'data', 'members.json'), '{}', 'utf8');
+    fs.writeFileSync(path.join(rlDir2, 'data', 'projects.json'), '{"projects":[]}', 'utf8');
+    fs.writeFileSync(path.join(rlDir2, 'data', 'history.json'), '[]', 'utf8');
+    fs.mkdirSync(path.join(rlDir2, 'monitor'), { recursive: true });
+    const rlCfg2 = path.join(rlDir2, 'monitor', 'config.json');
+    fs.writeFileSync(rlCfg2, JSON.stringify({ port: 0, bind: '127.0.0.1', allowInsecureHttp: true, tls: { enabled: false }, tokens: [{ token: engTok, memberId: 'm1', accessRole: 'member', workspace: 'engineering' }] }), 'utf8');
+    const srvAf = await createMonitorServer({ userDataDir: rlDir2, appDir: ROOT, configPath: rlCfg2, port: 0, insecure: true, processCheck: false });
+    const afReq = makeHttp(srvAf.port, false);
+    let first19Ok = true;
+    for (let i = 0; i < 19; i++) {
+      const rFail = await afReq('GET', '/api/monitor/overview', { token: 'wrong-token-' + i });
+      if (rFail.status !== 401) first19Ok = false;
+    }
+    const aOk = await afReq('GET', '/api/monitor/overview', { token: engTok });
+    const a20 = await afReq('GET', '/api/monitor/overview', { token: 'wrong-token-20' });
+    const a21 = await afReq('GET', '/api/monitor/overview', { token: 'wrong-token-21' });
+    await srvAf.close();
+    ok('鉴权成功不清零失败计数，后续达到阈值仍触发 429', first19Ok && aOk.status === 200 && a20.status === 401 && a21.status === 429, [first19Ok, aOk.status, a20.status, a21.status]);
+
+    // filesForTask 不再按共享 device 子串交叉泄露
+    const MonitorStoreMod = require('../src/monitor/store');
+    const devDir = path.join(tmp, 'sec-mon-dev');
+    const devData = path.join(devDir, 'data');
+    const devOut = path.join(devDir, 'projects', 'P1', '02_输出_可写');
+    fs.mkdirSync(devData, { recursive: true });
+    fs.mkdirSync(devOut, { recursive: true });
+    fs.writeFileSync(path.join(devOut, 'T-ENG-ITEM.md'), 'eng', 'utf8');
+    fs.writeFileSync(path.join(devOut, 'T-ACC-ITEM.md'), 'acc-secret', 'utf8');
+    fs.writeFileSync(path.join(devData, 'members.json'), '{}', 'utf8');
+    fs.writeFileSync(path.join(devData, 'history.json'), '[]', 'utf8');
+    fs.writeFileSync(path.join(devData, 'projects.json'), JSON.stringify({
+      projects: [{
+        id: 'p1', name: 'P1', root: 'projects/P1', outputDir: 'projects/P1/02_输出_可写',
+        handoffDir: 'projects/P1/03_交接记录', pendingDir: 'projects/P1/04_待确认',
+        tasks: [
+          { id: 'T-1', device: 'ITEM', workspace: 'engineering', status: '已完成', output: 'projects/P1/02_输出_可写/T-ENG-ITEM.md' },
+          { id: 'T-2', device: 'ITEM', workspace: 'accounting', status: '已完成', output: 'projects/P1/02_输出_可写/T-ACC-ITEM.md' }
+        ]
+      }]
+    }), 'utf8');
+    const devStore = new MonitorStoreMod.MonitorStore({ userDataDir: devDir, appDir: ROOT, processCheck: false });
+    const devRes = await devStore.results({}, { accessRole: 'member', workspace: 'engineering' });
+    ok('results 不按共享 device 子串交叉匹配他人产物',
+      devRes.items.length === 1 && !devRes.items[0].files.some(f => f.rel.includes('T-ACC-ITEM')));
+
+    // 严格角色/工作区/重复 memberId 校验
+    let badRoleMon = false;
+    try { monConfig.resolveTokenEntries({ tokens: [{ token: engTok, memberId: 'a', accessRole: 'root', workspace: 'shared' }] }, 'cfg'); } catch (e) { badRoleMon = true; }
+    let dupIdMon = false;
+    try { monConfig.resolveTokenEntries({ tokens: [{ token: engTok, memberId: 'dup', accessRole: 'member', workspace: 'shared' }, { token: accTok, memberId: 'dup', accessRole: 'member', workspace: 'engineering' }] }, 'cfg'); } catch (e) { dupIdMon = true; }
+    ok('监控配置拒绝非法 accessRole 与重复 memberId', badRoleMon && dupIdMon);
+
+    // --print-token 不打印 member 令牌（仅 admin）
+    const cp = require('child_process');
+    const memberOnlyDir = path.join(tmp, 'sec-mon-member-only');
+    fs.mkdirSync(path.join(memberOnlyDir, 'monitor'), { recursive: true });
+    fs.writeFileSync(path.join(memberOnlyDir, 'monitor', 'config.json'), JSON.stringify({
+      port: 0, bind: '127.0.0.1', tls: { enabled: false },
+      tokens: [{ token: engTok, memberId: 'only-member', accessRole: 'member', workspace: 'engineering' }]
+    }), 'utf8');
+    const ptRes = cp.spawnSync(process.execPath, [path.join(ROOT, 'src/monitor/server.js'), '--print-token', '--user-data-dir', memberOnlyDir, '--config', path.join(memberOnlyDir, 'monitor', 'config.json')], { encoding: 'utf8' });
+    ok('--print-token 拒绝打印 member 令牌', ptRes.status !== 0 && !(ptRes.stdout || '').includes(engTok), { status: ptRes.status, out: ptRes.stdout });
+
+    // PR #4 复核轮二（1–3）：双项目同号 T-001 不串区、agent 详情按 viewer 过滤、删除正文 #编号 回退归属
+    const dupDir = path.join(tmp, 'sec-mon-dup-proj');
+    const dupData = path.join(dupDir, 'data');
+    fs.mkdirSync(dupData, { recursive: true });
+    fs.writeFileSync(path.join(dupData, 'members.json'), JSON.stringify({
+      EngBot: { id: 'eng_bot', name: 'EngBot', duty: '工程机密职责', mode: 'api', url: 'https://api.example.com/v1', model: 'm-eng', workspace: 'engineering' },
+      AccBot: { id: 'acc_bot', name: 'AccBot', duty: '受控财务职责', mode: 'api', url: 'https://api.example.com/v1', model: 'm-acc', workspace: 'accounting' }
+    }), 'utf8');
+    fs.writeFileSync(path.join(dupData, 'projects.json'), JSON.stringify({
+      projects: [
+        { id: 'proj-eng', name: 'PE', root: 'projects/PE', outputDir: 'projects/PE/out', handoffDir: 'projects/PE/ho', pendingDir: 'projects/PE/pd',
+          tasks: [{ id: 'T-001', title: '工程T1', workspace: 'engineering', owner: 'EngBot', status: '空闲' }] },
+        { id: 'proj-acc', name: 'PA', root: 'projects/PA', outputDir: 'projects/PA/out', handoffDir: 'projects/PA/ho', pendingDir: 'projects/PA/pd',
+          tasks: [{ id: 'T-001', title: '受控T1', workspace: 'accounting', owner: 'AccBot', status: '空闲' }] }
+      ]
+    }), 'utf8');
+    fs.writeFileSync(path.join(dupData, 'history.json'), JSON.stringify([
+      { type: '派发', content: '工程项目同号日志', at: Date.now(), level: '信息', member: 'EngBot', taskId: 'T-001', projectId: 'proj-eng' },
+      { type: '派发', content: '受控项目同号日志', at: Date.now(), level: '信息', member: 'AccBot', taskId: 'T-001', projectId: 'proj-acc' },
+      { type: '派发', content: '无项目ID同号歧义日志', at: Date.now(), level: '信息', member: 'AccBot', taskId: 'T-001', projectId: '' },
+      { type: '系统', content: '正文夹带 #T-001 的无归属日志', at: Date.now(), level: '信息', member: 'GPT', taskId: '', projectId: '' }
+    ]), 'utf8');
+    fs.writeFileSync(path.join(dupDir, 'model-usage.json'), [
+      JSON.stringify({ ts: Date.now(), providerId: 'p_eng', tier: 'cheap', taskId: 'T-001', projectId: 'proj-eng', totalTokens: 111 }),
+      JSON.stringify({ ts: Date.now(), providerId: 'p_acc', tier: 'main', taskId: 'T-001', projectId: 'proj-acc', totalTokens: 222 }),
+      JSON.stringify({ ts: Date.now(), providerId: 'p_amb', tier: 'cheap', taskId: 'T-001', totalTokens: 444 })
+    ].join('\n') + '\n', 'utf8');
+    fs.mkdirSync(path.join(dupDir, 'monitor'), { recursive: true });
+    const dupCfg = path.join(dupDir, 'monitor', 'config.json');
+    fs.writeFileSync(dupCfg, JSON.stringify({
+      port: 0, bind: '127.0.0.1', allowInsecureHttp: true, tls: { enabled: false },
+      tokens: [
+        { token: engTok, memberId: 'eng-u', accessRole: 'member', workspace: 'engineering' },
+        { token: legTok, memberId: 'adm-u', accessRole: 'admin', workspace: 'shared' }
+      ]
+    }), 'utf8');
+    const dupSrv = await createMonitorServer({ userDataDir: dupDir, appDir: ROOT, configPath: dupCfg, port: 0, insecure: true, processCheck: false, heavyRateLimit: 30 });
+    const dreq = makeHttp(dupSrv.port, false);
+    const dupLogs = await dreq('GET', '/api/monitor/logs', { token: engTok });
+    const dupHist = await dreq('GET', '/api/monitor/history', { token: engTok });
+    const dupUsage = await dreq('GET', '/api/monitor/usage', { token: engTok });
+    const dupDetailNoPid = await dreq('GET', '/api/monitor/tasks/T-001', { token: engTok });
+    const dupDetailEng = await dreq('GET', '/api/monitor/tasks/T-001?projectId=proj-eng', { token: engTok });
+    const dupDetailAcc = await dreq('GET', '/api/monitor/tasks/T-001?projectId=proj-acc', { token: engTok });
+    const dupAdmNoPid = await dreq('GET', '/api/monitor/tasks/T-001', { token: legTok });
+    const dupAdmEng = await dreq('GET', '/api/monitor/tasks/T-001?projectId=proj-eng', { token: legTok });
+    const dupAdmAcc = await dreq('GET', '/api/monitor/tasks/T-001?projectId=proj-acc', { token: legTok });
+    const dupAgAcc = await dreq('GET', '/api/v1/monitor/agents/acc_bot', { token: engTok });
+    const dupAgAccCap = await dreq('GET', '/api/v1/monitor/agents/acc_bot/capabilities', { token: engTok });
+    const dupAgEng = await dreq('GET', '/api/v1/monitor/agents/eng_bot', { token: engTok });
+    await dupSrv.close();
+    ok('双项目同号 T-001 日志/历史/usage 不串区且无 #编号 回退归属',
+      dupLogs.json.items.some(e => e.message === '工程项目同号日志') &&
+      !dupLogs.json.items.some(e => e.message === '受控项目同号日志' || e.message === '无项目ID同号歧义日志' || /正文夹带/.test(e.message || '')) &&
+      dupHist.json.items.length === 1 && dupHist.json.items[0].projectId === 'proj-eng' &&
+      dupUsage.json.totalTokens === 111,
+      { logs: dupLogs.json.items.length, hist: dupHist.json.items.length, usage: dupUsage.json.totalTokens });
+    ok('双项目同号 taskDetail：member 无 projectId 取唯一可访问候选（200），admin 多候选无 pid 返回 404，带 projectId 精确不串区',
+      dupDetailNoPid.status === 200 && dupDetailNoPid.json.projectId === 'proj-eng' &&
+      dupDetailEng.status === 200 && dupDetailEng.json.projectId === 'proj-eng' &&
+      dupDetailAcc.status === 404 &&
+      dupAdmNoPid.status === 404 &&
+      dupAdmEng.status === 200 && dupAdmEng.json.projectId === 'proj-eng' &&
+      dupAdmAcc.status === 200 && dupAdmAcc.json.projectId === 'proj-acc',
+      [dupDetailNoPid.status, dupDetailEng.status, dupDetailAcc.status, dupAdmNoPid.status, dupAdmEng.status, dupAdmAcc.status]);
+    ok('v1 agent 详情与 capabilities 按 viewer 过滤（跨区统一 404，本区 200）',
+      dupAgAcc.status === 404 && dupAgAccCap.status === 404 && dupAgEng.status === 200 && dupAgEng.json.agentId === 'eng_bot',
+      [dupAgAcc.status, dupAgAccCap.status, dupAgEng.status]);
+
+    // logs / history 过滤跨工作区条目
+    const spLogs = await sreq('GET', '/api/monitor/logs', { token: engTok });
+    const spHist = await sreq('GET', '/api/monitor/history', { token: engTok });
+    ok('监控 logs 与 history 过滤跨工作区条目',
+      !spLogs.json.items.some(e => e.taskId === 'T-ACC') && !spHist.json.items.some(e => e.taskId === 'T-ACC'));
+
+    // WS 客户端连接数上限 503 与未掩码帧 1002
+    const wsOk1 = await wsConnect(secSrv.port, '/ws/monitor', false, { token: engTok });
+    const wsSnap = await wsOk1.waitFor(m => m.type === 'snapshot', 4000);
+    ok('WS snapshot 按令牌工作区过滤',
+      !!wsSnap && wsSnap.data.tasks.items.length === 2 && !wsSnap.data.tasks.items.some(t => t.workspace === 'accounting'));
+    let wsCapRejected = '';
+    try { await wsConnect(secSrv.port, '/ws/monitor', false, { token: accTok }); } catch (e) { wsCapRejected = e.statusLine || ''; }
+    ok('WS 超出 maxClients 返回 503', wsCapRejected.indexOf('503') >= 0, wsCapRejected);
+    wsOk1.sendUnmasked({ type: 'ping', ts: 1 });
+    const unmaskedClose = await wsOk1.waitClose(3000);
+    ok('WS 未掩码客户端帧被以 1002 关闭', !!unmaskedClose && unmaskedClose.code === 1002, unmaskedClose);
+
+    // 重端点限流返回 429（独立实例避免被前面用例计数干扰）
+    const rlSrv = await createMonitorServer({
+      userDataDir: secDir, appDir: ROOT, configPath: secCfgPath, port: 0,
+      insecure: true, processCheck: false, heavyRateLimit: 2
+    });
+    const rreq = makeHttp(rlSrv.port, false);
+    const rl1 = await rreq('GET', '/api/monitor/overview', { token: engTok });
+    const rl2 = await rreq('GET', '/api/monitor/overview', { token: engTok });
+    const rl3 = await rreq('GET', '/api/monitor/overview', { token: engTok });
+    await rlSrv.close();
+    ok('监控重端点超限返回 429', rl1.status === 200 && rl2.status === 200 && rl3.status === 429, [rl1.status, rl2.status, rl3.status]);
+    await secSrv.close();
+
+    // 绑定安全校验
+    let publicBindRefused = false;
+    try { monConfig.validateBindSafety(['0.0.0.0'], { insecure: false, allowPublicBind: false }); } catch (e) { publicBindRefused = true; }
+    const insecureForced = monConfig.validateBindSafety(['0.0.0.0'], { insecure: true, allowPublicBind: false });
+    ok('拒绝未确认的 0.0.0.0 绑定且 --insecure 强制仅绑 127.0.0.1',
+      publicBindRefused && insecureForced.length === 1 && insecureForced[0] === '127.0.0.1');
+
+    // 短令牌拒绝
+    let shortMonTokRefused = false;
+    try { monConfig.resolveTokenEntries({ tokens: [{ token: 'short-tok', memberId: 'a', accessRole: 'member', workspace: 'shared' }] }, 'cfg'); } catch (e) { shortMonTokRefused = /32/.test(e.message); }
+    ok('监控服务拒绝低于 32 字符的令牌', shortMonTokRefused);
 
     console.log('\n结果: ' + pass + ' 通过, ' + fail + ' 失败');
     if (fail) { console.log('失败项：'); failures.forEach(f => console.log('  - ' + f)); }

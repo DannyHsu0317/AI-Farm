@@ -55,10 +55,59 @@ function writableRoots(project) {
   ].filter(Boolean);
 }
 
+function hasSymlinkComponent(targetPath, rootPath) {
+  const absRoot = path.resolve(rootPath);
+  const absTarget = path.resolve(targetPath);
+  if (absTarget !== absRoot && !absTarget.startsWith(absRoot + path.sep)) return true;
+  let cur = absTarget;
+  while (cur.length >= absRoot.length) {
+    try {
+      const st = fs.lstatSync(cur);
+      if (st.isSymbolicLink()) return true;
+    } catch (e) { /* 尚不存在的尾段允许继续向上检查 */ }
+    if (cur === absRoot) break;
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return false;
+}
+
+function nearestExistingRealpath(p) {
+  let cur = path.resolve(p);
+  while (true) {
+    if (fs.existsSync(cur)) {
+      return fs.realpathSync(cur);
+    }
+    const parent = path.dirname(cur);
+    if (parent === cur) return cur;
+    cur = parent;
+  }
+}
+
+/** 校验目标路径（含 realpath 与符号链接/junction 组件检查）严格落在 allowedRoots 内 */
+function isWithinRealRoots(targetPath, roots) {
+  const t = path.resolve(targetPath);
+  for (const r of roots) {
+    const absRoot = path.resolve(r);
+    if (t !== absRoot && !t.startsWith(absRoot + path.sep)) continue;
+    if (hasSymlinkComponent(t, absRoot)) return false;
+    try {
+      const realRoot = nearestExistingRealpath(absRoot);
+      const realTarget = nearestExistingRealpath(t);
+      if (realTarget === realRoot || realTarget.startsWith(realRoot + path.sep)) {
+        return true;
+      }
+    } catch (e) {
+      return false;
+    }
+  }
+  return false;
+}
+
 /** 判断目标路径是否落在允许写入的根目录内 */
 function isWritable(project, targetPath) {
-  const t = path.resolve(targetPath);
-  return writableRoots(project).some(r => t === r || t.startsWith(r + path.sep));
+  return isWithinRealRoots(targetPath, writableRoots(project));
 }
 
 /** 断言可写，否则抛 PermissionError */
@@ -71,18 +120,21 @@ function assertWritable(project, targetPath) {
   return path.resolve(targetPath);
 }
 
-/** 断言可读：必须落在项目根目录内 */
+/** 断言可读：必须落在项目根目录内（含 realpath 与符号链接复查） */
 function assertReadable(project, targetPath) {
   const root = resolveProjectDir(project.root);
-  const t = path.resolve(targetPath);
-  if (t !== root && !t.startsWith(root + path.sep)) {
+  if (!root || !isWithinRealRoots(targetPath, [root])) {
     throw new PermissionError('只允许访问项目目录内的文件');
   }
-  return t;
+  return path.resolve(targetPath);
 }
 
-/** 列出目录内容（只读） */
-function listDir(dirPath) {
+/** 列出目录内容（只读；传入 project 时强制校验目录边界） */
+function listDir(projectOrDir, maybeDir) {
+  let dirPath = projectOrDir;
+  if (maybeDir !== undefined && projectOrDir && typeof projectOrDir === 'object') {
+    dirPath = assertReadable(projectOrDir, maybeDir);
+  }
   try {
     if (!fs.existsSync(dirPath)) return [];
     return fs.readdirSync(dirPath).map(name => {
@@ -109,16 +161,42 @@ function readFile(project, targetPath) {
 }
 
 /**
+ * 校验客户端可执行文件路径：仅允许本地绝对路径 .exe，拒绝 UNC、相对路径、脚本与快捷方式。
+ */
+function validateClientExePath(clientPath) {
+  const raw = String(clientPath || '').trim();
+  if (!raw) return { ok: false, error: '客户端路径不能为空' };
+  if (/[\u0000-\u001f\u007f]/.test(raw)) return { ok: false, error: '客户端路径包含非法控制字符' };
+  const resolved = resolveClientPath(raw);
+  if (!resolved) return { ok: false, error: '客户端路径无法解析' };
+  if (/^(\\\\|\/\/)/.test(resolved)) return { ok: false, error: '不允许启动 UNC 网络路径' };
+  if (!path.isAbsolute(resolved)) return { ok: false, error: '客户端路径必须是绝对路径' };
+  if (raw.split(/[\\/]+/).some(seg => seg === '..')) return { ok: false, error: '客户端路径不允许包含 ..' };
+  if (path.extname(resolved).toLowerCase() !== '.exe') {
+    return { ok: false, error: '仅允许启动本地 .exe 可执行文件' };
+  }
+  return { ok: true, resolved };
+}
+
+/**
  * 启动外部客户端。
  * 注意：进程启动成功 ≠ 接口连接成功，调用方必须另行验证连接状态。
  */
 function launchClient(clientPath) {
-  const resolved = resolveClientPath(clientPath);
-  if (!resolved || !fs.existsSync(resolved)) {
+  const v = validateClientExePath(clientPath);
+  if (!v.ok) return { ok: false, error: v.error };
+  const resolved = v.resolved;
+  if (!fs.existsSync(resolved)) {
     return { ok: false, error: '未找到客户端可执行文件，请在设置中更正路径' };
   }
   try {
-    const child = spawn(resolved, [], { detached: true, stdio: 'ignore' });
+    const real = fs.realpathSync(resolved);
+    if (/^(\\\\|\/\/)/.test(real)) return { ok: false, error: '不允许启动指向 UNC 路径的客户端' };
+    if (path.extname(real).toLowerCase() !== '.exe') return { ok: false, error: '仅允许启动真实类型为 .exe 的可执行文件' };
+    const st = fs.statSync(real);
+    if (!st.isFile()) return { ok: false, error: '客户端路径不是有效文件' };
+    const child = spawn(real, [], { detached: true, stdio: 'ignore' });
+    child.on('error', () => { /* 防止异步 spawn error 触发未捕获异常 */ });
     child.unref();
     return { ok: true, note: '已启动客户端进程；连接是否成功需另行验证' };
   } catch (err) {
@@ -228,8 +306,8 @@ function detectClients() {
 
 module.exports = {
   PermissionError,
-  writableRoots, isWritable, assertWritable, assertReadable,
+  writableRoots, isWritable, assertWritable, assertReadable, isWithinRealRoots,
   listDir, writeFile, readFile,
-  launchClient, systemInfo, detectClients,
+  validateClientExePath, launchClient, systemInfo, detectClients,
   resolveProjectDir, resolveClientPath, resolveUserDataDir, expandPath
 };

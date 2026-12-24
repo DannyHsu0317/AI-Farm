@@ -29,6 +29,14 @@ certs/
 .env
 .env.*
 !.env.example
+*.env
+!*.env.example
+.npmrc
+credentials*.json
+queue.json
+queue.json.quarantine
+*.corrupt-*
+model-usage.json
 *.p12
 *.mobileprovision
 *.cer

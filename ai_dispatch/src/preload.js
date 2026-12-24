@@ -71,7 +71,7 @@ contextBridge.exposeInMainWorld('api', {
 
   // 配置导入导出与备份
   exportConfig: opts => ipcRenderer.invoke('config:export', opts),
-  importConfig: (bundle, mode) => ipcRenderer.invoke('config:import', { bundle, mode }),
+  importConfig: (bundle, mode, opts) => ipcRenderer.invoke('config:import', Object.assign({ bundle, mode }, opts || {})),
   resetMembers: () => ipcRenderer.invoke('config:resetMembers'),
   resetProjects: () => ipcRenderer.invoke('config:resetProjects'),
   backup: opts => ipcRenderer.invoke('config:backup', opts),

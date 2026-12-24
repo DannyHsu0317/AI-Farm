@@ -50,27 +50,27 @@ function getJson(url, headers) {
 async function main() {
   console.log('--- 1. 成员角色与工作区字段兼容 ---');
   const legacy = config.normalizeMember({ name: '旧成员', role: '技术审查', duty: '审查' }, '旧成员');
-  ok('旧成员缺省 accessRole=admin, workspace=shared', legacy.accessRole === 'admin' && legacy.workspace === 'shared');
+  ok('旧成员缺省 accessRole=member, workspace=shared（fail-closed）', legacy.accessRole === 'member' && legacy.workspace === 'shared');
   ok('不破坏原有中文 role 字段', legacy.role === '技术审查');
 
-  const memberB = config.normalizeMember({ name: '会计成员', role: '财务核对', accessRole: 'member', workspace: 'accounting' }, '会计成员');
+  const memberB = config.normalizeMember({ name: '成员B', role: '核对', accessRole: 'member', workspace: 'accounting' }, '成员B');
   const flatMemberB = config.denormalizeMember(memberB);
-  const backMemberB = config.normalizeMember(flatMemberB, '会计成员');
+  const backMemberB = config.normalizeMember(flatMemberB, '成员B');
   ok('accessRole/workspace 扁平往返不丢失', backMemberB.accessRole === 'member' && backMemberB.workspace === 'accounting');
 
-  const viewMemberB = membersMod.memberView('会计成员', memberB);
+  const viewMemberB = membersMod.memberView('成员B', memberB);
   ok('memberView 暴露 accessRole/workspace', viewMemberB.accessRole === 'member' && viewMemberB.workspace === 'accounting');
 
   const up = config.upgradeMembers({ 旧成员: { name: '旧成员', duty: '审查' } }, { 旧成员: { name: '旧成员', accessRole: 'member', workspace: 'engineering' } });
   ok('upgradeMembers 保留/补全 accessRole 与 workspace', !!up['旧成员'].accessRole && !!up['旧成员'].workspace);
 
-  const taskTpl = tasksMod.taskTemplate('T-001', '会计成员');
+  const taskTpl = tasksMod.taskTemplate('T-001', '成员B');
   ok('任务模板默认 workspace=shared 且含 templateId', taskTpl.workspace === 'shared' && 'templateId' in taskTpl);
 
   console.log('\n--- 2. 工作区权限隔离矩阵 ---');
   const tasks = [
-    { id: '1', title: '工程任务', workspace: 'engineering' },
-    { id: '2', title: '会计任务', workspace: 'accounting' },
+    { id: '1', title: '工作区A任务', workspace: 'engineering' },
+    { id: '2', title: '工作区B任务', workspace: 'accounting' },
     { id: '3', title: '共享任务', workspace: 'shared' }
   ];
   const admin = { accessRole: 'admin', workspace: 'engineering' };
@@ -106,6 +106,11 @@ async function main() {
     ok('队列 API: engineering member 看 2 条且无 accounting', rEng.json.tasks.length === 2 && !rEng.json.tasks.some(t => t.workspace === 'accounting'));
     ok('队列 API: accounting member 看 2 条且无 engineering', rAcc.json.tasks.length === 2 && !rAcc.json.tasks.some(t => t.workspace === 'engineering'));
 
+    // fail-closed: 空 viewer 仅允许 shared；非法 workspace 返回 null
+    ok('allowedWorkspacesFor(null) 仅返回 shared', workspaces.allowedWorkspacesFor(null).join(',') === 'shared');
+    ok('normalizeAccessRole 空值返回 member', workspaces.normalizeAccessRole('') === 'member');
+    ok('parseWorkspaceStrict 非法值返回 null', workspaces.parseWorkspaceStrict('invalid-ws') === null);
+
     console.log('\n--- 4. MonitorStore 按成员权限过滤 ---');
     const dataDir = path.join(tmpDir, 'mon', 'data');
     fs.mkdirSync(dataDir, { recursive: true });
@@ -114,8 +119,8 @@ async function main() {
     fs.writeFileSync(path.join(dataDir, 'projects.json'), JSON.stringify({
       projects: [{
         id: 'p1', name: 'P1', tasks: [
-          { id: 'T-1', title: 'BOM', workspace: 'engineering', status: '空闲' },
-          { id: 'T-2', title: '报销', workspace: 'accounting', status: '空闲' },
+          { id: 'T-1', title: '清单核对', workspace: 'engineering', status: '空闲' },
+          { id: 'T-2', title: '申报审核', workspace: 'accounting', status: '空闲' },
           { id: 'T-3', title: '公告', workspace: 'shared', status: '空闲' }
         ]
       }]
@@ -130,38 +135,51 @@ async function main() {
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   }
 
-  console.log('\n--- 5. 内置工程与会计模板及硬性约束 ---');
+  console.log('\n--- 5. 内置通用模板、旧 ID 别名兼容与通用护栏规则 ---');
   ok('内置模板共 4 个', templates.TEMPLATES.length === 4);
-  const na = templates.getTemplate('na-cert-21');
-  ok('北美认证清单含 21 项且属 engineering', !!na && na.items.length === 21 && na.workspace === 'engineering');
-  const bom = templates.getTemplate('bom-cert-check');
-  ok('BOM 证书核对模板存在且属 engineering', !!bom && bom.workspace === 'engineering');
-  const mp = templates.getTemplate('monthly-accounting-pack');
-  ok('月度会计任务包含 4 模块（报表/核对/凭证/费用对比）',
-    !!mp && mp.workspace === 'accounting' && mp.modules.map(m => m.title).join(',') === '报表,核对,凭证,费用对比');
-  const ea = templates.getTemplate('expense-audit-four-checks');
-  ok('报销审核四查含 4 检查项并输出异常清单',
-    !!ea && ea.workspace === 'accounting' &&
-    ea.checks.map(c => c.title).join(',') === '票据完整性,金额正确性,重复报销,审批链完整性' &&
-    /异常清单/.test(ea.outputFormat));
+  const expectedIds = 'doc-checklist-tracking,parts-list-verification,monthly-task-pack,claim-review-checks';
+  ok('listTemplates 仅列出规范新 ID', templates.listTemplates(admin).map(t => t.id).join(',') === expectedIds);
 
-  ok('会计硬性规则被 Object.freeze 保护', Object.isFrozen(templates.ACCOUNTING_GUARDRAILS) && templates.ACCOUNTING_GUARDRAILS.length === 3);
+  const docTpl = templates.getTemplate('doc-checklist-tracking');
+  ok('资料清单状态跟踪含 21 项且属 engineering', !!docTpl && docTpl.items.length === 21 && docTpl.workspace === 'engineering');
+  const listVerify = templates.getTemplate('parts-list-verification');
+  ok('清单条目核对模板存在且属 engineering', !!listVerify && listVerify.workspace === 'engineering');
+  const mp = templates.getTemplate('monthly-task-pack');
+  ok('月度任务包含 4 模块（报表汇总/数据核对/单据整理/费用对比）',
+    !!mp && mp.workspace === 'accounting' && mp.modules.map(m => m.title).join(',') === '报表汇总,数据核对,单据整理,费用对比');
+  const cr = templates.getTemplate('claim-review-checks');
+  ok('申报审核四查含 4 检查项并输出异常清单',
+    !!cr && cr.workspace === 'accounting' &&
+    cr.checks.map(c => c.title).join(',') === '单据完整性,数值正确性,重复申报,审批链完整性' &&
+    /异常清单/.test(cr.outputFormat));
 
-  const mpPrompt = templates.buildTemplatePrompt('monthly-accounting-pack', { title: '2026-12 月结' });
-  const eaPrompt = templates.buildTemplatePrompt('expense-audit-four-checks', { title: '12月报销审核' });
-  const requiredRules = [
-    '数字必须可追溯到原始文件位置',
-    'AI 只出初稿和异常清单，不做最终入账决定',
-    '异常不自动修正'
-  ];
-  for (const rule of requiredRules) {
-    ok(`月度会计提示词包含硬性规则: ${rule}`, mpPrompt.includes(rule));
-    ok(`报销审核提示词包含硬性规则: ${rule}`, eaPrompt.includes(rule));
+  // 旧 ID 别名兼容
+  for (const [oldId, newId] of Object.entries(templates.TEMPLATE_ID_ALIASES)) {
+    const resolved = templates.getTemplate(oldId);
+    ok(`旧 ID 别名 ${oldId} 解析到 ${newId}`, !!resolved && resolved.id === newId);
   }
 
-  ok('engineering 成员仅看到工程模板', templates.listTemplates(engMember).every(t => t.workspace === 'engineering'));
-  ok('accounting 成员仅看到会计模板', templates.listTemplates(accMember).every(t => t.workspace === 'accounting'));
+  ok('通用护栏规则被 Object.freeze 保护', Object.isFrozen(templates.GUARDRAIL_RULES) && templates.GUARDRAIL_RULES.length === 3);
+
+  const mpPrompt = templates.buildTemplatePrompt('monthly-task-pack', { title: '2026-12 月度任务' });
+  const crPrompt = templates.buildTemplatePrompt('claim-review-checks', { title: '12月申报审核' });
+  const requiredRules = [
+    '所有关键数据必须可追溯到原始文件位置',
+    'AI 只出初稿和异常清单，不做最终审批或确认决定',
+    '发现异常只标注不自动修正'
+  ];
+  for (const rule of requiredRules) {
+    ok(`月度任务包提示词包含通用护栏规则: ${rule}`, mpPrompt.includes(rule));
+    ok(`申报审核四查提示词包含通用护栏规则: ${rule}`, crPrompt.includes(rule));
+  }
+
+  ok('engineering 成员仅看到工程工作区模板', templates.listTemplates(engMember).every(t => t.workspace === 'engineering'));
+  ok('accounting 成员仅看到受控工作区模板', templates.listTemplates(accMember).every(t => t.workspace === 'accounting'));
   ok('admin 可见全部 4 个模板', templates.listTemplates(admin).length === 4);
+  ok('无 viewer 调用 listTemplates fail-closed（不返回私有工作区模板）', templates.listTemplates(null).length === 0);
+  let tplBlocked = false;
+  try { templates.buildTemplatePrompt('claim-review-checks', {}, engMember); } catch (e) { tplBlocked = e.status === 403; }
+  ok('跨工作区 buildTemplatePrompt 被拒绝（403）', tplBlocked);
 
   console.log(`\n结果: ${pass} 通过, ${fail} 失败`);
   process.exit(fail ? 1 : 0);

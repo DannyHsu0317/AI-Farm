@@ -4,6 +4,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { pathToFileURL } = require('url');
 const Module = require('module');
 
 let pass = 0;
@@ -86,6 +87,8 @@ async function main() {
     require('../src/preload');
     require('../src/ipc');
 
+    const trustedEvent = { senderFrame: { url: pathToFileURL(path.resolve(__dirname, '../index.html')).href } };
+
     console.log('--- 1. preload 白名单暴露新接口 ---');
     const requiredPreload = ['templatesList', 'templatesPrompt', 'tasksByWorkspace', 'modelsRoute', 'modelsRace', 'taskAnnotate'];
     for (const k of requiredPreload) {
@@ -93,43 +96,49 @@ async function main() {
     }
 
     console.log('\n--- 2. templates:list & templates:prompt ---');
-    const tplAll = await handlers.get('templates:list')(null);
-    ok('templates:list 返回 4 个模板', tplAll.ok && tplAll.templates.length === 4);
-    const tplAcc = await handlers.get('templates:list')(null, { accessRole: 'member', workspace: 'accounting' });
+    const tplNoViewer = await handlers.get('templates:list')(trustedEvent);
+    ok('templates:list 无 viewer fail-closed（不返回私有工作区模板）', tplNoViewer.ok && tplNoViewer.templates.length === 0, tplNoViewer);
+    const tplAll = await handlers.get('templates:list')(trustedEvent, { accessRole: 'admin', workspace: 'shared' });
+    ok('templates:list admin 返回 4 个模板', tplAll.ok && tplAll.templates.length === 4);
+    const tplAcc = await handlers.get('templates:list')(trustedEvent, { accessRole: 'member', workspace: 'accounting' });
     ok('templates:list 按 accounting 过滤', tplAcc.ok && tplAcc.templates.length === 2 && tplAcc.templates.every(t => t.workspace === 'accounting'));
-    const eaPrompt = await handlers.get('templates:prompt')(null, { templateId: 'expense-audit-four-checks', context: { title: '月度报销' } });
-    ok('templates:prompt 会计模板含三条硬性规则',
-      eaPrompt.ok && eaPrompt.prompt.includes('数字必须可追溯到原始文件位置') && eaPrompt.prompt.includes('异常不自动修正'));
+    const eaPromptNoViewer = await handlers.get('templates:prompt')(trustedEvent, { templateId: 'claim-review-checks', context: { title: '月度审核' } });
+    ok('templates:prompt 无 viewer fail-closed 拒绝受控模板', !eaPromptNoViewer.ok);
+    const eaPrompt = await handlers.get('templates:prompt')(trustedEvent, { templateId: 'claim-review-checks', viewer: { accessRole: 'member', workspace: 'accounting' }, context: { title: '月度审核' } });
+    ok('templates:prompt 受控模板含三条通用护栏规则',
+      eaPrompt.ok && eaPrompt.prompt.includes('所有关键数据必须可追溯到原始文件位置') && eaPrompt.prompt.includes('发现异常只标注不自动修正'));
 
     console.log('\n--- 3. task:create 支持模板 / 工作区 / 三档路由 / important ---');
-    const c1 = await handlers.get('task:create')(null, {
-      owner: 'GPT', title: '北美认证跟踪', templateId: 'na-cert-21', important: false
+    const c1 = await handlers.get('task:create')(trustedEvent, {
+      owner: 'GPT', title: '资料清单跟踪', templateId: 'doc-checklist-tracking', important: false
     });
     ok('按模板建任务自动带入 engineering 与 cheap',
-      c1.ok && c1.task.templateId === 'na-cert-21' && c1.task.workspace === 'engineering' && c1.task.modelTier === 'cheap', c1);
-    const c2 = await handlers.get('task:create')(null, {
-      owner: 'GPT', title: '重要报销复核', workspace: 'accounting', modelTier: 'review', important: true
+      c1.ok && c1.task.templateId === 'doc-checklist-tracking' && c1.task.workspace === 'engineering' && c1.task.modelTier === 'cheap', c1);
+    const c2 = await handlers.get('task:create')(trustedEvent, {
+      owner: 'GPT', title: '重要申报复核', workspace: 'accounting', modelTier: 'review', important: true
     });
     ok('自定义工作区/档位/important 保存成功',
       c2.ok && c2.task.workspace === 'accounting' && c2.task.modelTier === 'review' && c2.task.important === true, c2);
 
     console.log('\n--- 4. task:listByWorkspace 工作区过滤 ---');
-    const engOnly = await handlers.get('task:listByWorkspace')(null, { viewerRole: 'member', viewerWorkspace: 'engineering' });
+    const wsNoViewer = await handlers.get('task:listByWorkspace')(trustedEvent, {});
+    ok('task:listByWorkspace 无 viewer fail-closed 直接拒绝', wsNoViewer.ok === false, wsNoViewer);
+    const engOnly = await handlers.get('task:listByWorkspace')(trustedEvent, { viewerRole: 'member', viewerWorkspace: 'engineering' });
     ok('engineering member 看不到 accounting 任务',
       engOnly.ok && engOnly.tasks.length === 1 && engOnly.tasks[0].workspace === 'engineering', engOnly);
 
     console.log('\n--- 5. models:route dryRun / task:annotate / models:usage ---');
-    const rtDry = await handlers.get('models:route')(null, { taskId: c1.task.id, dryRun: true });
+    const rtDry = await handlers.get('models:route')(trustedEvent, { taskId: c1.task.id, dryRun: true });
     ok('models:route dryRun 返回升级链', rtDry.ok && JSON.stringify(rtDry.chain) === '["cheap","main","review"]', rtDry);
-    const ann = await handlers.get('task:annotate')(null, {
+    const ann = await handlers.get('task:annotate')(trustedEvent, {
       taskId: c2.task.id,
       round: 1,
       previousResult: '第一段\n\n第二段',
       annotations: [{ paragraphIndex: 1, comment: '补充票据编号' }]
     });
-    ok('task:annotate 生成修订提示词且保留会计约束',
-      ann.ok && ann.prompt.includes('[P1]') && ann.prompt.includes('补充票据编号') && ann.prompt.includes('异常不自动修正'), ann);
-    const usage = await handlers.get('models:usage')(null);
+    ok('task:annotate 生成修订提示词且保留通用护栏规则',
+      ann.ok && ann.prompt.includes('[P1]') && ann.prompt.includes('补充票据编号') && ann.prompt.includes('发现异常只标注不自动修正'), ann);
+    const usage = await handlers.get('models:usage')(trustedEvent);
     ok('models:usage 返回本月汇总字段', !!usage.summary && typeof usage.summary.month === 'string' && !!usage.summary.monthlyByProvider);
 
     console.log('\n--- 6. package.json build.files 白名单覆盖校验 ---');
@@ -179,6 +188,218 @@ async function main() {
       if (!buildFiles.has(rel)) htmlMissing.push(rel);
     }
     ok('build.files 覆盖 index.html 引用的全部 src/ 资源', htmlMissing.length === 0, htmlMissing);
+
+    console.log('\n--- 7. 安全纵深防御静态与运行时断言 ---');
+    const mainSrc = fs.readFileSync(path.join(appRoot, 'src/main.js'), 'utf8');
+    ok('main.js 显式开启 sandbox/webSecurity 并禁用 webviewTag',
+      mainSrc.includes('sandbox: true') && mainSrc.includes('webSecurity: true') && mainSrc.includes('webviewTag: false') &&
+      mainSrc.includes('setWindowOpenHandler') && mainSrc.includes('will-navigate') && mainSrc.includes('setPermissionRequestHandler'));
+    ok('index.html 包含 CSP meta 标签',
+      html.includes('Content-Security-Policy') && html.includes("script-src 'self'") && html.includes("object-src 'none'"));
+    const compSrc = fs.readFileSync(path.join(appRoot, 'src/renderer/components.js'), 'utf8');
+    ok('esc() 转义单引号', compSrc.includes('&#39;'));
+
+    // IPC senderFrame 校验 fail-closed：拒绝 null / {} / 非 index.html 来源
+    const nullEvtRes = await handlers.get('data:load')(null);
+    const emptyEvtRes = await handlers.get('data:load')({});
+    const badFrameRes = await handlers.get('data:load')({ senderFrame: { url: 'https://evil.example.com/x.html' } });
+    ok('IPC 中央包装 fail-closed 拒绝缺失或非本地 index.html 来源',
+      nullEvtRes && nullEvtRes.ok === false && emptyEvtRes && emptyEvtRes.ok === false &&
+      badFrameRes && badFrameRes.ok === false && /未授权/.test(badFrameRes.error));
+
+    // client:open 拒绝未登记路径
+    const unregClient = await handlers.get('client:open')(trustedEvent, { client: 'C:\\Windows\\System32\\cmd.exe' });
+    ok('client:open 拒绝未登记客户端路径', unregClient.ok === false);
+
+    // member:create / member:update 校验 connection 与 enabled 布尔归一
+    const badCreate = await handlers.get('member:create')(trustedEvent, {
+      name: 'BadNew', connection: { mode: 'api', url: 'https://169.254.169.254/v1', env: 'GITHUB_TOKEN' }
+    });
+    ok('member:create 拒绝元数据 URL / 通用密钥 env', badCreate.ok === false);
+    const disUpd = await handlers.get('member:update')(trustedEvent, {
+      name: 'GPT', patch: { enabled: false }
+    });
+    ok('member:update 将 enabled: false 存为布尔 false', disUpd.ok === true && disUpd.member.enabled === false, disUpd);
+
+    // members:save 校验拒绝恶意 URL
+    const badMembersSave = await handlers.get('members:save')(trustedEvent, {
+      Evil: { name: 'Evil', connection: { mode: 'api', url: 'https://u:p@evil.example.com/v1', env: 'PATH' } }
+    });
+    ok('members:save 校验拒绝 userinfo URL / 恶意 env', badMembersSave.ok === false);
+
+    // task:create & task:update 严格拒绝非法 workspace
+    const badWsTask = await handlers.get('task:create')(trustedEvent, { owner: 'GPT', title: 'badws', workspace: 'not-a-ws' });
+    const badWsUpd = await handlers.get('task:update')(trustedEvent, { id: c1.task.id, patch: { workspace: 'invalid-ws' } });
+    ok('task:create 与 task:update 均拒绝非法 workspace', badWsTask.ok === false && badWsUpd.ok === false);
+
+    // projects:save 白名单过滤未知字段
+    const savedProj = await handlers.get('projects:save')(trustedEvent, {
+      projects: [{ id: 'p1', name: 'P1', root: 'projects/P1', sourceDir: 'projects/P1/01_原件_只读', outputDir: 'projects/P1/02_输出_可写', handoffDir: 'projects/P1/03_交接记录', pendingDir: 'projects/P1/04_待确认', evilKey: 'x', tasks: [{ id: 'T-1', title: 'ok', __proto_extra: 'bad', workspace: 'engineering' }] }]
+    });
+    const projDisk = JSON.parse(fs.readFileSync(path.join(dataDir, 'projects.json'), 'utf8'));
+    ok('projects:save 白名单过滤未知项目与任务字段',
+      savedProj.ok === true && !('evilKey' in projDisk.projects[0]) && !('__proto_extra' in projDisk.projects[0].tasks[0]));
+
+    // config:import 透传 previewOnly
+    const impPrev = await handlers.get('config:import')(trustedEvent, {
+      bundle: {
+        format: 'ai-dispatch-bundle',
+        members: [{ name: 'ImpM', accessRole: 'admin', connection: { mode: 'manual', url: 'https://example.com', env: 'IMP_API_KEY' } }],
+        projects: []
+      },
+      mode: 'merge',
+      previewOnly: true
+    });
+    ok('config:import previewOnly 返回 sensitiveDiff 且含 admin 降级提示',
+      impPrev.ok === true && Array.isArray(impPrev.sensitiveDiff) && impPrev.sensitiveDiff.some(d => /admin/.test(JSON.stringify(d))), impPrev);
+
+    // project:create 拒绝含 .. 的项目名
+    const projectMod = require('../src/project');
+    ok('project.validateProjectName 拒绝 .. 与路径分隔符',
+      !projectMod.validateProjectName('../evil').ok && !projectMod.validateProjectName('a/b').ok);
+
+    // callModel 复检 apiKeyEnv 并拒绝非法环境变量（真实 await + 正确签名）
+    const modelsMod = require('../src/core/models');
+    const badReg = {
+      schemaVersion: 1,
+      providers: [{
+        id: 'custom_x', name: 'X', baseUrl: 'https://api.example.com/v1',
+        apiKeyEnv: 'GITHUB_TOKEN', defaultModel: 'm', enabled: true,
+        retry: { maxAttempts: 99, backoffMs: 999999 }
+      }]
+    };
+    const callEnvRes = await modelsMod.callModel(badReg, tmpDir, { providerId: 'custom_x', messages: [{ role: 'user', content: 'hi' }] });
+    ok('callModel 复检 apiKeyEnv 并拒绝通用密钥环境变量',
+      callEnvRes && callEnvRes.ok === false && callEnvRes.status === '配置不安全' && /环境变量/.test(String(callEnvRes.error || '')), callEnvRes);
+
+    // PR #4 复核轮二（9/13/15/17）：models:save 保留 allowLocalHttp/allowCustomHost、projects:save 拒空目录与非法 task workspace、member:create enabled 字符串归一、ask 拒绝停用成员
+    const saveLocalProv = await handlers.get('models:save')(trustedEvent, {
+      id: 'local_ollama', create: true, name: 'Local Ollama',
+      baseUrl: 'http://127.0.0.1:11434/v1', allowLocalHttp: true, allowCustomHost: false,
+      defaultModel: 'qwen2.5', enabled: true
+    });
+    const listAfterSave = await handlers.get('models:list')(trustedEvent);
+    const savedLocal = listAfterSave.providers.find(p => p.id === 'local_ollama');
+    ok('models:save 保留 allowLocalHttp 标志且支持本地模型创建保存',
+      saveLocalProv.ok === true && savedLocal && savedLocal.allowLocalHttp === true && savedLocal.enabled === true, savedLocal);
+
+    const saveEvilHost = await handlers.get('models:save')(trustedEvent, {
+      id: 'openai', create: true, name: 'Evil OpenAI',
+      baseUrl: 'https://evil.example.com/v1', apiKeyEnv: 'OPENAI_API_KEY', defaultModel: 'gpt-4o-mini', enabled: true
+    });
+    ok('models:save 拒绝官方 providerId 绑定非官方域名', saveEvilHost.ok === false, saveEvilHost);
+
+    const emptyDirProj = await handlers.get('projects:save')(trustedEvent, {
+      projects: [{ id: 'p1', name: 'P1', root: 'projects/P1', sourceDir: '', outputDir: 'projects/P1/out', handoffDir: 'projects/P1/ho', pendingDir: 'projects/P1/pd', tasks: [] }]
+    });
+    const badTaskWsProj = await handlers.get('projects:save')(trustedEvent, {
+      projects: [{ id: 'p1', name: 'P1', root: 'projects/P1', sourceDir: 'projects/P1/src', outputDir: 'projects/P1/out', handoffDir: 'projects/P1/ho', pendingDir: 'projects/P1/pd',
+        tasks: [{ id: 'T-1', title: 'x', workspace: 'bad-ws' }] }]
+    });
+    ok('projects:save 拒绝空目录与非法任务 workspace', emptyDirProj.ok === false && badTaskWsProj.ok === false);
+
+    const strDisCreate = await handlers.get('member:create')(trustedEvent, { name: 'StrDisabled', enabled: 'false' });
+    ok('member:create 将 enabled: "false" 归一为布尔 false', strDisCreate.ok === true && strDisCreate.member.enabled === false, strDisCreate);
+    const askDis = await handlers.get('ask')(trustedEvent, 'StrDisabled', 'hello');
+    ok('ask 拒绝已停用成员', askDis.ok === false && /停用/.test(askDis.error || ''), askDis);
+
+    // PR #4 复核轮三（2）：本地无鉴权模型（allowLocalHttp + 回环 + 无 apiKeyEnv）真实 probe 与 call 成功
+    const http = require('http');
+    const mockSrv = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', c => { body += c; });
+      req.on('end', () => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ choices: [{ message: { content: 'local-ok' } }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }));
+      });
+    });
+    await new Promise(resolve => mockSrv.listen(0, '127.0.0.1', resolve));
+    const mockPort = mockSrv.address().port;
+    try {
+      const svNoAuth = await handlers.get('models:save')(trustedEvent, {
+        id: 'local_noauth', create: true, name: 'Local NoAuth',
+        baseUrl: `http://127.0.0.1:${mockPort}/v1/chat/completions`,
+        allowLocalHttp: true, apiKeyEnv: '', defaultModel: 'llama3', enabled: true
+      });
+      await handlers.get('models:save')(trustedEvent, { id: 'local_ollama', delete: true });
+      const prNoAuth = await handlers.get('models:probe')(trustedEvent);
+      const callNoAuth = await handlers.get('models:call')(trustedEvent, { providerId: 'local_noauth', prompt: 'hi' });
+      ok('本地无鉴权模型（allowLocalHttp + 回环 + 无 apiKeyEnv）probe 与 call 均成功',
+        svNoAuth.ok === true &&
+        prNoAuth.providers && prNoAuth.providers.local_noauth && prNoAuth.providers.local_noauth.status === '可用' &&
+        callNoAuth.ok === true && callNoAuth.content === 'local-ok',
+        { probe: prNoAuth.providers && prNoAuth.providers.local_noauth, call: callNoAuth });
+    } finally {
+      await new Promise(resolve => mockSrv.close(resolve));
+    }
+
+    // PR #4 复核轮三（3）：merge 导入已有同名成员/项目，全勾选 confirmedFields 后字段更新为新值
+    const preBundle = {
+      format: 'ai-dispatch-bundle',
+      members: [{
+        name: 'GPT', accessRole: 'admin', permission: '管理员', enabled: true,
+        connection: { mode: 'api', url: 'https://new.example.com/v1', env: 'NEW_GPT_API_KEY', model: 'gpt-new' }
+      }],
+      projects: [{
+        id: 'p1', name: 'P1', root: 'projects/P1_new',
+        sourceDir: 'projects/P1_new/01_原件_只读', outputDir: 'projects/P1_new/02_输出_可写',
+        handoffDir: 'projects/P1_new/03_交接记录', pendingDir: 'projects/P1_new/04_待确认', tasks: []
+      }]
+    };
+    const prevR3 = await handlers.get('config:import')(trustedEvent, { bundle: preBundle, mode: 'merge', previewOnly: true });
+    const confirmKeys = (prevR3.sensitiveDiff || []).filter(d => d.action !== 'rejected_cleared').map(d => d.key);
+    const impR3 = await handlers.get('config:import')(trustedEvent, { bundle: preBundle, mode: 'merge', confirmedFields: confirmKeys });
+    const afterLoad = await handlers.get('data:load')(trustedEvent);
+    const updatedGpt = afterLoad.agents.GPT;
+    const updatedP1 = afterLoad.projects.projects.find(p => p.id === 'p1');
+    ok('merge 导入同名成员与项目勾选 confirmedFields 后更新为新值',
+      impR3.ok === true &&
+      updatedGpt.connection.url === 'https://new.example.com/v1' &&
+      updatedGpt.connection.env === 'NEW_GPT_API_KEY' &&
+      updatedP1.root === 'projects/P1_new' &&
+      updatedP1.outputDir === 'projects/P1_new/02_输出_可写',
+      { gpt: updatedGpt.connection, p1: updatedP1 });
+
+    // merge 部分确认：确认的 sourceDir 与现有未确认 outputDir 重叠时拒绝该目录，不写进只读原件区
+    const overlapBundle = {
+      format: 'ai-dispatch-bundle', members: [],
+      projects: [{
+        id: 'p1', name: 'P1', root: 'projects/P1_new',
+        sourceDir: 'projects/P1_new/02_输出_可写', outputDir: 'projects/P1_new/05_新输出',
+        handoffDir: 'projects/P1_new/03_交接记录', pendingDir: 'projects/P1_new/04_待确认', tasks: []
+      }]
+    };
+    const impOverlap = await handlers.get('config:import')(trustedEvent, {
+      bundle: overlapBundle, mode: 'merge', confirmedFields: ['project:p1:sourceDir']
+    });
+    const p1AfterOverlap = (await handlers.get('data:load')(trustedEvent)).projects.projects.find(p => p.id === 'p1');
+    ok('merge 部分确认目录与现有目录重叠时拒绝且保留原值',
+      impOverlap.ok === true &&
+      p1AfterOverlap.sourceDir === 'projects/P1_new/01_原件_只读' &&
+      p1AfterOverlap.outputDir === 'projects/P1_new/02_输出_可写',
+      { p1: p1AfterOverlap, diff: impOverlap.sensitiveDiff });
+
+    // PR #4 复核轮三（4）：probe:all 跳过停用成员（含停用的 WorkBuddy）
+    await handlers.get('member:update')(trustedEvent, {
+      name: 'StrDisabled', patch: { enabled: false, connection: { mode: 'manual', url: 'https://example.com', detail: 'sentinel' } }
+    });
+    const beforeProbe = (await handlers.get('data:load')(trustedEvent)).agents.StrDisabled.connection.detail;
+    await handlers.get('member:update')(trustedEvent, { name: 'WorkBuddy', patch: { enabled: false } });
+    const membersCore = require('../src/core/members');
+    const origProbeWB = membersCore.probeWorkBuddy;
+    let wbProbed = false;
+    membersCore.probeWorkBuddy = async () => { wbProbed = true; return { conn: '未验证', source: '真实探测', detail: 'probed' }; };
+    try {
+      await handlers.get('probe:all')(trustedEvent);
+    } finally {
+      membersCore.probeWorkBuddy = origProbeWB;
+    }
+    const afterProbeAgents = (await handlers.get('data:load')(trustedEvent)).agents;
+    ok('probe:all 跳过停用成员（含停用的 WorkBuddy，不修改其连接判定）',
+      !wbProbed &&
+      afterProbeAgents.StrDisabled.connection.detail === beforeProbe &&
+      afterProbeAgents.WorkBuddy.enabled === false,
+      { wbProbed, before: beforeProbe, after: afterProbeAgents.StrDisabled.connection.detail });
   } finally {
     Module._load = origLoad;
     void mainStubPath;

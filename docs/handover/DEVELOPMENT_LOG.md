@@ -178,7 +178,7 @@ docs/18 存在一处与实际配置不符的描述）。
 - **分支与保护**：基于 `3a15c8c` 新建分支 `feat/cloud-ready`；`main` 与 `v1.9.0` 标签未改动；未 push。`main` 上原有的 2026-12-23 workflow-loop 未提交变更已通过 `git stash push -u` 安全暂存为 `stash@{0}`。
 - **优先级 1（云端化地基）**：`src/core/bridge.js` 去 Electron 依赖（优先 `AI_FARM_DATA_DIR`，Electron 保持原行为，缺省 `cwd/data`）；新增 `src/server/{auth,queue,server,index}.js`（纯 Node HTTP 队列服务、`timingSafeEqual` Bearer 鉴权、JSON 原子写落盘、6 态状态机与租约超时自动回 `pending`）；新增 `deploy/{systemd/ai-farm.service,caddy/Caddyfile.example,ai-farm.env.example}`；更新 `README.md` 克隆地址与 Debian VPS 部署说明；新增 `tests/server.test.js`（38 项）。
 - **优先级 2（三档模型路由）**：新增 `src/core/router.js`（`cheap`/`main`/`review` 严格升级规则与估算成本）；更新 `config/models.default.json`、`src/core/models.js`、`src/core/tasks.js`；监控服务新增只读 `GET /api/monitor/usage` 并在 `overview`/`system` 附带本月 `modelUsage`；新增 `tests/routing.test.js`（20 项）。
-- **优先级 3（多成员隔离与模板）**：新增 `src/core/workspaces.js` 与 `src/core/templates.js`（资料清单跟踪、清单核对、月度任务包、审核清单与冻结的模板护栏规则）；`config.js`/`members.js`/`tasks.js`/`server/server.js`/`monitor/{store,server}.js` 增量兼容 `accessRole`/`workspace`/`templateId` 与过滤；新增 `tests/workspaces.test.js`（30 项）。
+- **优先级 3（多成员隔离与模板）**：新增 `src/core/workspaces.js` 与 `src/core/templates.js`（资料清单状态跟踪、清单条目核对、月度任务包 4 模块、申报审核四查与冻结的 3 条通用护栏规则 `GUARDRAIL_RULES`，保留旧 ID 别名映射）；`config.js`/`members.js`/`tasks.js`/`server/server.js`/`monitor/{store,server}.js` 增量兼容 `accessRole`/`workspace`/`templateId` 与过滤；新增 `tests/workspaces.test.js`。
 - **优先级 4（进阶能力）**：新增 `src/core/task-workdir.js`、`src/core/race.js`、`src/core/annotations.js` 与 `tests/advanced.test.js`（10 项）。
 - **稳定性修复**：`tests/monitor.test.js` 启动前刷新心跳；`scripts/monitor-cert.js` `findOpenssl()` 去重路径并使用 `stdio: ['ignore', 'pipe', 'pipe']` 与 15s 超时。
 - **测试结果**：core 185 / monitor 131 / server 38 / routing 20 / workspaces 30 / advanced 10（总计 414 通过，0 失败）；`check_swift.js` 0 错误；未做真实 VPS 部署与真实 API Key 调用。
@@ -198,3 +198,15 @@ docs/18 存在一处与实际配置不符的描述）。
 - 全量验证：单元 485 + CDP 回归 117 + 响应式 17 全绿；用户数据备份后静默覆盖安装新版桌面端并启动验证，数据完整；版本号仍显示 1.9.0，待下个发行版 bump。
 - 完成独立安全审计（云端队列 / 桌面监控 / 核心模块 / iOS·依赖·仓库卫生四面，报告不入公开仓库）。P0+P1 安全加固已排期，分支 `fix/security-p0-p1`，外部复核通过后合并；合并前不部署 VPS。P2：Electron 大版本升级、Git 历史处理决策、iOS 细节。
 - 后续顺序：安全加固合并 → VPS 部署（Caddy + 双成员令牌 + 执行器令牌）→ `feat/workflow-loop` rebase 单独 PR。
+
+## fix/security-p0-p1 复核修复（2026-12-24）
+
+- 按外部复核意见完成 19 项安全加固与健壮性修复（覆盖云端队列与鉴权、执行器生命周期、监控隔离、桌面核心校验与示例文案通用化），并补充对应回归测试。
+- 全量测试结果：单元 9 套共 584 通过 / 0 失败（core 202 / monitor 149 / server 104 / routing 20 / workspaces 40 / advanced 10 / executor 18 / ipc-contract 33 / e2e 8），CDP 回归 117 通过 / 0 失败，响应式校验通过（exit 0），`ios/tools/check_swift.js` 0 错误 0 警告。
+- 提交推送至 PR #4（未合并、未部署），待外部复核后继续后续分支。
+
+## fix/security-p0-p1 复核轮二（2026-12-24）
+
+- 按第二轮外部复核意见完成 18 项边界加固与体验修复（监控跨项目键与成员过滤、服务端/执行器护栏与短租约心跳、桌面端本地模型开关/域名绑定/导入确认 UI/模板下拉与文案通用化），并补充对应回归测试。
+- 全量测试结果：单元 9 套共 603 通过 / 0 失败（core 206 / monitor 152 / server 109 / routing 20 / workspaces 40 / advanced 10 / executor 20 / ipc-contract 38 / e2e 8），CDP 回归 117 通过 / 0 失败，响应式 17 通过 / 0 失败，`ios/tools/check_swift.js` 0 错误 0 警告。
+- 提交推送至 PR #4（未合并、未部署），等待外部复核。

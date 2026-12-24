@@ -1,33 +1,43 @@
 // AI Farm Monitor · 极简 WebSocket 服务端（RFC 6455 子集）
 //
-// 只实现监控推送需要的部分：握手、文本帧、分片重组、ping/pong、close。
-// 不引入第三方依赖，保持运行时零依赖。
+// 安全加固：
+//   - 服务端强制校验客户端帧 mask（RFC 6455），未掩码帧以 1002 关闭
+//   - 限制最大并发连接数（maxClients），超限返回 503
+//   - 慢客户端背压检测（writableLength > maxBufferedBytes），主动断开
+//   - 支持回显经鉴权选中的 Sec-WebSocket-Protocol
 'use strict';
 
 const crypto = require('crypto');
 const { EventEmitter } = require('events');
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
-const MAX_PAYLOAD = 1024 * 1024;   // 单帧上限 1MB（客户端消息很小）
+const MAX_PAYLOAD = 1024 * 1024;           // 单帧上限 1MB
+const DEFAULT_MAX_CLIENTS = 32;            // 最大并发 WS 连接数
+const DEFAULT_MAX_BUFFERED = 512 * 1024;   // 慢客户端背压阈值 512KB
 
-function encodeFrame(opcode, payload) {
+function encodeFrame(opcode, payload, maskKey) {
   const data = Buffer.isBuffer(payload) ? payload : Buffer.from(payload || '');
   const len = data.length;
+  const masked = !!(maskKey && Buffer.isBuffer(maskKey) && maskKey.length === 4);
+  const maskBit = masked ? 0x80 : 0x00;
   let header;
   if (len < 126) {
-    header = Buffer.from([0x80 | opcode, len]);
+    header = Buffer.from([0x80 | opcode, maskBit | len]);
   } else if (len < 65536) {
     header = Buffer.alloc(4);
     header[0] = 0x80 | opcode;
-    header[1] = 126;
+    header[1] = maskBit | 126;
     header.writeUInt16BE(len, 2);
   } else {
     header = Buffer.alloc(10);
     header[0] = 0x80 | opcode;
-    header[1] = 127;
+    header[1] = maskBit | 127;
     header.writeBigUInt64BE(BigInt(len), 2);
   }
-  return Buffer.concat([header, data]);
+  if (!masked) return Buffer.concat([header, data]);
+  const out = Buffer.allocUnsafe(len);
+  for (let i = 0; i < len; i++) out[i] = data[i] ^ maskKey[i & 3];
+  return Buffer.concat([header, maskKey, out]);
 }
 
 /** 解析缓冲区里的完整帧，返回 { frames, rest } */
@@ -67,21 +77,25 @@ function decodeFrames(buf) {
       for (let i = 0; i < len; i++) out[i] = payload[i] ^ mask[i & 3];
       payload = out;
     }
-    frames.push({ fin: fin, opcode: opcode, payload: payload });
+    frames.push({ fin: fin, opcode: opcode, masked: masked, payload: payload });
     off = p + len;
   }
   return { frames: frames, rest: buf.slice(off) };
 }
 
 class WsConnection extends EventEmitter {
-  constructor(socket) {
+  constructor(socket, opts) {
     super();
+    const o = opts || {};
     this.socket = socket;
     this.closed = false;
     this.buffer = Buffer.alloc(0);
-    this.fragments = null;      // { opcode, chunks }
+    this.fragments = null;
     this.lastSeen = Date.now();
     this.remoteAddress = (socket.remoteAddress || '').replace(/^::ffff:/, '');
+    this.maxBufferedBytes = Number.isFinite(Number(o.maxBufferedBytes))
+      ? Math.max(1024, Number(o.maxBufferedBytes))
+      : DEFAULT_MAX_BUFFERED;
 
     socket.on('data', chunk => this._onData(chunk));
     socket.on('close', () => this._finish());
@@ -107,28 +121,31 @@ class WsConnection extends EventEmitter {
     }
     this.buffer = parsed.rest;
     for (const f of parsed.frames) {
+      // RFC 6455：客户端发往服务端的帧必须掩码
+      if (!f.masked) {
+        this.close(1002, 'unmasked client frame');
+        return;
+      }
       this._onFrame(f);
       if (this.closed) return;
     }
   }
 
   _onFrame(f) {
-    // 控制帧
-    if (f.opcode === 0x8) {           // close
+    if (f.opcode === 0x8) {
       this._sendRaw(encodeFrame(0x8, f.payload.slice(0, 2)));
       try { this.socket.end(); } catch (e) { /* ignore */ }
       this._finish();
       return;
     }
-    if (f.opcode === 0x9) {           // ping → pong
+    if (f.opcode === 0x9) {
       this._sendRaw(encodeFrame(0xA, f.payload));
       return;
     }
-    if (f.opcode === 0xA) {           // pong
+    if (f.opcode === 0xA) {
       this.emit('pong');
       return;
     }
-    // 数据帧（文本 / 二进制 / 续帧）
     if (f.opcode === 0x1 || f.opcode === 0x2) {
       if (f.fin) {
         this._deliver(f.opcode, f.payload);
@@ -158,6 +175,10 @@ class WsConnection extends EventEmitter {
 
   _sendRaw(buf) {
     if (this.closed || this.socket.destroyed) return false;
+    if ((this.socket.writableLength || 0) > this.maxBufferedBytes) {
+      this.terminate();
+      return false;
+    }
     try {
       this.socket.write(buf);
       return true;
@@ -166,7 +187,6 @@ class WsConnection extends EventEmitter {
     }
   }
 
-  /** 发送 JSON 文本消息 */
   send(obj) {
     return this._sendRaw(encodeFrame(0x1, JSON.stringify(obj)));
   }
@@ -194,12 +214,14 @@ class WsConnection extends EventEmitter {
 
 /**
  * 把 WebSocket 升级请求挂到 http/https 服务上。
- *   server   : http.Server / https.Server
- *   options  : { path, verify(req, url) → { ok, status?, body?, client? } , onConnection(conn, req, url, extra) }
+ * options: { path, maxClients, maxBufferedBytes, verify(req, url), onConnection(conn, req, url, extra) }
  */
 function attachWebSocket(server, options) {
   const o = options || {};
   const wsPath = o.path || '/ws/monitor';
+  const maxClients = Number.isFinite(Number(o.maxClients)) ? Math.max(1, Number(o.maxClients)) : DEFAULT_MAX_CLIENTS;
+  let activeClients = 0;
+
   server.on('upgrade', (req, socket) => {
     let url;
     try {
@@ -210,6 +232,10 @@ function attachWebSocket(server, options) {
     }
     if (url.pathname !== wsPath) {
       reject(socket, 404, 'Not Found');
+      return;
+    }
+    if (activeClients >= maxClients) {
+      reject(socket, 503, 'Service Unavailable');
       return;
     }
     const key = req.headers['sec-websocket-key'];
@@ -229,20 +255,27 @@ function attachWebSocket(server, options) {
       return;
     }
     const accept = crypto.createHash('sha1').update(key + GUID).digest('base64');
-    const head = [
+    const headLines = [
       'HTTP/1.1 101 Switching Protocols',
       'Upgrade: websocket',
       'Connection: Upgrade',
       'Sec-WebSocket-Accept: ' + accept,
       'X-Content-Type-Options: nosniff',
-      'Cache-Control: no-store',
-      '', ''
-    ].join('\r\n');
-    socket.write(head);
+      'Cache-Control: no-store'
+    ];
+    if (check.protocol) {
+      headLines.push('Sec-WebSocket-Protocol: ' + check.protocol);
+    }
+    headLines.push('', '');
+    socket.write(headLines.join('\r\n'));
     try { socket.setNoDelay(true); } catch (e) { /* ignore */ }
-    const conn = new WsConnection(socket);
+    activeClients += 1;
+    const conn = new WsConnection(socket, { maxBufferedBytes: o.maxBufferedBytes });
     conn.req = req;
     conn.url = url;
+    conn.on('close', () => {
+      activeClients = Math.max(0, activeClients - 1);
+    });
     if (o.onConnection) o.onConnection(conn, req, url, check);
   });
 }
@@ -257,4 +290,7 @@ function reject(socket, status, body) {
   try { socket.destroy(); } catch (e) { /* ignore */ }
 }
 
-module.exports = { attachWebSocket, WsConnection, encodeFrame, decodeFrames, MAX_PAYLOAD };
+module.exports = {
+  attachWebSocket, WsConnection, encodeFrame, decodeFrames,
+  MAX_PAYLOAD, DEFAULT_MAX_CLIENTS, DEFAULT_MAX_BUFFERED
+};

@@ -106,3 +106,8 @@ p12_base64.txt  profile_base64.txt
 3. **真实密钥**：本机无任何模型 API Key / Apple Secrets；任何人不得把真实密钥填入仓库文件。
 4. **公开动作**：首次上传为 GitHub Private 仓库；未经所有者明确确认，不得把仓库设为 Public。
 5. **发行仓库与旧仓库隔离**：本发行仓库使用全新 Git 历史，只含脱敏后的 v1.9.0 初始提交；原始开发仓库（含旧历史）保留在独立目录，不得把旧历史推送到发行仓库。
+
+## 十一、已知边界说明
+
+- **URL 校验与 DNS Rebinding**：`ai_dispatch/src/core/net-guard.js` 基于 URL 字面量、FQDN 尾点归一化、字面量私网/回环/链路本地/NAT64/云元数据 IP 与常见保留域名进行校验，不防御运行时 DNS rebinding；若接入不受信任的自定义域名，需在操作系统防火墙或网络出口层施加额外隔离。
+- **CLI 子进程最小环境**：`src/core/members.js` `buildCliEnv()` 仅透传系统运行必需变量与 CLI 代理/认证变量（`HTTP(S)_PROXY`、`NO_PROXY`、`SSL_CERT_FILE`、`NODE_EXTRA_CA_CERTS`、`WORKBUDDY_API_KEY`、`CODEBUDDY_API_KEY`、`XDG_*`），隔离 `AI_FARM_*` 与其它无关密钥变量。

@@ -89,10 +89,14 @@ async function main() {
   // 全部使用随机生成的临时令牌，绝不包含任何真实令牌
   const engToken = 'e2e-eng-' + crypto.randomBytes(24).toString('hex');
   const accToken = 'e2e-acc-' + crypto.randomBytes(24).toString('hex');
+  const execEngToken = 'e2e-exe-' + crypto.randomBytes(24).toString('hex');
+  const execAccToken = 'e2e-exa-' + crypto.randomBytes(24).toString('hex');
   const adminToken = 'e2e-adm-' + crypto.randomBytes(24).toString('hex');
   const memberTokens = {};
   memberTokens[engToken] = { memberId: 'member-a', accessRole: 'member', workspace: 'engineering' };
   memberTokens[accToken] = { memberId: 'member-b', accessRole: 'member', workspace: 'accounting' };
+  memberTokens[execEngToken] = { memberId: 'e2e-eng-worker', accessRole: 'executor', workspace: 'engineering' };
+  memberTokens[execAccToken] = { memberId: 'e2e-acc-worker', accessRole: 'executor', workspace: 'accounting' };
   memberTokens[adminToken] = { memberId: 'admin', accessRole: 'admin', workspace: 'shared' };
 
   const quiet = { info: () => {}, warn: () => {}, error: () => {} };
@@ -106,15 +110,15 @@ async function main() {
     const hAcc = { Authorization: 'Bearer ' + accToken };
     const hAdm = { Authorization: 'Bearer ' + adminToken };
 
-    console.log('\n--- 2. 创建工程与会计任务并验证隔离 ---');
-    const engPrompt = templates.buildTemplatePrompt('bom-cert-check', { title: 'E2E-BOM核对' });
-    const accPrompt = templates.buildTemplatePrompt('expense-audit-four-checks', { title: 'E2E-报销四查' });
+    console.log('\n--- 2. 创建双工作区任务并验证隔离 ---');
+    const engPrompt = templates.buildTemplatePrompt('parts-list-verification', { title: 'E2E-清单核对' });
+    const accPrompt = templates.buildTemplatePrompt('claim-review-checks', { title: 'E2E-申报四查' });
     const engTask = await reqJson(srv.url + '/api/tasks', {
       method: 'POST',
       headers: hEng,
       body: {
-        title: 'E2E-BOM核对',
-        templateId: 'bom-cert-check',
+        title: 'E2E-清单核对',
+        templateId: 'parts-list-verification',
         tier: 'cheap',
         payload: { messages: [{ role: 'user', content: engPrompt }] }
       }
@@ -123,8 +127,8 @@ async function main() {
       method: 'POST',
       headers: hAcc,
       body: {
-        title: 'E2E-报销四查',
-        templateId: 'expense-audit-four-checks',
+        title: 'E2E-申报四查',
+        templateId: 'claim-review-checks',
         tier: 'main',
         payload: { messages: [{ role: 'user', content: accPrompt }] }
       }
@@ -153,12 +157,12 @@ async function main() {
     const handler = createDefaultHandler({ dataDir: tmpDir, callFn: stubCallFn });
 
     const exEng = new TaskExecutor({
-      config: loadExecutorConfig({ serverUrl: srv.url, token: engToken, workerId: 'e2e-eng-worker', pollMs: 50, leaseMs: 5000 }),
+      config: loadExecutorConfig({ serverUrl: srv.url, token: execEngToken, workerId: 'e2e-eng-worker', pollMs: 50, leaseMs: 5000 }),
       handler,
       logger: quiet
     });
     const exAcc = new TaskExecutor({
-      config: loadExecutorConfig({ serverUrl: srv.url, token: accToken, workerId: 'e2e-acc-worker', pollMs: 50, leaseMs: 5000 }),
+      config: loadExecutorConfig({ serverUrl: srv.url, token: execAccToken, workerId: 'e2e-acc-worker', pollMs: 50, leaseMs: 5000 }),
       handler,
       logger: quiet
     });

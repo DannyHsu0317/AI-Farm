@@ -23,7 +23,7 @@
   - 监控服务新增只读 `GET /api/monitor/usage`（及 `/api/v1/monitor/usage`），`overview` 与 `system` 附带 `modelUsage`（本月各通道与档位用量）。
 - **多成员隔离与内置模板（优先级 3）**：
   - 新增 `src/core/workspaces.js`：`accessRole`（`admin` / `member`）与 `workspace`（`engineering` / `accounting` / `shared`）权限隔离；`config.js` / `members.js` / `tasks.js` 兼容旧字段（不破坏中文 `role`）；云端队列 `GET /api/tasks` 与监控服务 `GET /api/monitor/tasks` 支持按成员权限过滤。
-  - 新增 `src/core/templates.js`：内置示例任务模板：资料清单状态跟踪、清单核对、月度任务包、审核清单（完整性/金额/重复/审批链检查，输出异常清单）；模板护栏规则（`Object.freeze`）强制写入提示词。
+  - 新增 `src/core/templates.js`：内置资料清单状态跟踪、清单条目核对、月度任务包（报表汇总/数据核对/单据整理/费用对比）、申报审核四查（单据完整性/数值正确性/重复申报/审批链完整性，输出异常清单）；受控模板通用护栏规则（`GUARDRAIL_RULES`，`Object.freeze`）强制写入提示词，并保留旧英文模板 ID 别名兼容。
 - **进阶能力模块（优先级 4）**：
   - 新增 `src/core/task-workdir.js`：单任务独立工作目录 `<baseDir>/task-workdirs/<safeTaskId>/{input,output,artifacts,notes}`，拒绝路径穿越与绝对路径。
   - 新增 `src/core/race.js`：重要任务双模型并行赛马（`Promise.allSettled`）与并排对比 Markdown 表（不自动选胜）。
@@ -40,7 +40,7 @@
 - 新增测试套件：`tests/server.test.js`、`tests/routing.test.js`（含 `/api/monitor/usage` 只读 HTTP 校验）、`tests/workspaces.test.js`、`tests/advanced.test.js`、`tests/executor.test.js`、`tests/ipc-contract.test.js`、`tests/e2e.test.js`；`npm test` 串联全部 9 套，共 485 项。
 - 合并前修复：任务接口不再外泄租约令牌；令牌强度与占位符校验；损坏队列备份并拒绝启动；新增 release 端点与云端 `GET /api/usage`；cancel 限创建者/admin。
 - PR #1（cloud-ready）与 PR #2（build.files 白名单补齐 15 个模块 + 覆盖断言）已合并至 main（`c2ec29c`）；全量验证单元 485 + CDP 回归 117 + 响应式 17 全绿，桌面端覆盖安装并启动验证数据完整。
-- 完成独立安全审计；P0+P1 安全加固进行中，合并前不部署 VPS。
+- 完成独立安全审计；P0+P1 安全加固及两轮外部复核修复已完成（`fix/security-p0-p1`，单元 603 / CDP 回归 117 / 响应式 17 / Swift 静态 0 错误），待外部复核合并，合并前不部署 VPS。
 - `tests/monitor.test.js` 启动前刷新心跳避免证书生成耗时导致时序偶发失败；`scripts/monitor-cert.js` `findOpenssl()` 去重候选路径并改用 `stdio: ['ignore', 'pipe', 'pipe']` 与 15s 超时。
 
 ---

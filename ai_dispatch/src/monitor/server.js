@@ -1,15 +1,12 @@
 // AI Farm Monitor · 只读监控服务入口
 //
-// 用法：
-//   node src/monitor/server.js [--config <path>] [--user-data-dir <dir>] [--app-dir <dir>]
-//                              [--port <n>] [--bind <ip,ip|auto>] [--cert <pem>] [--key <pem>]
-//                              [--insecure] [--init] [--print-token] [--help]
-//
-// 只读约束：
+// 安全约束：
 //   - 只接受 GET 与 WebSocket 订阅；POST/PUT/PATCH/DELETE 一律 405
-//   - 不暴露任何调度台写接口；文件预览只读且限定在项目输出/交接/待确认目录
-//   - 所有接口（含 WS）必须携带访问令牌
-//   - 默认 HTTPS/WSS；缺证书时拒绝启动，绝不把明文伪装成加密
+//   - 令牌仅接受 Authorization: Bearer <token>（WS 额外支持 Sec-WebSocket-Protocol: aifarm-token.<token>）
+//   - 服务端由令牌映射身份与工作区，忽略客户端自报 viewerRole / viewerWorkspace
+//   - 所有 REST 端点与 WS 推送按工作区强制过滤
+//   - --insecure 强制仅绑定 127.0.0.1；通配或公网地址需显式确认
+//   - 500 响应不回传内部错误细节；启动不打印明文令牌
 'use strict';
 
 const http = require('http');
@@ -23,6 +20,7 @@ const monConfig = require('./config');
 const { MonitorStore } = require('./store');
 const { attachWebSocket } = require('./ws');
 const agentsMod = require('../core/agents');
+const workspacesMod = require('../core/workspaces');
 
 const PROTOCOL = 1;
 
@@ -41,37 +39,62 @@ function appVersion(appDir) {
   try { return JSON.parse(fs.readFileSync(path.join(appDir, 'package.json'), 'utf8')).version || '0.0.0'; } catch (e) { return '0.0.0'; }
 }
 
-function sha256(s) { return crypto.createHash('sha256').update(String(s)).digest(); }
-function tokenEquals(a, b) {
-  if (!a || !b) return false;
-  return crypto.timingSafeEqual(sha256(a), sha256(b));
-}
+function sha256(s) { return crypto.createHash('sha256').update(String(s), 'utf8').digest(); }
 
 function clientIp(req) {
   return String((req.socket && req.socket.remoteAddress) || '').replace(/^::ffff:/, '');
 }
 
-function extractToken(req, url) {
+/** HTTP 仅接受 Authorization: Bearer <token>（不再接受 ?token= 或 X-Monitor-Token） */
+function extractHttpToken(req) {
   const h = String(req.headers['authorization'] || '');
   const m = /^Bearer\s+(.+)$/i.exec(h);
-  if (m) return m[1].trim();
-  if (req.headers['x-monitor-token']) return String(req.headers['x-monitor-token']).trim();
-  if (url && url.searchParams.get('token')) return String(url.searchParams.get('token'));
-  return '';
+  return m ? m[1].trim() : '';
+}
+
+/** WS 接受 Authorization: Bearer <token> 或 Sec-WebSocket-Protocol: aifarm-token.<token> */
+function extractWsToken(req) {
+  const fromHeader = extractHttpToken(req);
+  if (fromHeader) return { token: fromHeader, protocol: '' };
+  const protoHeader = String(req.headers['sec-websocket-protocol'] || '');
+  if (protoHeader) {
+    const parts = protoHeader.split(',').map(s => s.trim()).filter(Boolean);
+    for (const p of parts) {
+      if (p.startsWith('aifarm-token.') && p.length > 'aifarm-token.'.length) {
+        return { token: p.slice('aifarm-token.'.length), protocol: p };
+      }
+      if (p.startsWith('bearer.') && p.length > 'bearer.'.length) {
+        return { token: p.slice('bearer.'.length), protocol: p };
+      }
+    }
+  }
+  return { token: '', protocol: '' };
+}
+
+/** 恒定时间遍历所有令牌摘要，返回匹配身份 */
+function authenticateToken(provided, tokenEntries) {
+  if (!provided || !Array.isArray(tokenEntries) || tokenEntries.length === 0) return null;
+  const providedDigest = sha256(provided);
+  let matched = null;
+  for (const entry of tokenEntries) {
+    if (entry && Buffer.isBuffer(entry.digest) && crypto.timingSafeEqual(providedDigest, entry.digest)) {
+      matched = entry.principal;
+    }
+  }
+  return matched;
 }
 
 function sanitizeQuery(url) {
   const out = {};
   try {
     for (const [k, v] of url.searchParams.entries()) {
-      if (k === 'token') continue;
+      if (k === 'token' || k === 'viewerRole' || k === 'viewerWorkspace') continue;
       out[k] = String(v).slice(0, 120);
     }
   } catch (e) { /* ignore */ }
   return out;
 }
 
-/** 追加写 JSON 行日志（超过 5MB 轮转一份 .1） */
 class JsonLineLog {
   constructor(file) {
     this.file = file;
@@ -82,29 +105,39 @@ class JsonLineLog {
       try {
         const s = fs.statSync(this.file);
         if (s.size > 5 * 1024 * 1024) fs.renameSync(this.file, this.file + '.1');
-      } catch (e) { /* 文件不存在时忽略 */ }
+      } catch (e) { /* ignore */ }
       fs.appendFileSync(this.file, JSON.stringify(obj) + '\n', 'utf8');
     } catch (e) { /* 日志失败不影响服务 */ }
   }
 }
 
-/**
- * 创建并启动监控服务（不依赖 Electron，可被测试直接调用）。
- * options: { configPath, userDataDir, appDir, port, bind, bindList, insecure, cert, key, version, tailscaleExe, pollMs }
- */
 async function createMonitorServer(options) {
   const o = options || {};
   const appDir = o.appDir || path.join(__dirname, '..', '..');
   const loaded = monConfig.loadConfig({
     configPath: o.configPath, userDataDir: o.userDataDir, port: o.port, bind: o.bind,
-    insecure: o.insecure, cert: o.cert, key: o.key
+    insecure: o.insecure, cert: o.cert, key: o.key, allowPublicBind: o.allowPublicBind
   });
   const cfg = loaded.config;
+  const tokenEntries = loaded.tokenEntries;
+  const warnFn = typeof o.warn === 'function' ? o.warn : (msg => process.stderr.write('[WARN] ' + msg + '\n'));
+  for (const w of loaded.warnings || []) warnFn(w);
+
   if (o.pollMs) cfg.pollMs = Number(o.pollMs);
   if (o.heartbeatIntervalMs) cfg.heartbeatIntervalMs = Number(o.heartbeatIntervalMs);
   if (o.heartbeatTimeoutMs) cfg.heartbeatTimeoutMs = Number(o.heartbeatTimeoutMs);
   const tls = monConfig.loadTls(cfg, loaded.monitorDir);
   const version = o.version || appVersion(appDir);
+
+  const rawBindList = o.bindList || monConfig.resolveBind(cfg.bind);
+  const bindList = monConfig.validateBindSafety(rawBindList, {
+    insecure: o.insecure || (!tls.enabled && cfg.allowInsecureHttp),
+    allowPublicBind: o.allowPublicBind === true || cfg.allowPublicBind === true
+  });
+  const riskyBind = bindList.filter(ip => ip === '0.0.0.0' || monConfig.classifyAddress(ip) === 'other');
+  if (riskyBind.length > 0) {
+    warnFn('警告：监控服务正在监听通配或公网地址（' + riskyBind.join(', ') + '），请确认已启用防火墙与 HTTPS。');
+  }
 
   const store = new MonitorStore({
     userDataDir: loaded.userDataDir,
@@ -120,11 +153,21 @@ async function createMonitorServer(options) {
 
   const accessLog = new JsonLineLog(path.join(loaded.monitorDir, 'access.log'));
   const eventLog = new JsonLineLog(path.join(loaded.monitorDir, 'server.log'));
-  const bindList = o.bindList || monConfig.resolveBind(cfg.bind);
   store.boundAddresses = bindList.slice();
 
-  // ---------- 鉴权与限流 ----------
+  // ---------- 鉴权失败限流 & 重端点限流 ----------
   const authFails = new Map();
+  const heavyHits = new Map();
+  const heavyLimit = Number.isFinite(Number(o.heavyRateLimit)) ? Math.max(1, Number(o.heavyRateLimit)) : 60;
+
+  function pruneLimiterMap(map, windowMs) {
+    const now = Date.now();
+    for (const [k, arr] of map.entries()) {
+      const kept = arr.filter(t => now - t < windowMs);
+      if (kept.length) map.set(k, kept);
+      else map.delete(k);
+    }
+  }
   function rateLimited(ip) {
     const now = Date.now();
     const arr = (authFails.get(ip) || []).filter(t => now - t < 60000);
@@ -136,6 +179,17 @@ async function createMonitorServer(options) {
     arr.push(Date.now());
     authFails.set(ip, arr);
   }
+  function heavyRateLimited(ip) {
+    const now = Date.now();
+    const arr = (heavyHits.get(ip) || []).filter(t => now - t < 60000);
+    if (arr.length >= heavyLimit) {
+      heavyHits.set(ip, arr);
+      return true;
+    }
+    arr.push(now);
+    heavyHits.set(ip, arr);
+    return false;
+  }
 
   // ---------- WebSocket 客户端集合 ----------
   const clients = new Set();
@@ -144,24 +198,28 @@ async function createMonitorServer(options) {
   let polling = false;
   let closing = false;
 
-  function broadcast(obj) {
-    for (const conn of clients) conn.send(obj);
+  function broadcastFiltered(filterFn) {
+    for (const conn of clients) {
+      const msg = filterFn(conn.principal);
+      if (msg) conn.send(msg);
+    }
   }
 
-  function verifyWs(req, url) {
+  function verifyWs(req) {
     const ip = clientIp(req);
     const ua = String(req.headers['user-agent'] || '').slice(0, 120);
     if (rateLimited(ip)) {
       accessLog.write({ ts: Date.now(), iso: new Date().toISOString(), ip: ip, method: 'WS', path: '/ws/monitor', status: 429, auth: 'fail', ua: ua });
       return { ok: false, status: 429, body: 'Too Many Requests' };
     }
-    const token = extractToken(req, url);
-    if (!tokenEquals(token, cfg.token)) {
+    const { token, protocol } = extractWsToken(req);
+    const principal = authenticateToken(token, tokenEntries);
+    if (!principal) {
       noteAuthFail(ip);
       accessLog.write({ ts: Date.now(), iso: new Date().toISOString(), ip: ip, method: 'WS', path: '/ws/monitor', status: 401, auth: 'fail', ua: ua });
       return { ok: false, status: 401, body: 'Unauthorized' };
     }
-    return { ok: true, ip: ip };
+    return { ok: true, ip: ip, principal: principal, protocol: protocol || '' };
   }
 
   async function sendHelloAndSnapshot(conn) {
@@ -175,7 +233,7 @@ async function createMonitorServer(options) {
       heartbeatIntervalMs: cfg.heartbeatIntervalMs, heartbeatTimeoutMs: cfg.heartbeatTimeoutMs,
       pollMs: cfg.pollMs
     });
-    const snap = await store.snapshot();
+    const snap = await store.snapshot(conn.principal);
     conn.send({ type: 'snapshot', seq: ++seq, serverTime: Date.now(), data: snap });
   }
 
@@ -189,14 +247,23 @@ async function createMonitorServer(options) {
     const t = msg && msg.type;
     if (t === 'ping') conn.send({ type: 'pong', ts: Date.now(), echo: msg.ts === undefined ? null : msg.ts });
     else if (t === 'pong') { /* 仅用于刷新 lastSeen */ }
-    else if (t === 'resync') { sendHelloAndSnapshot(conn).catch(() => conn.close(1011, 'snapshot failed')); }
-    else conn.send({ type: 'error', message: '未知消息类型：' + String(t) });
+    else if (t === 'resync') {
+      if (heavyRateLimited(conn.remoteAddress || 'ws')) {
+        conn.send({ type: 'error', message: '请求过于频繁，请稍后再试' });
+        return;
+      }
+      sendHelloAndSnapshot(conn).catch(() => conn.close(1011, 'snapshot failed'));
+    } else conn.send({ type: 'error', message: '未知消息类型：' + String(t) });
   }
 
   function onWsConnection(conn, req, url, check) {
     const ip = check.ip || clientIp(req);
+    conn.principal = check.principal;
     clients.add(conn);
-    accessLog.write({ ts: Date.now(), iso: new Date().toISOString(), ip: ip, method: 'WS', path: '/ws/monitor', status: 101, auth: 'ok', ua: String(req.headers['user-agent'] || '').slice(0, 120) });
+    accessLog.write({
+      ts: Date.now(), iso: new Date().toISOString(), ip: ip, method: 'WS', path: '/ws/monitor',
+      status: 101, auth: 'ok', memberId: conn.principal.memberId, ua: String(req.headers['user-agent'] || '').slice(0, 120)
+    });
     eventLog.write({ ts: Date.now(), iso: new Date().toISOString(), level: 'info', event: 'ws_connect', ip: ip, clients: clients.size });
     conn.on('message', text => handleClientMessage(conn, text));
     conn.on('close', () => {
@@ -216,14 +283,6 @@ async function createMonitorServer(options) {
     'Pragma': 'no-cache'
   };
 
-  function sendJson(res, status, obj) {
-    if (res.headersSent || res.writableEnded) return;
-    const text = JSON.stringify(obj);
-    const buf = Buffer.from(text, 'utf8');
-    res.writeHead(status, Object.assign({}, BASE_HEADERS, { 'Content-Length': buf.length }));
-    res.end(buf);
-  }
-
   async function handleRequest(req, res) {
     const t0 = Date.now();
     const ip = clientIp(req);
@@ -231,7 +290,6 @@ async function createMonitorServer(options) {
     let url = null;
     try { url = new URL(req.url, 'http://localhost'); } catch (e) { url = null; }
     const pathname = url ? url.pathname : '';
-    // 版本化路由：/api/v1/monitor/* 与旧 /api/monitor/* 共用实现；v1 响应附带版本信息
     let routePath = pathname;
     let v1 = false;
     if (routePath.startsWith('/api/v1/monitor/')) {
@@ -273,20 +331,26 @@ async function createMonitorServer(options) {
       if (!url || !routePath.startsWith('/api/monitor/')) {
         return finish(404, { ok: false, error: '接口不存在（只读监控服务仅提供 /api/monitor/*、/api/v1/monitor/* 与 /ws/monitor）' });
       }
-      // 只读：仅允许 GET
       if (req.method !== 'GET') {
         return finish(405, { ok: false, error: '只读监控服务仅支持 GET 与 WebSocket 订阅，拒绝 ' + req.method }, { 'Allow': 'GET' });
       }
       if (rateLimited(ip)) {
         return finish(429, { ok: false, error: '鉴权失败次数过多，请稍后再试' }, { 'Retry-After': '60' });
       }
-      const token = extractToken(req, url);
-      if (!tokenEquals(token, cfg.token)) {
+      const token = extractHttpToken(req);
+      const principal = authenticateToken(token, tokenEntries);
+      if (!principal) {
         noteAuthFail(ip);
         authState = 'fail';
-        return finish(401, { ok: false, error: '未授权：缺少或错误的访问令牌（Authorization: Bearer <token>）' });
+        return finish(401, { ok: false, error: '未授权：缺少或错误的访问令牌（仅接受 Authorization: Bearer <token>）' });
       }
       authState = 'ok';
+
+      if (routePath === '/api/monitor/overview' || routePath === '/api/monitor/file' || routePath === '/api/monitor/logs') {
+        if (heavyRateLimited(ip)) {
+          return finish(429, { ok: false, error: '请求过于频繁，请稍后再试' }, { 'Retry-After': '60' });
+        }
+      }
 
       const num = (k, def) => {
         const v = q.get(k);
@@ -294,25 +358,25 @@ async function createMonitorServer(options) {
         const n = Number(v);
         return Number.isFinite(n) ? n : def;
       };
+      // 忽略客户端自报 viewerRole / viewerWorkspace，身份完全由令牌决定
       const query = {
         status: q.get('status') || '', agent: q.get('agent') || '', projectId: q.get('projectId') || '',
-        workspace: q.get('workspace') || '', viewerRole: q.get('viewerRole') || '', viewerWorkspace: q.get('viewerWorkspace') || '',
+        workspace: q.get('workspace') || '',
         q: q.get('q') || '', page: num('page', 1), pageSize: num('pageSize', undefined), sort: q.get('sort') || '',
         taskId: q.get('taskId') || '', level: q.get('level') || '', category: q.get('category') || '',
         since: q.get('since'), before: q.get('before'), limit: num('limit', undefined),
         type: q.get('type') || '', from: q.get('from'), to: q.get('to'), member: q.get('member') || ''
       };
-      // v1 响应统一附带版本信息
       const send = (st, body, extra) => finish(st, meta ? Object.assign({}, body, meta) : body, extra);
 
       if (routePath === '/api/monitor/overview') {
-        const b = await store.overview();
+        const b = await store.overview(principal);
         return send(200, Object.assign({ ok: true }, b));
       }
       if (routePath === '/api/monitor/agents') {
-        const b = await store.agents();
+        const b = await store.agents(principal);
         if (v1) {
-          const adapters = await store.adapters();
+          const adapters = await store.adapters(principal);
           const byName = {};
           for (const a of adapters) byName[a.displayName] = a;
           b.items = b.items.map(x => Object.assign({}, x, {
@@ -326,13 +390,12 @@ async function createMonitorServer(options) {
         }
         return send(200, Object.assign({ ok: true }, b));
       }
-      // v1：单个成员 / 成员能力
       const agm = /^\/api\/monitor\/agents\/([^/]+)\/capabilities$/.exec(routePath);
       if (agm && v1) {
         let id = '';
         try { id = decodeURIComponent(agm[1]); } catch (e) { id = agm[1]; }
-        const a = await store.agentById(id);
-        if (!a) return finish(404, { ok: false, error: '成员不存在：' + id });
+        const a = await store.agentById(id, principal);
+        if (!a) return finish(404, { ok: false, error: '资源不存在或无权访问' });
         return send(200, {
           ok: true, serverTime: Date.now(),
           agentId: a.agentId, displayName: a.displayName,
@@ -348,72 +411,79 @@ async function createMonitorServer(options) {
       if (agm2 && v1) {
         let id = '';
         try { id = decodeURIComponent(agm2[1]); } catch (e) { id = agm2[1]; }
-        const a = await store.agentById(id);
-        if (!a) return finish(404, { ok: false, error: '成员不存在：' + id });
+        const a = await store.agentById(id, principal);
+        if (!a) return finish(404, { ok: false, error: '资源不存在或无权访问' });
         return send(200, Object.assign({ ok: true, serverTime: Date.now() }, a));
       }
       if (routePath === '/api/monitor/tasks') {
-        const b = await store.tasks(query);
+        const b = await store.tasks(query, principal);
         return send(200, Object.assign({ ok: true }, b));
       }
       const tm = /^\/api\/monitor\/tasks\/([^/]+)$/.exec(routePath);
       if (tm) {
         let id = '';
         try { id = decodeURIComponent(tm[1]); } catch (e) { id = tm[1]; }
-        const b = await store.taskDetail(id);
-        if (!b) return finish(404, { ok: false, error: '任务不存在：' + id });
+        const b = await store.taskDetail(id, principal, q.get('projectId') || '');
+        if (!b || b.forbidden) return finish(404, { ok: false, error: '资源不存在或无权访问' });
         return send(200, Object.assign({ ok: true, serverTime: Date.now() }, b));
       }
       if (routePath === '/api/monitor/logs') {
-        const b = await store.logs(query);
+        const b = await store.logs(query, principal);
         return send(200, Object.assign({ ok: true }, b));
       }
       if (routePath === '/api/monitor/history') {
-        const b = await store.history(query);
+        const b = await store.history(query, principal);
         return send(200, Object.assign({ ok: true }, b));
       }
       if (routePath === '/api/monitor/system') {
-        const b = await store.system();
+        const b = await store.system(principal);
         return send(200, Object.assign({ ok: true }, b));
       }
       if (routePath === '/api/monitor/results') {
-        const b = await store.results(query);
+        const b = await store.results(query, principal);
         return send(200, Object.assign({ ok: true }, b));
       }
       if (routePath === '/api/monitor/usage') {
-        return send(200, Object.assign({ ok: true, serverTime: Date.now() }, store.monthlyUsage()));
+        return send(200, Object.assign({ ok: true, serverTime: Date.now() }, store.monthlyUsage(principal)));
       }
       if (routePath === '/api/monitor/file') {
-        const r = store.filePreview(q.get('projectId') || '', q.get('rel') || '');
+        const r = store.filePreview(q.get('projectId') || '', q.get('rel') || '', principal);
         return send(r.status, r.body);
       }
       return finish(404, { ok: false, error: '接口不存在：' + routePath });
     } catch (err) {
       eventLog.write({ ts: Date.now(), iso: new Date().toISOString(), level: 'error', event: 'request_error', path: pathname, error: String(err && err.stack || err) });
-      return finish(500, { ok: false, error: '服务内部错误：' + String(err && err.message || err) });
+      // 500 响应不回传内部错误细节
+      return finish(500, { ok: false, error: '服务内部错误' });
     }
   }
 
-  // ---------- 轮询与推送 ----------
-  function metaOf(snap, hash) {
+  // ---------- 轮询与按身份过滤推送 ----------
+  function metaOf(snap, hash, coreMembers) {
     const agents = new Map();
+    const agentWorkspaces = new Map();
     for (const a of snap.agents) {
       const c = Object.assign({}, a);
       delete c.currentTask;
       agents.set(a.name, JSON.stringify(c));
+      const rawM = (coreMembers && coreMembers[a.name]) || {};
+      agentWorkspaces.set(a.name, rawM.workspace || '');
     }
     const tasks = new Map();
+    const taskWorkspaces = new Map();
     for (const t of snap.tasks.items) {
       const c = Object.assign({}, t);
       delete c.elapsedSec;
-      tasks.set(t.id, JSON.stringify(c));
+      const tk = `${t.projectId || ''}::${t.id}`;
+      tasks.set(tk, JSON.stringify(c));
+      taskWorkspaces.set(tk, { id: t.id, projectId: t.projectId || '', workspace: t.workspace || 'shared' });
     }
     const o = snap.overview;
     const overviewHash = JSON.stringify({
       farm: o.farm, dispatch: { running: o.dispatch.running, source: o.dispatch.source, heartbeatAt: o.dispatch.heartbeatAt },
       agents: o.agents, tasks: o.tasks, dataUpdatedAt: o.dataUpdatedAt, stale: o.stale
     });
-    return { hash: hash, agents: agents, tasks: tasks, overviewHash: overviewHash };
+    return { hash: hash, agents: agents, agentWorkspaces: agentWorkspaces, tasks: tasks, taskWorkspaces: taskWorkspaces, overviewHash: overviewHash };
   }
 
   async function pollOnce() {
@@ -421,57 +491,117 @@ async function createMonitorServer(options) {
     polling = true;
     try {
       const snap = await store.snapshot();
+      const coreSt = store._readCore();
       const hash = MonitorStore.fingerprintOf(snap);
       if (!lastState) {
-        const meta = metaOf(snap, hash);
+        const meta = metaOf(snap, hash, coreSt.members);
         meta.logCursor = store.logCursorNow();
         meta.systemAt = Date.now();
         meta.sysKey = sysKeyOf(snap);
         lastState = meta;
         return;
       }
-      // 1) 新日志（增量）
+
+      // 1) 新日志（按各连接身份与 projectId+taskId 过滤）
       if (clients.size) {
         const fresh = store.logsAfter(lastState.logCursor, 200);
+        const taskIndex = store._buildTaskWsIndex(coreSt);
         for (const e of fresh) {
-          broadcast({ type: 'event', event: 'log', ts: Date.now(), data: e });
+          broadcastFiltered(principal =>
+            store._canAccessEntry(e, taskIndex, principal)
+              ? { type: 'event', event: 'log', ts: Date.now(), data: e }
+              : null
+          );
           lastState.logCursor = { ts: e.ts, id: e.id };
         }
       } else {
         lastState.logCursor = store.logCursorNow();
       }
-      // 2) 状态变更
+
+      // 2) 状态变更（按连接身份过滤）
       if (hash !== lastState.hash) {
-        const meta = metaOf(snap, hash);
-        if (meta.overviewHash !== lastState.overviewHash) {
-          broadcast({ type: 'event', event: 'overview', ts: Date.now(), data: snap.overview });
+        const meta = metaOf(snap, hash, coreSt.members);
+        const overviewCache = new Map();
+        const agentsCache = new Map();
+        const getScoped = async (cache, p, fn) => {
+          const key = (p && p.accessRole === 'admin') ? 'admin' : `${(p && p.accessRole) || 'member'}:${(p && p.workspace) || 'shared'}`;
+          if (!cache.has(key)) cache.set(key, await fn());
+          return cache.get(key);
+        };
+
+        if (meta.overviewHash !== lastState.overviewHash && clients.size) {
+          for (const conn of clients) {
+            const ov = await getScoped(overviewCache, conn.principal, () => store.overview(conn.principal));
+            conn.send({ type: 'event', event: 'overview', ts: Date.now(), data: ov });
+          }
         }
         for (const [name, h] of meta.agents) {
-          if (lastState.agents.get(name) !== h) {
-            const a = snap.agents.find(x => x.name === name);
-            broadcast({ type: 'event', event: 'agent', action: lastState.agents.has(name) ? 'updated' : 'created', ts: Date.now(), data: a || { name: name } });
+          if (lastState.agents.get(name) !== h && clients.size) {
+            const action = lastState.agents.has(name) ? 'updated' : 'created';
+            for (const conn of clients) {
+              const agList = await getScoped(agentsCache, conn.principal, () => store.agents(conn.principal));
+              const a = agList.items.find(x => x.name === name);
+              if (!a && conn.principal && conn.principal.accessRole !== 'admin') continue;
+              conn.send({ type: 'event', event: 'agent', action, ts: Date.now(), data: a || { name } });
+            }
           }
         }
         for (const name of lastState.agents.keys()) {
-          if (!meta.agents.has(name)) broadcast({ type: 'event', event: 'agent', action: 'deleted', ts: Date.now(), data: { name: name } });
-        }
-        for (const [id, h] of meta.tasks) {
-          if (lastState.tasks.get(id) !== h) {
-            const t = snap.tasks.items.find(x => x.id === id);
-            broadcast({ type: 'event', event: 'task', action: lastState.tasks.has(id) ? 'updated' : 'created', ts: Date.now(), data: t || { id: id, changed: true } });
+          if (!meta.agents.has(name)) {
+            const prevWs = lastState.agentWorkspaces ? lastState.agentWorkspaces.get(name) : '';
+            broadcastFiltered(principal => {
+              if (principal && principal.accessRole !== 'admin' && prevWs && !workspacesMod.canAccessWorkspace(principal, prevWs)) {
+                return null;
+              }
+              return { type: 'event', event: 'agent', action: 'deleted', ts: Date.now(), data: { name } };
+            });
           }
         }
-        for (const id of lastState.tasks.keys()) {
-          if (!meta.tasks.has(id)) broadcast({ type: 'event', event: 'task', action: 'deleted', ts: Date.now(), data: { id: id } });
+        for (const [tk, h] of meta.tasks) {
+          if (lastState.tasks.get(tk) !== h) {
+            const info = meta.taskWorkspaces.get(tk) || {};
+            const t = snap.tasks.items.find(x => `${x.projectId || ''}::${x.id}` === tk);
+            const action = lastState.tasks.has(tk) ? 'updated' : 'created';
+            broadcastFiltered(principal => {
+              if (principal && principal.accessRole !== 'admin' && t && !workspacesMod.canAccessWorkspace(principal, t.workspace)) {
+                return null;
+              }
+              return { type: 'event', event: 'task', action, ts: Date.now(), data: t || { id: info.id, projectId: info.projectId, changed: true } };
+            });
+          }
         }
-        lastState = Object.assign(lastState, { hash: hash, agents: meta.agents, tasks: meta.tasks, overviewHash: meta.overviewHash });
+        for (const tk of lastState.tasks.keys()) {
+          if (!meta.tasks.has(tk)) {
+            const prev = lastState.taskWorkspaces ? lastState.taskWorkspaces.get(tk) : null;
+            const prevWs = prev && typeof prev === 'object' ? prev.workspace : '';
+            broadcastFiltered(principal => {
+              if (principal && principal.accessRole !== 'admin') {
+                if (!prevWs || !workspacesMod.canAccessWorkspace(principal, prevWs)) return null;
+              }
+              return {
+                type: 'event', event: 'task', action: 'deleted', ts: Date.now(),
+                data: prev && typeof prev === 'object' ? { id: prev.id, projectId: prev.projectId } : { id: tk }
+              };
+            });
+          }
+        }
+        lastState = Object.assign(lastState, { hash: hash, agents: meta.agents, agentWorkspaces: meta.agentWorkspaces, tasks: meta.tasks, taskWorkspaces: meta.taskWorkspaces, overviewHash: meta.overviewHash });
       }
-      // 3) 系统健康事件（每 10 秒或关键状态变化）
+
+      // 3) 系统健康事件
       const sk = sysKeyOf(snap);
       if (Date.now() - lastState.systemAt >= 10000 || sk !== lastState.sysKey) {
         lastState.systemAt = Date.now();
         lastState.sysKey = sk;
-        broadcast({ type: 'event', event: 'system', ts: Date.now(), data: snap.system });
+        if (clients.size) {
+          const sysCache = new Map();
+          for (const conn of clients) {
+            const p = conn.principal;
+            const key = (p && p.accessRole === 'admin') ? 'admin' : `${(p && p.accessRole) || 'member'}:${(p && p.workspace) || 'shared'}`;
+            if (!sysCache.has(key)) sysCache.set(key, await store.system(p));
+            conn.send({ type: 'event', event: 'system', ts: Date.now(), data: sysCache.get(key) });
+          }
+        }
       }
     } catch (err) {
       eventLog.write({ ts: Date.now(), iso: new Date().toISOString(), level: 'error', event: 'poll_error', error: String(err && err.message || err) });
@@ -507,7 +637,13 @@ async function createMonitorServer(options) {
       : http.createServer(handleRequest);
     srv.keepAliveTimeout = 30000;
     srv.headersTimeout = 35000;
-    attachWebSocket(srv, { path: '/ws/monitor', verify: verifyWs, onConnection: onWsConnection });
+    attachWebSocket(srv, {
+      path: '/ws/monitor',
+      maxClients: o.maxWsClients,
+      maxBufferedBytes: o.maxWsBufferedBytes,
+      verify: verifyWs,
+      onConnection: onWsConnection
+    });
     try {
       await listen(srv, cfg.port, host);
     } catch (err) {
@@ -518,7 +654,7 @@ async function createMonitorServer(options) {
         throw e;
       }
       if (err && err.code === 'EADDRNOTAVAIL') {
-        const e = new Error('无法监听地址 ' + host + '（该地址不属于本机，请检查 config.json 的 bind 配置或关闭 Tailscale 后重试）');
+        const e = new Error('无法监听地址 ' + host + '（该地址不属于本机，请检查 config.json 的 bind 配置）');
         e.code = 'EADDRNOTAVAIL';
         throw e;
       }
@@ -537,13 +673,18 @@ async function createMonitorServer(options) {
   eventLog.write({
     ts: Date.now(), iso: new Date().toISOString(), level: 'info', event: 'start', version: version,
     tls: tls.enabled, addresses: addresses.map(a => a.url), dataDir: store.dataDir,
-    config: loaded.configPath, created: loaded.created
+    config: loaded.configPath, created: loaded.created, tokenCount: tokenEntries.length
   });
 
-  // 首次状态初始化（同步完成后再开始定时轮询）
   await pollOnce();
   const pollTimer = setInterval(() => { pollOnce(); }, Math.max(200, Number(cfg.pollMs) || 1000));
   if (pollTimer.unref) pollTimer.unref();
+
+  const pruneTimer = setInterval(() => {
+    pruneLimiterMap(authFails, 60000);
+    pruneLimiterMap(heavyHits, 60000);
+  }, 60000);
+  if (pruneTimer.unref) pruneTimer.unref();
 
   const hbTimer = setInterval(() => {
     const now = Date.now();
@@ -563,6 +704,7 @@ async function createMonitorServer(options) {
     if (closing) return;
     closing = true;
     clearInterval(pollTimer);
+    clearInterval(pruneTimer);
     clearInterval(hbTimer);
     for (const conn of Array.from(clients)) conn.close(1001, 'server shutting down');
     await Promise.all(servers.map(s => new Promise(resolve => {
@@ -590,7 +732,7 @@ async function createMonitorServer(options) {
     accessLog: accessLog,
     eventLog: eventLog,
     clients: clients,
-    broadcast: broadcast,
+    broadcast: msg => broadcastFiltered(() => msg),
     pollOnce: pollOnce,
     close: close
   };
@@ -602,6 +744,7 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--insecure') { out.insecure = true; continue; }
+    if (a === '--allow-public-bind') { out.allowPublicBind = true; continue; }
     if (a === '--init') { out.init = true; continue; }
     if (a === '--print-token') { out.printToken = true; continue; }
     if (a === '--help' || a === '-h') { out.help = true; continue; }
@@ -626,10 +769,11 @@ const HELP = [
   '  --app-dir <dir>        调度台程序目录（用于读取版本号与默认成员配置）',
   '  --port <n>             监听端口（覆盖配置）',
   '  --bind <ip,ip|auto>    监听地址（默认 auto：回环 + Tailscale + 局域网私有地址）',
+  '  --allow-public-bind    确认允许绑定 0.0.0.0 或公网地址',
   '  --cert <pem> --key <pem>  指定 TLS 证书与私钥（覆盖配置）',
-  '  --insecure             仅本机调试：关闭 TLS，使用明文 HTTP（会显著告警）',
-  '  --init                 只初始化配置并打印令牌与证书状态，不启动服务',
-  '  --print-token          只打印访问令牌',
+  '  --insecure             仅本机调试：关闭 TLS 并强制仅绑定 127.0.0.1',
+  '  --init                 只初始化配置并显示证书状态，不启动服务',
+  '  --print-token          显式打印主访问令牌',
   '  --help                 显示本帮助',
   ''
 ].join('\n');
@@ -641,7 +785,12 @@ async function main() {
 
   if (args.printToken) {
     const loaded = monConfig.loadConfig({ configPath: args.config, userDataDir: args.userDataDir });
-    process.stdout.write(loaded.config.token + '\n');
+    const adminEntry = (loaded.tokenEntries || []).find(e => e.principal && e.principal.accessRole === 'admin');
+    if (!adminEntry) {
+      process.stderr.write('未找到 admin 令牌（--print-token 拒绝打印普通成员令牌）\n');
+      return 1;
+    }
+    process.stdout.write(adminEntry.token + '\n');
     return 0;
   }
   if (args.init) {
@@ -654,7 +803,7 @@ async function main() {
     process.stdout.write([
       '配置文件：' + loaded.configPath + (loaded.created ? '（已新建）' : '（已存在）'),
       '数据目录：' + loaded.dataDir,
-      '访问令牌：' + loaded.config.token,
+      '令牌数量：' + loaded.tokenEntries.length + '（查看主令牌请显式使用 --print-token）',
       'TLS 证书：' + tlsInfo,
       ''
     ].join('\n'));
@@ -665,7 +814,8 @@ async function main() {
   try {
     srv = await createMonitorServer({
       configPath: args.config, userDataDir: args.userDataDir, appDir: args.appDir,
-      port: args.port, bind: args.bind, insecure: args.insecure, cert: args.cert, key: args.key
+      port: args.port, bind: args.bind, insecure: args.insecure, cert: args.cert, key: args.key,
+      allowPublicBind: args.allowPublicBind
     });
   } catch (e) {
     process.stderr.write('\n[启动失败] ' + String(e && e.message || e) + '\n\n');
@@ -674,19 +824,19 @@ async function main() {
 
   const lines = [];
   lines.push('AI Farm Monitor 只读监控服务 v' + srv.version + ' 已启动');
-  lines.push('  配置文件：' + srv.configPath + (srv.config._created ? '' : ''));
+  lines.push('  配置文件：' + srv.configPath);
   lines.push('  数据目录：' + srv.dataDir);
   if (srv.tls.enabled) {
     lines.push('  传输安全：HTTPS / WSS（TLS 已启用）');
     lines.push('  证书指纹：SHA-256 ' + srv.tls.fingerprint256 + '（有效期至 ' + srv.tls.validTo + '）');
   } else {
-    lines.push('  !! 警告：当前为明文 HTTP / WS（仅限本机调试，切勿在 Tailscale / 局域网跨设备使用）!!');
+    lines.push('  !! 警告：当前为明文 HTTP / WS（强制仅限 127.0.0.1 本机调试）!!');
   }
   for (const a of srv.addresses) {
     lines.push('  监听地址：' + a.url + '   WebSocket：' + a.ws);
   }
-  lines.push('  访问令牌：' + srv.token);
-  lines.push('  接口清单：GET /api/monitor/{overview,agents,tasks,tasks/{id},logs,history,system,results,file}  ·  WS /ws/monitor');
+  lines.push('  鉴权方式：Authorization: Bearer <token>（WS 支持 Bearer 或 Sec-WebSocket-Protocol）');
+  lines.push('  接口清单：GET /api/monitor/{overview,agents,tasks,tasks/{id},logs,history,system,results,file,usage}  ·  WS /ws/monitor');
   lines.push('  只读模式：仅接受 GET 与 WebSocket 订阅；其它方法返回 405');
   lines.push('  按 Ctrl+C 停止服务');
   process.stdout.write('\n' + lines.join('\n') + '\n\n');

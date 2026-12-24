@@ -63,7 +63,7 @@ class TaskExecutor {
   async runOnce() {
     if (this.stopping) return false;
     const claimedResp = await this.client.claim({
-      workerId: this.config.workerId,
+      workerId: this.config.workerId || undefined,
       leaseMs: this.config.leaseMs,
       workspace: this.config.workspace || undefined
     });
@@ -75,48 +75,64 @@ class TaskExecutor {
 
     this.stats.claimed += 1;
     const leaseToken = task.leaseToken;
+    const effectiveWorkerId = this.config.workerId || task.workerId || '';
     const abortCtrl = new AbortController();
-    this.current = { taskId: task.id, leaseToken, abortCtrl, finished: false };
+    const runCtx = { taskId: task.id, leaseToken, abortCtrl, finished: false, leaseLost: false };
+    this.current = runCtx;
 
     let hbTimer = null;
     try {
       await this.client.start(task.id, {
-        workerId: this.config.workerId,
+        workerId: effectiveWorkerId || undefined,
         leaseToken,
         leaseMs: this.config.leaseMs
       });
 
       hbTimer = setInterval(() => {
-        if (!this.current || this.current.finished) return;
+        if (runCtx.finished || runCtx.leaseLost) return;
         this.client.heartbeat(task.id, {
-          workerId: this.config.workerId,
+          workerId: effectiveWorkerId || undefined,
           leaseToken,
           leaseMs: this.config.leaseMs
         }).catch(err => {
-          this._logErrorDedup('hb:' + task.id + ':' + (err.status || err.message),
+          const st = err && err.status;
+          if (st === 409 || st === 404 || st === 401 || st === 403) {
+            runCtx.leaseLost = true;
+            try { runCtx.abortCtrl.abort(); } catch (e) { /* ignore */ }
+            if (hbTimer) { clearInterval(hbTimer); hbTimer = null; }
+            this._logErrorDedup('hb-lost:' + task.id,
+              `任务 ${task.id} 租约已失效、被取消或鉴权失败（${st}），已中止执行`);
+            return;
+          }
+          this._logErrorDedup('hb:' + task.id + ':' + (st || err.message),
             `任务 ${task.id} 心跳续租失败：${err.message}`);
         });
       }, this.config.heartbeatMs);
       if (hbTimer.unref) hbTimer.unref();
 
       const out = await this.handler(task, {
-        workerId: this.config.workerId,
-        signal: abortCtrl.signal,
+        workerId: effectiveWorkerId,
+        signal: runCtx.abortCtrl.signal,
         logger: this.logger
       });
+
+      if (runCtx.leaseLost) {
+        this.stats.failed += 1;
+        return true;
+      }
 
       const isIdempotent = !!(task.payload && task.payload.idempotent === true);
       if (this.stopping) {
         if (isIdempotent) {
           await this.client.release(task.id, {
-            workerId: this.config.workerId,
+            workerId: effectiveWorkerId || undefined,
             leaseToken,
             reason: 'executor_shutdown'
           });
           this.stats.released += 1;
         } else {
           await this.client.reportResult(task.id, {
-            workerId: this.config.workerId,
+            workerId: effectiveWorkerId || undefined,
             leaseToken,
             status: 'failed',
             error: 'executor_shutdown'
@@ -125,7 +141,7 @@ class TaskExecutor {
         }
       } else {
         await this.client.reportResult(task.id, {
-          workerId: this.config.workerId,
+          workerId: effectiveWorkerId || undefined,
           leaseToken,
           status: 'done',
           result: out && out.result !== undefined ? out.result : out,
@@ -136,19 +152,23 @@ class TaskExecutor {
       }
       return true;
     } catch (err) {
+      if (runCtx.leaseLost) {
+        this.stats.failed += 1;
+        return true;
+      }
       const isIdempotent = !!(task.payload && task.payload.idempotent === true);
       const reason = this.stopping ? 'executor_shutdown' : String((err && err.message) || err).slice(0, 500);
       try {
         if (this.stopping && isIdempotent) {
           await this.client.release(task.id, {
-            workerId: this.config.workerId,
+            workerId: effectiveWorkerId || undefined,
             leaseToken,
             reason: 'executor_shutdown'
           });
           this.stats.released += 1;
         } else {
           await this.client.reportResult(task.id, {
-            workerId: this.config.workerId,
+            workerId: effectiveWorkerId || undefined,
             leaseToken,
             status: 'failed',
             error: reason
@@ -161,8 +181,8 @@ class TaskExecutor {
       return true;
     } finally {
       if (hbTimer) clearInterval(hbTimer);
-      if (this.current) this.current.finished = true;
-      this.current = null;
+      runCtx.finished = true;
+      if (this.current === runCtx) this.current = null;
     }
   }
 

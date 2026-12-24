@@ -10,9 +10,12 @@
 
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 
 const { TASK } = require('./config');
 const { applyPatch } = require('./tasks');
+const { sanitizeFileSegment } = require('./net-guard');
+const bridge = require('./bridge');
 
 /** 审核状态 */
 const REVIEW = {
@@ -29,8 +32,27 @@ function importResult(project, task, memberName, content, outputPath, baseDir) {
   const handoffDir = path.resolve(baseDir, project.handoffDir);
   try {
     if (!fs.existsSync(handoffDir)) fs.mkdirSync(handoffDir, { recursive: true });
-    const fname = task.id + '_' + memberName + '_result_' + Date.now() + '.md';
-    fs.writeFileSync(path.join(handoffDir, fname), content || '', 'utf8');
+    const safeTaskId = sanitizeFileSegment(task && task.id, 'task');
+    const safeMember = sanitizeFileSegment(memberName, 'member');
+    let fname = `${safeTaskId}_${safeMember}_result_${Date.now()}.md`;
+    let fullPath = path.resolve(handoffDir, fname);
+    if (!bridge.isWithinRealRoots(fullPath, [handoffDir])) {
+      return { ok: false, error: '结果文件路径越界或包含符号链接，已拒绝写入' };
+    }
+    try {
+      fs.writeFileSync(fullPath, content || '', { encoding: 'utf8', flag: 'wx' });
+    } catch (e) {
+      if (e && e.code === 'EEXIST') {
+        fname = `${safeTaskId}_${safeMember}_result_${Date.now()}_${crypto.randomBytes(2).toString('hex')}.md`;
+        fullPath = path.resolve(handoffDir, fname);
+        if (!bridge.isWithinRealRoots(fullPath, [handoffDir])) {
+          return { ok: false, error: '结果文件路径越界或包含符号链接，已拒绝写入' };
+        }
+        fs.writeFileSync(fullPath, content || '', { encoding: 'utf8', flag: 'wx' });
+      } else {
+        throw e;
+      }
+    }
     applyPatch(task, {
       output: outputPath || '',
       status: TASK.CONFIRM,

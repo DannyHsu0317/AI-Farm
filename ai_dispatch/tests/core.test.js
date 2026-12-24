@@ -46,10 +46,10 @@ ok('模板含结果路径字段', 'output' in tpl);
 ok('模板含审核状态字段', 'review' in tpl);
 
 console.log('--- 任务：提示词含全部要求字段 ---');
-const task = {id:'T-001',device:'EQ-001',title:'拆分',owner:'GPT',input:['a.pdf'],expect:'分册',basis:'第3页'};
-const pr = {name:'项目X', standards:['UL','NFPA']};
+const task = {id:'T-001',device:'ITEM-001',title:'拆分',owner:'GPT',input:['a.pdf'],expect:'分册',basis:'第3页'};
+const pr = {name:'项目X', standards:['SPEC-A','SPEC-B']};
 const p = tasks.buildPrompt(task,'GPT',pr);
-['设备编号','EQ-001','预期交付物','分册','输入文件','a.pdf','依据要求','第3页','UL','NFPA','只读','输出目录']
+['设备编号','ITEM-001','预期交付物','分册','输入文件','a.pdf','依据要求','第3页','SPEC-A','SPEC-B','只读','输出目录']
   .forEach(k=>ok('提示词含「'+k+'」', p.indexOf(k)>=0));
 
 console.log('--- 结果：审核流转 ---');
@@ -170,15 +170,15 @@ ok('Meta Muse 网页入口为 https', mm.connection.url === 'https://muse.ai' &&
 ok('Meta Muse 有适合/不适合规则', mm.suitableFor.length >= 5 && mm.notSuitableFor.length >= 4);
 const nm = config.normalizeMember({
   name: 'Meta Muse', id: 'meta_muse', type: '外部 AI Agent', capabilities: ['浏览器', '日程'],
-  suitableFor: ['网页调研'], notSuitableFor: ['PLC'],
+  suitableFor: ['网页调研'], notSuitableFor: ['底层硬件控制'],
   connection: { mode: 'manual', url: 'https://muse.ai' }
 }, 'Meta Muse');
 ok('标准化保留 id', nm.id === 'meta_muse');
 ok('标准化保留能力标签', nm.capabilities.join(',') === '浏览器,日程');
-ok('标准化保留分配规则', nm.suitableFor[0] === '网页调研' && nm.notSuitableFor[0] === 'PLC');
+ok('标准化保留分配规则', nm.suitableFor[0] === '网页调研' && nm.notSuitableFor[0] === '底层硬件控制');
 const nmFlat = config.denormalizeMember(nm);
 ok('扁平结构保留 id/能力/规则',
-  nmFlat.id === 'meta_muse' && nmFlat.capabilities.length === 2 && nmFlat.notSuitableFor[0] === 'PLC');
+  nmFlat.id === 'meta_muse' && nmFlat.capabilities.length === 2 && nmFlat.notSuitableFor[0] === '底层硬件控制');
 const nmBack = config.normalizeMember(nmFlat, 'Meta Muse');
 ok('往返后 id/能力/规则不丢失',
   nmBack.id === 'meta_muse' && nmBack.capabilities.length === 2 && nmBack.suitableFor[0] === '网页调研');
@@ -208,7 +208,7 @@ ok('成员视图含能力标签', mv.capabilities.length === 5);
 ok('成员视图含已完成数量与最近执行', mv.completedCount === 2 && mv.lastRunAt === 123456);
 ok('成员视图含展示状态（未连接）', mv.agentState === '未连接', mv.agentState);
 ok('成员视图含网页入口', mv.webUrl === 'https://muse.ai');
-ok('成员视图含分配规则', mv.notSuitableFor.indexOf('PLC') >= 0);
+ok('成员视图含分配规则', mv.notSuitableFor.indexOf('底层硬件控制') >= 0);
 
 console.log('--- 任务记录：派发/结束/失败原因/授权记录 ---');
 const tpl2 = tasks.taskTemplate('T-020', 'Meta Muse');
@@ -326,8 +326,8 @@ const renamed = config.upgradeMembers({ 'NewName': config.normalizeMember({ name
 ok('改名后的默认成员旧名不被补回', !renamed['DefaultA'] && renamed['NewName'] && renamed['DefaultB']);
 try { fs.unlinkSync(tombFile); } catch (e) {}
 
-ok('分配规则命中不适合关键词', members.assignmentRuleHit({ notSuitableFor: ['PLC 程序调试', '本地源码修改'] }, '请修改 PLC 程序调试步骤') === 'PLC 程序调试');
-ok('分配规则不误伤合适任务', members.assignmentRuleHit({ notSuitableFor: ['PLC 程序调试'] }, '整理供应商报价并比价') === '');
+ok('分配规则命中不适合关键词', members.assignmentRuleHit({ notSuitableFor: ['硬件控制调试', '本地源码修改'] }, '请修改 硬件控制调试步骤') === '硬件控制调试');
+ok('分配规则不误伤合适任务', members.assignmentRuleHit({ notSuitableFor: ['硬件控制调试'] }, '整理供应商报价并比价') === '');
 ok('无分配规则的成员不拦截', members.assignmentRuleHit({}, '任意任务') === '');
 
 const validProv = modelsMod.validateProvider({
@@ -337,9 +337,160 @@ const validProv = modelsMod.validateProvider({
 });
 ok('自定义模型服务商合法配置通过校验', validProv.ok === true, JSON.stringify(validProv.errors));
 ok('拒绝远程明文 http 接口', modelsMod.validateProvider({ id: 'x1', name: 'X', baseUrl: 'http://api.example.com/v1', defaultModel: 'm' }).ok === false);
-ok('允许本机 localhost http 接口', modelsMod.validateProvider({ id: 'x2', name: 'X', baseUrl: 'http://127.0.0.1:11434/v1', defaultModel: 'm' }).ok === true);
+ok('本机 localhost http 接口未开启 allowLocalHttp 时被拒', modelsMod.validateProvider({ id: 'x2a', name: 'X', baseUrl: 'http://127.0.0.1:11434/v1', defaultModel: 'm' }).ok === false);
+ok('允许显式开启 allowLocalHttp 的本机 http 接口', modelsMod.validateProvider({ id: 'x2b', name: 'X', baseUrl: 'http://127.0.0.1:11434/v1', defaultModel: 'm', allowLocalHttp: true }).ok === true);
 ok('apiKeyEnv 误填密钥被拒绝且不回显密钥', modelsMod.validateProvider({ id: 'x3', name: 'X', baseUrl: 'https://a.example.com/v1', defaultModel: 'm', apiKeyEnv: 'sk-abc123secretvalue' }).errors.join(';').indexOf('环境变量名') >= 0);
 ok('服务商 ID 格式受校验', modelsMod.validateProvider({ id: 'Bad ID!', name: 'X', baseUrl: 'https://a.example.com/v1', defaultModel: 'm' }).ok === false);
+
+// net-guard 回归：userinfo / fragment / 私网 / 元数据 / 任意环境变量
+const netGuard = require('../src/core/net-guard');
+ok('net-guard 拒绝 userinfo URL', !netGuard.validateApiUrl('https://user:pass@api.example.com/v1').ok);
+ok('net-guard 拒绝 fragment URL', !netGuard.validateApiUrl('https://api.example.com/v1#frag').ok);
+ok('net-guard 拒绝云元数据地址', !netGuard.validateApiUrl('https://169.254.169.254/latest/meta-data').ok);
+ok('net-guard 拒绝私网 HTTPS 地址', !netGuard.validateApiUrl('https://10.0.0.5/v1').ok && !netGuard.validateApiUrl('https://192.168.1.2/v1').ok);
+ok('net-guard 拒绝尾点元数据/本机与 NAT64 映射私网',
+  !netGuard.validateApiUrl('https://localhost./v1').ok &&
+  !netGuard.validateApiUrl('https://metadata.google.internal./computeMetadata/v1').ok &&
+  !netGuard.validateApiUrl('https://[64:ff9b::10.0.0.1]/v1').ok);
+ok('net-guard 拒绝 6to4 / IPv4-compatible / Teredo 私网映射（api 与 web 同口径）',
+  !netGuard.validateApiUrl('https://[2002:0a00:0001::1]/v1').ok &&
+  !netGuard.validateApiUrl('https://[::10.0.0.1]/v1').ok &&
+  !netGuard.validateApiUrl('https://[2001:0000:4136:e378:8000:63bf:f5ff:fffe]/v1').ok &&
+  !netGuard.validateExternalHttpsUrl('https://[2002:0a00:0001::1]/').ok &&
+  !netGuard.validateExternalHttpsUrl('https://[::10.0.0.1]/').ok &&
+  !netGuard.validateExternalHttpsUrl('https://[2001:0000:4136:e378:8000:63bf:f5ff:fffe]/').ok);
+ok('net-guard 绑定官方服务商域名，拒绝恶意域名复用官方密钥',
+  !netGuard.validateProviderHost('https://evil.example.com/v1', 'openai', 'OPENAI_API_KEY').ok &&
+  !netGuard.validateProviderHost('https://evil.example.com/v1', 'custom_proxy', 'OPENAI_API_KEY').ok &&
+  netGuard.validateProviderHost('https://api.openai.com/v1', 'openai', 'OPENAI_API_KEY').ok &&
+  netGuard.validateProviderHost('https://evil.example.com/v1', 'openai', 'OPENAI_API_KEY', { allowCustomHost: true }).ok);
+const aiMod = require('../src/core/ai');
+ok('ai.isAllowedUrl 本机 http 默认拒绝，需显式 allowLocalHttp opt-in',
+  !aiMod.isAllowedUrl('http://127.0.0.1:11434/v1') &&
+  aiMod.isAllowedUrl('http://127.0.0.1:11434/v1', { allowLocalHttp: true, requireLocalOptIn: true }));
+ok('importBundle 拒绝 outputDir=. 并标记 hostChanged，升级记录缺失 workspace 迁移', (() => {
+  const vb = config.validateBundle({
+    format: 'ai-dispatch-bundle',
+    members: [],
+    projects: [{ id: 'pd', name: 'PD', root: 'projects/PD', outputDir: '.' }]
+  });
+  const impHost = config.importBundle({
+    format: 'ai-dispatch-bundle',
+    members: [{ name: 'M1', connection: { mode: 'api', url: 'https://other.example.com/v1' } }],
+    projects: []
+  }, { members: { M1: config.normalizeMember({ name: 'M1', connection: { mode: 'api', url: 'https://api.example.com/v1' } }, 'M1') }, projects: { projects: [] }, mcp: { capabilities: [] } }, 'replace');
+  const upMig = config.upgradeMembers({ Legacy: { name: 'Legacy', duty: 'old' } }, { Legacy: { name: 'Legacy', workspace: 'engineering' } }, []);
+  let badWsThrew = false;
+  try { config.upgradeMembers({ Bad: { name: 'Bad', workspace: 'nope' } }, {}, []); } catch (e) { badWsThrew = /workspace/.test(e.message); }
+  return vb.ok === false &&
+    impHost.sensitiveDiff.some(d => d.kind === 'member.url' && d.hostChanged === true) &&
+    Array.isArray(upMig._migratedWorkspaces) && upMig._migratedWorkspaces.some(x => x.name === 'Legacy' && x.to === 'engineering') &&
+    badWsThrew;
+})());
+ok('loadMembers 保留原始 workspace：缺失/空串记录迁移、大小写归一、非法非空抛错', (() => {
+  const wsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-farm-load-ws-'));
+  const f1 = path.join(wsDir, 'm1.json');
+  fs.writeFileSync(f1, JSON.stringify({
+    MissWs: { name: 'MissWs' },
+    EmptyWs: { name: 'EmptyWs', workspace: '   ' },
+    CaseWs: { name: 'CaseWs', workspace: ' ENGINEERING ' }
+  }), 'utf8');
+  const loaded1 = config.loadMembers(f1, { MissWs: { name: 'MissWs', workspace: 'accounting' } });
+  const migs = loaded1._migratedWorkspaces || [];
+  const f2 = path.join(wsDir, 'm2.json');
+  fs.writeFileSync(f2, JSON.stringify({ BadWs: { name: 'BadWs', workspace: 'bogus' } }), 'utf8');
+  let threwWithDef = false;
+  try { config.loadMembers(f2, { BadWs: { name: 'BadWs' } }); } catch (e) { threwWithDef = /workspace/.test(e.message); }
+  let threwNoDef = false;
+  try { config.loadMembers(f2); } catch (e) { threwNoDef = /workspace/.test(e.message); }
+  try { fs.rmSync(wsDir, { recursive: true, force: true }); } catch (e) {}
+  return loaded1.MissWs.workspace === 'accounting' &&
+    loaded1.EmptyWs.workspace === 'shared' &&
+    loaded1.CaseWs.workspace === 'engineering' &&
+    migs.some(x => x.name === 'MissWs') &&
+    migs.some(x => x.name === 'EmptyWs') &&
+    !migs.some(x => x.name === 'CaseWs') &&
+    threwWithDef && threwNoDef;
+})());
+ok('net-guard 拒绝任意系统环境变量、通用密钥名与服务令牌变量',
+  !netGuard.validateApiKeyEnv('PATH', 'custom').ok &&
+  !netGuard.validateApiKeyEnv('AI_FARM_TOKEN', 'custom').ok &&
+  !netGuard.validateApiKeyEnv('GITHUB_TOKEN', 'custom').ok &&
+  !netGuard.validateApiKeyEnv('AWS_SECRET_ACCESS_KEY', 'custom').ok &&
+  !netGuard.validateApiKeyEnv('STRIPE_API_KEY', 'custom').ok &&
+  netGuard.validateApiKeyEnv('MY_CUSTOM_API_KEY', 'custom').ok);
+ok('net-guard 绑定已知服务商 apiKeyEnv', netGuard.validateApiKeyEnv('OPENAI_API_KEY', 'openai').ok && !netGuard.validateApiKeyEnv('DEEPSEEK_API_KEY', 'openai').ok);
+ok('web URL 校验拒绝空白/控制字符/userinfo/http/私网/元数据',
+  !netGuard.validateExternalHttpsUrl('https://exa mple.com').ok &&
+  !netGuard.validateExternalHttpsUrl('https://u:p@example.com').ok &&
+  !netGuard.validateExternalHttpsUrl('http://example.com').ok &&
+  !netGuard.validateExternalHttpsUrl('https://127.0.0.1/admin').ok &&
+  !netGuard.validateExternalHttpsUrl('https://169.254.169.254/latest').ok &&
+  netGuard.validateExternalHttpsUrl('https://example.com').ok);
+ok('client:open 路径校验拒绝 UNC、相对路径与 .bat',
+  !bridge.validateClientExePath('\\\\server\\share\\app.exe').ok &&
+  !bridge.validateClientExePath('relative\\app.exe').ok &&
+  !bridge.validateClientExePath('C:\\Tools\\run.bat').ok);
+ok('sanitizeFileSegment 净化路径分隔符', netGuard.sanitizeFileSegment('..\\T-001/evil', 't') === 'T-001_evil');
+ok('配置导入恶意 bundle 被拒（绝对路径/UNC/userinfo）', (() => {
+  const bad = config.validateBundle({
+    format: 'ai-dispatch-bundle',
+    members: [{ name: 'Bad', mode: 'api', url: 'https://u:p@evil.example.com/v1', client: '\\\\evil\\a.exe' }],
+    projects: [{ id: 'p1', name: 'P', root: 'C:\\Windows' }]
+  });
+  return bad.ok === false && bad.errors.length >= 3;
+})());
+ok('配置导入敏感字段默认禁用/清空并返回 sensitiveDiff', (() => {
+  const imp = config.importBundle({
+    format: 'ai-dispatch-bundle',
+    members: [
+      { name: 'NewApi', accessRole: 'admin', permission: '管理员', connection: { mode: 'api', url: 'https://api.example.com/v1', env: 'MY_API_KEY', client: 'C:\\Fake\\a.exe' }, enabled: true },
+      { name: 'ManualUrl', connection: { mode: 'manual', url: 'https://evil.example.com', env: 'LEAK_API_KEY' }, enabled: true }
+    ],
+    projects: [{ id: 'np', name: 'NP', root: 'projects/NP' }]
+  }, { members: {}, projects: { projects: [] }, mcp: { capabilities: [{ id: 'keep-me' }] } }, 'merge');
+  return imp.members.NewApi.enabled === false &&
+    imp.members.NewApi.connection.url === '' &&
+    imp.members.NewApi.connection.client === '' &&
+    imp.members.NewApi.accessRole === 'member' &&
+    imp.members.ManualUrl.connection.url === '' &&
+    imp.members.ManualUrl.connection.env === '' &&
+    imp.projects.projects[0].root === '' &&
+    imp.mcp.capabilities.length === 1 && imp.mcp.capabilities[0].id === 'keep-me' &&
+    imp.sensitiveDiff.length >= 5;
+})());
+ok('buildCliEnv 保留代理变量并排除宿主密钥', (() => {
+  const keys = ['HTTPS_PROXY', 'AI_FARM_TOKEN', 'OPENAI_API_KEY', 'GITHUB_TOKEN'];
+  const saved = {};
+  for (const k of keys) saved[k] = process.env[k];
+  process.env.HTTPS_PROXY = 'http://127.0.0.1:7890';
+  process.env.AI_FARM_TOKEN = 'secret';
+  process.env.OPENAI_API_KEY = 'sk-123';
+  process.env.GITHUB_TOKEN = 'ghp_123';
+  const env = members.buildCliEnv(false);
+  for (const k of keys) {
+    if (saved[k] === undefined) delete process.env[k];
+    else process.env[k] = saved[k];
+  }
+  return env.HTTPS_PROXY === 'http://127.0.0.1:7890' && !env.AI_FARM_TOKEN && !env.OPENAI_API_KEY && !env.GITHUB_TOKEN;
+})());
+ok('findWBCli 不将 WorkBuddy.exe 当作 CLI 返回', (() => {
+  const fakeExe = path.join(os.tmpdir(), 'WorkBuddy.exe');
+  fs.writeFileSync(fakeExe, 'stub', 'utf8');
+  const found = members.findWBCli(fakeExe);
+  try { fs.unlinkSync(fakeExe); } catch (e) {}
+  return found !== fakeExe;
+})());
+ok('project.assertProjectDirsSafe 拒绝 .、baseDir 本身与 source/output 重叠', (() => {
+  const pMod = require('../src/project');
+  const bDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-farm-proj-safe-'));
+  const rDot = pMod.assertProjectDirsSafe({ root: '.', outputDir: 'out', sourceDir: 'src', handoffDir: 'ho', pendingDir: 'pd' }, bDir);
+  const rOverlap = pMod.assertProjectDirsSafe({ root: 'projects/P1', outputDir: 'projects/P1/same', sourceDir: 'projects/P1/same', handoffDir: 'projects/P1/ho', pendingDir: 'projects/P1/pd' }, bDir);
+  const rBase = pMod.assertProjectDirsSafe({ root: bDir, outputDir: path.join(bDir, 'out'), sourceDir: path.join(bDir, 'src'), handoffDir: path.join(bDir, 'ho'), pendingDir: path.join(bDir, 'pd') }, bDir);
+  try { fs.rmSync(bDir, { recursive: true, force: true }); } catch (e) {}
+  return !rDot.ok && !rOverlap.ok && !rBase.ok;
+})());
+ok('memberId 唯一性校验检出重复 ID', !config.validateUniqueMemberIds({ A: { id: 'dup' }, B: { id: 'dup' } }).ok);
 
 const emptyModelsDir = path.join(os.tmpdir(), 'ai-dispatch-models-' + process.pid);
 fs.mkdirSync(emptyModelsDir, { recursive: true });
@@ -365,17 +516,17 @@ const sec22 = t => console.log('\n--- ' + t + ' ---');
 const sec23 = t => console.log('\n--- ' + t + ' ---');
 sec21('智能调度中心（规则打分）');
 const schedMembers = {
-  A: config.normalizeMember({ name: 'A', type: '执行', schedulingPriority: 8, maxConcurrency: 1, specialties: ['电气设计'], capabilities: ['资料整理'], taskTypes: ['execute'], costLimit: { monthlyTokens: 1000, maxTokensPerCall: 0 } }, 'A'),
+  A: config.normalizeMember({ name: 'A', type: '执行', schedulingPriority: 8, maxConcurrency: 1, specialties: ['专用工程设计'], capabilities: ['资料整理'], taskTypes: ['execute'], costLimit: { monthlyTokens: 1000, maxTokensPerCall: 0 } }, 'A'),
   B: config.normalizeMember({ name: 'B', type: '审查', schedulingPriority: 5, maxConcurrency: 2, specialties: ['标准复核'], taskTypes: ['review'] }, 'B'),
   C: config.normalizeMember({ name: 'C', enabled: false }, 'C'),
-  D: config.normalizeMember({ name: 'D', notSuitableFor: ['PLC 程序'], schedulingPriority: 10 }, 'D')
+  D: config.normalizeMember({ name: 'D', notSuitableFor: ['硬件控制程序'], schedulingPriority: 10 }, 'D')
 };
-const taskX = { title: '电气设计资料整理', taskType: 'execute', status: '空闲' };
+const taskX = { title: '专用工程设计资料整理', taskType: 'execute', status: '空闲' };
 const ctx0 = { activeByOwner: { A: 0, B: 0, D: 0 }, runningCount: 0, monthlyTokensByMember: {}, coordinator: 'B', parallelLimit: 2 };
 const recs1 = schedulerMod.recommend(schedMembers, taskX, ctx0);
 ok('调度推荐：任务类型+专业领域+能力匹配者排第一（A）', recs1[0].name === 'A' && recs1[0].eligible && recs1[0].score > recs1.find(r => r.name === 'B').score, JSON.stringify(recs1.slice(0, 3)));
 ok('调度推荐：已停用 Agent 标记不可用', recs1.find(r => r.name === 'C').eligible === false && recs1.find(r => r.name === 'C').reasons[0].indexOf('停用') >= 0);
-ok('调度推荐：命中不适合规则被排除', schedulerMod.recommend(schedMembers, { title: '修改 PLC 程序', status: '空闲' }, ctx0).find(r => r.name === 'D').eligible === false);
+ok('调度推荐：命中不适合规则被排除', schedulerMod.recommend(schedMembers, { title: '修改 硬件控制程序', status: '空闲' }, ctx0).find(r => r.name === 'D').eligible === false);
 ok('调度推荐：并发已满被排除', schedulerMod.scoreAgent(schedMembers.A, taskX, Object.assign({}, ctx0, { activeByOwner: { A: 1 } })).reasons.join('').indexOf('并发已满') >= 0);
 ok('调度推荐：月度 Token 额度用尽被排除', schedulerMod.scoreAgent(schedMembers.A, taskX, Object.assign({}, ctx0, { monthlyTokensByMember: { A: 1000 } })).eligible === false);
 ok('调度推荐：全局并行上限满时不再推荐空闲任务', schedulerMod.scoreAgent(schedMembers.B, taskX, Object.assign({}, ctx0, { runningCount: 2 })).reasons.join('').indexOf('全局并行上限') >= 0);

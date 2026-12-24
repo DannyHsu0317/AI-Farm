@@ -14,13 +14,33 @@
 'use strict';
 
 const https = require('https');
+const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const { readJSON, writeJSON, looksLikeSecret } = require('./config');
+const { readJSON, writeJSON } = require('./config');
+const { validateApiUrl, validateApiKeyEnv, validateProviderHost, isLoopbackHost } = require('./net-guard');
+
+function isLocalNoAuthAllowed(p) {
+  if (!p || p.allowLocalHttp !== true) return false;
+  if (String(p.apiKeyEnv || '').trim()) return false;
+  try {
+    return isLoopbackHost(new URL(String(p.baseUrl || '')).hostname);
+  } catch (e) {
+    return false;
+  }
+}
+
+const MAX_RESPONSE_BYTES = 5 * 1024 * 1024; // 5 MB
 
 const DEFAULT_FILE = path.join(__dirname, '..', '..', 'config', 'models.default.json');
 
 // ---------- 注册表 ----------
+
+function clampNum(v, min, max, fallback) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n)));
+}
 
 function normalizeProvider(raw) {
   const p = raw || {};
@@ -29,13 +49,15 @@ function normalizeProvider(raw) {
     name: p.name || '',
     baseUrl: String(p.baseUrl || '').trim(),
     apiKeyEnv: String(p.apiKeyEnv || '').trim(),   // 环境变量名（不是密钥本身）
+    allowLocalHttp: p.allowLocalHttp === true,
+    allowCustomHost: p.allowCustomHost === true,
     defaultModel: String(p.defaultModel || '').trim(),
     models: Array.isArray(p.models) ? p.models.map(String) : [],
     capabilities: Array.isArray(p.capabilities) ? p.capabilities.map(String) : [],
-    timeoutMs: Number.isFinite(p.timeoutMs) ? p.timeoutMs : 60000,
+    timeoutMs: clampNum(p.timeoutMs, 1000, 300000, 60000),
     retry: {
-      maxAttempts: p.retry && Number.isFinite(p.retry.maxAttempts) ? Math.max(1, p.retry.maxAttempts) : 1,
-      backoffMs: p.retry && Number.isFinite(p.retry.backoffMs) ? Math.max(0, p.retry.backoffMs) : 500
+      maxAttempts: p.retry ? clampNum(p.retry.maxAttempts, 1, 5, 1) : 1,
+      backoffMs: p.retry ? clampNum(p.retry.backoffMs, 0, 30000, 500) : 500
     },
     usageTracking: p.usageTracking !== false,
     enabled: p.enabled === true,
@@ -83,20 +105,19 @@ function validateProvider(raw) {
   if (!p.name) errors.push('服务商名称不能为空');
   if (!p.baseUrl) errors.push('接口地址不能为空');
   else {
-    try {
-      const u = new URL(p.baseUrl);
-      const isLocal = ['localhost', '127.0.0.1', '::1'].includes(u.hostname);
-      if (u.protocol !== 'https:' && !(u.protocol === 'http:' && isLocal)) {
-        errors.push('接口地址必须使用 https（仅本机 localhost / 127.0.0.1 允许 http）');
-      }
-    } catch (e) { errors.push('接口地址不是有效的 URL'); }
+    const uv = validateApiUrl(p.baseUrl, { allowLocalHttp: p.allowLocalHttp === true, requireLocalOptIn: true });
+    if (!uv.ok) errors.push(uv.error);
   }
   if (!p.defaultModel) errors.push('默认模型不能为空');
   if (p.apiKeyEnv) {
-    if (looksLikeSecret(p.apiKeyEnv)) errors.push('密钥字段只能填环境变量名，不能填密钥本身');
-    else if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(p.apiKeyEnv)) errors.push('环境变量名格式不正确');
+    const ev = validateApiKeyEnv(p.apiKeyEnv, p.id);
+    if (!ev.ok) errors.push(ev.error);
   }
-  if (!Number.isFinite(p.timeoutMs) || p.timeoutMs < 1000 || p.timeoutMs > 600000) errors.push('超时时间需在 1000–600000 ms 之间');
+  if (p.baseUrl) {
+    const hv = validateProviderHost(p.baseUrl, p.id, p.apiKeyEnv, { allowCustomHost: p.allowCustomHost === true });
+    if (!hv.ok) errors.push(hv.error);
+  }
+  if (!Number.isFinite(p.timeoutMs) || p.timeoutMs < 1000 || p.timeoutMs > 300000) errors.push('超时时间需在 1000–300000 ms 之间');
   return { ok: errors.length === 0, errors };
 }
 
@@ -225,33 +246,60 @@ function usageSummary(userDataDir, nowOverride) {
 
 // ---------- HTTP（Node 内置，无第三方依赖） ----------
 
-function postJson(url, headers, body, timeoutMs) {
+function postJson(url, headers, body, timeoutMs, signal, allowLocalHttp) {
   return new Promise((resolve, reject) => {
+    if (signal && signal.aborted) {
+      return reject(new Error('请求已中止'));
+    }
+    const uv = validateApiUrl(url, { allowLocalHttp: allowLocalHttp === true, requireLocalOptIn: true });
+    if (!uv.ok) return reject(new Error(uv.error));
     let u = null;
-    try { u = new URL(url); } catch (e) { return reject(new Error('baseUrl 无效')); }
+    try { u = new URL(uv.url); } catch (e) { return reject(new Error('baseUrl 无效')); }
     const data = Buffer.from(JSON.stringify(body), 'utf8');
-    const req = https.request({
+    let onAbort = null;
+    const lib = u.protocol === 'http:' ? http : https;
+    const req = lib.request({
       hostname: u.hostname,
-      port: u.port || 443,
+      port: u.port || (u.protocol === 'http:' ? 80 : 443),
       path: u.pathname + u.search,
       method: 'POST',
       headers: Object.assign({
         'Content-Type': 'application/json',
         'Content-Length': data.length
       }, headers),
-      timeout: timeoutMs || 60000
+      timeout: clampNum(timeoutMs, 1000, 300000, 60000)
     }, res => {
       const chunks = [];
-      res.on('data', c => chunks.push(c));
+      let total = 0;
+      let tooBig = false;
+      res.on('data', c => {
+        if (tooBig) return;
+        total += c.length;
+        if (total > MAX_RESPONSE_BYTES) {
+          tooBig = true;
+          req.destroy(new Error('响应体超过大小上限'));
+          return;
+        }
+        chunks.push(c);
+      });
       res.on('end', () => {
+        if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+        if (tooBig) return;
         const text = Buffer.concat(chunks).toString('utf8');
         let json = null;
         try { json = JSON.parse(text); } catch (e) { /* 保留原始文本 */ }
         resolve({ status: res.statusCode, json: json, text: text });
       });
     });
+    if (signal) {
+      onAbort = () => { req.destroy(new Error('请求已中止')); };
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
     req.on('timeout', () => { req.destroy(new Error('请求超时')); });
-    req.on('error', reject);
+    req.on('error', err => {
+      if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+      reject(err);
+    });
     req.write(data);
     req.end();
   });
@@ -305,20 +353,34 @@ function statusFromHttp(code) {
 async function probeProvider(provider, userDataDir) {
   const p = provider;
   const at = Date.now();
+  const ev = validateApiKeyEnv(p.apiKeyEnv, p.id);
+  if (!ev.ok) {
+    return { status: '配置不安全', detail: ev.error, at, latencyMs: 0 };
+  }
+  const uv = validateApiUrl(p.baseUrl, { allowLocalHttp: p.allowLocalHttp === true, requireLocalOptIn: true });
+  if (!uv.ok) {
+    return { status: '配置不安全', detail: uv.error, at, latencyMs: 0 };
+  }
+  const hv = validateProviderHost(p.baseUrl, p.id, p.apiKeyEnv, { allowCustomHost: p.allowCustomHost === true });
+  if (!hv.ok) {
+    return { status: '配置不安全', detail: hv.error, at, latencyMs: 0 };
+  }
   const key = apiKeyOf(p);
-  if (!key.present) {
+  const noAuthLocal = !key.present && isLocalNoAuthAllowed(p);
+  if (!key.present && !noAuthLocal) {
     // 无密钥也留下审计记录（不发起网络请求）
     appendUsage(userDataDir, { ts: at, providerId: p.id, model: (p.defaultModel || '') + '（探针）', ok: false, latencyMs: 0, error: '未配置密钥' });
     return { status: '未配置密钥', detail: key.env ? ('请设置环境变量 ' + key.env) : '缺少 apiKeyEnv 配置', at, latencyMs: 0 };
   }
+  const headers = noAuthLocal ? {} : { Authorization: 'Bearer ' + key.value };
   const t0 = Date.now();
   try {
-    const r = await postJson(p.baseUrl, { Authorization: 'Bearer ' + key.value }, {
+    const r = await postJson(p.baseUrl, headers, {
       model: p.defaultModel,
       messages: [{ role: 'user', content: 'ping' }],
       max_tokens: 1,
       stream: false
-    }, p.timeoutMs);
+    }, p.timeoutMs, null, p.allowLocalHttp === true);
     const latencyMs = Date.now() - t0;
     const ok = r.status >= 200 && r.status < 300;
     const status = ok ? '可用' : statusFromHttp(r.status);
@@ -347,11 +409,25 @@ async function callModel(registry, userDataDir, params) {
     appendUsage(userDataDir, { ts: Date.now(), providerId: p.id, model: p.defaultModel || '', ok: false, latencyMs: 0, error: '未启用' });
     return { ok: false, error: '该模型服务商未启用（enabled=false）', status: '未启用', providerId: p.id };
   }
+  const ev = validateApiKeyEnv(p.apiKeyEnv, p.id);
+  if (!ev.ok) {
+    return { ok: false, error: ev.error, status: '配置不安全', providerId: p.id };
+  }
+  const uv = validateApiUrl(p.baseUrl, { allowLocalHttp: p.allowLocalHttp === true, requireLocalOptIn: true });
+  if (!uv.ok) {
+    return { ok: false, error: uv.error, status: '配置不安全', providerId: p.id };
+  }
+  const hv = validateProviderHost(p.baseUrl, p.id, p.apiKeyEnv, { allowCustomHost: p.allowCustomHost === true });
+  if (!hv.ok) {
+    return { ok: false, error: hv.error, status: '配置不安全', providerId: p.id };
+  }
   const key = apiKeyOf(p);
-  if (!key.present) {
+  const noAuthLocal = !key.present && isLocalNoAuthAllowed(p);
+  if (!key.present && !noAuthLocal) {
     appendUsage(userDataDir, { ts: Date.now(), providerId: p.id, model: p.defaultModel || '', ok: false, latencyMs: 0, error: '未配置密钥' });
     return { ok: false, error: key.env ? ('未配置密钥：请设置环境变量 ' + key.env) : '未配置密钥', status: '未配置密钥', providerId: p.id };
   }
+  const authHeaders = noAuthLocal ? {} : { Authorization: 'Bearer ' + key.value };
   const model = params.modelOverride || p.defaultModel;
   if (!model) return { ok: false, error: '未指定模型（defaultModel 为空）', status: '未配置', providerId: p.id };
 
@@ -366,13 +442,18 @@ async function callModel(registry, userDataDir, params) {
   if (params.tools && Array.isArray(p.capabilities) && p.capabilities.includes('function-calling')) body.tools = params.tools;
   if (params.responseFormat) body.response_format = params.responseFormat;
 
-  const maxAttempts = Math.max(1, p.retry.maxAttempts);
+  const maxAttempts = clampNum(p.retry && p.retry.maxAttempts, 1, 5, 1);
+  const backoffMs = clampNum(p.retry && p.retry.backoffMs, 0, 30000, 500);
+  const timeoutMs = clampNum(p.timeoutMs, 1000, 300000, 60000);
   let lastError = '';
   let lastStatus = '';
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    if (params.signal && params.signal.aborted) {
+      return { ok: false, aborted: true, providerId: p.id, model: model, error: '请求已中止', status: '已中止' };
+    }
     const t0 = Date.now();
     try {
-      const r = await postJson(p.baseUrl, { Authorization: 'Bearer ' + key.value }, body, p.timeoutMs);
+      const r = await postJson(p.baseUrl, authHeaders, body, timeoutMs, params.signal, p.allowLocalHttp === true);
       const latencyMs = Date.now() - t0;
       if (r.status >= 200 && r.status < 300) {
         const ext = extractCompletion(r.json);
@@ -399,7 +480,7 @@ async function callModel(registry, userDataDir, params) {
       lastError = String(e.message || e).slice(0, 300);
       appendUsage(userDataDir, { ts: Date.now(), providerId: p.id, model: model, ok: false, latencyMs: Date.now() - t0, member: params.member || '', error: lastStatus });
     }
-    if (attempt < maxAttempts && p.retry.backoffMs > 0) await sleep(p.retry.backoffMs * attempt);
+    if (attempt < maxAttempts && backoffMs > 0) await sleep(backoffMs * attempt);
   }
   return { ok: false, providerId: p.id, model: model, error: lastError || lastStatus, status: lastStatus || '连接失败' };
 }
@@ -413,6 +494,8 @@ function providerView(p, probe) {
     baseUrl: p.baseUrl,
     apiKeyEnv: key.env,
     apiKeyPresent: key.present,
+    allowLocalHttp: p.allowLocalHttp === true,
+    allowCustomHost: p.allowCustomHost === true,
     defaultModel: p.defaultModel,
     models: p.models,
     capabilities: p.capabilities,
@@ -420,7 +503,7 @@ function providerView(p, probe) {
     retry: p.retry,
     usageTracking: p.usageTracking,
     enabled: p.enabled,
-    modelStatus: probe ? probe.status : (key.present ? '未探测' : '未配置密钥'),
+    modelStatus: probe ? probe.status : ((key.present || isLocalNoAuthAllowed(p)) ? '未探测' : '未配置密钥'),
     probeAt: probe ? probe.at : null,
     probeDetail: probe ? probe.detail : '',
     note: p.note
