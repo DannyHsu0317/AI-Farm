@@ -3,11 +3,28 @@
 // 分区：首页 / 成员 / 派发 / 运行 / 审核 / 历史 / MCP / 资料库 / 设置
 'use strict';
 
-/** 当前项目 */
+/** 当前项目（不再强行回退到已归档项目） */
 function proj() {
   const ps = DATA.projects && DATA.projects.projects ? DATA.projects.projects : [];
   const id = DATA.currentProjectId;
-  return (id && ps.find(p => p.id === id)) || ps[0] || null;
+  if (id) {
+    const hit = ps.find(p => p.id === id);
+    if (hit) return hit;
+  }
+  return ps.find(p => !p.archived) || null;
+}
+
+function noProjectBanner() {
+  return `<div class="card">${emptyBlock('library.png', '还没有可用项目', '点击左上角项目切换器 → 「新建项目」，或展开已归档项目后恢复')}
+    <div style="text-align:center;margin-top:10px"><button class="btn sm primary" id="btnEmptyNewProject">新建项目</button></div></div>`;
+}
+
+function archivedProjectBanner(p) {
+  if (!p || !p.archived) return '';
+  return `<div class="note" style="margin-bottom:12px;display:flex;align-items:center;justify-content:space-between;gap:10px">
+    <span>当前项目「<b>${esc(p.name)}</b>」已归档（只读，不可新建/派发/写入结果）。</span>
+    <button class="btn sm primary" data-proj-restore="${esc(p.id)}">恢复项目</button>
+  </div>`;
 }
 
 /** 当前项目任务 */
@@ -65,17 +82,21 @@ function stats() {
 // ============ 首页 ============
 
 function renderHome() {
+  const p = proj();
+  if (!p) {
+    return `<div class="page-head"><img src="${A}dashboard.png" alt=""><div><h1>项目工作台</h1><div class="desc">请选择或新建一个项目开始协作</div></div></div>` + noProjectBanner();
+  }
   const ts = tasks();
   const s = stats();
-  const p = proj();
   const memberCount = (DATA.members || []).length;
   return `
   <div class="page-head">
     <img src="${A}dashboard.png" alt="">
-    <div><h1>${esc(p ? p.name : '项目')}</h1>
+    <div><h1>${esc(p.name)}${p.archived ? ' <span class="tag gray">已归档</span>' : ''}</h1>
       <div class="desc">${s.total} 项任务 · ${memberCount} 名成员 · 原件只读，产物写入输出目录</div></div>
     <img class="hero-mini" src="${A}hero.png" alt="">
   </div>
+  ${archivedProjectBanner(p)}
   <div class="grid g4" style="margin-bottom:15px">
     <div class="stat"><div class="lbl">任务总数</div><div class="val">${s.total}</div></div>
     <div class="stat"><div class="lbl">运行中</div><div class="val">${s.running}</div></div>
@@ -116,6 +137,8 @@ function renderMembers() {
 // ============ 派发区 ============
 
 function renderDispatch() {
+  const p = proj();
+  if (!p) return `<div class="page-head"><img src="${A}dispatch.png" alt=""><div><h1>派发区</h1></div></div>` + noProjectBanner();
   const wsFilter = window.dispatchWorkspaceFilter || 'all';
   const ts = tasks().filter(t => wsFilter === 'all' || (t.workspace || 'shared') === wsFilter);
   const sc = DATA.scheduler || {};
@@ -237,6 +260,8 @@ function renderRunning() {
 // ============ 审核区 ============
 
 function renderReview() {
+  const p = proj();
+  if (!p) return `<div class="page-head"><img src="${A}review.png" alt=""><div><h1>审核区</h1></div></div>` + noProjectBanner();
   const ts = tasks().filter(t => t.output || (t.review && t.review !== '已确认'));
   return `
   <div class="page-head"><img src="${A}review.png" alt=""><div><h1>审核区</h1>
@@ -339,16 +364,23 @@ function renderLibrary() {
 
 function renderSettings() {
   const p = proj();
-  const memberRows = (DATA.members || []).map(m => `<tr>
-    <td>${esc(m.name)}${m.enabled === false ? ' <span class="tag gray">已停用</span>' : ''}</td>
+  const curProj = proj();
+  const disSet = new Set((curProj && Array.isArray(curProj.disabledMembers)) ? curProj.disabledMembers : []);
+  const memberRows = (DATA.members || []).map(m => {
+    const inProjOn = !disSet.has(m.name);
+    return `<tr>
+    <td>${esc(m.name)}${m.enabled === false ? ' <span class="tag gray">全局停用</span>' : (!inProjOn ? ' <span class="tag amber">本项目停用</span>' : '')}</td>
     <td>${esc(m.type || '—')}</td>
     <td class="wrap">${esc(m.duty)}</td>
     <td>${statusTag(m.access)}</td>
     <td>${statusTag(m.conn, m.connSource)}</td>
     <td class="hint">${esc(m.connDetail || '')}</td>
-    <td style="white-space:nowrap"><button class="btn sm" data-config="${esc(m.name)}">编辑</button>
+    <td style="white-space:nowrap">
+      ${curProj ? `<button class="btn sm" data-proj-member-toggle="${esc(m.name)}" data-enabled="${inProjOn ? '0' : '1'}">${inProjOn ? '本项目停用' : '本项目启用'}</button>` : ''}
+      <button class="btn sm" data-config="${esc(m.name)}">编辑</button>
       <button class="btn sm" data-act="delete" data-mem="${esc(m.name)}">删除</button></td>
-  </tr>`).join('');
+  </tr>`;
+  }).join('');
 
   const sc = DATA.scheduler || {};
   const cc = DATA.cloudConfig || {};

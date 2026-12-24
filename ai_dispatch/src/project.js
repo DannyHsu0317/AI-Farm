@@ -178,6 +178,11 @@ function createProject(spec) {
     pendingDir: root + '/04_待确认',
     standards: Array.isArray(s.standards) ? s.standards.map(String) : [],
     description: String(s.description || '').slice(0, 500),
+    archived: false,
+    archivedAt: null,
+    disabledMembers: [],
+    lastTaskSeq: 0,
+    updatedAt: Date.now(),
     tasks: []
   };
   const base = paths.context().baseDir;
@@ -186,12 +191,68 @@ function createProject(spec) {
     return { ok: false, error: '项目目录校验失败：' + dirCheck.errors.join('；') };
   }
   projects.projects.push(proj);
+  projects.currentProjectId = id;
   saveProjects(projects);
   for (const d of [proj.sourceDir, proj.outputDir, proj.handoffDir, proj.pendingDir]) {
     try { fs.mkdirSync(path.resolve(base, d), { recursive: true }); } catch (e) { /* ignore */ }
   }
   logger.record('新建项目', vn.name, { projectId: id, level: logger.LEVEL.ACTION });
   return { ok: true, project: proj };
+}
+
+function isMemberEnabledInProject(proj, memberName) {
+  if (!proj || !memberName) return true;
+  const list = Array.isArray(proj.disabledMembers) ? proj.disabledMembers : [];
+  return !list.includes(memberName);
+}
+
+function renameProject(projectId, newName) {
+  const vn = validateProjectName(newName);
+  if (!vn.ok) return { ok: false, error: vn.error };
+  const projects = loadProjects();
+  const proj = findProject(projects, projectId);
+  if (!proj) return { ok: false, error: '项目不存在' };
+  const oldName = proj.name;
+  proj.name = vn.name;
+  proj.updatedAt = Date.now();
+  saveProjects(projects);
+  logger.record('重命名项目', oldName + ' → ' + vn.name, { projectId, level: logger.LEVEL.ACTION });
+  return { ok: true, project: proj };
+}
+
+function setProjectArchived(projectId, archived) {
+  const projects = loadProjects();
+  const proj = findProject(projects, projectId);
+  if (!proj) return { ok: false, error: '项目不存在' };
+  const flag = archived === true;
+  proj.archived = flag;
+  proj.archivedAt = flag ? Date.now() : null;
+  proj.updatedAt = Date.now();
+  if (flag && projects.currentProjectId === projectId) {
+    const next = (projects.projects || []).find(p => p.id !== projectId && !p.archived);
+    projects.currentProjectId = next ? next.id : null;
+  } else if (!flag && !projects.currentProjectId) {
+    projects.currentProjectId = projectId;
+  }
+  saveProjects(projects);
+  logger.record(flag ? '归档项目' : '恢复项目', proj.name, { projectId, level: logger.LEVEL.ACTION });
+  return { ok: true, project: proj, currentProjectId: projects.currentProjectId || null };
+}
+
+function setProjectMemberEnabled(projectId, memberName, enabled) {
+  const projects = loadProjects();
+  const proj = findProject(projects, projectId);
+  if (!proj) return { ok: false, error: '项目不存在' };
+  const name = String(memberName || '').trim();
+  if (!name) return { ok: false, error: '成员名称不能为空' };
+  const set = new Set(Array.isArray(proj.disabledMembers) ? proj.disabledMembers : []);
+  if (enabled === false) set.add(name);
+  else set.delete(name);
+  proj.disabledMembers = Array.from(set);
+  proj.updatedAt = Date.now();
+  saveProjects(projects);
+  logger.record(enabled === false ? '本项目停用成员' : '本项目启用成员', proj.name + ' · ' + name, { projectId, member: name, level: logger.LEVEL.ACTION });
+  return { ok: true, project: proj, disabledMembers: proj.disabledMembers };
 }
 
 function findProject(projects, projectId) {
@@ -204,6 +265,10 @@ function deleteProject(projectId) {
   if (idx < 0) return { ok: false, error: '项目不存在' };
   const proj = projects.projects[idx];
   projects.projects.splice(idx, 1);
+  if (projects.currentProjectId === projectId) {
+    const next = (projects.projects || []).find(p => !p.archived);
+    projects.currentProjectId = next ? next.id : null;
+  }
   saveProjects(projects);
   logger.record('删除项目', proj.name, { projectId, level: logger.LEVEL.ACTION });
   return { ok: true };
@@ -214,6 +279,10 @@ module.exports = {
   validateProjectName,
   assertProjectDirsSafe,
   assertHandoffDirSafe,
+  isMemberEnabledInProject,
+  renameProject,
+  setProjectArchived,
+  setProjectMemberEnabled,
   loadProjects, saveProjects, loadMembers, saveMembers, loadDeletedMembers,
   ensureDirs, createProject, findProject, deleteProject
 };

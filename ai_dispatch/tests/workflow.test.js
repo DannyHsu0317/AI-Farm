@@ -211,12 +211,12 @@ async function main() {
     });
     ok('projects:save 拒绝越界 handoffDir', badProjRes.ok === false, badProjRes);
 
-    // 模拟已被篡改落盘的越界 handoffDir，验证 handoff:prompt 硬拦截
+    // 模拟已被篡改落盘的越界 handoffDir，验证 handoff:prompt 硬拦截（先 select 再篡改磁盘，避免 select 写回 currentProjectId 覆盖测试数据）
+    await handlers.get('project:select')(trustedEvent, 'proj-wf');
     const pjPath = path.join(dataDir, 'projects.json');
     const pj = JSON.parse(fs.readFileSync(pjPath, 'utf8'));
     pj.projects[0].handoffDir = '../outside_handoff';
     fs.writeFileSync(pjPath, JSON.stringify(pj, null, 2), 'utf8');
-    await handlers.get('project:select')(trustedEvent, 'proj-wf');
     // 强制重读模拟进程重启后载入越界配置
     const ipcMod = require('../src/ipc');
     void ipcMod;
