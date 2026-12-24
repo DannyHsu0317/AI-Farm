@@ -37,6 +37,8 @@ queue.json
 queue.json.quarantine
 *.corrupt-*
 model-usage.json
+answers.json
+*.answers.json
 *.p12
 *.mobileprovision
 *.cer

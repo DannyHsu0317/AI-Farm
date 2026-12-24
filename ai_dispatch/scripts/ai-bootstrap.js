@@ -80,12 +80,24 @@ function runCheck(opts) {
   };
 }
 
+const MAX_OCCUPATION_LEN = 80;
+const MAX_PRIMARY_WORK_LEN = 200;
+const MAX_TOP_TASKS = 10;
+const MAX_TASK_TEXT_LEN = 120;
+const MAX_SUBSCRIPTIONS = 20;
+const MAX_SUB_LEN = 80;
+
 function containsSecretLikeValue(val) {
   if (val === null || val === undefined) return false;
   if (typeof val === 'string') {
     const s = val.trim();
     if (!s) return false;
-    return /^(sk|pk|ghp|xoxb|AKIA)[_-][A-Za-z0-9_-]{8,}/i.test(s) || /Bearer\s+[A-Za-z0-9._-]{16,}/i.test(s);
+    return /^(sk|pk|rk)[_-][A-Za-z0-9_-]{8,}/i.test(s) ||
+      /\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AIza[0-9A-Za-z_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b/.test(s) ||
+      /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/.test(s) ||
+      /Bearer\s+[A-Za-z0-9._-]{16,}/i.test(s) ||
+      /-----BEGIN\s+[A-Z ]*PRIVATE KEY-----/.test(s) ||
+      /\b[0-9a-f]{40,}\b/i.test(s);
   }
   if (Array.isArray(val)) return val.some(containsSecretLikeValue);
   if (typeof val === 'object') return Object.values(val).some(containsSecretLikeValue);
@@ -95,11 +107,11 @@ function containsSecretLikeValue(val) {
 /** 基于访谈 profile 生成工作区、本地专属模板、护栏规则、分档建议与隐私模式 */
 function buildProfilePlan(rawProfile) {
   const p = (rawProfile && typeof rawProfile === 'object') ? rawProfile : {};
-  const occupation = String(p.occupation || '').trim();
-  const primaryWork = String(p.primaryWork || '').trim();
+  const occupation = String(p.occupation || '').trim().slice(0, MAX_OCCUPATION_LEN);
+  const primaryWork = String(p.primaryWork || '').trim().slice(0, MAX_PRIMARY_WORK_LEN);
   const skippedOccupation = !occupation;
   const topTasks = Array.isArray(p.topRepetitiveTasks)
-    ? p.topRepetitiveTasks.map(x => String(x || '').trim()).filter(Boolean).slice(0, 10)
+    ? p.topRepetitiveTasks.map(x => String(x || '').trim().slice(0, MAX_TASK_TEXT_LEN)).filter(Boolean).slice(0, MAX_TOP_TASKS)
     : [];
   const teamSize = Math.max(1, Math.min(50, Math.floor(Number(p.teamSize) || 1)));
   const isolationNeeded = p.isolationNeeded === true || teamSize > 1;
@@ -111,7 +123,7 @@ function buildProfilePlan(rawProfile) {
     : 'medium';
   const privacyMode = dataSensitivity === 'high';
   const existingSubscriptions = Array.isArray(p.existingSubscriptions)
-    ? p.existingSubscriptions.map(x => String(x || '').trim()).filter(Boolean)
+    ? p.existingSubscriptions.map(x => String(x || '').trim().slice(0, MAX_SUB_LEN)).filter(Boolean).slice(0, MAX_SUBSCRIPTIONS)
     : [];
   const devices = Array.isArray(p.devices)
     ? p.devices.map(x => String(x || '').trim()).filter(Boolean)
@@ -265,14 +277,36 @@ function buildFromAnswers(answers, opts) {
   const a = answers || {};
   const o = opts || {};
   const errors = [];
+  if (containsSecretLikeValue(a)) {
+    errors.push('answers 中检测到疑似 API Key、令牌或私钥值；请移除后仅保留环境变量名');
+    return { ok: false, errors, members: {}, providers: [], scheduler: null, profilePlan: null, answers: a };
+  }
   let profilePlan = null;
   if (a.profile !== undefined && a.profile !== null) {
     if (typeof a.profile !== 'object' || Array.isArray(a.profile)) {
       errors.push('answers.profile 必须是对象');
-    } else if (containsSecretLikeValue(a.profile)) {
-      errors.push('answers.profile 中不允许填入 API Key 或令牌值');
     } else {
-      profilePlan = buildProfilePlan(a.profile);
+      const rp = a.profile;
+      if (rp.occupation !== undefined && String(rp.occupation || '').trim().length > MAX_OCCUPATION_LEN) {
+        errors.push(`profile.occupation 超过长度上限（${MAX_OCCUPATION_LEN} 字符）`);
+      }
+      if (rp.primaryWork !== undefined && String(rp.primaryWork || '').trim().length > MAX_PRIMARY_WORK_LEN) {
+        errors.push(`profile.primaryWork 超过长度上限（${MAX_PRIMARY_WORK_LEN} 字符）`);
+      }
+      if (Array.isArray(rp.topRepetitiveTasks)) {
+        if (rp.topRepetitiveTasks.length > MAX_TOP_TASKS) {
+          errors.push(`profile.topRepetitiveTasks 数量超过上限（${MAX_TOP_TASKS} 项）`);
+        }
+        rp.topRepetitiveTasks.forEach((t, idx) => {
+          if (typeof t !== 'string' || t.trim().length > MAX_TASK_TEXT_LEN) {
+            errors.push(`profile.topRepetitiveTasks[${idx}] 须为不超过 ${MAX_TASK_TEXT_LEN} 字符的字符串`);
+          }
+        });
+      }
+      if (Array.isArray(rp.existingSubscriptions) && rp.existingSubscriptions.length > MAX_SUBSCRIPTIONS) {
+        errors.push(`profile.existingSubscriptions 数量超过上限（${MAX_SUBSCRIPTIONS} 项）`);
+      }
+      if (!errors.length) profilePlan = buildProfilePlan(rp);
     }
   }
   let agentsIn = Array.isArray(a.agents) ? a.agents.slice() : [];
@@ -456,15 +490,25 @@ function initFromAnswers(answers, opts) {
   const schedulerFile = path.join(userDataDir, 'scheduler.json');
   const localTemplatesFile = path.join(userDataDir, templatesMod.LOCAL_TEMPLATES_FILE);
   const planFile = path.join(userDataDir, 'scheduling-plan.md');
+  const monitorConfigFile = path.join(userDataDir, 'monitor', 'config.json');
   const hasProvidersKey = Array.isArray(ans.providers);
   const hasLocalTemplates = !!(built.profilePlan && built.profilePlan.localTemplates.length > 0);
+  const privacyMode = !!(built.profilePlan && built.profilePlan.privacyMode === true);
   const existing = fs.existsSync(membersFile);
-  const existingLocalTpl = hasLocalTemplates && fs.existsSync(localTemplatesFile);
-  if ((existing || existingLocalTpl) && !o.force) {
+
+  const targetFiles = [membersFile]
+    .concat(hasProvidersKey ? [modelsFile] : [])
+    .concat(hasLocalTemplates ? [localTemplatesFile] : [])
+    .concat(privacyMode ? [monitorConfigFile] : [])
+    .concat([schedulerFile, planFile]);
+  const existingFiles = targetFiles.filter(f => fs.existsSync(f));
+
+  if (!o.dryRun && existingFiles.length > 0 && !o.force) {
     return {
       ok: false,
-      errors: ['目标位置已存在配置（' + (existing ? membersFile : localTemplatesFile) + '）；为避免覆盖现有数据已停止。确认要覆盖请加 --force（会先备份原文件）'],
-      dryRun: !!o.dryRun,
+      errors: ['目标位置已存在配置（' + existingFiles.join(', ') + '）；为避免覆盖现有数据已停止。确认要覆盖请加 --force（会先备份全部原文件）'],
+      dryRun: false,
+      existingFiles,
       userDataDir: userDataDir
     };
   }
@@ -508,15 +552,12 @@ function initFromAnswers(answers, opts) {
   plan.push('> 密钥不会写入任何生成文件；请按 INSTALL_AI.md 在系统环境变量中设置，重启调度台后生效。');
   const planText = plan.join('\n') + '\n';
 
-  const targetFiles = [membersFile]
-    .concat(hasProvidersKey ? [modelsFile] : [])
-    .concat(hasLocalTemplates ? [localTemplatesFile] : [])
-    .concat([schedulerFile, planFile]);
-
   if (o.dryRun) {
     return {
       ok: true, dryRun: true, userDataDir: userDataDir,
       wouldWrite: targetFiles,
+      wouldOverwrite: existingFiles.length > 0,
+      existingFiles,
       agentCount: Object.keys(built.members).length,
       coordinator: built.scheduler.coordinator,
       profilePlan: built.profilePlan,
@@ -526,13 +567,14 @@ function initFromAnswers(answers, opts) {
 
   try {
     if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
-    if (existing && o.force) {
-      const bak = membersFile + '.bak-' + Date.now();
-      fs.copyFileSync(membersFile, bak);
-    }
-    if (existingLocalTpl && o.force) {
-      const bakTpl = localTemplatesFile + '.bak-' + Date.now();
-      fs.copyFileSync(localTemplatesFile, bakTpl);
+    const backups = [];
+    if (o.force && existingFiles.length > 0) {
+      const ts = Date.now();
+      for (const ef of existingFiles) {
+        const bak = ef + '.bak-' + ts;
+        fs.copyFileSync(ef, bak);
+        backups.push(bak);
+      }
     }
     // 写成员：直接使用 config.saveMembers（带墓碑清理，保存为应用原生格式）
     const tomb = existing && o.force ? [] : config.loadDeletedMemberNames(membersFile);
@@ -547,6 +589,14 @@ function initFromAnswers(answers, opts) {
         templates: built.profilePlan.localTemplates
       });
     }
+    if (privacyMode) {
+      const monDir = path.dirname(monitorConfigFile);
+      if (!fs.existsSync(monDir)) fs.mkdirSync(monDir, { recursive: true, mode: 0o700 });
+      const prevMon = fs.existsSync(monitorConfigFile) ? (config.readJSON(monitorConfigFile, {}) || {}) : {};
+      const nextMon = Object.assign({}, prevMon, { bind: '127.0.0.1' });
+      fs.writeFileSync(monitorConfigFile, JSON.stringify(nextMon, null, 2), { encoding: 'utf8', mode: 0o600 });
+      try { fs.chmodSync(monitorConfigFile, 0o600); } catch (e) { /* ignore on Windows */ }
+    }
     schedulerMod.saveScheduler(userDataDir, {
       coordinator: built.scheduler.coordinator,
       parallelLimit: built.scheduler.parallelLimit,
@@ -556,6 +606,7 @@ function initFromAnswers(answers, opts) {
     return {
       ok: true, dryRun: false, userDataDir: userDataDir,
       written: targetFiles,
+      backups,
       agentCount: Object.keys(built.members).length,
       coordinator: built.scheduler.coordinator,
       providerCount: built.providers.length,
