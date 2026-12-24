@@ -30,8 +30,8 @@
     "bootstrap:template": "node scripts/ai-bootstrap.js template"
   },
   "devDependencies": {
-    "electron": "28.3.3",
-    "electron-builder": "^24.13.3"
+    "electron": "44.13.3",
+    "electron-builder": "^26.18.0"
   },
   "productName": "AI 调度台",
   "description": "本地 AI Agent 调度台",
