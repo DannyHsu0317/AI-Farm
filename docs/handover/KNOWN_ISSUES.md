@@ -94,13 +94,13 @@
 | # | 事项 | 状态 | 说明 |
 | --- | --- | --- | --- |
 | 1 | 旧发行历史与脱敏 | 已处理（发行版） | 干净发行仓库使用全新 Git 历史，仅含脱敏 v1.9.0 初始提交；原始仓库及旧历史保留在独立目录，不推送 |
-| 2 | GitHub 上传 | OPEN（待用户登录/授权） | 仓库名建议 `AI-Farm`，首次必须 Private；未公开 |
+| 2 | GitHub 仓库 | 已公开 | `DannyHsu0317/AI-Farm`，分支 + PR 协作；secret scanning / 分支保护待开启 |
 | 3 | LICENSE 未选定；奶蛙素材授权/替换；`package.json` author/appId 待确认 | OPEN（待用户确认） | 见 `docs/OPEN_SOURCE_CHECKLIST.md`；本轮未擅自决定 |
 | 4 | iOS xcodebuild 云构建与真机 | OPEN / BLOCKED | 工作流存在但未首跑、无 Secrets；本机无 macOS |
 | 5 | 模型真实 API 调用（探针/调用/Token 限额/自动拆解） | BLOCKED | 无真实 API Key；无密钥路径已测且如实报错 |
 | 6 | 自动派发 / 外部平台自动控制 | 未实现 / 设计边界 | 当前为规则推荐 + 手动确认 + 已有手动/CLI/API 路径；平台适配器目录不虚构控制能力；WorkBuddy 桌面/截图/脚本仍"未接入"；APNs 未实现 |
 | 7 | UI 响应式视觉回归与 CDP 集成 | VERIFIED | v1.9.0 重跑 regression 117、responsive 17 全过 |
 | 8 | `api_contract_check.js`（44 项） | OPEN | 需真实监控服务运行；v1.9.0 本轮未重跑 |
-| 9 | 安装版 asar / 重新打包 v1.9.0 | OPEN | 本轮仅改代码与文档，未执行 `npm run dist`，本机安装版仍为 v1.8.0 |
+| 9 | 桌面端打包安装 | 已验证 | 2026-12-24 合并后 main 重新打包、静默覆盖安装并启动，数据完整；版本标签 v1.10.0 待打 |
 | 10 | `ai_dispatch/backup/*.json`、`legacy/*` 是否随公开仓库保留 | OPEN（待用户确认） | 当前内容已脱敏/无真实密钥，仍建议公开前复核 |
 | 11 | `.workbuddy/memory`、`legacy/old-config` 去向 | 已处理跟踪（.workbuddy 不再入库） | `.workbuddy` 本机保留并忽略；`legacy` 已脱敏保留，待确认是否公开 |
