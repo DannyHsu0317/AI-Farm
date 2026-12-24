@@ -19,7 +19,9 @@ sing-box version | head -1
 
 # 2) 生成配置（仅首次）
 NEW=0
-if [ ! -f "$CONF" ]; then
+if [ ! -f "$CONF_DIR/client.txt" ]; then
+  # sing-box 官方包自带默认 config.json（无 client.txt），备份后生成我们的配置
+  [ -f "$CONF" ] && cp -a "$CONF" "$CONF.default-backup"
   install -d -m 700 "$CONF_DIR"
   UUID="$(sing-box generate uuid)"
   KEYS="$(sing-box generate reality-keypair)"
