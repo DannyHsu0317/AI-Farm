@@ -129,6 +129,9 @@ struct SettingsForm: View {
                 }
             }
 
+            if let notice = store.tokenMissingNotice, !notice.isEmpty {
+                NoticeRow(icon: "key.fill", color: Theme.warn, title: "需要重新配置访问令牌", detail: notice)
+            }
             if let e = errorText, !e.isEmpty {
                 ErrorBanner(text: e)
             }

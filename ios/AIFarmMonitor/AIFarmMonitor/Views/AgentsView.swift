@@ -570,7 +570,7 @@ struct AgentDetailView: View {
             KeyValueRow(key: "成员 ID", value: Fmt.orDash(a.agentId), mono: true)
             KeyValueRow(key: "权限", value: Fmt.orDash(a.permission))
             KeyValueRow(key: "启用", value: a.enabled == false ? "已停用" : "已启用", valueColor: a.enabled == false ? Theme.muted : Theme.ok)
-            if let urlStr = a.webUrl, let url = URL(string: urlStr), !urlStr.isEmpty {
+            if let urlStr = a.webUrl, let url = ConfigStore.validateExternalWebURL(urlStr) {
                 Link(destination: url) {
                     HStack(spacing: 6) {
                         Image(systemName: "safari.fill")

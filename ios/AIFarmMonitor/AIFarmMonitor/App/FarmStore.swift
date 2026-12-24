@@ -43,6 +43,7 @@ final class FarmStore: ObservableObject {
 
     // MARK: 提示
     @Published var banner: String?
+    @Published var tokenMissingNotice: String?
     @Published var authFailed: Bool = false
     @Published var refreshing: Bool = false
     @Published var lastRefreshAt: Date?
@@ -66,16 +67,24 @@ final class FarmStore: ObservableObject {
     }
 
     private func loadStoredConfig() {
+        ConfigStore.migrateLegacyTokenIfNeeded()
         if let cfg = ConfigStore.loadConfig() {
             baseURLString = cfg.baseURLString
             allowInsecure = cfg.allowInsecure
         }
         token = ConfigStore.loadToken() ?? ""
+        let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
         if let url = ConfigStore.normalizeBaseURL(baseURLString, allowInsecure: allowInsecure),
-           !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            api = APIClient(baseURL: url, token: token.trimmingCharacters(in: .whitespacesAndNewlines))
+           !trimmedToken.isEmpty {
+            api = APIClient(baseURL: url, token: trimmedToken)
+            tokenMissingNotice = nil
             isConfigured = true
         } else {
+            if !baseURLString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && trimmedToken.isEmpty {
+                tokenMissingNotice = "已读取服务器地址，但未在系统 Keychain 中找到访问令牌。请重新填写并保存令牌以恢复连接（令牌仅存 Keychain，不写入 UserDefaults）。"
+            } else {
+                tokenMissingNotice = nil
+            }
             isConfigured = false
         }
     }
@@ -125,6 +134,7 @@ final class FarmStore: ObservableObject {
         api = APIClient(baseURL: url, token: tk)
         isConfigured = true
         authFailed = false
+        tokenMissingNotice = nil
         banner = nil
         offlineReason = nil
         clearData()
@@ -143,6 +153,7 @@ final class FarmStore: ObservableObject {
         wsState = .idle
         api = nil
         authFailed = false
+        tokenMissingNotice = nil
         banner = nil
         offlineReason = nil
         serverVersion = nil

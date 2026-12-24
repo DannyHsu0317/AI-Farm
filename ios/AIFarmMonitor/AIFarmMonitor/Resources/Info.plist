@@ -50,17 +50,16 @@
 	</array>
 	<!--
 	  ATS 说明：
-	  1. 应用层默认强制 HTTPS / WSS（设置页默认关闭「允许明文 HTTP（仅调试）」），
+	  1. 已移除 NSAllowsArbitraryLoads，默认强制 HTTPS / WSS；远程非局域网地址必须使用 HTTPS，
 	     且客户端不实现任何绕过证书校验的逻辑。
-	  2. 这里保留 NSAllowsArbitraryLoads 仅为了让用户显式打开「允许明文 HTTP（仅调试）」
-	     开关时，能连接局域网 IP 的调试端口；此时总览与系统页会醒目标注「HTTP / WS 明文（调试模式）」。
-	  3. 如需上架 App Store，可删除 NSAllowsArbitraryLoads 与 NSAllowsLocalNetworking，
-	     仅保留 HTTPS（自签名证书需在 iPhone 上安装并开启完全信任）。
+	  2. 仅保留 NSAllowsLocalNetworking：允许用户在显式开启「允许明文 HTTP（仅调试）」开关时，
+	     连接本机或局域网（localhost / *.local / RFC1918 / Tailscale CGNAT）调试端口；
+	     此时总览与系统页会醒目标注「HTTP / WS 明文（调试模式）」。
+	  3. 如需上架 App Store 或仅使用 HTTPS，可同时移除 NSAllowsLocalNetworking
+	     （自签名证书需在 iPhone 上安装并开启完全信任）。
 	-->
 	<key>NSAppTransportSecurity</key>
 	<dict>
-		<key>NSAllowsArbitraryLoads</key>
-		<true/>
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>

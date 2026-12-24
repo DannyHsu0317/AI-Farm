@@ -147,3 +147,25 @@ struct CustomTabBar: View {
         )
     }
 }
+
+// MARK: - 后台隐私遮罩（避免任务标题与用量出现在系统任务切换器快照中）
+
+struct PrivacyMaskView: View {
+    var body: some View {
+        ZStack {
+            Theme.bg.ignoresSafeArea()
+            VStack(spacing: 12) {
+                Image(systemName: "lock.shield.fill")
+                    .font(.system(size: 40))
+                    .foregroundStyle(Theme.brandDeep)
+                Text("AI Farm Monitor")
+                    .font(.system(size: 20, weight: .bold, design: .rounded))
+                    .foregroundStyle(Theme.text)
+                Text("已启用后台隐私保护")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Theme.subtext)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
