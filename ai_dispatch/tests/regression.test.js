@@ -582,6 +582,28 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   ok('段落批注弹窗正常打开且含按段落拆分按钮',
     annModalText.includes('段落批注') && annModalText.includes('按段落拆分'), annModalText.slice(0, 120));
   await evalJS(`document.getElementById('mCancel').click()`);
+  console.log('--- 29. 项目文件夹切换器 ---');
+  const projSw = JSON.parse(await evalJS(`(async()=>{
+    var d0 = await window.api.load();
+    var origId = d0.currentProjectId;
+    var c = await window.api.createProject({ name: '回归切换临时项目', description: 'temp' });
+    if (!c.ok) return JSON.stringify(c);
+    var pid = c.project.id;
+    await window.api.selectProject(pid);
+    var d1 = await window.api.load();
+    var curTasks = (d1.projects.projects.find(function(x){return x.id===pid;})||{}).tasks || [];
+    var arch = await window.api.archiveProject({ projectId: pid, archived: true });
+    var rest = await window.api.archiveProject({ projectId: pid, archived: false });
+    await window.api.selectProject(origId);
+    await window.api.deleteProject(pid);
+    return JSON.stringify({
+      hasSwitcher: !!document.getElementById('projectSwitcherWrap'),
+      createOk: c.ok, switchedId: d1.currentProjectId === pid, emptyTasks: curTasks.length === 0,
+      archOk: arch.ok, restOk: rest.ok
+    });
+  })()`));
+  ok('左上角项目切换器可用且多项目切换/归档/恢复正常',
+    projSw.hasSwitcher && projSw.createOk && projSw.switchedId && projSw.emptyTasks && projSw.archOk && projSw.restOk, projSw);
 
   console.log('');
   console.log('回归结果: '+pass+' 通过, '+fail+' 失败');
