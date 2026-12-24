@@ -563,7 +563,7 @@ async function main() {
       taskId: tRace.task.id, tiers: ['cheap', 'main']
     });
     ok('已启用服务商不足 2 个时 models:race 返回明确引导而非报错堆栈',
-      !raceInsufficient.ok && /至少需要 2 个/.test(raceInsufficient.error), raceInsufficient);
+      !raceInsufficient.ok && /不足 2 个/.test(raceInsufficient.error), raceInsufficient);
 
     // mock callModel：一路成功、一路失败
     const modelsCore = require('../src/core/models');

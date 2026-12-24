@@ -2378,6 +2378,7 @@ ipc.handle('task:raceSelect', (e, payload) => {
   const p = payload || {};
   const proj = currentProject();
   if (!proj) return fail('没有当前项目');
+  if (proj.archived === true) return fail('已归档项目为只读，请先恢复后再操作');
   const task = tasks.findTask(proj, p.taskId);
   if (!task) return fail('任务不存在');
   const access = assertTaskWorkspaceAccess(task, p);
@@ -2467,6 +2468,7 @@ ipc.handle('task:annotateReturn', (e, payload) => {
   const p = payload || {};
   const proj = currentProject();
   if (!proj) return fail('没有当前项目');
+  if (proj.archived === true) return fail('已归档项目为只读，请先恢复后再操作');
   const task = tasks.findTask(proj, p.taskId);
   if (!task) return fail('任务不存在');
   const access = assertTaskWorkspaceAccess(task, p);
