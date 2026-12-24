@@ -28,6 +28,7 @@ if [ ! -f "$CONF_DIR/client.txt" ]; then
   PRIV="$(echo "$KEYS" | awk -F': ' '/PrivateKey/{print $2}')"
   PUB="$(echo "$KEYS" | awk -F': ' '/PublicKey/{print $2}')"
   SID="$(openssl rand -hex 8)"
+  HY2_PASS="$(openssl rand -hex 16)"
   umask 077
   cat > "$CONF" <<EOF
 {
@@ -62,6 +63,7 @@ public_key=$PUB
 short_id=$SID
 port=$PORT
 sni=$SNI
+hy2_password=$HY2_PASS
 EOF
   chmod 600 "$CONF_DIR/client.txt"
   NEW=1
@@ -69,8 +71,40 @@ else
   echo "配置已存在，保留原凭据: $CONF（客户端参数在 $CONF_DIR/client.txt）"
   # shellcheck disable=SC1091
   . "$CONF_DIR/client.txt"
-  UUID="$uuid"; PUB="$public_key"; SID="$short_id"; PORT="$port"; SNI="$sni"
+  UUID="$uuid"; PUB="$public_key"; SID="$short_id"; PORT="$port"; SNI="$sni"; HY2_PASS="${hy2_password:-}"
 fi
+
+# 2.5) Hysteria2 入站（UDP，同端口；抗丢包，单连接吞吐通常远高于 TCP Reality）
+if [ -z "${HY2_PASS:-}" ]; then
+  HY2_PASS="$(openssl rand -hex 16)"
+  echo "hy2_password=$HY2_PASS" >> "$CONF_DIR/client.txt"
+  chmod 600 "$CONF_DIR/client.txt"
+fi
+if [ ! -f "$CONF_DIR/hy2-cert.pem" ]; then
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+    -keyout "$CONF_DIR/hy2-key.pem" -out "$CONF_DIR/hy2-cert.pem" \
+    -days 3650 -subj "/CN=$SNI" -addext "subjectAltName=DNS:$SNI" >/dev/null 2>&1
+  chmod 600 "$CONF_DIR/hy2-key.pem" "$CONF_DIR/hy2-cert.pem"
+fi
+python3 - "$CONF" "$PORT" "$HY2_PASS" "$CONF_DIR" <<'PY'
+import json, sys
+conf, port, password, conf_dir = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
+d = json.load(open(conf))
+inbounds = d.setdefault('inbounds', [])
+if not any(i.get('tag') == 'hy2-in' for i in inbounds):
+    inbounds.append({
+        'type': 'hysteria2', 'tag': 'hy2-in', 'listen': '::', 'listen_port': port,
+        'users': [{'name': 'user', 'password': password}],
+        'tls': {'enabled': True, 'alpn': ['h3'],
+                'certificate_path': conf_dir + '/hy2-cert.pem',
+                'key_path': conf_dir + '/hy2-key.pem'}
+    })
+    json.dump(d, open(conf, 'w'), indent=2)
+    print('已添加 Hysteria2 入站 UDP', port)
+else:
+    print('Hysteria2 入站已存在')
+PY
+chmod 600 "$CONF"
 
 # 3) 校验 + 服务（官方脚本已装 systemd unit；没有则自建）
 sing-box check -c "$CONF"
@@ -99,6 +133,7 @@ systemctl --no-pager --lines=3 status sing-box || true
 # 4) 防火墙
 if command -v ufw >/dev/null; then
   ufw allow "$PORT"/tcp >/dev/null
+  ufw allow "$PORT"/udp >/dev/null
   ufw status | grep -E "$PORT|Status" || true
 fi
 
@@ -130,10 +165,17 @@ proxies:
     reality-opts:
       public-key: $PUB
       short-id: $SID
+  - name: RackNerd-Hy2
+    type: hysteria2
+    server: 192.129.151.73
+    port: $PORT
+    password: $HY2_PASS
+    sni: $SNI
+    skip-cert-verify: true
 proxy-groups:
   - name: PROXY
     type: select
-    proxies: [RackNerd-LA, DIRECT]
+    proxies: [RackNerd-Hy2, RackNerd-LA, DIRECT]
 rules:
   - GEOSITE,private,DIRECT
   - GEOSITE,category-ads-all,REJECT
