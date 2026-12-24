@@ -7,6 +7,8 @@
 //   4. 派发记录持久化，重启后按任务回填并阻止同一任务重复派发。
 'use strict';
 
+const path = require('path');
+const crypto = require('crypto');
 const fs = require('fs');
 const config = require('./config');
 const templatesMod = require('./templates');
@@ -58,6 +60,8 @@ const LEDGER = {
 
 const ACTIVE_LEDGER = [LEDGER.DISPATCHED];
 const IN_FLIGHT = [LEDGER.DISPATCHED, LEDGER.AWAITING_REVIEW];
+const VALID_LEDGER_STATUSES = new Set(Object.values(LEDGER));
+const LEDGER_CORRUPT_CODE = 'LEDGER_CORRUPT';
 const MAX_ENTRIES = 600;
 
 function normalizeExecMode(raw, fallback) {
@@ -288,35 +292,190 @@ function workflowView(task, project, member, options) {
     progress: progress,
     blocker: blocker,
     nextAction: nextAction,
-    duplicateDispatchBlocked: !!(o.activeDispatch && (st === config.TASK.HANDOFF || st === config.TASK.RUNNING)),
+    duplicateDispatchBlocked: !!(o.activeDispatch && (st === config.TASK.HANDOFF || st === config.TASK.RUNNING || st === config.TASK.CONFIRM)),
     activeDispatch: o.activeDispatch || null
   };
 }
 
-// ---------- 派发台账（持久化，重启后防重复派发） ----------
+// ---------- 派发台账（持久化，fail-closed，重启后防重复派发） ----------
+
+function quarantinePathOf(file) {
+  return String(file) + '.quarantine';
+}
+
+function makeCorruptError(msg, backupFile, quarantineFile) {
+  const err = new Error(msg);
+  err.code = LEDGER_CORRUPT_CODE;
+  err.backupFile = backupFile || '';
+  err.quarantineFile = quarantineFile || '';
+  return err;
+}
+
+function validateLedgerEntry(e, idx) {
+  const label = '第 ' + (idx + 1) + ' 条台账条目非法：';
+  if (!e || typeof e !== 'object' || Array.isArray(e)) {
+    return { ok: false, error: label + '条目必须是对象' };
+  }
+  if (typeof e.key !== 'string' || !e.key.trim()) {
+    return { ok: false, error: label + '缺少有效 key' };
+  }
+  if (typeof e.status !== 'string' || !VALID_LEDGER_STATUSES.has(e.status)) {
+    return { ok: false, error: label + 'status 非法（' + String(e.status) + '）' };
+  }
+  if (e.attempt !== undefined && (!Number.isInteger(e.attempt) || e.attempt < 1)) {
+    return { ok: false, error: label + 'attempt 必须是正整数' };
+  }
+  if (e.member !== undefined && typeof e.member !== 'string') {
+    return { ok: false, error: label + 'member 必须是字符串' };
+  }
+  if (e.projectId !== undefined && typeof e.projectId !== 'string') {
+    return { ok: false, error: label + 'projectId 必须是字符串' };
+  }
+  if (e.taskId !== undefined && typeof e.taskId !== 'string') {
+    return { ok: false, error: label + 'taskId 必须是字符串' };
+  }
+  return { ok: true };
+}
+
+function validateLedger(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, error: '台账根节点必须是对象' };
+  }
+  if (raw.version !== undefined && raw.version !== 1) {
+    return { ok: false, error: '不支持的台账版本：' + String(raw.version) };
+  }
+  if (!Array.isArray(raw.entries)) {
+    return { ok: false, error: 'entries 必须是数组' };
+  }
+  for (let i = 0; i < raw.entries.length; i++) {
+    const chk = validateLedgerEntry(raw.entries[i], i);
+    if (!chk.ok) return chk;
+  }
+  return { ok: true };
+}
+
+function quarantineLedgerFile(file, reason) {
+  const markerPath = quarantinePathOf(file);
+  const stamp = new Date().toISOString().replace(/[-:.TZ]/g, '');
+  let backupPath = file + '.corrupt-' + stamp;
+  if (fs.existsSync(backupPath)) {
+    backupPath = backupPath + '-' + crypto.randomBytes(2).toString('hex');
+  }
+  let renamed = false;
+  if (fs.existsSync(file)) {
+    fs.renameSync(file, backupPath);
+    renamed = true;
+  }
+  const backupName = renamed ? path.basename(backupPath) : '';
+  const marker = {
+    quarantinedAt: new Date().toISOString(),
+    backupFile: backupName,
+    reason: String(reason || '台账损坏或格式非法').slice(0, 300)
+  };
+  try {
+    fs.mkdirSync(path.dirname(markerPath), { recursive: true });
+    fs.writeFileSync(markerPath, JSON.stringify(marker, null, 2), { encoding: 'utf8', mode: 0o600 });
+  } catch (e) { /* keep throwing corrupt error even if marker write fails */ }
+  return { backupPath: renamed ? backupPath : '', backupName, markerPath };
+}
 
 function loadLedger(file) {
-  const raw = config.readJSON(file, null);
-  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.entries)) {
+  const markerPath = quarantinePathOf(file);
+  if (fs.existsSync(markerPath)) {
+    let info = {};
+    try { info = JSON.parse(fs.readFileSync(markerPath, 'utf8')) || {}; } catch (e) { info = {}; }
+    const backupName = info.backupFile || '（见隔离目录）';
+    throw makeCorruptError(
+      '派发台账已损坏并隔离（备份：' + backupName + '），已拒绝派发与覆盖写，请人工恢复并清理隔离标记后再试',
+      backupName, markerPath
+    );
+  }
+  if (!fs.existsSync(file)) {
     return { version: 1, entries: [] };
+  }
+  let raw;
+  try {
+    const text = fs.readFileSync(file, 'utf8');
+    raw = JSON.parse(text);
+  } catch (err) {
+    const reason = 'JSON 解析失败：' + String((err && err.message) || err).slice(0, 120);
+    const q = quarantineLedgerFile(file, reason);
+    throw makeCorruptError(
+      '派发台账损坏或格式非法（' + reason + '），已隔离备份至 ' + (q.backupName || '未知') + '，已拒绝派发与覆盖写',
+      q.backupPath, q.markerPath
+    );
+  }
+  const chk = validateLedger(raw);
+  if (!chk.ok) {
+    const q = quarantineLedgerFile(file, chk.error);
+    throw makeCorruptError(
+      '派发台账损坏或格式非法（' + chk.error + '），已隔离备份至 ' + (q.backupName || '未知') + '，已拒绝派发与覆盖写',
+      q.backupPath, q.markerPath
+    );
   }
   return { version: 1, entries: raw.entries };
 }
 
 function saveLedger(file, ledger) {
-  config.writeJSON(file, ledger);
+  const markerPath = quarantinePathOf(file);
+  if (fs.existsSync(markerPath)) {
+    let info = {};
+    try { info = JSON.parse(fs.readFileSync(markerPath, 'utf8')) || {}; } catch (e) { info = {}; }
+    const backupName = info.backupFile || '（见隔离目录）';
+    throw makeCorruptError(
+      '派发台账处于隔离状态（备份：' + backupName + '），拒绝覆盖写，请人工恢复并清理隔离标记后再试',
+      backupName, markerPath
+    );
+  }
+  const chk = validateLedger(ledger);
+  if (!chk.ok) {
+    throw makeCorruptError('派发台账结构非法，拒绝写入：' + chk.error, '', markerPath);
+  }
+  const dir = path.dirname(file);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmp = file + '.tmp-' + process.pid + '-' + Date.now() + '-' + crypto.randomBytes(2).toString('hex');
+  try {
+    fs.writeFileSync(tmp, JSON.stringify({ version: 1, entries: ledger.entries }, null, 2), { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmp, file);
+  } catch (err) {
+    try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch (e) { /* ignore */ }
+    throw err;
+  }
 }
 
 function entryKey(projectId, taskId) {
   return String(projectId || '') + '::' + String(taskId || '');
 }
 
+/** 查询在途条目（覆盖「已派发」与「待审核」，用于统一防重复派发） */
 function activeEntry(ledger, projectId, taskId) {
   const key = entryKey(projectId, taskId);
   const list = (ledger && ledger.entries) || [];
   for (let i = list.length - 1; i >= 0; i--) {
     const e = list[i];
+    if (e && e.key === key && IN_FLIGHT.includes(e.status)) return e;
+  }
+  return null;
+}
+
+/** 仅查询状态为「已派发」的最新条目 */
+function dispatchedEntry(ledger, projectId, taskId) {
+  const key = entryKey(projectId, taskId);
+  const list = (ledger && ledger.entries) || [];
+  for (let i = list.length - 1; i >= 0; i--) {
+    const e = list[i];
     if (e && e.key === key && ACTIVE_LEDGER.includes(e.status)) return e;
+  }
+  return null;
+}
+
+/** 仅查询状态为「待审核」的最新条目 */
+function awaitingReviewEntry(ledger, projectId, taskId) {
+  const key = entryKey(projectId, taskId);
+  const list = (ledger && ledger.entries) || [];
+  for (let i = list.length - 1; i >= 0; i--) {
+    const e = list[i];
+    if (e && e.key === key && e.status === LEDGER.AWAITING_REVIEW) return e;
   }
   return null;
 }
@@ -328,6 +487,22 @@ function latestEntry(ledger, projectId, taskId) {
     if (list[i] && list[i].key === key) return list[i];
   }
   return null;
+}
+
+function pruneClosedEntries(entries, maxEntries) {
+  if (!Array.isArray(entries) || entries.length <= maxEntries) return entries;
+  let needDrop = entries.length - maxEntries;
+  const kept = [];
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i];
+    const inFlight = e && IN_FLIGHT.includes(e.status);
+    if (needDrop > 0 && !inFlight) {
+      needDrop--;
+      continue;
+    }
+    kept.push(e);
+  }
+  return kept;
 }
 
 function recordDispatch(ledger, info) {
@@ -350,7 +525,9 @@ function recordDispatch(ledger, info) {
     closedAt: null
   };
   ledger.entries.push(entry);
-  if (ledger.entries.length > MAX_ENTRIES) ledger.entries = ledger.entries.slice(-MAX_ENTRIES);
+  if (ledger.entries.length > MAX_ENTRIES) {
+    ledger.entries = pruneClosedEntries(ledger.entries, MAX_ENTRIES);
+  }
   return { duplicate: false, entry: entry };
 }
 
@@ -361,19 +538,22 @@ function updateEntry(ledger, projectId, taskId, patch) {
   return e;
 }
 
+/** 关闭指定任务的全部在途条目（已派发 + 待审核），避免遗留孤儿待审核条目 */
 function closeActive(ledger, projectId, taskId, status, extra) {
   const key = entryKey(projectId, taskId);
   const list = (ledger && ledger.entries) || [];
+  const now = Date.now();
+  let lastClosed = null;
   for (let i = list.length - 1; i >= 0; i--) {
     const e = list[i];
     if (e && e.key === key && IN_FLIGHT.includes(e.status)) {
       e.status = status;
-      e.closedAt = Date.now();
+      e.closedAt = now;
       if (extra) Object.assign(e, extra);
-      return e;
+      if (!lastClosed) lastClosed = e;
     }
   }
-  return null;
+  return lastClosed;
 }
 
 function priorResults(ledger, projectId, taskId, limit) {
@@ -392,8 +572,9 @@ function priorResults(ledger, projectId, taskId, limit) {
 }
 
 module.exports = {
-  EXEC_MODE, NEXT, LEDGER,
+  EXEC_MODE, NEXT, LEDGER, IN_FLIGHT, LEDGER_CORRUPT_CODE,
   normalizeExecMode, resolveExecMode, buildHandoffContext, assemblePrompt,
-  workflowView, loadLedger, saveLedger, activeEntry, latestEntry,
-  recordDispatch, updateEntry, closeActive, priorResults
+  workflowView, quarantinePathOf, validateLedgerEntry, validateLedger,
+  loadLedger, saveLedger, activeEntry, dispatchedEntry, awaitingReviewEntry,
+  latestEntry, recordDispatch, updateEntry, closeActive, priorResults
 };

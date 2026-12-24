@@ -7,7 +7,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
   // 数据
-  load: () => ipcRenderer.invoke('data:load'),
+  load: opts => ipcRenderer.invoke('data:load', opts),
 
   // 配置
   saveMembers: m => ipcRenderer.invoke('members:save', m),
@@ -29,6 +29,7 @@ contextBridge.exposeInMainWorld('api', {
   splitTask: payload => ipcRenderer.invoke('task:split', payload),
   transferTask: payload => ipcRenderer.invoke('task:transfer', payload),
   retryTask: payload => ipcRenderer.invoke('task:retry', payload),
+  reopenTask: payload => ipcRenderer.invoke('task:reopen', payload),
   aggregateProject: () => ipcRenderer.invoke('project:aggregate'),
   schedulerGet: () => ipcRenderer.invoke('scheduler:get'),
   schedulerSave: patch => ipcRenderer.invoke('scheduler:save', patch),

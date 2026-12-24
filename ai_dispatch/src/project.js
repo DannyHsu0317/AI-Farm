@@ -41,14 +41,17 @@ function assertProjectDirsSafe(proj, baseDir, opts) {
   const p = proj || {};
   const base = path.resolve(baseDir || paths.context().baseDir || '');
   const confirmed = (opts && opts.confirmedDirs) || new Set();
+  const required = new Set((opts && Array.isArray(opts.requiredKeys)) ? opts.requiredKeys : []);
   const errors = [];
   const resolvedMap = {};
 
   for (const key of PROJECT_DIR_KEYS) {
     const val = p[key];
-    if (val === undefined || val === null || val === '') continue;
+    if (val === undefined || val === null || !String(val).trim()) {
+      if (required.has(key)) errors.push(`${key} 不能为空`);
+      continue;
+    }
     const s = String(val).trim();
-    if (!s) continue;
     if (/[\u0000-\u001f\u007f]/.test(s)) {
       errors.push(`${key} 包含非法控制字符`);
       continue;
@@ -90,6 +93,19 @@ function assertProjectDirsSafe(proj, baseDir, opts) {
     }
   }
   return { ok: errors.length === 0, errors };
+}
+
+/** 校验交接写入目录安全且非空（三路交接/派发/回收统一调用） */
+function assertHandoffDirSafe(proj, baseDir, opts) {
+  const p = proj || {};
+  const base = path.resolve(baseDir || paths.context().baseDir || '');
+  const res = assertProjectDirsSafe(p, base, Object.assign({}, opts, { requiredKeys: ['handoffDir'] }));
+  const raw = p.handoffDir != null ? String(p.handoffDir).trim() : '';
+  if (raw && path.resolve(base, raw) === base) {
+    res.errors.push('handoffDir 不允许直接指向数据根目录本身');
+    res.ok = false;
+  }
+  return res;
 }
 
 function loadProjects() {
@@ -197,6 +213,7 @@ module.exports = {
   PROJECT_DIR_KEYS,
   validateProjectName,
   assertProjectDirsSafe,
+  assertHandoffDirSafe,
   loadProjects, saveProjects, loadMembers, saveMembers, loadDeletedMembers,
   ensureDirs, createProject, findProject, deleteProject
 };

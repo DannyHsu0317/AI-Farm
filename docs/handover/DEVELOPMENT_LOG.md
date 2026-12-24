@@ -217,3 +217,11 @@ docs/18 存在一处与实际配置不符的描述）。
 - **权限与边界加固**：`workflow:get`、`handoff:prompt`、`handoff:mark`、`member:dispatch`、`result:import`、`result:review` 统一经 sender 校验包装并校验工作区归属、停用状态与路由上限（普通 `member` 不可派发 `review` 档位）；`handoff:prompt` 与 `result:import` 对越界 `handoffDir` 硬拒绝，受控工作区/模板任务强制注入 `GUARDRAIL_RULES`。
 - **测试结果**：`npm test` 11 套共 674 通过 / 0 失败（core 229 / monitor 152 / server 109 / routing 20 / workspaces 40 / advanced 10 / executor 20 / ipc-contract 42 / e2e 8 / onboarding 27 / workflow 17）；CDP `regression.test.js` 117 通过 / 0 失败、`responsive.test.js` 17 通过 / 0 失败；`ios/tools/check_swift.js` 0 错误 0 警告。
 - **状态**：推送更新 `feat/workflow-loop` 并单开 PR 等待复核，未合并、未部署。
+
+## PR #6 workflow-loop 修复轮（2026-12-24）
+
+- **身份口径与视图过滤（第 1 项）**：明确桌面端 IPC 为单操作者本机可信模型，`payload.viewer` 仅用于本地 UI 工作区视图过滤与规则提示，不作多用户安全鉴权（真实隔离在云端队列/监控 Bearer 令牌）；`review` 档位校验补齐到 `handoff:prompt`、`handoff:mark`、`member:dispatch` 三路；`data:load` 支持可选 `viewer` 过滤 `workflow` 列表并返回台账异常字段 `ledgerError`。
+- **目录与状态门禁（第 2–4 项及小项）**：新增 `project.assertHandoffDirSafe`（拒空串与指向根目录），统一用于 `handoff:prompt`、`member:dispatch`（记台账前及 await 后）与 `result:import`，`results.importResult` 同步拒绝空值与根目录；防重范围覆盖 `已派发 + 待审核`；`handoff:mark` / `member:dispatch` / `result:import` 启用严格状态白名单（终态禁复活、未派发/待审核禁重复导入、拒绝空内容与成员不一致）；`result:review` 仅限「等待人工确认」且存在待审核台账条目；新增 `task:reopen` 用于显式重开终态；`task:update` 禁止未经 `result:review` 直达已完成；`closeActive` 关闭全部在途条目，截断超过 `MAX_ENTRIES` 时保留全部在途条目。
+- **台账 fail-closed 与并发复核（第 5–7 项）**：`loadLedger` 区分文件缺失与解析/schema 非法，损坏时改名备份并落 `.quarantine` 隔离标记，持续拒绝派发与覆盖写；`member:dispatch` 在 `await` 后重读项目/任务/台账并核验负责人与 `attempt` 一致，冲突或任务已删除时丢弃结果且不写旧快照/不复活孤儿台账；`task:update` 改 `owner` 在存在在途派发或活跃状态时拒绝并引导走 `task:transfer`，渲染层智能指派与工作台返工入口同步对齐。
+- **测试结果**：`npm test` 11 套共 693 通过 / 0 失败（core 229 / monitor 152 / server 109 / routing 20 / workspaces 40 / advanced 10 / executor 20 / ipc-contract 42 / e2e 8 / onboarding 27 / workflow 36）；CDP `regression.test.js` 117 通过 / 0 失败；`ios/tools/check_swift.js` 0 错误 0 警告。
+- **状态**：提交推送更新 PR #6，未合并、未部署。

@@ -29,7 +29,15 @@ const REVIEW = {
  * 返回 { ok, file, outputPath, status, error }
  */
 function importResult(project, task, memberName, content, outputPath, baseDir) {
-  const handoffDir = path.resolve(baseDir, project.handoffDir);
+  const rawHandoff = project && project.handoffDir != null ? String(project.handoffDir).trim() : '';
+  if (!rawHandoff) {
+    return { ok: false, error: '项目交接目录（handoffDir）不能为空，已拒绝写入' };
+  }
+  const base = path.resolve(baseDir || '');
+  const handoffDir = path.resolve(base, rawHandoff);
+  if (handoffDir === base) {
+    return { ok: false, error: '项目交接目录不能指向数据根目录，已拒绝写入' };
+  }
   try {
     if (!fs.existsSync(handoffDir)) fs.mkdirSync(handoffDir, { recursive: true });
     const safeTaskId = sanitizeFileSegment(task && task.id, 'task');

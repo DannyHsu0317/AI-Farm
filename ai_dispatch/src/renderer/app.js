@@ -309,21 +309,19 @@ async function wbAction(act, memberName) {
     }
 
     case 'rework': {
-      const done = my.filter(t => t.status === '已完成' || t.status === '失败' || t.review === '待确认');
-      if (!done.length) { toast('该成员没有可返工的任务'); break; }
+      const pending = my.filter(t => t.status === '等待人工确认');
+      if (!pending.length) { toast('该成员当前没有「等待人工确认」的可退回任务（终态任务请先显式重开）'); break; }
       showModal('要求返工 · ' + name,
-        '<div class="hint">选择任务并填写返工原因；任务将被标记为「退回」，可重新派发。</div>' +
+        '<div class="hint">选择待审核任务并填写返工原因；任务将被标记为「退回」并回到等待交接，可重新派发。</div>' +
         '<label class="field">任务</label><select id="wbReworkTask">' +
-        done.map(t => `<option value="${esc(t.id)}">${esc(t.id)} ${esc(t.title)}</option>`).join('') +
+        pending.map(t => `<option value="${esc(t.id)}">${esc(t.id)} ${esc(t.title)}</option>`).join('') +
         '</select><label class="field">返工原因</label><input type="text" id="wbReworkWhy" placeholder="请说明需要返工的原因">',
         '确认退回', async () => {
           const tid = $('wbReworkTask').value;
           const why = $('wbReworkWhy').value.trim();
           if (!why) { toast('请填写返工原因'); return false; }
-          const r = await window.api.review(proj().id, tid, '退回');
+          const r = await window.api.review(proj().id, tid, '退回', why);
           if (!r.ok) { toast(r.error || '退回失败'); return false; }
-          const t = findTask(tid);
-          if (t) await window.api.updateTask(proj().id, tid, { failReason: '退回：' + why, status: '等待交接' });
           await reload();
           toast('已退回：' + tid);
           return true;
@@ -696,16 +694,21 @@ function wbTasksOf(name) {
   return tasks().filter(t => t.owner === name);
 }
 
-// 工作台指派（智能分配弹窗内）
+// 工作台指派（智能分配弹窗内）：统一走 task:transfer，确保同步关闭在途台账并校验规则
 document.addEventListener('click', async ev => {
   const el = ev.target.closest('[data-wbassign]');
   if (!el) return;
   const parts = String(el.dataset.wbassign).split('|');
   if (parts.length !== 2) return;
-  const r = await window.api.updateTask(proj() ? proj().id : '', parts[0], { owner: parts[1] });
+  const t = findTask(parts[0]);
+  if (t && t.owner === parts[1]) {
+    toast('当前已是该负责人');
+    return;
+  }
+  const r = await window.api.transferTask({ taskId: parts[0], to: parts[1], reason: '智能推荐指派' });
   if (r.ok) {
     await reload();
-    toast('已指派 ' + parts[0] + ' → ' + parts[1]);
+    toast('已转交 ' + parts[0] + ' → ' + parts[1] + (r.resetStatus ? '（状态重置为空闲）' : ''));
   } else {
     toast(r.error || '指派失败');
   }
