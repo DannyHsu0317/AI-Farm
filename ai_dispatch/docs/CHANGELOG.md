@@ -7,7 +7,7 @@
 
 ---
 
-## Unreleased (feat/cloud-ready) · 2026-12-23
+## v1.10.0 · 2026-12-24
 
 **主题：云端化地基 · 三档模型路由 · 双成员工作区隔离与内置模板 · 独立工作目录/双模型赛马/逐段批注**
 
@@ -37,7 +37,10 @@
 
 ### 测试与修复
 
-- 新增测试套件：`tests/server.test.js`（38 项）、`tests/routing.test.js`（20 项，含 `/api/monitor/usage` 只读 HTTP 校验）、`tests/workspaces.test.js`（30 项）、`tests/advanced.test.js`（10 项）；`tests/core.test.js` 增至 185 项；`npm test` 串联全部 6 套测试。
+- 新增测试套件：`tests/server.test.js`、`tests/routing.test.js`（含 `/api/monitor/usage` 只读 HTTP 校验）、`tests/workspaces.test.js`、`tests/advanced.test.js`、`tests/executor.test.js`、`tests/ipc-contract.test.js`、`tests/e2e.test.js`；`npm test` 串联全部 9 套，共 485 项。
+- 合并前修复：任务接口不再外泄租约令牌；令牌强度与占位符校验；损坏队列备份并拒绝启动；新增 release 端点与云端 `GET /api/usage`；cancel 限创建者/admin。
+- PR #1（cloud-ready）与 PR #2（build.files 白名单补齐 15 个模块 + 覆盖断言）已合并至 main（`c2ec29c`）；全量验证单元 485 + CDP 回归 117 + 响应式 17 全绿，桌面端覆盖安装并启动验证数据完整。
+- 完成独立安全审计；P0+P1 安全加固进行中，合并前不部署 VPS。
 - `tests/monitor.test.js` 启动前刷新心跳避免证书生成耗时导致时序偶发失败；`scripts/monitor-cert.js` `findOpenssl()` 去重候选路径并改用 `stdio: ['ignore', 'pipe', 'pipe']` 与 15s 超时。
 
 ---

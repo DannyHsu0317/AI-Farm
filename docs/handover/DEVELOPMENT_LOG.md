@@ -191,3 +191,10 @@ docs/18 存在一处与实际配置不符的描述）。
 - **阶段 3（桌面 IPC/UI 集成）**：`src/ipc.js` / `src/preload.js` / `src/renderer/{pages,app}.js` 接入模板、档位、工作区过滤、本月各通道用量及 `models:race` / `task:annotate` IPC；新增 `tests/ipc-contract.test.js`（15 项）；本机未装 `node_modules/electron`，CDP 回归/响应式未跑。
 - **阶段 4（iOS 用量展示）**：`Models.swift` / `APIClient.swift` / `FarmStore.swift` / `OverviewView.swift` 增量解码并展示本月各通道用量；`check_swift.js` 0 错误 / 0 警告。
 - **阶段 5（E2E 与文档）**：新增 `tests/e2e.test.js`（`npm run test:e2e`），更新 `README.md`、`CHANGELOG.md`、`HANDOVER.md` 与本日志。
+## 合并、安装与安全审计（2026-12-24）
+
+- PR #1 `feat/cloud-ready` 合并（`17cc1aa`，含合并前修复 `94f7078`：leaseToken 不外泄、令牌强度校验、损坏队列 fail-fast、release 端点、云端 `/api/usage`、cancel 限创建者/admin）；独立复核全量 483 项测试通过后批准合并。
+- PR #2 `fix/desktop-regression` 合并（`main` 最终 `c2ec29c`）：补齐 `build.files` 白名单缺失的 15 个运行时模块并新增覆盖断言测试。
+- 全量验证：单元 485 + CDP 回归 117 + 响应式 17 全绿；用户数据备份后静默覆盖安装新版桌面端并启动验证，数据完整；版本号仍显示 1.9.0，待下个发行版 bump。
+- 完成独立安全审计（云端队列 / 桌面监控 / 核心模块 / iOS·依赖·仓库卫生四面，报告不入公开仓库）。P0+P1 安全加固已排期，分支 `fix/security-p0-p1`，外部复核通过后合并；合并前不部署 VPS。P2：Electron 大版本升级、Git 历史处理决策、iOS 细节。
+- 后续顺序：安全加固合并 → VPS 部署（Caddy + 双成员令牌 + 执行器令牌）→ `feat/workflow-loop` rebase 单独 PR。
