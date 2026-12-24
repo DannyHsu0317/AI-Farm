@@ -4,9 +4,10 @@
 const { QueueClient } = require('./client');
 
 function sleep(ms) {
+  // 注意：轮询等待的定时器不能 unref。空闲时它可能是事件循环里唯一的句柄，
+  // unref 后 Node 会判定无事可做并直接退出，执行器领取一个任务后就消失。
   return new Promise(resolve => {
-    const t = setTimeout(resolve, Math.max(0, ms));
-    if (t.unref) t.unref();
+    setTimeout(resolve, Math.max(0, ms));
   });
 }
 
