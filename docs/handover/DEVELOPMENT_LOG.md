@@ -54,7 +54,7 @@ c) 用户数据目录只读访问，避免与桌面端写锁冲突。
 
 **遗留**：iOS 未编译（无 Xcode）；自启脚本 task 模式未实测。
 
-## v1.8.0（2026-12-22，AI Farm 2.0，当前版本）
+## v1.8.0（2026-12-22，AI Farm 2.0，历史版本）
 
 **主题：统一 Agent Adapter · 六个成员工作台 · 模型服务层 · 版本化 API**
 
@@ -126,7 +126,7 @@ c) 用户数据目录只读访问，避免与桌面端写锁冲突。
   旧卸载注册表项损坏会 exit=2；PowerShell 5.1 中文 .ps1 需 UTF-8 BOM、VBS 需 Unicode 编码；
   回归测试基线断言改为相对比较，避免测试残留数据互相污染。
 
-## 测试结果（当前基线，全部实测通过）
+## 测试结果（v1.8.0 时期基线，全部实测通过）
 
 | 套件 | 数量 |
 | --- | --- |
@@ -141,7 +141,7 @@ c) 用户数据目录只读访问，避免与桌面端写锁冲突。
 
 **主题：动态 Agent · 自定义模型服务商 · 智能调度中心 · 平台适配器目录 · AI 自主安装 · 隐私脱敏 · 交付文档**
 
-**为什么做**：项目从个人专用六成员调度台升级为任何用户可自行安装、配置、扩展的开源协作平台；先完成 GitHub 交付准备，保留现有桌面端/iOS/奶奶视觉与任务、成员、结果、历史功能，不做推倒重写。
+**为什么做**：项目从个人专用六成员调度台升级为任何用户可自行安装、配置、扩展的开源协作平台；先完成 GitHub 交付准备，保留现有桌面端/iOS/奶蛙视觉与任务、成员、结果、历史功能，不做推倒重写。
 
 **主要改动**：
 - 动态 Agent：`config.js` 新增 `providerId / specialties / taskTypes / platform / schedulingPriority / maxConcurrency / costLimit` 标准化与删除墓碑 `_deleted`；`project.js` 持久化墓碑；`ipc.js` 新增 `member:create/update/delete/pickAvatar`（改名迁移任务负责人、删除有活动任务拒绝、头像仅内置路径或 ≤300KB 受限 data URL）；`preload.js` 暴露；渲染层成员页/设置页新增新增/编辑/删除/启停 UI。`members.default.json` 六成员补齐新字段作为默认示例。
@@ -155,7 +155,7 @@ c) 用户数据目录只读访问，避免与桌面端写锁冲突。
 - 文档：新增根 `README.md`、`AGENTS.md`、`INSTALL_AI.md`、`QUICKSTART.md` 与 `docs/{COLLEAGUE_GUIDE,FIRST_RUN_SETUP,AI_HANDOFF_GUIDE,GIT_WORKFLOW,OPEN_SOURCE_CHECKLIST,ADAPTER_DEV}.md`；更新本交接包与 `CHANGELOG.md`。
 - 测试：core 新增动态 Agent/调度/平台目录/bootstrap 用例（182 通过）；regression 新增第 27 组动态 Agent/Provider/调度/拆解/转交/重试/汇总与第 28 组页面入口（117 通过）；monitor 131 通过；responsive 17 通过；check_swift 0 错误。
 
-**未完成/待确认**：Git 历史早期提交仍含脱敏前真实内网地址文本（需所有者决定是否重建历史）；LICENSE、奶蛙素材公开授权、署名/appId 待确认；未推送 GitHub、未公开；iOS 云构建未首跑；无真实模型 Key，自动拆解/自动派发与模型网络调用未真实验证；未重新打包安装版。
+**后续状态**：GitHub 仓库已公开（`DannyHsu0317/AI-Farm`），桌面端已升级至 1.10.0 并打包安装；仍需跟进：Git 历史早期提交含脱敏前真实内网地址文本（需项目所有者决定是否重建历史）、LICENSE、奶蛙素材公开授权、署名/appId 待确认、iOS 云构建未首跑、无真实模型 Key（自动拆解/自动派发与模型网络调用未真实验证）。
 
 ## 已知遗留问题
 
@@ -195,28 +195,28 @@ docs/18 存在一处与实际配置不符的描述）。
 
 - PR #1 `feat/cloud-ready` 合并（`17cc1aa`，含合并前修复 `94f7078`：leaseToken 不外泄、令牌强度校验、损坏队列 fail-fast、release 端点、云端 `/api/usage`、cancel 限创建者/admin）；独立复核全量 483 项测试通过后批准合并。
 - PR #2 `fix/desktop-regression` 合并（`main` 最终 `c2ec29c`）：补齐 `build.files` 白名单缺失的 15 个运行时模块并新增覆盖断言测试。
-- 全量验证：单元 485 + CDP 回归 117 + 响应式 17 全绿；用户数据备份后静默覆盖安装新版桌面端并启动验证，数据完整；版本号仍显示 1.9.0，待下个发行版 bump。
-- 完成独立安全审计（云端队列 / 桌面监控 / 核心模块 / iOS·依赖·仓库卫生四面，报告不入公开仓库）。P0+P1 安全加固已排期，分支 `fix/security-p0-p1`，外部复核通过后合并；合并前不部署 VPS。P2：Electron 大版本升级、Git 历史处理决策、iOS 细节。
-- 后续顺序：安全加固合并 → VPS 部署（Caddy + 双成员令牌 + 执行器令牌）→ `feat/workflow-loop` rebase 单独 PR。
+- 全量验证：单元 485 + CDP 回归 117 + 响应式 17 全绿；用户数据备份后静默覆盖安装新版桌面端并启动验证，数据完整；版本号当时仍显示 1.9.0，后续已升至 1.10.0。
+- 完成独立安全审计（云端队列 / 桌面监控 / 核心模块 / iOS·依赖·仓库卫生四面，报告不入公开仓库）。P0+P1 安全加固分支 `fix/security-p0-p1` 经外部复核后已合并（PR #4）；VPS 部署随后已完成。P2：Electron 大版本升级、Git 历史处理决策、iOS 细节。
+- 后续顺序（均已完成）：安全加固合并 → VPS 部署（Caddy + 双成员令牌 + 执行器令牌）→ `feat/workflow-loop` rebase 单独 PR。
 
 ## fix/security-p0-p1 复核修复（2026-12-24）
 
 - 按外部复核意见完成 19 项安全加固与健壮性修复（覆盖云端队列与鉴权、执行器生命周期、监控隔离、桌面核心校验与示例文案通用化），并补充对应回归测试。
 - 全量测试结果：单元 9 套共 584 通过 / 0 失败（core 202 / monitor 149 / server 104 / routing 20 / workspaces 40 / advanced 10 / executor 18 / ipc-contract 33 / e2e 8），CDP 回归 117 通过 / 0 失败，响应式校验通过（exit 0），`ios/tools/check_swift.js` 0 错误 0 警告。
-- 提交推送至 PR #4（未合并、未部署），待外部复核后继续后续分支。
+- 提交推送至 PR #4（后已合并；当次未部署）。
 
 ## fix/security-p0-p1 复核轮二（2026-12-24）
 
 - 按第二轮外部复核意见完成 18 项边界加固与体验修复（监控跨项目键与成员过滤、服务端/执行器护栏与短租约心跳、桌面端本地模型开关/域名绑定/导入确认 UI/模板下拉与文案通用化），并补充对应回归测试。
 - 全量测试结果：单元 9 套共 603 通过 / 0 失败（core 206 / monitor 152 / server 109 / routing 20 / workspaces 40 / advanced 10 / executor 20 / ipc-contract 38 / e2e 8），CDP 回归 117 通过 / 0 失败，响应式 17 通过 / 0 失败，`ios/tools/check_swift.js` 0 错误 0 警告。
-- 提交推送至 PR #4（未合并、未部署），等待外部复核。
+- 提交推送至 PR #4（后已合并；当次未部署）。
 
 ## feat/workflow-loop rebase（2026-12-24）
 
 - **协作闭环嫁接**：基于 `origin/main`（`5e6c1ff`）完成 `feat/workflow-loop` rebase，保留 `main` 侧 sender 中央校验、工作区鉴权、通用模板与 `GUARDRAIL_RULES`、本地模板加载、成员 `enabled`/路由上限、导入确认与目录校验、中性命名；嫁接 `src/core/workflow.js`、`dispatch-ledger.json` 持久化幂等台账、交接上下文组装、result 回收进入「等待人工确认」与退回再派发、`pages.js` 协作入口；清理含本机路径/旧术语的临时交接文档。
 - **权限与边界加固**：`workflow:get`、`handoff:prompt`、`handoff:mark`、`member:dispatch`、`result:import`、`result:review` 统一经 sender 校验包装并校验工作区归属、停用状态与路由上限（普通 `member` 不可派发 `review` 档位）；`handoff:prompt` 与 `result:import` 对越界 `handoffDir` 硬拒绝，受控工作区/模板任务强制注入 `GUARDRAIL_RULES`。
 - **测试结果**：`npm test` 11 套共 674 通过 / 0 失败（core 229 / monitor 152 / server 109 / routing 20 / workspaces 40 / advanced 10 / executor 20 / ipc-contract 42 / e2e 8 / onboarding 27 / workflow 17）；CDP `regression.test.js` 117 通过 / 0 失败、`responsive.test.js` 17 通过 / 0 失败；`ios/tools/check_swift.js` 0 错误 0 警告。
-- **状态**：推送更新 `feat/workflow-loop` 并单开 PR 等待复核，未合并、未部署。
+- **状态**：推送更新 `feat/workflow-loop` 并单开 PR（后作为 PR #6 合并）。
 
 ## PR #6 workflow-loop 修复轮（2026-12-24）
 
@@ -224,19 +224,26 @@ docs/18 存在一处与实际配置不符的描述）。
 - **目录与状态门禁（第 2–4 项及小项）**：新增 `project.assertHandoffDirSafe`（拒空串与指向根目录），统一用于 `handoff:prompt`、`member:dispatch`（记台账前及 await 后）与 `result:import`，`results.importResult` 同步拒绝空值与根目录；防重范围覆盖 `已派发 + 待审核`；`handoff:mark` / `member:dispatch` / `result:import` 启用严格状态白名单（终态禁复活、未派发/待审核禁重复导入、拒绝空内容与成员不一致）；`result:review` 仅限「等待人工确认」且存在待审核台账条目；新增 `task:reopen` 用于显式重开终态；`task:update` 禁止未经 `result:review` 直达已完成；`closeActive` 关闭全部在途条目，截断超过 `MAX_ENTRIES` 时保留全部在途条目。
 - **台账 fail-closed 与并发复核（第 5–7 项）**：`loadLedger` 区分文件缺失与解析/schema 非法，损坏时改名备份并落 `.quarantine` 隔离标记，持续拒绝派发与覆盖写；`member:dispatch` 在 `await` 后重读项目/任务/台账并核验负责人与 `attempt` 一致，冲突或任务已删除时丢弃结果且不写旧快照/不复活孤儿台账；`task:update` 改 `owner` 在存在在途派发或活跃状态时拒绝并引导走 `task:transfer`，渲染层智能指派与工作台返工入口同步对齐。
 - **测试结果**：`npm test` 11 套共 693 通过 / 0 失败（core 229 / monitor 152 / server 109 / routing 20 / workspaces 40 / advanced 10 / executor 20 / ipc-contract 42 / e2e 8 / onboarding 27 / workflow 36）；CDP `regression.test.js` 117 通过 / 0 失败；`ios/tools/check_swift.js` 0 错误 0 警告。
-- **状态**：提交推送更新 PR #6，未合并、未部署。
+- **状态**：提交推送更新 PR #6（后已合并）。
 
-## fix/backlog-2026-12-24（2026-12-24，基于 `00ced67`）
+## fix/backlog-2026-12-24（2026-12-24，基于历史提交 `00ced67`，PR #8 已合并）
 
 - **执行器空闲存活回归测试**：在 `tests/executor.test.js` 新增用例，注入 `claim` 恒返回 `{ task: null }` 的假 client，验证多轮 poll 循环持续存活且 `stop()` 干净退出（覆盖 PR #7 修复）。
 - **`task:update` 终态离开清除 `review`**：离开 `已完成 / 失败 / 已取消` 时强制将 `review` 置为 `待确认`，阻止 `已完成 → 等待交接 → 已完成` 跳过复核直达终态；`已取消 → 等待交接` 重派路径保持可用。
 - **任务 ID 单调递增不复用**：`tasks.parseTaskSeq` / `nextTaskId(tasks, { lastSeq, extraIds })` 与 `ipc.js` `allocateTaskId` 结合持久化 `lastTaskSeq` 及派发台账历史，并在 `task:delete` / `projects:save` 维护最大值，防止删最高编号后新建任务复用 ID 导致旧台账串话。
 - **文档与注释同步**：更新 `README.md`、`AGENTS.md`、`HANDOVER.md`、`CHANGELOG.md`（云端队列已部署于 `farm.dannyhsu.top` / `deploy/deploy.sh`、`deploy/proxy.sh`、桌面端 1.10.0 已打包安装、PR #7 已合并、测试基线更新）；`ipc.js` 分区注释由「工作区隔离」改为「工作区视图过滤」。
-- **测试结果**：`npm test` 11 套共 698 通过 / 0 失败（较 694 基线 +4：`executor` 21、`workflow` 40）；`ios/tools/check_swift.js` 0 错误 0 警告。
+- **当时测试结果**：`npm test` 11 套共 698 通过 / 0 失败（较此前 694 基线 +4：`executor` 21、`workflow` 40）；`ios/tools/check_swift.js` 0 错误 0 警告；当前主线基线已更新为 706（见下）。
 
-## feat/desktop-cloud-panel（2026-12-24，基于 `b6495f0`）
+## feat/desktop-cloud-panel（2026-12-24，基于 `b6495f0`，PR #9 已合并）
 
 - **阶段一（只读云端状态与加密配置）**：新增 `src/core/cloud.js`，管理员令牌与执行器令牌分离经 Electron `safeStorage` 加密写入 `userData/cloud-panel.json`（mode `0600`），`safeStorage` 不可用时拒绝明文落盘；只读查询 `/healthz`、`/api/tasks`、`/api/usage` 并如实展示错误（不伪造数据），令牌不出现在任何 IPC 返回值或日志中。
 - **阶段二（执行器子进程启停管理）**：新增 `src/core/executor-manager.js`，通过 `process.execPath` + `ELECTRON_RUN_AS_NODE=1` 启动 `src/executor/index.js`，令牌仅经环境变量注入并剔除 `AI_FARM_TOKEN` / `AI_FARM_MEMBER_TOKENS`；支持 `default` / `echo` 选择、防重入、日志脱敏、崩溃标 `crashed` 不自动重启、`before-quit` 优雅 `SIGTERM` 停止。
 - **界面与契约测试**：新增侧栏「云端队列」页面与设置页「云端队列与执行器配置」卡片；`ipc-contract.test.js` 新增 8 项验证（preload 白名单、未授权拒绝、加密落盘、真实本地队列服务查询、401 不泄漏、真实 echo 子进程启停防重入、崩溃不自动重启、`safeStorage` 不可用拒写）。
 - **测试结果**：`npm test` 11 套共 706 通过 / 0 失败（`ipc-contract` 42→50）；CDP `regression.test.js` 117 通过 / 0 失败、`responsive.test.js` 17 通过 / 0 失败；`ios/tools/check_swift.js` 0 错误 0 警告。
+- **合并与交付**：PR #9 已合并至 `main`（`9ca067e`）；桌面端 1.10.0 已打包安装，含云端队列面板与执行器启停管理。
+
+## docs/status-refresh-2026-12-24（2026-12-24，基于 `9ca067e`）
+
+- **文档状态同步（仅修改 `.md` 文档）**：按当前事实核对并修正过时状态——仓库已公开（`https://github.com/DannyHsu0317/AI-Farm`）、版本 1.10.0、云端队列已部署于 `https://farm.dannyhsu.top`（`deploy/deploy.sh`，Bearer 令牌鉴权）、代理脚本 `deploy/proxy.sh`（VLESS Reality + Hysteria2）、桌面端 1.10.0 已打包安装并含云端队列面板与执行器启停管理、PR #1–#9 全部合并、协作方式为分支 + PR 复核合并、测试基线单元 11 套 706 / CDP regression 117 / responsive 17。
+- **涉及文档**：`README.md`、`AGENTS.md`、`docs/handover/HANDOVER.md`、`docs/handover/DEVELOPMENT_LOG.md`、`ai_dispatch/docs/CHANGELOG.md`、`docs/OPEN_SOURCE_CHECKLIST.md`。
+- **验证**：`git diff --name-only` 仅 `.md` 文件；文档全文扫描无令牌/密码样式字符串、无个人关系措辞；未改动代码与测试。

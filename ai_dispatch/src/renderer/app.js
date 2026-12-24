@@ -31,8 +31,11 @@ function render() {
   $('navTaskCount').textContent = tasks().length;
   $('navMemberCount').textContent = (DATA.members || []).length;
   const p = proj();
-  $('sideProject').textContent = p ? p.name : 'AI 调度台';
+  $('sideProject').textContent = p ? p.name : '未选择项目';
+  const metaEl = $('sideProjectMeta');
+  if (metaEl) metaEl.textContent = p ? `${tasks().length} 项任务${p.archived ? ' · 已归档' : ''} ▾` : '点击新建/选择 ▾';
   $('cTitle').textContent = p ? p.name : 'AI 调度台';
+  renderProjectDropdown();
   bindPage();
   renderCompact();
   // 设置页的外观分段按钮与实际主题保持一致
@@ -206,6 +209,124 @@ function bindPage() {
   bindWorkbench();
   bindModels();
   bindCloud();
+  const emptyNewBtn = $('btnEmptyNewProject');
+  if (emptyNewBtn) emptyNewBtn.addEventListener('click', () => promptCreateProject());
+  document.querySelectorAll('[data-proj-restore]').forEach(b => b.addEventListener('click', async () => {
+    const r = await window.api.archiveProject({ projectId: b.dataset.projRestore, archived: false });
+    if (!r.ok) { toast(r.error || '恢复失败'); return; }
+    await reload();
+    toast('已恢复项目');
+  }));
+  document.querySelectorAll('[data-proj-member-toggle]').forEach(b => b.addEventListener('click', async () => {
+    const p = proj();
+    if (!p) return;
+    const en = b.dataset.enabled === '1';
+    const r = await window.api.setProjectMemberEnabled({ projectId: p.id, member: b.dataset.projMemberToggle, enabled: en });
+    if (!r.ok) { toast(r.error || '操作失败'); return; }
+    await reload();
+    toast((en ? '已在本项目启用 ' : '已在本项目停用 ') + b.dataset.projMemberToggle);
+  }));
+}
+
+// ---------- 项目文件夹切换器 ----------
+
+let showArchivedProjects = false;
+
+function renderProjectDropdown() {
+  const dd = $('projectDropdown');
+  if (!dd) return;
+  const all = (DATA.projects && Array.isArray(DATA.projects.projects)) ? DATA.projects.projects : [];
+  const activeId = (proj() && proj().id) || null;
+  const visible = showArchivedProjects ? all : all.filter(p => !p.archived);
+  const archCount = all.filter(p => p.archived).length;
+  const rows = visible.map(p => {
+    const isCur = p.id === activeId;
+    const cnt = Array.isArray(p.tasks) ? p.tasks.length : 0;
+    const lastTs = p.updatedAt || (Array.isArray(p.tasks) ? p.tasks.reduce((m, t) => Math.max(m, t.updatedAt || 0), 0) : 0);
+    return `<div class="proj-dd-row" style="padding:6px 8px;border-radius:7px;margin-bottom:4px;background:${isCur ? 'rgba(116,139,88,0.12)' : 'transparent'}">
+      <div class="row" style="align-items:center;justify-content:space-between;gap:6px">
+        <div style="flex:1;min-width:0;cursor:pointer" data-dd-select="${esc(p.id)}">
+          <div style="font-weight:${isCur ? '700' : '500'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(p.name)}${p.archived ? ' <span class="tag gray">已归档</span>' : ''}</div>
+          <div class="hint" style="font-size:11px">${cnt} 项任务${lastTs ? ' · ' + fmtTime(lastTs) : ''}</div>
+        </div>
+        <div class="row" style="gap:4px">
+          <button class="btn sm ghost" data-dd-rename="${esc(p.id)}" data-name="${esc(p.name)}" style="padding:2px 6px;font-size:11px">改名</button>
+          ${p.archived
+            ? `<button class="btn sm primary" data-dd-archive="${esc(p.id)}" data-arch="0" style="padding:2px 6px;font-size:11px">恢复</button>`
+            : `<button class="btn sm ghost" data-dd-archive="${esc(p.id)}" data-arch="1" style="padding:2px 6px;font-size:11px">归档</button>`}
+        </div>
+      </div>
+    </div>`;
+  }).join('');
+  dd.innerHTML = (rows || '<div class="hint" style="padding:6px">暂无活跃项目</div>') +
+    `<div style="border-top:1px solid var(--line,#e2e5ea);margin-top:6px;padding-top:6px;display:flex;flex-direction:column;gap:4px">
+      ${archCount > 0 ? `<button class="btn sm ghost" id="btnToggleArchived" style="justify-content:flex-start">${showArchivedProjects ? '隐藏已归档' : '显示已归档'}（${archCount}）</button>` : ''}
+      <button class="btn sm primary" id="btnDdNewProject">+ 新建项目</button>
+    </div>`;
+
+  dd.querySelectorAll('[data-dd-select]').forEach(el => el.addEventListener('click', async ev => {
+    ev.stopPropagation();
+    const r = await window.api.selectProject(el.dataset.ddSelect);
+    if (!r.ok) { toast(r.error || '切换失败'); return; }
+    dd.style.display = 'none';
+    await reload();
+    toast('已切换项目');
+  }));
+  dd.querySelectorAll('[data-dd-rename]').forEach(el => el.addEventListener('click', ev => {
+    ev.stopPropagation();
+    dd.style.display = 'none';
+    promptRenameProject(el.dataset.ddRename, el.dataset.name);
+  }));
+  dd.querySelectorAll('[data-dd-archive]').forEach(el => el.addEventListener('click', async ev => {
+    ev.stopPropagation();
+    const arch = el.dataset.arch === '1';
+    const r = await window.api.archiveProject({ projectId: el.dataset.ddArchive, archived: arch });
+    if (!r.ok) { toast(r.error || '操作失败'); return; }
+    await reload();
+    toast(arch ? '已归档项目（数据已保留，可随时恢复）' : '已恢复项目');
+  }));
+  const tgl = dd.querySelector('#btnToggleArchived');
+  if (tgl) tgl.addEventListener('click', ev => {
+    ev.stopPropagation();
+    showArchivedProjects = !showArchivedProjects;
+    renderProjectDropdown();
+  });
+  const np = dd.querySelector('#btnDdNewProject');
+  if (np) np.addEventListener('click', ev => {
+    ev.stopPropagation();
+    dd.style.display = 'none';
+    promptCreateProject();
+  });
+}
+
+function promptCreateProject() {
+  showModal('新建项目',
+    '<div class="hint" style="margin-bottom:8px">新建项目拥有独立任务清单、独立编号与独立派发台账；成员与模型配置全局共享。</div>' +
+    '<label class="field">项目名称</label><input type="text" id="npName" placeholder="例如：第二季度文档整理">' +
+    '<label class="field">描述（可选）</label><input type="text" id="npDesc" placeholder="简要说明工作范围">',
+    '创建', async () => {
+      const name = $('npName').value.trim();
+      if (!name) { toast('项目名称不能为空'); return false; }
+      const r = await window.api.createProject({ name, description: $('npDesc').value.trim() });
+      if (!r.ok) { toast(r.error || '创建失败'); return false; }
+      await reload();
+      toast('已创建并切换至项目：' + name);
+      return true;
+    });
+}
+
+function promptRenameProject(projectId, oldName) {
+  showModal('重命名项目',
+    '<label class="field">新项目名称</label><input type="text" id="rnName" value="' + esc(oldName || '') + '">',
+    '保存', async () => {
+      const name = $('rnName').value.trim();
+      if (!name) { toast('项目名称不能为空'); return false; }
+      const r = await window.api.renameProject({ projectId, name });
+      if (!r.ok) { toast(r.error || '重命名失败'); return false; }
+      await reload();
+      toast('已重命名项目为：' + name);
+      return true;
+    });
 }
 
 // ---------- 云端队列面板与执行器启停 ----------
@@ -1828,6 +1949,20 @@ async function reload() {
     render();
   }));
   await reload();
+  // 项目切换器点击展开/收起
+  const sw = $('projectSwitcherWrap');
+  const dd = $('projectDropdown');
+  if (sw && dd) {
+    sw.addEventListener('click', ev => {
+      if (dd.contains(ev.target)) return;
+      const open = dd.style.display !== 'none';
+      if (!open) renderProjectDropdown();
+      dd.style.display = open ? 'none' : 'block';
+    });
+    document.addEventListener('click', ev => {
+      if (!sw.contains(ev.target)) dd.style.display = 'none';
+    });
+  }
   // 每秒刷新计时
   setInterval(() => {
     (DATA.members || []).forEach(m => {

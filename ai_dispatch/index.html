@@ -22,12 +22,13 @@
 
 <div class="app">
   <aside class="sidebar">
-    <div class="side-user">
+    <div class="side-user project-switcher-wrap" id="projectSwitcherWrap" style="position:relative;cursor:pointer">
       <div class="avatar"><img src="assets/naiwa/compact.png" alt=""></div>
-      <div>
-        <div class="nm" id="sideProject">AI 调度台</div>
-        <div class="hint" style="font-size:var(--fs-xs)">本地调度台</div>
+      <div style="flex:1;min-width:0">
+        <div class="nm" id="sideProject" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">AI 调度台</div>
+        <div class="hint" id="sideProjectMeta" style="font-size:var(--fs-xs)">点击切换项目 ▾</div>
       </div>
+      <div id="projectDropdown" style="display:none;position:absolute;left:0;right:-24px;top:calc(100% + 4px);z-index:200;background:var(--card,#fff);border:1px solid var(--line,#e2e5ea);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,0.12);padding:8px;max-height:360px;overflow:auto"></div>
     </div>
     <div class="nav-label"><img src="assets/naiwa/dashboard.png" alt="">工作台</div>
     <div class="nav-item active" data-page="home"><img class="navic" src="assets/naiwa/dashboard.png" alt="">首页任务清单<span class="badge" id="navTaskCount">0</span></div>

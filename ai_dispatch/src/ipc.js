@@ -96,13 +96,27 @@ let projectsCache = null;
 /** 桌面端执行器子进程管理器 */
 const executorManager = new ExecutorManager();
 
-/** 取当前项目对象（带缓存，返回的是可安全修改的引用） */
+/** 取当前项目对象（带缓存，优先读取持久化的 currentProjectId，回退到首个未归档项目） */
 function currentProject() {
   if (!projectsCache) projectsCache = project.loadProjects();
-  const proj = currentProjectId
-    ? projectsCache.projects.find(p => p.id === currentProjectId)
-    : (projectsCache.projects[0] || null);
-  return proj;
+  const list = Array.isArray(projectsCache.projects) ? projectsCache.projects : [];
+  if (!currentProjectId && projectsCache.currentProjectId) {
+    currentProjectId = projectsCache.currentProjectId;
+  }
+  if (currentProjectId) {
+    const hit = list.find(p => p.id === currentProjectId);
+    if (hit) return hit;
+  }
+  const firstActive = list.find(p => !p.archived) || null;
+  currentProjectId = firstActive ? firstActive.id : null;
+  return firstActive;
+}
+
+/** 校验当前项目存在且未归档（已归档项目为只读，拒绝写入类操作） */
+function assertProjectWritable(proj) {
+  if (!proj) return { ok: false, error: '没有当前项目，请先新建或选择项目' };
+  if (proj.archived === true) return { ok: false, error: '已归档项目为只读，请先恢复后再操作' };
+  return { ok: true };
 }
 
 /** 取项目数据（带缓存） */
@@ -349,13 +363,17 @@ function isDefaultMember(name) {
  * 规则：取该成员最近更新的一条任务；若它仍在进行中（等待交接/运行中/等待人工确认/失败）则回填，
  * 否则保持空闲。内存态里已有当前任务的成员不覆盖（内存态更新）。
  */
-function hydrateRuntime(ps, ms) {
+function hydrateRuntime(ps, ms, currentProj) {
   const active = [config.TASK.HANDOFF, config.TASK.RUNNING, config.TASK.CONFIRM, config.TASK.FAILED];
+  const scopeProjects = currentProj ? [currentProj] : ((ps && ps.projects) || []);
   for (const name of Object.keys(ms)) {
     const r = members.rt(name);
+    if (r.taskId && currentProj && !tasks.findTask(currentProj, r.taskId)) {
+      r.taskId = null; r.taskTitle = ''; r.status = config.TASK.IDLE; r.startedAt = null; r.log = '';
+    }
     if (r.taskId) continue;
     let latest = null;
-    for (const p of (ps && ps.projects) || []) {
+    for (const p of scopeProjects) {
       for (const t of p.tasks || []) {
         if (t.owner !== name) continue;
         if (!latest || (t.updatedAt || 0) > (latest.updatedAt || 0)) latest = t;
@@ -372,12 +390,12 @@ function hydrateRuntime(ps, ms) {
 }
 
 /**
- * 按成员汇总任务统计：已完成数量、最近执行时间。
- * 数据来自项目任务记录（不依赖内存态，重启后仍准确）。
+ * 按成员汇总任务统计：已完成数量、最近执行时间（传入 currentProj 时仅统计当前项目）。
  */
-function memberStats(ps) {
+function memberStats(ps, currentProj) {
   const map = {};
-  for (const p of (ps && ps.projects) || []) {
+  const scopeProjects = currentProj ? [currentProj] : ((ps && ps.projects) || []);
+  for (const p of scopeProjects) {
     for (const t of p.tasks || []) {
       const k = t.owner;
       if (!k) continue;
@@ -440,11 +458,16 @@ ipc.handle('data:load', (e, payload) => {
 
   const history = logger.taskHistoryByMember();
   const current = currentProject();
-  hydrateRuntime(ps, ms);
+  hydrateRuntime(ps, ms, current);
   const records = results.recordsByOwner(
     (current && current.tasks) || []
   );
-  const stats = memberStats(ps);
+  const stats = memberStats(ps, current);
+  const firstProjId = (ps.projects && ps.projects[0] && ps.projects[0].id) || '';
+  const allEv = logger.allEvents();
+  const projectHistory = current
+    ? allEv.filter(ev => ev.projectId === current.id || (!ev.projectId && current.id === firstProjId))
+    : [];
 
   const list = Object.keys(ms).map(n =>
     members.memberView(n, ms[n], { taskHistory: history, records: records[n] || [], stats: stats }));
@@ -470,7 +493,7 @@ ipc.handle('data:load', (e, payload) => {
     members: list,
     adapters: buildAdapters(),
     projects: ps,
-    history: logger.allEvents(),
+    history: projectHistory,
     agents: ms,
     mcp: mcp,
     access: config.ACCESS,
@@ -485,7 +508,9 @@ ipc.handle('data:load', (e, payload) => {
     platforms: platformsMod.loadPlatforms(paths.context().userDataDir, appMain.ROOT).adapters,
     workflow: workflowList,
     ledgerError: ledgerError,
-    currentProjectId: current ? current.id : null
+    currentProjectId: current ? current.id : null,
+    projectArchived: !!(current && current.archived === true),
+    projectDisabledMembers: current && Array.isArray(current.disabledMembers) ? current.disabledMembers : []
   };
 });
 
@@ -508,6 +533,7 @@ ipc.handle('workflow:get', (e, payload) => {
     });
   }
   const activeDispatches = ledger.entries.filter(x => {
+    if (x.projectId !== proj.id) return false;
     if (!workflow.IN_FLIGHT.includes(x.status)) return false;
     if (!vr.viewer || vr.viewer.accessRole === 'admin') return true;
     const t = tasks.findTask(proj, x.taskId);
@@ -766,11 +792,18 @@ ipc.handle('projects:save', (e, p) => {
       pendingDir: raw.pendingDir || '',
       standards: Array.isArray(raw.standards) ? raw.standards.map(String) : [],
       description: String(raw.description || '').slice(0, 500),
+      archived: raw.archived === true,
+      archivedAt: raw.archived === true ? (raw.archivedAt || Date.now()) : null,
+      disabledMembers: Array.isArray(raw.disabledMembers) ? raw.disabledMembers.map(String).filter(Boolean) : [],
       lastTaskSeq: maxTaskSeq,
+      updatedAt: Number(raw.updatedAt) || Date.now(),
       tasks: cleanTasks
     });
   }
-  const next = { projects: cleanProjects };
+  const next = {
+    currentProjectId: (projectsCache && projectsCache.currentProjectId) || p.currentProjectId || null,
+    projects: cleanProjects
+  };
   projectsCache = next;
   project.saveProjects(next);
   return { ok: true };
@@ -803,8 +836,10 @@ ipc.handle('project:select', (e, id) => {
   const proj = ps.projects.find(p => p.id === id);
   if (!proj) return fail('项目不存在');
   currentProjectId = id;
+  ps.currentProjectId = id;
+  project.saveProjects(ps);
   logger.record('切换项目', proj.name, { projectId: id, level: logger.LEVEL.ACTION });
-  return { ok: true, projectId: id };
+  return { ok: true, projectId: id, archived: proj.archived === true };
 });
 
 ipc.handle('project:create', (e, spec) => {
@@ -814,6 +849,31 @@ ipc.handle('project:create', (e, spec) => {
     projectsCache = project.loadProjects();
     currentProjectId = r.project.id;
   }
+  return r;
+});
+
+ipc.handle('project:rename', (e, payload) => {
+  const p = payload || {};
+  const r = project.renameProject(p.projectId || currentProjectId, p.name);
+  if (r.ok) projectsCache = project.loadProjects();
+  return r;
+});
+
+ipc.handle('project:archive', (e, payload) => {
+  const p = payload || {};
+  const r = project.setProjectArchived(p.projectId || currentProjectId, p.archived === true);
+  if (r.ok) {
+    projectsCache = project.loadProjects();
+    currentProjectId = r.currentProjectId;
+  }
+  return r;
+});
+
+ipc.handle('project:setMemberEnabled', (e, payload) => {
+  const p = payload || {};
+  const pid = p.projectId || (currentProject() && currentProject().id);
+  const r = project.setProjectMemberEnabled(pid, p.member, p.enabled !== false);
+  if (r.ok) projectsCache = project.loadProjects();
   return r;
 });
 
@@ -831,7 +891,8 @@ ipc.handle('project:delete', (e, id) => {
 ipc.handle('task:update', (e, payload) => {
   const { taskId, patch } = payload || {};
   const proj = currentProject();
-  if (!proj) return fail('没有当前项目');
+  const pw = assertProjectWritable(proj);
+  if (!pw.ok) return fail(pw.error);
   const task = tasks.findTask(proj, taskId);
   if (!task) return fail('任务不存在');
   // 服务端状态机校验：非法流转直接拒绝（含已取消）
@@ -871,6 +932,7 @@ ipc.handle('task:update', (e, payload) => {
     const om = ms[patch.owner];
     if (!om) return fail('负责人不存在：' + patch.owner);
     if (om.enabled === false) return fail('该 Agent 已停用，无法接收任务：' + patch.owner);
+    if (!project.isMemberEnabledInProject(proj, patch.owner)) return fail('该成员在当前项目中已停用，无法改派：' + patch.owner);
     const hit = members.assignmentRuleHit(om, [task.title || '', task.device || '', task.expect || '', task.basis || ''].join(' '));
     if (hit) return fail('任务分配规则拦截：该任务涉及「' + hit + '」，不适合改派给 ' + patch.owner);
     const lr = ledgerForClose ? { ok: true, ledger: ledgerForClose } : safeLoadLedger();
@@ -909,7 +971,14 @@ ipc.handle('task:update', (e, payload) => {
 function schedulerBundle() {
   const ctx = paths.context();
   const loaded = schedulerMod.loadScheduler(ctx.userDataDir, appMain.ROOT);
-  const ms = project.loadMembers();
+  const allMs = project.loadMembers();
+  const proj = currentProject();
+  const ms = {};
+  for (const name of Object.keys(allMs)) {
+    ms[name] = Object.assign({}, allMs[name], {
+      enabled: allMs[name].enabled !== false && project.isMemberEnabledInProject(proj, name)
+    });
+  }
   const usage = modelsMod.usageSummary(ctx.userDataDir);
   const sc = schedulerMod.buildContext(ms, allTasksFlat(), usage, loaded.settings);
   return { loaded: loaded, ms: ms, ctx: sc, usage: usage };
@@ -982,7 +1051,8 @@ ipc.handle('platforms:add', (e, raw) => {
 
 ipc.handle('task:split', (e, payload) => {
   const proj = currentProject();
-  if (!proj) return fail('没有当前项目');
+  const pw = assertProjectWritable(proj);
+  if (!pw.ok) return fail(pw.error);
   const p = payload || {};
   const parent = tasks.findTask(proj, p.parentTaskId);
   if (!parent) return fail('父任务不存在：' + (p.parentTaskId || ''));
@@ -1078,7 +1148,8 @@ ipc.handle('task:split', (e, payload) => {
 
 ipc.handle('task:transfer', (e, payload) => {
   const proj = currentProject();
-  if (!proj) return fail('没有当前项目');
+  const pw = assertProjectWritable(proj);
+  if (!pw.ok) return fail(pw.error);
   const { taskId, to, reason } = payload || {};
   const task = tasks.findTask(proj, taskId);
   if (!task) return fail('任务不存在：' + (taskId || ''));
@@ -1088,6 +1159,7 @@ ipc.handle('task:transfer', (e, payload) => {
   const om = ms[target];
   if (!om) return fail('目标 Agent 不存在：' + target);
   if (om.enabled === false) return fail('目标 Agent 已停用：' + target);
+  if (!project.isMemberEnabledInProject(proj, target)) return fail('目标成员在当前项目中已停用：' + target);
   if (target === from) return fail('目标 Agent 与当前负责人相同');
   const hit = members.assignmentRuleHit(om, [task.title || '', task.device || '', task.expect || '', task.basis || ''].join(' '));
   if (hit) return fail('任务分配规则拦截：该任务涉及「' + hit + '」，不适合转交给 ' + target);
@@ -1113,7 +1185,8 @@ ipc.handle('task:transfer', (e, payload) => {
 
 ipc.handle('task:retry', (e, payload) => {
   const proj = currentProject();
-  if (!proj) return fail('没有当前项目');
+  const pw = assertProjectWritable(proj);
+  if (!pw.ok) return fail(pw.error);
   const taskId = payload && payload.taskId;
   const task = tasks.findTask(proj, taskId);
   if (!task) return fail('任务不存在');
@@ -1136,7 +1209,8 @@ ipc.handle('task:retry', (e, payload) => {
 ipc.handle('task:reopen', (e, payload) => {
   const p = payload || {};
   const proj = currentProject();
-  if (!proj) return fail('没有当前项目');
+  const pw = assertProjectWritable(proj);
+  if (!pw.ok) return fail(pw.error);
   const taskId = p.taskId;
   const task = tasks.findTask(proj, taskId);
   if (!task) return fail('任务不存在');
@@ -1175,7 +1249,8 @@ ipc.handle('task:reopen', (e, payload) => {
 
 ipc.handle('project:aggregate', (e) => {
   const proj = currentProject();
-  if (!proj) return fail('没有当前项目');
+  const pw = assertProjectWritable(proj);
+  if (!pw.ok) return fail(pw.error);
   const list = proj.tasks || [];
   const sum = tasks.summarize(list);
   const lines = [];
@@ -1221,12 +1296,14 @@ ipc.handle('project:aggregate', (e) => {
 
 ipc.handle('task:create', (e, spec) => {
   const proj = currentProject();
-  if (!proj) return fail('没有当前项目');
+  const pw = assertProjectWritable(proj);
+  if (!pw.ok) return fail(pw.error);
   const s = spec || {};
   const ms = project.loadMembers();
   const om = ms[s.owner];
   if (!om) return fail('负责人不存在：' + (s.owner || '（未填写）'));
   if (om.enabled === false) return fail('该 Agent 已停用，无法创建任务：' + s.owner);
+  if (!project.isMemberEnabledInProject(proj, s.owner)) return fail('该成员在当前项目中已停用，无法创建任务：' + s.owner);
   // 自定义任务分配规则：命中「不适合派发」关键词时服务端强制拦截
   const hit = members.assignmentRuleHit(om, [s.title || '', s.device || '', s.expect || '', s.basis || ''].join(' '));
   if (hit) return fail('任务分配规则拦截：该任务涉及「' + hit + '」，不适合派给 ' + s.owner);
@@ -1278,7 +1355,8 @@ ipc.handle('task:create', (e, spec) => {
 
 ipc.handle('task:delete', (e, taskId) => {
   const proj = currentProject();
-  if (!proj) return fail('没有当前项目');
+  const pw = assertProjectWritable(proj);
+  if (!pw.ok) return fail(pw.error);
   const idx = proj.tasks.findIndex(t => t.id === taskId);
   if (idx < 0) return fail('任务不存在');
   const lr = safeLoadLedger();
@@ -1314,7 +1392,8 @@ ipc.handle('handoff:prompt', (e, payload) => {
   const taskId = p.taskId;
   const memberName = p.member;
   const proj = currentProject();
-  if (!proj) return fail('没有当前项目');
+  const pw = assertProjectWritable(proj);
+  if (!pw.ok) return fail(pw.error);
   const task = tasks.findTask(proj, taskId);
   if (!task) return fail('任务不存在');
   const access = assertTaskWorkspaceAccess(task, p);
@@ -1325,6 +1404,7 @@ ipc.handle('handoff:prompt', (e, payload) => {
   const om = ms[memberName];
   if (!om) return fail('成员不存在：' + memberName);
   if (om.enabled === false) return fail('该 Agent 已停用，无法派发：' + memberName);
+  if (!project.isMemberEnabledInProject(proj, memberName)) return fail('该成员在当前项目中已停用，无法派发：' + memberName);
 
   const v = tasks.validateForDispatch(task, memberName);
   if (!v.ok) return fail('任务信息不完整：' + v.errors.join('；'));
@@ -1385,7 +1465,9 @@ ipc.handle('handoff:mark', (e, payload) => {
   const taskId = p.taskId;
   const memberName = p.member;
   const proj = currentProject();
-  const task = proj && tasks.findTask(proj, taskId);
+  const pw = assertProjectWritable(proj);
+  if (!pw.ok) return fail(pw.error);
+  const task = tasks.findTask(proj, taskId);
   if (!task) return fail('任务不存在');
   const access = assertTaskWorkspaceAccess(task, p);
   if (!access.ok) return fail(access.error);
@@ -1395,6 +1477,7 @@ ipc.handle('handoff:mark', (e, payload) => {
   const om = ms[memberName];
   if (!om) return fail('成员不存在：' + memberName);
   if (om.enabled === false) return fail('该 Agent 已停用，无法派发：' + memberName);
+  if (!project.isMemberEnabledInProject(proj, memberName)) return fail('该成员在当前项目中已停用，无法派发：' + memberName);
   const st = config.zhStatus(task.status);
   if (st === config.TASK.DONE || st === config.TASK.CANCELLED) {
     return fail('终态任务（' + st + '）不可直接标记派发，请先显式重开或重试');
@@ -1467,7 +1550,9 @@ ipc.handle('member:dispatch', async (e, payload) => {
   const taskId = p.taskId;
   const memberName = p.member;
   const proj = currentProject();
-  const task = proj && tasks.findTask(proj, taskId);
+  const pw = assertProjectWritable(proj);
+  if (!pw.ok) return fail(pw.error);
+  const task = tasks.findTask(proj, taskId);
   if (!task) return fail('任务不存在');
   const access = assertTaskWorkspaceAccess(task, p);
   if (!access.ok) return fail(access.error);
@@ -1477,6 +1562,7 @@ ipc.handle('member:dispatch', async (e, payload) => {
   const m = ms[memberName];
   if (!m) return fail('成员不存在：' + memberName);
   if (m.enabled === false) return fail('该 Agent 已停用，无法派发：' + memberName);
+  if (!project.isMemberEnabledInProject(proj, memberName)) return fail('该成员在当前项目中已停用，无法派发：' + memberName);
   const st = config.zhStatus(task.status);
   if (st === config.TASK.DONE || st === config.TASK.CANCELLED) {
     return fail('终态任务（' + st + '）不可直接派发，请先显式重开或重试');
@@ -1626,7 +1712,8 @@ ipc.handle('result:import', (e, payload) => {
   const p = payload || {};
   const { taskId, member: memberName, content, outputPath, authRecord } = p;
   const proj = currentProject();
-  if (!proj) return fail('没有当前项目');
+  const pw = assertProjectWritable(proj);
+  if (!pw.ok) return fail(pw.error);
   const task = tasks.findTask(proj, taskId);
   if (!task) return fail('任务不存在');
   const access = assertTaskWorkspaceAccess(task, p);
@@ -1704,7 +1791,8 @@ ipc.handle('result:review', (e, payload) => {
   const taskId = p.taskId;
   const verdict = p.verdict;
   const proj = currentProject();
-  if (!proj) return fail('没有当前项目');
+  const pw = assertProjectWritable(proj);
+  if (!pw.ok) return fail(pw.error);
   const task = tasks.findTask(proj, taskId);
   if (!task) return fail('任务不存在');
   const access = assertTaskWorkspaceAccess(task, p);
@@ -1748,7 +1836,8 @@ ipc.handle('result:review', (e, payload) => {
 ipc.handle('file:write', (e, payload) => {
   const { relPath, content } = payload || {};
   const proj = currentProject();
-  if (!proj) return fail('没有当前项目');
+  const pw = assertProjectWritable(proj);
+  if (!pw.ok) return fail(pw.error);
   try {
     const outRoot = path.resolve(paths.context().baseDir, proj.outputDir);
     const abs = path.resolve(outRoot, relPath || '');
