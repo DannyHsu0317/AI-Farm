@@ -177,6 +177,8 @@ function main() {
       ['JWT', { scheduler: { note: 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcDEF1234567890' } }],
       ['long-hex', { profile: { primaryWork: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678' } }]
     ];
+    const embeddedKey = 'sk-' + 'proj-' + 'A'.repeat(24);
+    secretSamples.push(['embedded-sk', { profile: { occupation: '项目管理 ' + embeddedKey, topRepetitiveTasks: ['周报 ' + embeddedKey] } }]);
     for (const [label, sample] of secretSamples) {
       const r = bootstrap.buildFromAnswers(sample);
       ok(`拒绝 answers 中疑似密钥（${label}）`, r.ok === false, r);

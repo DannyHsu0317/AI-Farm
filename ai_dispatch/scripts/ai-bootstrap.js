@@ -92,7 +92,7 @@ function containsSecretLikeValue(val) {
   if (typeof val === 'string') {
     const s = val.trim();
     if (!s) return false;
-    return /^(sk|pk|rk)[_-][A-Za-z0-9_-]{8,}/i.test(s) ||
+    return /\b(sk|pk|rk)[_-][A-Za-z0-9_-]{8,}/i.test(s) ||
       /\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AIza[0-9A-Za-z_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b/.test(s) ||
       /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/.test(s) ||
       /Bearer\s+[A-Za-z0-9._-]{16,}/i.test(s) ||
@@ -100,7 +100,7 @@ function containsSecretLikeValue(val) {
       /\b[0-9a-f]{40,}\b/i.test(s);
   }
   if (Array.isArray(val)) return val.some(containsSecretLikeValue);
-  if (typeof val === 'object') return Object.values(val).some(containsSecretLikeValue);
+  if (typeof val === 'object') return Object.entries(val).some(([k, v]) => containsSecretLikeValue(k) || containsSecretLikeValue(v));
   return false;
 }
 
