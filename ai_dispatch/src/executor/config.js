@@ -56,7 +56,7 @@ function loadExecutorConfig(envOrOpts) {
     600000,
     Math.max(pollMs, 30000)
   );
-  const leaseMs = clampNum(src.leaseMs !== undefined ? src.leaseMs : src.AI_FARM_LEASE_MS, 100, 86400000, 300000);
+  const leaseMs = clampNum(src.leaseMs !== undefined ? src.leaseMs : src.AI_FARM_LEASE_MS, 100, 3600000, 300000);
   const defaultHb = Math.max(30, Math.floor(leaseMs / 3));
   const heartbeatMs = clampNum(
     src.heartbeatMs !== undefined ? src.heartbeatMs : src.AI_FARM_HEARTBEAT_MS,

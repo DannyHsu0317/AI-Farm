@@ -352,6 +352,41 @@ ok('net-guard 拒绝尾点元数据/本机与 NAT64 映射私网',
   !netGuard.validateApiUrl('https://localhost./v1').ok &&
   !netGuard.validateApiUrl('https://metadata.google.internal./computeMetadata/v1').ok &&
   !netGuard.validateApiUrl('https://[64:ff9b::10.0.0.1]/v1').ok);
+ok('net-guard 拒绝 6to4 / IPv4-compatible / Teredo 私网映射（api 与 web 同口径）',
+  !netGuard.validateApiUrl('https://[2002:0a00:0001::1]/v1').ok &&
+  !netGuard.validateApiUrl('https://[::10.0.0.1]/v1').ok &&
+  !netGuard.validateApiUrl('https://[2001:0000:4136:e378:8000:63bf:f5ff:fffe]/v1').ok &&
+  !netGuard.validateExternalHttpsUrl('https://[2002:0a00:0001::1]/').ok &&
+  !netGuard.validateExternalHttpsUrl('https://[::10.0.0.1]/').ok &&
+  !netGuard.validateExternalHttpsUrl('https://[2001:0000:4136:e378:8000:63bf:f5ff:fffe]/').ok);
+ok('net-guard 绑定官方服务商域名，拒绝恶意域名复用官方密钥',
+  !netGuard.validateProviderHost('https://evil.example.com/v1', 'openai', 'OPENAI_API_KEY').ok &&
+  !netGuard.validateProviderHost('https://evil.example.com/v1', 'custom_proxy', 'OPENAI_API_KEY').ok &&
+  netGuard.validateProviderHost('https://api.openai.com/v1', 'openai', 'OPENAI_API_KEY').ok &&
+  netGuard.validateProviderHost('https://evil.example.com/v1', 'openai', 'OPENAI_API_KEY', { allowCustomHost: true }).ok);
+const aiMod = require('../src/core/ai');
+ok('ai.isAllowedUrl 本机 http 默认拒绝，需显式 allowLocalHttp opt-in',
+  !aiMod.isAllowedUrl('http://127.0.0.1:11434/v1') &&
+  aiMod.isAllowedUrl('http://127.0.0.1:11434/v1', { allowLocalHttp: true, requireLocalOptIn: true }));
+ok('importBundle 拒绝 outputDir=. 并标记 hostChanged，升级记录缺失 workspace 迁移', (() => {
+  const vb = config.validateBundle({
+    format: 'ai-dispatch-bundle',
+    members: [],
+    projects: [{ id: 'pd', name: 'PD', root: 'projects/PD', outputDir: '.' }]
+  });
+  const impHost = config.importBundle({
+    format: 'ai-dispatch-bundle',
+    members: [{ name: 'M1', connection: { mode: 'api', url: 'https://other.example.com/v1' } }],
+    projects: []
+  }, { members: { M1: config.normalizeMember({ name: 'M1', connection: { mode: 'api', url: 'https://api.example.com/v1' } }, 'M1') }, projects: { projects: [] }, mcp: { capabilities: [] } }, 'replace');
+  const upMig = config.upgradeMembers({ Legacy: { name: 'Legacy', duty: 'old' } }, { Legacy: { name: 'Legacy', workspace: 'engineering' } }, []);
+  let badWsThrew = false;
+  try { config.upgradeMembers({ Bad: { name: 'Bad', workspace: 'nope' } }, {}, []); } catch (e) { badWsThrew = /workspace/.test(e.message); }
+  return vb.ok === false &&
+    impHost.sensitiveDiff.some(d => d.kind === 'member.url' && d.hostChanged === true) &&
+    Array.isArray(upMig._migratedWorkspaces) && upMig._migratedWorkspaces.some(x => x.name === 'Legacy' && x.to === 'engineering') &&
+    badWsThrew;
+})());
 ok('net-guard 拒绝任意系统环境变量、通用密钥名与服务令牌变量',
   !netGuard.validateApiKeyEnv('PATH', 'custom').ok &&
   !netGuard.validateApiKeyEnv('AI_FARM_TOKEN', 'custom').ok &&

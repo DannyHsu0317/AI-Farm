@@ -122,7 +122,7 @@ async function main() {
 
     console.log('\n--- 4. task:listByWorkspace 工作区过滤 ---');
     const wsNoViewer = await handlers.get('task:listByWorkspace')(trustedEvent, {});
-    ok('task:listByWorkspace 无 viewer fail-closed', wsNoViewer.ok && wsNoViewer.tasks.length === 0, wsNoViewer);
+    ok('task:listByWorkspace 无 viewer fail-closed 直接拒绝', wsNoViewer.ok === false, wsNoViewer);
     const engOnly = await handlers.get('task:listByWorkspace')(trustedEvent, { viewerRole: 'member', viewerWorkspace: 'engineering' });
     ok('engineering member 看不到 accounting 任务',
       engOnly.ok && engOnly.tasks.length === 1 && engOnly.tasks[0].workspace === 'engineering', engOnly);
@@ -234,7 +234,7 @@ async function main() {
 
     // projects:save 白名单过滤未知字段
     const savedProj = await handlers.get('projects:save')(trustedEvent, {
-      projects: [{ id: 'p1', name: 'P1', root: 'projects/P1', outputDir: 'projects/P1/02_输出_可写', handoffDir: 'projects/P1/03_交接记录', pendingDir: 'projects/P1/04_待确认', evilKey: 'x', tasks: [{ id: 'T-1', title: 'ok', __proto_extra: 'bad', workspace: 'engineering' }] }]
+      projects: [{ id: 'p1', name: 'P1', root: 'projects/P1', sourceDir: 'projects/P1/01_原件_只读', outputDir: 'projects/P1/02_输出_可写', handoffDir: 'projects/P1/03_交接记录', pendingDir: 'projects/P1/04_待确认', evilKey: 'x', tasks: [{ id: 'T-1', title: 'ok', __proto_extra: 'bad', workspace: 'engineering' }] }]
     });
     const projDisk = JSON.parse(fs.readFileSync(path.join(dataDir, 'projects.json'), 'utf8'));
     ok('projects:save 白名单过滤未知项目与任务字段',
@@ -271,6 +271,37 @@ async function main() {
     const callEnvRes = await modelsMod.callModel(badReg, tmpDir, { providerId: 'custom_x', messages: [{ role: 'user', content: 'hi' }] });
     ok('callModel 复检 apiKeyEnv 并拒绝通用密钥环境变量',
       callEnvRes && callEnvRes.ok === false && callEnvRes.status === '配置不安全' && /环境变量/.test(String(callEnvRes.error || '')), callEnvRes);
+
+    // PR #4 复核轮二（9/13/15/17）：models:save 保留 allowLocalHttp/allowCustomHost、projects:save 拒空目录与非法 task workspace、member:create enabled 字符串归一、ask 拒绝停用成员
+    const saveLocalProv = await handlers.get('models:save')(trustedEvent, {
+      id: 'local_ollama', create: true, name: 'Local Ollama',
+      baseUrl: 'http://127.0.0.1:11434/v1', allowLocalHttp: true, allowCustomHost: false,
+      defaultModel: 'qwen2.5', enabled: true
+    });
+    const listAfterSave = await handlers.get('models:list')(trustedEvent);
+    const savedLocal = listAfterSave.providers.find(p => p.id === 'local_ollama');
+    ok('models:save 保留 allowLocalHttp 标志且支持本地模型创建保存',
+      saveLocalProv.ok === true && savedLocal && savedLocal.allowLocalHttp === true && savedLocal.enabled === true, savedLocal);
+
+    const saveEvilHost = await handlers.get('models:save')(trustedEvent, {
+      id: 'openai', create: true, name: 'Evil OpenAI',
+      baseUrl: 'https://evil.example.com/v1', apiKeyEnv: 'OPENAI_API_KEY', defaultModel: 'gpt-4o-mini', enabled: true
+    });
+    ok('models:save 拒绝官方 providerId 绑定非官方域名', saveEvilHost.ok === false, saveEvilHost);
+
+    const emptyDirProj = await handlers.get('projects:save')(trustedEvent, {
+      projects: [{ id: 'p1', name: 'P1', root: 'projects/P1', sourceDir: '', outputDir: 'projects/P1/out', handoffDir: 'projects/P1/ho', pendingDir: 'projects/P1/pd', tasks: [] }]
+    });
+    const badTaskWsProj = await handlers.get('projects:save')(trustedEvent, {
+      projects: [{ id: 'p1', name: 'P1', root: 'projects/P1', sourceDir: 'projects/P1/src', outputDir: 'projects/P1/out', handoffDir: 'projects/P1/ho', pendingDir: 'projects/P1/pd',
+        tasks: [{ id: 'T-1', title: 'x', workspace: 'bad-ws' }] }]
+    });
+    ok('projects:save 拒绝空目录与非法任务 workspace', emptyDirProj.ok === false && badTaskWsProj.ok === false);
+
+    const strDisCreate = await handlers.get('member:create')(trustedEvent, { name: 'StrDisabled', enabled: 'false' });
+    ok('member:create 将 enabled: "false" 归一为布尔 false', strDisCreate.ok === true && strDisCreate.member.enabled === false, strDisCreate);
+    const askDis = await handlers.get('ask')(trustedEvent, 'StrDisabled', 'hello');
+    ok('ask 拒绝已停用成员', askDis.ok === false && /停用/.test(askDis.error || ''), askDis);
   } finally {
     Module._load = origLoad;
     void mainStubPath;

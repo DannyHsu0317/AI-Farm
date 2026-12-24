@@ -83,7 +83,7 @@ const ACCOUNT_ROLE = {
   MEMBER: 'member'
 };
 
-/** 工作区（双成员隔离：工程 / 会计 / 共享） */
+/** 工作区（多成员隔离：工程 / 受控 / 共享） */
 const WORKSPACE = {
   ENGINEERING: 'engineering',
   ACCOUNTING: 'accounting',
@@ -202,7 +202,9 @@ function normalizeMember(raw, fallbackName) {
       url: conn.url || a.url || '',
       model: conn.model || a.model || '',
       env: conn.env || a.env || '',
-      providerId: conn.providerId || a.providerId || ''
+      providerId: conn.providerId || a.providerId || '',
+      allowLocalHttp: conn.allowLocalHttp === true || a.allowLocalHttp === true,
+      allowCustomHost: conn.allowCustomHost === true || a.allowCustomHost === true
     },
     permission: (a.permission === PERMISSION.READONLY || a.permission === PERMISSION.EDITOR || a.permission === PERMISSION.ADMIN)
       ? a.permission : PERMISSION.READONLY,
@@ -235,6 +237,8 @@ function denormalizeMember(m) {
     model: m.connection.model,
     env: m.connection.env,
     providerId: m.connection.providerId || '',
+    allowLocalHttp: m.connection.allowLocalHttp === true,
+    allowCustomHost: m.connection.allowCustomHost === true,
     role: m.role,
     duty: m.duty,
     deliverables: m.deliverables,
@@ -443,12 +447,21 @@ function importBundle(bundle, current, mode, opts) {
         nm.enabled = false;
       }
     }
-    // 全模式（api 与 manual）均校验 url 与 env
+    // 全模式（api 与 manual）均校验 url 与 env（含 host 变更标记）
     if (nm.connection.url) {
       const sameUrl = !!(existing && existing.connection && existing.connection.url === nm.connection.url);
+      let hostChanged = false;
+      try {
+        const incHost = new URL(nm.connection.url).hostname.toLowerCase().replace(/\.+$/, '');
+        const exHost = (existing && existing.connection && existing.connection.url)
+          ? new URL(existing.connection.url).hostname.toLowerCase().replace(/\.+$/, '')
+          : '';
+        if (exHost && incHost !== exHost) hostChanged = true;
+        else if (!exHost) hostChanged = true;
+      } catch (e) { hostChanged = true; }
       const key = `member:${nm.name}:url`;
       if (!sameUrl && !confirmed.has(key)) {
-        sensitiveDiff.push({ kind: 'member.url', key, name: nm.name, value: nm.connection.url, action: 'cleared_and_disabled' });
+        sensitiveDiff.push({ kind: 'member.url', key, name: nm.name, value: nm.connection.url, hostChanged, action: 'cleared_and_disabled' });
         nm.connection.url = '';
         nm.enabled = false;
       }
@@ -499,7 +512,8 @@ function importBundle(bundle, current, mode, opts) {
       const val = String(p[dk]).trim();
       const sameDir = !!(exProj && exProj[dk] === val);
       const key = `project:${p.id}:${dk}`;
-      const isBad = path.isAbsolute(val) || /^[a-zA-Z]:/.test(val) || /^(\\\\|\/\/)/.test(val) ||
+      const isDot = val === '.' || val === './' || val === '.\\';
+      const isBad = isDot || path.isAbsolute(val) || /^[a-zA-Z]:/.test(val) || /^(\\\\|\/\/)/.test(val) ||
         val.replace(/\\/g, '/').split('/').some(seg => seg === '..');
       if (isBad) {
         sensitiveDiff.push({ kind: `project.${dk}`, key, name: p.name || p.id, value: val, action: 'rejected_cleared' });
@@ -507,6 +521,26 @@ function importBundle(bundle, current, mode, opts) {
       } else if (!sameDir && !confirmed.has(key)) {
         sensitiveDiff.push({ kind: `project.${dk}`, key, name: p.name || p.id, value: val, action: 'cleared' });
         p[dk] = '';
+      }
+    }
+    // 对保留的目录组合再执行与 assertProjectDirsSafe 等价的边界与重叠校验
+    const normSeg = s => path.posix.normalize(String(s || '').replace(/\\/g, '/')).replace(/\/+$/, '');
+    const pRoot = p.root ? normSeg(p.root) : '';
+    const pSrc = p.sourceDir ? normSeg(p.sourceDir) : '';
+    for (const wk of ['outputDir', 'handoffDir', 'pendingDir']) {
+      if (pSrc && p[wk] && (normSeg(p[wk]) === pSrc || normSeg(p[wk]).startsWith(pSrc + '/') || pSrc.startsWith(normSeg(p[wk]) + '/'))) {
+        const key = `project:${p.id}:${wk}`;
+        sensitiveDiff.push({ kind: `project.${wk}`, key, name: p.name || p.id, value: p[wk], action: 'rejected_cleared' });
+        p[wk] = '';
+      }
+    }
+    if (pRoot) {
+      for (const ck of ['sourceDir', 'outputDir', 'handoffDir', 'pendingDir']) {
+        if (p[ck] && !normSeg(p[ck]).startsWith(pRoot + '/')) {
+          const key = `project:${p.id}:${ck}`;
+          sensitiveDiff.push({ kind: `project.${ck}`, key, name: p.name || p.id, value: p[ck], action: 'rejected_cleared' });
+          p[ck] = '';
+        }
       }
     }
     if (idx >= 0 && m === 'replace') projects.projects[idx] = p;
@@ -595,9 +629,10 @@ function validateBundle(bundle) {
       const v = p[dk];
       if (!v) continue;
       if (typeof v !== 'string') { errors.push(`项目 ${p.name || p.id} 的 ${dk} 必须是字符串`); continue; }
-      if (path.isAbsolute(v) || /^[a-zA-Z]:/.test(v) || /^(\\\\|\/\/)/.test(v) ||
+      const vs = String(v).trim();
+      if (vs === '.' || vs === './' || vs === '.\\' || path.isAbsolute(v) || /^[a-zA-Z]:/.test(v) || /^(\\\\|\/\/)/.test(v) ||
           v.replace(/\\/g, '/').split('/').some(seg => seg === '..')) {
-        errors.push(`项目 ${p.name || p.id} 的 ${dk} 目录不安全（必须是相对路径且不含 ..）`);
+        errors.push(`项目 ${p.name || p.id} 的 ${dk} 目录不安全（必须是相对子路径，不能为 . 或含 ..）`);
       }
     }
   }
@@ -637,9 +672,22 @@ function upgradeMembers(members, defaults, deleted) {
   const out = {};
   const def = defaults || {};
   const removed = Array.isArray(deleted) ? deleted.map(String) : [];
+  const migratedWorkspaces = [];
+  const validWs = new Set([WORKSPACE.ENGINEERING, WORKSPACE.ACCOUNTING, WORKSPACE.SHARED]);
   for (const name of Object.keys(members)) {
-    const cur = normalizeMember(members[name], name);
+    const rawM = members[name] || {};
+    const rawWs = rawM.workspace;
+    if (rawWs !== undefined && rawWs !== null && String(rawWs).trim() !== '' &&
+        !validWs.has(String(rawWs).trim().toLowerCase())) {
+      throw new Error(`成员 ${name} 的 workspace 无效：${String(rawWs)}`);
+    }
+    const cur = normalizeMember(rawM, name);
     const d = normalizeMember(def[name], name);
+    let resolvedWs = cur.workspace;
+    if (rawWs === undefined || rawWs === null || String(rawWs).trim() === '') {
+      resolvedWs = (d.workspace && validWs.has(d.workspace)) ? d.workspace : WORKSPACE.SHARED;
+      migratedWorkspaces.push({ name, from: '', to: resolvedWs });
+    }
     out[name] = Object.assign({}, d, cur, {
       // 角色与职责：用户改过就保留用户的，没改就用默认的
       role: (cur.role && cur.role !== '未命名成员') ? cur.role : d.role,
@@ -649,7 +697,7 @@ function upgradeMembers(members, defaults, deleted) {
       permission: (members[name] && members[name].permission) ? cur.permission : (d.permission || PERMISSION.READONLY),
       accessRole: (members[name] && (members[name].accessRole === ACCOUNT_ROLE.ADMIN || members[name].accessRole === ACCOUNT_ROLE.MEMBER))
         ? cur.accessRole : (d.accessRole || ACCOUNT_ROLE.MEMBER),
-      workspace: cur.workspace || d.workspace || WORKSPACE.SHARED,
+      workspace: resolvedWs,
       tools: (cur.tools && cur.tools.length) ? cur.tools : (d.tools || []),
       avatar: cur.avatar || d.avatar || '',
       deliverables: (cur.deliverables && cur.deliverables.length)
@@ -676,7 +724,9 @@ function upgradeMembers(members, defaults, deleted) {
         url: cur.connection.url || d.connection.url || '',
         model: cur.connection.model || d.connection.model || '',
         env: cur.connection.env || d.connection.env || '',
-        providerId: cur.connection.providerId || ''
+        providerId: cur.connection.providerId || '',
+        allowLocalHttp: cur.connection.allowLocalHttp === true,
+        allowCustomHost: cur.connection.allowCustomHost === true
       })
     });
   }
@@ -684,6 +734,9 @@ function upgradeMembers(members, defaults, deleted) {
   for (const name of Object.keys(def)) {
     if (removed.includes(name)) continue;
     if (!out[name]) out[name] = normalizeMember(def[name], name);
+  }
+  if (migratedWorkspaces.length) {
+    Object.defineProperty(out, '_migratedWorkspaces', { value: migratedWorkspaces, enumerable: false });
   }
   return out;
 }

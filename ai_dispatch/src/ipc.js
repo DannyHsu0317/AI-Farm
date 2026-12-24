@@ -63,6 +63,10 @@ function validateMemberConnection(conn, memberName) {
     const ev = netGuard.validateApiKeyEnv(c.env, c.providerId || '');
     if (!ev.ok) return { ok: false, error: `成员 ${memberName} 环境变量无效：${ev.error}` };
   }
+  if (c.url && mode === 'api') {
+    const hv = netGuard.validateProviderHost(c.url, c.providerId || '', c.env || '', { allowCustomHost: c.allowCustomHost === true });
+    if (!hv.ok) return { ok: false, error: `成员 ${memberName} 接口域名不匹配：${hv.error}` };
+  }
   if (c.client) {
     const cv = bridge.validateClientExePath(c.client);
     if (!cv.ok) return { ok: false, error: `成员 ${memberName} 客户端路径无效：${cv.error}` };
@@ -141,7 +145,9 @@ function mergeConnection(base, input) {
     url: i.url !== undefined ? String(i.url || '').trim() : (b.url || ''),
     model: i.model !== undefined ? String(i.model || '').trim() : (b.model || ''),
     env: i.env !== undefined ? String(i.env || '').trim() : (b.env || ''),
-    providerId: i.providerId !== undefined ? String(i.providerId || '').trim() : (b.providerId || '')
+    providerId: i.providerId !== undefined ? String(i.providerId || '').trim() : (b.providerId || ''),
+    allowLocalHttp: i.allowLocalHttp !== undefined ? i.allowLocalHttp === true : (b.allowLocalHttp === true),
+    allowCustomHost: i.allowCustomHost !== undefined ? i.allowCustomHost === true : (b.allowCustomHost === true)
   };
   if (c.providerId) {
     const ctx = paths.context();
@@ -151,6 +157,8 @@ function mergeConnection(base, input) {
       if (!c.url) c.url = pr.baseUrl || '';
       if (!c.model) c.model = pr.defaultModel || '';
       if (!c.env) c.env = pr.apiKeyEnv || '';
+      if (i.allowLocalHttp === undefined && pr.allowLocalHttp === true) c.allowLocalHttp = true;
+      if (i.allowCustomHost === undefined && pr.allowCustomHost === true) c.allowCustomHost = true;
     }
   }
   return c;
@@ -343,7 +351,8 @@ ipc.handle('members:save', (e, m) => {
       env: envVal,
       client: clientVal,
       providerId: conn.providerId || raw.providerId || '',
-      allowLocalHttp: conn.allowLocalHttp === true
+      allowLocalHttp: conn.allowLocalHttp === true || raw.allowLocalHttp === true,
+      allowCustomHost: conn.allowCustomHost === true || raw.allowCustomHost === true
     }, vn.name);
     if (!vc.ok) return fail(vc.error);
     clean[vn.name] = config.normalizeMember(Object.assign({}, raw, {
@@ -380,7 +389,7 @@ ipc.handle('member:create', (e, spec) => {
     name: vn.name,
     id: id,
     avatar: sanitizeAvatar(s.avatar),
-    enabled: s.enabled !== false,
+    enabled: s.enabled !== false && s.enabled !== 'false',
     role: s.role || s.duty || '',
     duty: s.duty || s.role || '',
     platform: s.platform || '',
@@ -527,13 +536,25 @@ ipc.handle('projects:save', (e, p) => {
     if (!raw || typeof raw !== 'object') return fail('存在无效的项目条目');
     const vn = project.validateProjectName(raw.name);
     if (!vn.ok) return fail(vn.error);
+    for (const dk of ['root', 'sourceDir', 'outputDir', 'handoffDir', 'pendingDir']) {
+      if (!String(raw[dk] || '').trim()) {
+        return fail(`项目 ${vn.name} 缺少必填目录：${dk}`);
+      }
+    }
     const dirCheck = project.assertProjectDirsSafe(raw, base);
     if (!dirCheck.ok) return fail(`项目 ${vn.name} 目录校验失败：${dirCheck.errors.join('；')}`);
-    const cleanTasks = (Array.isArray(raw.tasks) ? raw.tasks : []).filter(t => t && typeof t === 'object' && t.id).map(t => {
+    const cleanTasks = [];
+    for (const t of (Array.isArray(raw.tasks) ? raw.tasks : [])) {
+      if (!t || typeof t !== 'object' || !t.id) continue;
+      if (t.workspace !== undefined && t.workspace !== null && String(t.workspace).trim() !== '') {
+        if (!workspacesMod.parseWorkspaceStrict(t.workspace)) {
+          return fail(`任务 ${t.id} 的 workspace 无效：${String(t.workspace)}`);
+        }
+      }
       const baseTask = tasks.taskTemplate(String(t.id), String(t.owner || ''));
       tasks.applyPatch(baseTask, t);
-      return baseTask;
-    });
+      cleanTasks.push(baseTask);
+    }
     cleanProjects.push({
       id: String(raw.id || '').trim(),
       name: vn.name,
@@ -1385,6 +1406,7 @@ ipc.handle('ask', async (e, name, prompt) => {
   const ms = project.loadMembers();
   const m = ms[name];
   if (!m) return fail('成员不存在：' + name);
+  if (m.enabled === false) return fail('该 Agent 已停用：' + name);
   const a = Object.assign({}, m.connection, { name });
   try {
     const out = await ai.ask(a, prompt);
@@ -1502,10 +1524,12 @@ ipc.handle('models:probe', async () => {
   const ctx = paths.context();
   const loaded = modelsMod.loadModels(ctx.userDataDir, appMain.ROOT);
   for (const p of loaded.registry.providers) {
+    if (!p.enabled) continue;
     modelProbes.providers[p.id] = await modelsMod.probeProvider(p, ctx.userDataDir);
   }
   const ms = project.loadMembers();
   for (const n of Object.keys(ms)) {
+    if (ms[n].enabled === false) continue;
     const c = ms[n].connection;
     if (c.mode !== 'api' || !c.url || !c.model) continue;
     modelProbes.members[n] = await modelsMod.probeProvider({
@@ -1513,6 +1537,8 @@ ipc.handle('models:probe', async () => {
       name: n,
       baseUrl: c.url,
       apiKeyEnv: c.env || '',
+      allowLocalHttp: c.allowLocalHttp === true,
+      allowCustomHost: c.allowCustomHost === true,
       defaultModel: c.model,
       capabilities: [],
       timeoutMs: 20000,
@@ -1561,6 +1587,8 @@ ipc.handle('models:call', async (e, params) => {
       name: p.memberName + '（成员接口）',
       baseUrl: c.url,
       apiKeyEnv: c.env || '',
+      allowLocalHttp: c.allowLocalHttp === true,
+      allowCustomHost: c.allowCustomHost === true,
       defaultModel: c.model,
       capabilities: ['chat', 'function-calling'],
       timeoutMs: 60000,
@@ -1637,6 +1665,8 @@ ipc.handle('models:save', (e, patch) => {
     name: p.name !== undefined ? p.name : base.name,
     baseUrl: p.baseUrl !== undefined ? p.baseUrl : base.baseUrl,
     apiKeyEnv: p.apiKeyEnv !== undefined ? p.apiKeyEnv : base.apiKeyEnv,
+    allowLocalHttp: p.allowLocalHttp !== undefined ? p.allowLocalHttp === true : base.allowLocalHttp === true,
+    allowCustomHost: p.allowCustomHost !== undefined ? p.allowCustomHost === true : base.allowCustomHost === true,
     defaultModel: p.defaultModel !== undefined ? p.defaultModel : base.defaultModel,
     models: p.models !== undefined ? p.models : base.models,
     capabilities: p.capabilities !== undefined ? p.capabilities : base.capabilities,
@@ -1694,22 +1724,19 @@ ipc.handle('task:listByWorkspace', (e, payload) => {
   if (!proj) return fail('没有当前项目');
   const p = payload || {};
   const list = Array.isArray(proj.tasks) ? proj.tasks : [];
-  if (p.viewerRole || p.viewerWorkspace) {
-    const parsedVw = p.viewerWorkspace ? workspacesMod.parseWorkspaceStrict(p.viewerWorkspace) : 'shared';
+  if (p.viewerRole || p.viewerWorkspace || (p.viewer && (p.viewer.accessRole || p.viewer.workspace))) {
+    const vRole = p.viewerRole || (p.viewer && p.viewer.accessRole) || 'member';
+    const rawVw = p.viewerWorkspace !== undefined ? p.viewerWorkspace : (p.viewer && p.viewer.workspace);
+    const parsedVw = rawVw ? workspacesMod.parseWorkspaceStrict(rawVw) : 'shared';
     if (!parsedVw) return fail('viewerWorkspace 无效');
     const filtered = workspacesMod.filterTasksForMember(list, {
-      accessRole: p.viewerRole || 'member',
+      accessRole: vRole,
       workspace: parsedVw
     });
     return { ok: true, tasks: filtered };
   }
-  if (p.workspace && p.workspace !== '全部' && p.workspace !== 'all') {
-    const target = workspacesMod.parseWorkspaceStrict(p.workspace);
-    if (!target) return fail('workspace 无效');
-    return { ok: true, tasks: list.filter(t => workspacesMod.normalizeWorkspace(t.workspace) === target) };
-  }
-  // 无显式 viewer 时 fail-closed：仅返回 shared
-  return { ok: true, tasks: workspacesMod.filterTasksForMember(list, { accessRole: 'member', workspace: 'shared' }) };
+  // 无显式 viewer 时 fail-closed 直接拒绝
+  return fail('缺少有效的 viewer 身份参数');
 });
 
 ipc.handle('models:route', async (e, payload) => {

@@ -18,7 +18,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { readJSON, writeJSON } = require('./config');
-const { validateApiUrl, validateApiKeyEnv } = require('./net-guard');
+const { validateApiUrl, validateApiKeyEnv, validateProviderHost } = require('./net-guard');
 
 const MAX_RESPONSE_BYTES = 5 * 1024 * 1024; // 5 MB
 
@@ -40,6 +40,7 @@ function normalizeProvider(raw) {
     baseUrl: String(p.baseUrl || '').trim(),
     apiKeyEnv: String(p.apiKeyEnv || '').trim(),   // 环境变量名（不是密钥本身）
     allowLocalHttp: p.allowLocalHttp === true,
+    allowCustomHost: p.allowCustomHost === true,
     defaultModel: String(p.defaultModel || '').trim(),
     models: Array.isArray(p.models) ? p.models.map(String) : [],
     capabilities: Array.isArray(p.capabilities) ? p.capabilities.map(String) : [],
@@ -101,6 +102,10 @@ function validateProvider(raw) {
   if (p.apiKeyEnv) {
     const ev = validateApiKeyEnv(p.apiKeyEnv, p.id);
     if (!ev.ok) errors.push(ev.error);
+  }
+  if (p.baseUrl) {
+    const hv = validateProviderHost(p.baseUrl, p.id, p.apiKeyEnv, { allowCustomHost: p.allowCustomHost === true });
+    if (!hv.ok) errors.push(hv.error);
   }
   if (!Number.isFinite(p.timeoutMs) || p.timeoutMs < 1000 || p.timeoutMs > 300000) errors.push('超时时间需在 1000–300000 ms 之间');
   return { ok: errors.length === 0, errors };
@@ -352,6 +357,10 @@ async function probeProvider(provider, userDataDir) {
   if (!uv.ok) {
     return { status: '配置不安全', detail: uv.error, at, latencyMs: 0 };
   }
+  const hv = validateProviderHost(p.baseUrl, p.id, p.apiKeyEnv, { allowCustomHost: p.allowCustomHost === true });
+  if (!hv.ok) {
+    return { status: '配置不安全', detail: hv.error, at, latencyMs: 0 };
+  }
   const t0 = Date.now();
   try {
     const r = await postJson(p.baseUrl, { Authorization: 'Bearer ' + key.value }, {
@@ -395,6 +404,10 @@ async function callModel(registry, userDataDir, params) {
   const uv = validateApiUrl(p.baseUrl, { allowLocalHttp: p.allowLocalHttp === true, requireLocalOptIn: true });
   if (!uv.ok) {
     return { ok: false, error: uv.error, status: '配置不安全', providerId: p.id };
+  }
+  const hv = validateProviderHost(p.baseUrl, p.id, p.apiKeyEnv, { allowCustomHost: p.allowCustomHost === true });
+  if (!hv.ok) {
+    return { ok: false, error: hv.error, status: '配置不安全', providerId: p.id };
   }
   const key = apiKeyOf(p);
   if (!key.present) {
@@ -467,6 +480,8 @@ function providerView(p, probe) {
     baseUrl: p.baseUrl,
     apiKeyEnv: key.env,
     apiKeyPresent: key.present,
+    allowLocalHttp: p.allowLocalHttp === true,
+    allowCustomHost: p.allowCustomHost === true,
     defaultModel: p.defaultModel,
     models: p.models,
     capabilities: p.capabilities,

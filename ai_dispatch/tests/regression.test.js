@@ -394,8 +394,8 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
     var r2=await window.api.modelsList();
     var glm2=r2.providers.find(function(p){return p.id==='glm';});
     var c3=await window.api.modelsCall({providerId:'glm',prompt:'x'});
-    await window.api.modelsSave({id:'glm',enabled:false});
     var pr=await window.api.modelsProbe();
+    await window.api.modelsSave({id:'glm',enabled:false});
     return JSON.stringify({
       count:r.providers.length, glmEnv:glm&&glm.apiKeyEnv, glmStatus:glm&&glm.modelStatus,
       disErr:c1.error||'', unknownErr:c2.error||'',

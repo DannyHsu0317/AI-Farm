@@ -165,7 +165,7 @@ function validateTaskSchema(task, index) {
     throw new Error(`tasks[${index}] workspace 非法`);
   }
   if (task.status === QUEUE_STATUS.CLAIMED || task.status === QUEUE_STATUS.RUNNING) {
-    if (!Number.isFinite(Number(task.leaseExpiresAt))) {
+    if (typeof task.leaseExpiresAt !== 'number' || !Number.isFinite(task.leaseExpiresAt) || task.leaseExpiresAt <= 0) {
       throw new Error(`tasks[${index}] 处于 ${task.status} 但缺少有效 leaseExpiresAt`);
     }
     const hasHash = typeof task.leaseTokenHash === 'string' && task.leaseTokenHash.length > 0;
@@ -335,6 +335,9 @@ class TaskQueue {
 
     this._flushTimer = null;
     this._dirty = false;
+    this._pendingHeartbeats = new Map();
+    this._lastFlushError = null;
+    this._onError = typeof o.onError === 'function' ? o.onError : null;
 
     this.cleanedTmpCount = cleanupStaleTmpFiles(this.file);
     const loaded = readQueueFile(this.file, { allowQueueReset: o.allowQueueReset });
@@ -365,6 +368,8 @@ class TaskQueue {
     }
     writeJsonAtomic(this.file, this._diskSnapshot());
     this._dirty = false;
+    this._pendingHeartbeats.clear();
+    this._lastFlushError = null;
   }
 
   _scheduleFlush() {
@@ -380,7 +385,28 @@ class TaskQueue {
       try {
         writeJsonAtomic(this.file, this._diskSnapshot());
         this._dirty = false;
-      } catch (e) { /* 下次变更或 close 时重试 */ }
+        this._pendingHeartbeats.clear();
+        this._lastFlushError = null;
+      } catch (e) {
+        this._lastFlushError = e;
+        // 防抖心跳落盘失败：回滚未落盘的心跳租约字段，避免内存与磁盘静默分叉
+        for (const [tid, snap] of this._pendingHeartbeats.entries()) {
+          const t = this._find(tid);
+          if (t && (t.status === QUEUE_STATUS.CLAIMED || t.status === QUEUE_STATUS.RUNNING)) {
+            t.leaseExpiresAt = snap.prevExpires;
+            t.lastHeartbeatAt = snap.prevHb;
+            t.updatedAt = snap.prevUpdated;
+            t.leaseMs = snap.prevLeaseMs;
+          }
+        }
+        this._pendingHeartbeats.clear();
+        this._dirty = false;
+        if (this._onError) {
+          try { this._onError(e); } catch (cbErr) { /* ignore */ }
+        } else {
+          console.error('[queue] debounced heartbeat flush failed, rolled back:', e && e.message || e);
+        }
+      }
     }, this.heartbeatFlushMs);
     if (this._flushTimer.unref) this._flushTimer.unref();
   }
@@ -393,6 +419,8 @@ class TaskQueue {
     if (this._dirty) {
       writeJsonAtomic(this.file, this._diskSnapshot());
       this._dirty = false;
+      this._pendingHeartbeats.clear();
+      this._lastFlushError = null;
     }
   }
 
@@ -532,7 +560,7 @@ class TaskQueue {
 
   create(input) {
     const data = input || {};
-    const title = String(data.title || '').trim();
+    const title = String(data.title || '').replace(/[\r\n\u0000-\u001f\u007f]+/g, ' ').trim();
     if (!title) return { ok: false, code: 400, error: 'title 不能为空' };
     if (title.length > MAX_TITLE_CHARS) {
       return { ok: false, code: 400, error: `title 超过字符上限（${MAX_TITLE_CHARS}）` };
@@ -704,6 +732,7 @@ class TaskQueue {
       task.workerId = workerId;
       task.leaseTokenHash = sha256Hex(rawLeaseToken);
       delete task.leaseToken;
+      task.leaseMs = leaseMs;
       task.leaseExpiresAt = now + leaseMs;
       task.lastHeartbeatAt = null;
       task.claimedAt = now;
@@ -752,8 +781,9 @@ class TaskQueue {
       const leaseMs = normalizeLeaseMs(o.leaseMs, task.leaseMs || this.defaultLeaseMs);
       task.status = QUEUE_STATUS.RUNNING;
       task.startedAt = now;
+      task.leaseMs = leaseMs;
       task.leaseExpiresAt = now + leaseMs;
-      task.lastHeartbeatAt = now;
+      task.lastHeartbeatAt = null; // 放行 start 后的首跳心跳，避免短租约任务 429 饿死
       task.updatedAt = now;
       task.history.push({ at: now, from: QUEUE_STATUS.CLAIMED, to: QUEUE_STATUS.RUNNING, workerId: task.workerId });
       return { ok: true, task: this._clone(task) };
@@ -786,7 +816,9 @@ class TaskQueue {
     const prevExpires = task.leaseExpiresAt;
     const prevHb = task.lastHeartbeatAt;
     const prevUpdated = task.updatedAt;
+    const prevLeaseMs = task.leaseMs;
     const prevDirty = this._dirty;
+    task.leaseMs = leaseMs;
     task.leaseExpiresAt = now + leaseMs;
     task.lastHeartbeatAt = now;
     task.updatedAt = now;
@@ -797,10 +829,14 @@ class TaskQueue {
         task.leaseExpiresAt = prevExpires;
         task.lastHeartbeatAt = prevHb;
         task.updatedAt = prevUpdated;
+        task.leaseMs = prevLeaseMs;
         this._dirty = prevDirty;
         throw err;
       }
     } else {
+      if (!this._pendingHeartbeats.has(task.id)) {
+        this._pendingHeartbeats.set(task.id, { prevExpires, prevHb, prevUpdated, prevLeaseMs });
+      }
       this._scheduleFlush();
     }
     return { ok: true, task: this._clone(task) };

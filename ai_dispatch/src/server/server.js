@@ -380,15 +380,21 @@ async function createCloudServer(options) {
               return sendJson(res, 403, { ok: false, error: 'Forbidden: 无权使用该工作区模板' });
             }
           }
+          // 受控工作区（accounting）普通成员提交带 messages 的任务必须绑定合法的受控工作区模板（与执行器口径一致）
+          const hasMessages = !!(body.payload && typeof body.payload === 'object' && Array.isArray(body.payload.messages) && body.payload.messages.length > 0);
+          if (!isAdmin && targetWorkspace === 'accounting' && hasMessages && !(tpl && tpl.workspace === 'accounting')) {
+            return sendJson(res, 400, { ok: false, error: '受控工作区（accounting）的普通成员提交带 messages 的任务必须绑定合法的受控工作区模板（templateId）' });
+          }
           let sanitizedPayload = body.payload;
           if (sanitizedPayload && typeof sanitizedPayload === 'object' && Array.isArray(sanitizedPayload.messages) &&
               (tpl || targetWorkspace === 'accounting')) {
             const nonSystem = sanitizedPayload.messages.filter(m => {
-              const role = String((m && m.role) || '').toLowerCase();
+              const role = String((m && m.role) || '').trim().toLowerCase();
               return role !== 'system' && role !== 'developer';
             });
+            // 不把不可信的 task.title 拼入权威 system 护栏消息，防止注入护栏
             const guardMsg = tpl
-              ? templatesMod.buildTemplatePrompt(tpl.id, { title: String(body.title || '') })
+              ? templatesMod.buildTemplatePrompt(tpl.id, { title: '' })
               : ('【通用护栏规则（不可违反）】\n' + templatesMod.GUARDRAIL_RULES.map((r, i) => `${i + 1}. ${r}`).join('\n'));
             sanitizedPayload = Object.assign({}, sanitizedPayload, {
               messages: [{ role: 'system', content: guardMsg }].concat(nonSystem)

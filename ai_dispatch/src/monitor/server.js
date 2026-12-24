@@ -395,7 +395,7 @@ async function createMonitorServer(options) {
         let id = '';
         try { id = decodeURIComponent(agm[1]); } catch (e) { id = agm[1]; }
         const a = await store.agentById(id, principal);
-        if (!a) return finish(404, { ok: false, error: '成员不存在：' + id });
+        if (!a) return finish(404, { ok: false, error: '资源不存在或无权访问' });
         return send(200, {
           ok: true, serverTime: Date.now(),
           agentId: a.agentId, displayName: a.displayName,
@@ -412,7 +412,7 @@ async function createMonitorServer(options) {
         let id = '';
         try { id = decodeURIComponent(agm2[1]); } catch (e) { id = agm2[1]; }
         const a = await store.agentById(id, principal);
-        if (!a) return finish(404, { ok: false, error: '成员不存在：' + id });
+        if (!a) return finish(404, { ok: false, error: '资源不存在或无权访问' });
         return send(200, Object.assign({ ok: true, serverTime: Date.now() }, a));
       }
       if (routePath === '/api/monitor/tasks') {
@@ -423,7 +423,7 @@ async function createMonitorServer(options) {
       if (tm) {
         let id = '';
         try { id = decodeURIComponent(tm[1]); } catch (e) { id = tm[1]; }
-        const b = await store.taskDetail(id, principal);
+        const b = await store.taskDetail(id, principal, q.get('projectId') || '');
         if (!b || b.forbidden) return finish(404, { ok: false, error: '资源不存在或无权访问' });
         return send(200, Object.assign({ ok: true, serverTime: Date.now() }, b));
       }
@@ -459,27 +459,31 @@ async function createMonitorServer(options) {
   }
 
   // ---------- 轮询与按身份过滤推送 ----------
-  function metaOf(snap, hash) {
+  function metaOf(snap, hash, coreMembers) {
     const agents = new Map();
+    const agentWorkspaces = new Map();
     for (const a of snap.agents) {
       const c = Object.assign({}, a);
       delete c.currentTask;
       agents.set(a.name, JSON.stringify(c));
+      const rawM = (coreMembers && coreMembers[a.name]) || {};
+      agentWorkspaces.set(a.name, rawM.workspace || '');
     }
     const tasks = new Map();
     const taskWorkspaces = new Map();
     for (const t of snap.tasks.items) {
       const c = Object.assign({}, t);
       delete c.elapsedSec;
-      tasks.set(t.id, JSON.stringify(c));
-      taskWorkspaces.set(t.id, t.workspace || 'shared');
+      const tk = `${t.projectId || ''}::${t.id}`;
+      tasks.set(tk, JSON.stringify(c));
+      taskWorkspaces.set(tk, { id: t.id, projectId: t.projectId || '', workspace: t.workspace || 'shared' });
     }
     const o = snap.overview;
     const overviewHash = JSON.stringify({
       farm: o.farm, dispatch: { running: o.dispatch.running, source: o.dispatch.source, heartbeatAt: o.dispatch.heartbeatAt },
       agents: o.agents, tasks: o.tasks, dataUpdatedAt: o.dataUpdatedAt, stale: o.stale
     });
-    return { hash: hash, agents: agents, tasks: tasks, taskWorkspaces: taskWorkspaces, overviewHash: overviewHash };
+    return { hash: hash, agents: agents, agentWorkspaces: agentWorkspaces, tasks: tasks, taskWorkspaces: taskWorkspaces, overviewHash: overviewHash };
   }
 
   async function pollOnce() {
@@ -487,9 +491,10 @@ async function createMonitorServer(options) {
     polling = true;
     try {
       const snap = await store.snapshot();
+      const coreSt = store._readCore();
       const hash = MonitorStore.fingerprintOf(snap);
       if (!lastState) {
-        const meta = metaOf(snap, hash);
+        const meta = metaOf(snap, hash, coreSt.members);
         meta.logCursor = store.logCursorNow();
         meta.systemAt = Date.now();
         meta.sysKey = sysKeyOf(snap);
@@ -497,15 +502,13 @@ async function createMonitorServer(options) {
         return;
       }
 
-      // 1) 新日志（按各连接身份过滤）
+      // 1) 新日志（按各连接身份与 projectId+taskId 过滤）
       if (clients.size) {
         const fresh = store.logsAfter(lastState.logCursor, 200);
-        const st = store._readCore();
-        const taskWsMap = new Map();
-        for (const t of st.tasks) taskWsMap.set(t.id, t.workspace || 'shared');
+        const taskIndex = store._buildTaskWsIndex(coreSt);
         for (const e of fresh) {
           broadcastFiltered(principal =>
-            store._canAccessEntry(e, taskWsMap, principal)
+            store._canAccessEntry(e, taskIndex, principal)
               ? { type: 'event', event: 'log', ts: Date.now(), data: e }
               : null
           );
@@ -517,7 +520,7 @@ async function createMonitorServer(options) {
 
       // 2) 状态变更（按连接身份过滤）
       if (hash !== lastState.hash) {
-        const meta = metaOf(snap, hash);
+        const meta = metaOf(snap, hash, coreSt.members);
         const overviewCache = new Map();
         const agentsCache = new Map();
         const getScoped = async (cache, p, fn) => {
@@ -538,39 +541,51 @@ async function createMonitorServer(options) {
             for (const conn of clients) {
               const agList = await getScoped(agentsCache, conn.principal, () => store.agents(conn.principal));
               const a = agList.items.find(x => x.name === name);
+              if (!a && conn.principal && conn.principal.accessRole !== 'admin') continue;
               conn.send({ type: 'event', event: 'agent', action, ts: Date.now(), data: a || { name } });
             }
           }
         }
         for (const name of lastState.agents.keys()) {
           if (!meta.agents.has(name)) {
-            broadcastFiltered(() => ({ type: 'event', event: 'agent', action: 'deleted', ts: Date.now(), data: { name } }));
+            const prevWs = lastState.agentWorkspaces ? lastState.agentWorkspaces.get(name) : '';
+            broadcastFiltered(principal => {
+              if (principal && principal.accessRole !== 'admin' && prevWs && !workspacesMod.canAccessWorkspace(principal, prevWs)) {
+                return null;
+              }
+              return { type: 'event', event: 'agent', action: 'deleted', ts: Date.now(), data: { name } };
+            });
           }
         }
-        for (const [id, h] of meta.tasks) {
-          if (lastState.tasks.get(id) !== h) {
-            const t = snap.tasks.items.find(x => x.id === id);
-            const action = lastState.tasks.has(id) ? 'updated' : 'created';
+        for (const [tk, h] of meta.tasks) {
+          if (lastState.tasks.get(tk) !== h) {
+            const info = meta.taskWorkspaces.get(tk) || {};
+            const t = snap.tasks.items.find(x => `${x.projectId || ''}::${x.id}` === tk);
+            const action = lastState.tasks.has(tk) ? 'updated' : 'created';
             broadcastFiltered(principal => {
               if (principal && principal.accessRole !== 'admin' && t && !workspacesMod.canAccessWorkspace(principal, t.workspace)) {
                 return null;
               }
-              return { type: 'event', event: 'task', action, ts: Date.now(), data: t || { id, changed: true } };
+              return { type: 'event', event: 'task', action, ts: Date.now(), data: t || { id: info.id, projectId: info.projectId, changed: true } };
             });
           }
         }
-        for (const id of lastState.tasks.keys()) {
-          if (!meta.tasks.has(id)) {
-            const prevWs = lastState.taskWorkspaces ? lastState.taskWorkspaces.get(id) : '';
+        for (const tk of lastState.tasks.keys()) {
+          if (!meta.tasks.has(tk)) {
+            const prev = lastState.taskWorkspaces ? lastState.taskWorkspaces.get(tk) : null;
+            const prevWs = prev && typeof prev === 'object' ? prev.workspace : '';
             broadcastFiltered(principal => {
               if (principal && principal.accessRole !== 'admin') {
                 if (!prevWs || !workspacesMod.canAccessWorkspace(principal, prevWs)) return null;
               }
-              return { type: 'event', event: 'task', action: 'deleted', ts: Date.now(), data: { id } };
+              return {
+                type: 'event', event: 'task', action: 'deleted', ts: Date.now(),
+                data: prev && typeof prev === 'object' ? { id: prev.id, projectId: prev.projectId } : { id: tk }
+              };
             });
           }
         }
-        lastState = Object.assign(lastState, { hash: hash, agents: meta.agents, tasks: meta.tasks, taskWorkspaces: meta.taskWorkspaces, overviewHash: meta.overviewHash });
+        lastState = Object.assign(lastState, { hash: hash, agents: meta.agents, agentWorkspaces: meta.agentWorkspaces, tasks: meta.tasks, taskWorkspaces: meta.taskWorkspaces, overviewHash: meta.overviewHash });
       }
 
       // 3) 系统健康事件

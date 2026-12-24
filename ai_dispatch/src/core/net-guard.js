@@ -11,6 +11,22 @@ const PROVIDER_ENV_ALLOWLIST = Object.freeze({
   gemini: ['GEMINI_API_KEY', 'GOOGLE_API_KEY']
 });
 
+const PROVIDER_HOST_ALLOWLIST = Object.freeze({
+  glm: ['open.bigmodel.cn'],
+  deepseek: ['api.deepseek.com'],
+  openai: ['api.openai.com'],
+  gemini: ['generativelanguage.googleapis.com']
+});
+
+const OFFICIAL_ENV_TO_PROVIDER = Object.freeze({
+  ZHIPUAI_API_KEY: 'glm',
+  GLM_API_KEY: 'glm',
+  DEEPSEEK_API_KEY: 'deepseek',
+  OPENAI_API_KEY: 'openai',
+  GEMINI_API_KEY: 'gemini',
+  GOOGLE_API_KEY: 'gemini'
+});
+
 const BLOCKED_ENV_NAMES = new Set([
   'PATH', 'PATHEXT', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA',
   'TEMP', 'TMP', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'NODE_OPTIONS',
@@ -74,31 +90,83 @@ function expandEmbeddedV4Hex(hiHex, loHex) {
   return `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
 }
 
+function expandIPv6Groups(raw) {
+  let s = normalizeHostname(raw);
+  if (!s) return null;
+  const pctIdx = s.indexOf('%');
+  if (pctIdx >= 0) s = s.slice(0, pctIdx);
+  // 末尾带 dotted IPv4（例如 ::ffff:10.0.0.1 或 ::10.0.0.1）
+  const v4Tail = /:(\d+\.\d+\.\d+\.\d+)$/.exec(s);
+  if (v4Tail) {
+    const parts = v4Tail[1].split('.').map(Number);
+    if (parts.length !== 4 || parts.some(n => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+    const hi = ((parts[0] << 8) | parts[1]).toString(16);
+    const lo = ((parts[2] << 8) | parts[3]).toString(16);
+    s = s.slice(0, v4Tail.index + 1) + hi + ':' + lo;
+  }
+  const halves = s.split('::');
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  const missing = 8 - (left.length + right.length);
+  if (halves.length === 2 ? missing < 1 : missing !== 0) return null;
+  const full = halves.length === 2
+    ? left.concat(Array(missing).fill('0'), right)
+    : left;
+  if (full.length !== 8) return null;
+  const nums = [];
+  for (const g of full) {
+    if (!/^[0-9a-f]{1,4}$/.test(g)) return null;
+    nums.push(parseInt(g, 16));
+  }
+  return nums;
+}
+
+function groupsToIPv4(hi, lo) {
+  return `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+}
+
 function isPrivateOrReservedIPv6(ip) {
   const lower = normalizeHostname(ip);
   if (!lower) return false;
-  if (lower === '::' || lower === '::1') return true;
-  if (/^(0+:){7}0*1$/.test(lower) || /^(0+:){7}0+$/.test(lower)) return true;
-  if (lower.startsWith('fc') || lower.startsWith('fd')) return true; // fc00::/7 ULA
-  if (lower.startsWith('fe8') || lower.startsWith('fe9') || lower.startsWith('fea') || lower.startsWith('feb')) return true; // fe80::/10
-  if (lower.startsWith('ff')) return true; // multicast
-  if (lower.startsWith('100::')) return true; // discard-only
-  if (lower.startsWith('2001:db8:')) return true; // documentation
+  const g = expandIPv6Groups(lower);
+  if (!g) return true; // 无法解析的 IPv6 字面量按 fail-closed 拒绝
+  const isAllZero = g.every(x => x === 0);
+  if (isAllZero) return true; // ::
+  if (g.slice(0, 7).every(x => x === 0) && g[7] === 1) return true; // ::1
+  if ((g[0] & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA
+  if ((g[0] & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+  if ((g[0] & 0xff00) === 0xff00) return true; // ff00::/8 multicast
+  if (g[0] === 0x0100 && g[1] === 0 && g[2] === 0 && g[3] === 0) return true; // 100::/64 discard
+  if (g[0] === 0x2001 && g[1] === 0x0db8) return true; // 2001:db8::/32 documentation
+  // IPv4-mapped ::ffff:0:0/96
+  if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0xffff) {
+    return isPrivateOrReservedIPv4(groupsToIPv4(g[6], g[7]));
+  }
+  // IPv4-translated ::ffff:0:0:0/96
+  if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0xffff && g[5] === 0) {
+    return isPrivateOrReservedIPv4(groupsToIPv4(g[6], g[7]));
+  }
+  // IPv4-compatible ::/96 (deprecated, e.g. ::10.0.0.1 / ::127.0.0.1)
+  if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0) {
+    return isPrivateOrReservedIPv4(groupsToIPv4(g[6], g[7]));
+  }
   // NAT64: 64:ff9b::/96 and 64:ff9b:1::/48
-  if (lower.startsWith('64:ff9b:') || lower.startsWith('0064:ff9b:')) {
-    const v4Direct = /64:ff9b(?::[0-9a-f]{0,4})*::(\d+\.\d+\.\d+\.\d+)$/i.exec(lower);
-    if (v4Direct) return isPrivateOrReservedIPv4(v4Direct[1]);
-    const v4Hex = /64:ff9b(?::[0-9a-f]{0,4})*::([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(lower);
-    if (v4Hex) return isPrivateOrReservedIPv4(expandEmbeddedV4Hex(v4Hex[1], v4Hex[2]));
+  if (g[0] === 0x0064 && g[1] === 0xff9b) {
+    if (g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0) {
+      return isPrivateOrReservedIPv4(groupsToIPv4(g[6], g[7]));
+    }
     return true;
   }
-  // IPv4-mapped IPv6: ::ffff:a.b.c.d / ::ffff:xxxx:yyyy / ::ffff:0:...
-  if (lower.startsWith('::ffff:')) {
-    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(lower);
-    if (mapped) return isPrivateOrReservedIPv4(mapped[1]);
-    const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(lower);
-    if (mappedHex) return isPrivateOrReservedIPv4(expandEmbeddedV4Hex(mappedHex[1], mappedHex[2]));
-    return true;
+  // 6to4: 2002::/16 (embedded IPv4 in groups 1 & 2)
+  if (g[0] === 0x2002) {
+    return isPrivateOrReservedIPv4(groupsToIPv4(g[1], g[2]));
+  }
+  // Teredo: 2001:0000::/32 (server IPv4 in groups 2 & 3, client IPv4 XOR 0xffff in groups 6 & 7)
+  if (g[0] === 0x2001 && g[1] === 0x0000) {
+    const serverV4 = groupsToIPv4(g[2], g[3]);
+    const clientV4 = groupsToIPv4(g[6] ^ 0xffff, g[7] ^ 0xffff);
+    return isPrivateOrReservedIPv4(clientV4) || isPrivateOrReservedIPv4(serverV4);
   }
   return false;
 }
@@ -187,6 +255,35 @@ function validateApiKeyEnv(envName, providerId) {
   return { ok: true, error: '' };
 }
 
+/**
+ * 校验官方 providerId 或官方密钥环境变量是否绑定到了对应官方域名。
+ * 如需使用自建网关/反向代理，须显式开启 allowCustomHost: true。
+ */
+function validateProviderHost(rawUrl, providerId, apiKeyEnv, opts) {
+  const o = opts || {};
+  if (o.allowCustomHost === true) return { ok: true, error: '' };
+  const s = String(rawUrl || '').trim();
+  if (!s) return { ok: true, error: '' };
+  let host = '';
+  try { host = normalizeHostname(new URL(s).hostname); } catch (e) { return { ok: false, error: '接口地址不是有效的 URL' }; }
+
+  const pid = String(providerId || '').trim().toLowerCase();
+  const envName = String(apiKeyEnv || '').trim();
+  const boundPid = Object.prototype.hasOwnProperty.call(PROVIDER_HOST_ALLOWLIST, pid)
+    ? pid
+    : (Object.prototype.hasOwnProperty.call(OFFICIAL_ENV_TO_PROVIDER, envName) ? OFFICIAL_ENV_TO_PROVIDER[envName] : '');
+
+  if (!boundPid) return { ok: true, error: '' };
+  const allowedHosts = PROVIDER_HOST_ALLOWLIST[boundPid];
+  if (!allowedHosts.includes(host)) {
+    return {
+      ok: false,
+      error: `官方服务商/密钥（${boundPid}）仅允许访问官方域名（${allowedHosts.join('、')}）；若使用自建网关，请改用自定义服务商或显式开启 allowCustomHost`
+    };
+  }
+  return { ok: true, error: '' };
+}
+
 /** 校验 https 外部网页 URL（web:open 与 setWindowOpenHandler 共用；拒绝私网/回环/元数据） */
 function validateExternalHttpsUrl(rawUrl) {
   const s = String(rawUrl || '').trim();
@@ -211,8 +308,11 @@ function sanitizeFileSegment(val, fallback) {
 
 module.exports = {
   PROVIDER_ENV_ALLOWLIST,
+  PROVIDER_HOST_ALLOWLIST,
+  OFFICIAL_ENV_TO_PROVIDER,
   validateApiUrl,
   validateApiKeyEnv,
+  validateProviderHost,
   validateExternalHttpsUrl,
   sanitizeFileSegment,
   normalizeHostname,

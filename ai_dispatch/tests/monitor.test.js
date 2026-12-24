@@ -795,6 +795,67 @@ async function run() {
     const ptRes = cp.spawnSync(process.execPath, [path.join(ROOT, 'src/monitor/server.js'), '--print-token', '--user-data-dir', memberOnlyDir, '--config', path.join(memberOnlyDir, 'monitor', 'config.json')], { encoding: 'utf8' });
     ok('--print-token 拒绝打印 member 令牌', ptRes.status !== 0 && !(ptRes.stdout || '').includes(engTok), { status: ptRes.status, out: ptRes.stdout });
 
+    // PR #4 复核轮二（1–3）：双项目同号 T-001 不串区、agent 详情按 viewer 过滤、删除正文 #编号 回退归属
+    const dupDir = path.join(tmp, 'sec-mon-dup-proj');
+    const dupData = path.join(dupDir, 'data');
+    fs.mkdirSync(dupData, { recursive: true });
+    fs.writeFileSync(path.join(dupData, 'members.json'), JSON.stringify({
+      EngBot: { id: 'eng_bot', name: 'EngBot', duty: '工程机密职责', mode: 'api', url: 'https://api.example.com/v1', model: 'm-eng', workspace: 'engineering' },
+      AccBot: { id: 'acc_bot', name: 'AccBot', duty: '受控财务职责', mode: 'api', url: 'https://api.example.com/v1', model: 'm-acc', workspace: 'accounting' }
+    }), 'utf8');
+    fs.writeFileSync(path.join(dupData, 'projects.json'), JSON.stringify({
+      projects: [
+        { id: 'proj-eng', name: 'PE', root: 'projects/PE', outputDir: 'projects/PE/out', handoffDir: 'projects/PE/ho', pendingDir: 'projects/PE/pd',
+          tasks: [{ id: 'T-001', title: '工程T1', workspace: 'engineering', owner: 'EngBot', status: '空闲' }] },
+        { id: 'proj-acc', name: 'PA', root: 'projects/PA', outputDir: 'projects/PA/out', handoffDir: 'projects/PA/ho', pendingDir: 'projects/PA/pd',
+          tasks: [{ id: 'T-001', title: '受控T1', workspace: 'accounting', owner: 'AccBot', status: '空闲' }] }
+      ]
+    }), 'utf8');
+    fs.writeFileSync(path.join(dupData, 'history.json'), JSON.stringify([
+      { type: '派发', content: '工程项目同号日志', at: Date.now(), level: '信息', member: 'EngBot', taskId: 'T-001', projectId: 'proj-eng' },
+      { type: '派发', content: '受控项目同号日志', at: Date.now(), level: '信息', member: 'AccBot', taskId: 'T-001', projectId: 'proj-acc' },
+      { type: '派发', content: '无项目ID同号歧义日志', at: Date.now(), level: '信息', member: 'AccBot', taskId: 'T-001', projectId: '' },
+      { type: '系统', content: '正文夹带 #T-001 的无归属日志', at: Date.now(), level: '信息', member: 'GPT', taskId: '', projectId: '' }
+    ]), 'utf8');
+    fs.writeFileSync(path.join(dupDir, 'model-usage.json'), [
+      JSON.stringify({ ts: Date.now(), providerId: 'p_eng', tier: 'cheap', taskId: 'T-001', projectId: 'proj-eng', totalTokens: 111 }),
+      JSON.stringify({ ts: Date.now(), providerId: 'p_acc', tier: 'main', taskId: 'T-001', projectId: 'proj-acc', totalTokens: 222 }),
+      JSON.stringify({ ts: Date.now(), providerId: 'p_amb', tier: 'cheap', taskId: 'T-001', totalTokens: 444 })
+    ].join('\n') + '\n', 'utf8');
+    fs.mkdirSync(path.join(dupDir, 'monitor'), { recursive: true });
+    const dupCfg = path.join(dupDir, 'monitor', 'config.json');
+    fs.writeFileSync(dupCfg, JSON.stringify({
+      port: 0, bind: '127.0.0.1', allowInsecureHttp: true, tls: { enabled: false },
+      tokens: [
+        { token: engTok, memberId: 'eng-u', accessRole: 'member', workspace: 'engineering' },
+        { token: legTok, memberId: 'adm-u', accessRole: 'admin', workspace: 'shared' }
+      ]
+    }), 'utf8');
+    const dupSrv = await createMonitorServer({ userDataDir: dupDir, appDir: ROOT, configPath: dupCfg, port: 0, insecure: true, processCheck: false, heavyRateLimit: 30 });
+    const dreq = makeHttp(dupSrv.port, false);
+    const dupLogs = await dreq('GET', '/api/monitor/logs', { token: engTok });
+    const dupHist = await dreq('GET', '/api/monitor/history', { token: engTok });
+    const dupUsage = await dreq('GET', '/api/monitor/usage', { token: engTok });
+    const dupDetailNoPid = await dreq('GET', '/api/monitor/tasks/T-001', { token: engTok });
+    const dupDetailEng = await dreq('GET', '/api/monitor/tasks/T-001?projectId=proj-eng', { token: engTok });
+    const dupDetailAcc = await dreq('GET', '/api/monitor/tasks/T-001?projectId=proj-acc', { token: engTok });
+    const dupAgAcc = await dreq('GET', '/api/v1/monitor/agents/acc_bot', { token: engTok });
+    const dupAgAccCap = await dreq('GET', '/api/v1/monitor/agents/acc_bot/capabilities', { token: engTok });
+    const dupAgEng = await dreq('GET', '/api/v1/monitor/agents/eng_bot', { token: engTok });
+    await dupSrv.close();
+    ok('双项目同号 T-001 日志/历史/usage 不串区且无 #编号 回退归属',
+      dupLogs.json.items.some(e => e.message === '工程项目同号日志') &&
+      !dupLogs.json.items.some(e => e.message === '受控项目同号日志' || e.message === '无项目ID同号歧义日志' || /正文夹带/.test(e.message || '')) &&
+      dupHist.json.items.length === 1 && dupHist.json.items[0].projectId === 'proj-eng' &&
+      dupUsage.json.totalTokens === 111,
+      { logs: dupLogs.json.items.length, hist: dupHist.json.items.length, usage: dupUsage.json.totalTokens });
+    ok('双项目同号 taskDetail 无 projectId 跨区 fail-closed（404），带 projectId 精确隔离',
+      dupDetailNoPid.status === 404 && dupDetailEng.status === 200 && dupDetailEng.json.projectId === 'proj-eng' && dupDetailAcc.status === 404,
+      [dupDetailNoPid.status, dupDetailEng.status, dupDetailAcc.status]);
+    ok('v1 agent 详情与 capabilities 按 viewer 过滤（跨区统一 404，本区 200）',
+      dupAgAcc.status === 404 && dupAgAccCap.status === 404 && dupAgEng.status === 200 && dupAgEng.json.agentId === 'eng_bot',
+      [dupAgAcc.status, dupAgAccCap.status, dupAgEng.status]);
+
     // logs / history 过滤跨工作区条目
     const spLogs = await sreq('GET', '/api/monitor/logs', { token: engTok });
     const spHist = await sreq('GET', '/api/monitor/history', { token: engTok });

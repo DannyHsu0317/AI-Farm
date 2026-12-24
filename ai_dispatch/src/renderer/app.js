@@ -593,6 +593,7 @@ function editProviderModal(id) {
   const isNew = !id;
   const p = isNew ? {
     id: '', name: '', baseUrl: '', apiKeyEnv: '', defaultModel: '',
+    allowLocalHttp: false, allowCustomHost: false,
     models: [], capabilities: ['chat'], timeoutMs: 60000,
     retry: { maxAttempts: 1, backoffMs: 500 }, usageTracking: true, enabled: false, note: ''
   } : (((DATA.models && DATA.models.providers) || []).find(x => x.id === id) || {});
@@ -603,8 +604,10 @@ function editProviderModal(id) {
     '<label class="field">服务商 ID（小写字母开头，仅字母/数字/_/-，创建后不可改）</label>' +
     '<input type="text" id="mpfId" value="' + esc(p.id || '') + '" ' + (isNew ? '' : 'disabled') + ' placeholder="例如 my_llm">' +
     '<label class="field">显示名称</label><input type="text" id="mpfName" value="' + esc(p.name || '') + '" placeholder="例如 我的自建模型网关">' +
-    '<label class="field">接口地址（https；仅本机 localhost / 127.0.0.1 可用 http）</label>' +
+    '<label class="field">接口地址（https；仅本机 localhost / 127.0.0.1 可在勾选下方选项后使用 http）</label>' +
     '<input type="text" id="mpfBaseUrl" class="mono" value="' + esc(p.baseUrl || '') + '" placeholder="https://api.example.com/v1/chat/completions">' +
+    '<label class="field"><input type="checkbox" id="mpfAllowLocalHttp" ' + (p.allowLocalHttp ? 'checked' : '') + '> 允许本机回环 HTTP（仅限 localhost / 127.0.0.1 / ::1，用于本地模型）</label>' +
+    '<label class="field"><input type="checkbox" id="mpfAllowCustomHost" ' + (p.allowCustomHost ? 'checked' : '') + '> 允许自定义域名（官方服务商/密钥使用自建网关或反代时需显式确认）</label>' +
     '<label class="field">密钥环境变量名（只填变量名，不要填密钥）</label>' +
     '<input type="text" id="mpfApiKeyEnv" class="mono" value="' + esc(p.apiKeyEnv || '') + '" placeholder="MY_LLM_API_KEY">' +
     '<label class="field">默认模型</label><input type="text" id="mpfDefaultModel" class="mono" value="' + esc(p.defaultModel || '') + '" placeholder="model-name">' +
@@ -623,6 +626,8 @@ function editProviderModal(id) {
         create: isNew,
         name: $('mpfName').value.trim(),
         baseUrl: $('mpfBaseUrl').value.trim(),
+        allowLocalHttp: !!($('mpfAllowLocalHttp') && $('mpfAllowLocalHttp').checked),
+        allowCustomHost: !!($('mpfAllowCustomHost') && $('mpfAllowCustomHost').checked),
         apiKeyEnv: $('mpfApiKeyEnv').value.trim(),
         defaultModel: $('mpfDefaultModel').value.trim(),
         models: splitList($('mpfModels').value),
@@ -735,7 +740,7 @@ function removeMember(name) {
 
 /**
  * 任务分配规则命中检查：任务文本命中成员的「不适合」关键词时返回命中的条目。
- * 例如 Meta Muse 不承接 Windows 本机操作 / PLC / 电气设计 / 硬件访问 / 本地源码修改。
+ * 例如外部网页端成员不承接 Windows 本机操作 / 底层硬件控制 / 本地源码修改。
  */
 function ruleHit(m, text) {
   const t = String(text || '').toLowerCase().replace(/\s+/g, '');
@@ -779,7 +784,7 @@ function taskDetail(t) {
     '授权记录：' + (t.authRecord || '—'),
     '最近更新：' + fmtTime(t.updatedAt),
     '',
-    '说明：涉及 UL / NFPA / NEC / ETL 的技术结论须注明标准版本及条款，或原始资料的文件名与页码；没有依据的标为「待确认」。'
+    '说明：涉及标准规范的技术结论须注明版本及条款，或原始资料的文件名与页码；没有依据的标为「待确认」。'
   ].join('\n');
 }
 
@@ -1032,7 +1037,7 @@ async function editMember(name) {
     '<label class="field">权限等级</label><select id="fPerm">' + permOpts + '</select>' +
     '<label class="field">能力标签（逗号分隔，如 浏览器,事务管理,资料整理）</label>' +
     '<input type="text" id="fCaps" value="' + esc((a.capabilities || []).join(',')) + '">' +
-    '<label class="field">专业领域（逗号分隔，如 标准合规,电气设计,技术审查；调度打分用）</label>' +
+    '<label class="field">专业领域（逗号分隔，如 标准合规,专用工程设计,技术审查；调度打分用）</label>' +
     '<input type="text" id="fSpecialties" value="' + esc((a.specialties || []).join(',')) + '">' +
     '<label class="field">可承接任务类型（逗号分隔：analyze,execute,write,develop,review,research,approve）</label>' +
     '<input type="text" id="fTaskTypes" value="' + esc((a.taskTypes || []).join(',')) + '">' +
@@ -1211,10 +1216,41 @@ function doImportConfig() {
     if (!f) return;
     try {
       const bundle = JSON.parse(await f.text());
-      const r = await window.api.importConfig(bundle, 'merge');
-      if (!r.ok) { toast(r.error || '导入失败'); return; }
-      await reload();
-      toast('配置已导入' + (r.warnings && r.warnings.length ? '（有 ' + r.warnings.length + ' 条提醒）' : ''));
+      const prev = await window.api.importConfig(bundle, 'merge', { previewOnly: true });
+      if (!prev.ok) { toast(prev.error || '导入校验失败'); return; }
+      const diffs = Array.isArray(prev.sensitiveDiff) ? prev.sensitiveDiff : [];
+      if (!diffs.length) {
+        const r = await window.api.importConfig(bundle, 'merge', { confirmedFields: [] });
+        if (!r.ok) { toast(r.error || '导入失败'); return; }
+        await reload();
+        toast('配置已导入' + (r.warnings && r.warnings.length ? '（有 ' + r.warnings.length + ' 条提醒）' : ''));
+        return;
+      }
+      const rowsHtml = diffs.map((d, idx) => {
+        const rejected = d.action === 'rejected_cleared';
+        const hostTag = d.hostChanged ? ' <b style="color:#c0392b">[域名变更]</b>' : '';
+        const adminTag = (d.kind === 'member.accessRole' || d.kind === 'member.permission') ? ' <b style="color:#c0392b">[高权限]</b>' : '';
+        return '<label class="field" style="display:block;margin:4px 0">' +
+          '<input type="checkbox" class="impDiffChk" data-key="' + esc(d.key) + '" ' + (rejected ? 'disabled' : '') + '> ' +
+          esc(d.name || '') + ' · <code>' + esc(d.kind) + '</code>' + hostTag + adminTag +
+          ' → <span class="mono">' + esc(d.value) + '</span>' +
+          (rejected ? ' <span class="hint">（不安全，已强制清空）</span>' : '') +
+          '</label>';
+      }).join('');
+      showModal('确认导入敏感字段变更',
+        '<div class="hint" style="margin-bottom:8px">以下新增或变更字段默认保持清空/禁用/降级。请仅勾选你信任并确认要导入的项（换机回导入可按需勾选）：</div>' +
+        '<div style="max-height:280px;overflow:auto">' + rowsHtml + '</div>',
+        '确认导入',
+        async () => {
+          const confirmedFields = Array.from(document.querySelectorAll('.impDiffChk:checked'))
+            .map(el => el.getAttribute('data-key'))
+            .filter(Boolean);
+          const r = await window.api.importConfig(bundle, 'merge', { confirmedFields });
+          if (!r.ok) { toast(r.error || '导入失败'); return false; }
+          await reload();
+          toast('配置已导入（已确认 ' + confirmedFields.length + ' 项敏感字段）');
+          return true;
+        });
     } catch (e) {
       toast('配置文件解析失败');
     }
@@ -1323,7 +1359,7 @@ $('btnNewTask').onclick = async () => {
   let tplList = [];
   if (window.api && typeof window.api.templatesList === 'function') {
     try {
-      const tr = await window.api.templatesList();
+      const tr = await window.api.templatesList({ accessRole: 'admin', workspace: 'shared' });
       if (tr && Array.isArray(tr.templates)) tplList = tr.templates;
     } catch (e) { /* 模板加载失败不阻塞建任务 */ }
   }
@@ -1332,7 +1368,7 @@ $('btnNewTask').onclick = async () => {
     tplList.map(t => `<option value="${esc(t.id)}" data-ws="${esc(t.workspace)}" data-tier="${esc(t.defaultTier || 'cheap')}">${esc(t.name)}（${esc(t.workspace)}）</option>`).join('') +
     '</select>' +
     '<label class="field">任务标题</label><input type="text" id="nTitle">' +
-    '<label class="field">设备编号</label><input type="text" id="nDevice" placeholder="如 EQ-2024-001">' +
+    '<label class="field">条目编号</label><input type="text" id="nDevice" placeholder="如 ITEM-2024-001">' +
     '<label class="field">负责人</label><select id="nOwner">' +
     pool.map(m => `<option>${esc(m.name)}</option>`).join('') + '</select>' +
     '<div id="nOwnerHint" class="hint" style="margin:-2px 0 8px"></div>' +

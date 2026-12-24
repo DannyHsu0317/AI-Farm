@@ -209,23 +209,43 @@ class MonitorStore {
     return st.tasks.filter(t => workspacesMod.canAccessWorkspace(viewer, t.workspace));
   }
 
-  _canAccessEntry(entry, taskWsMap, viewer) {
+  _buildTaskWsIndex(st) {
+    const byKey = new Map();
+    const byTaskId = new Map();
+    for (const t of (st && st.tasks) || []) {
+      const ws = t.workspace || 'shared';
+      const pid = t.projectId || '';
+      const tid = String(t.id || '').trim();
+      if (!tid) continue;
+      byKey.set(`${pid}::${tid}`, ws);
+      if (!byTaskId.has(tid)) byTaskId.set(tid, new Set());
+      byTaskId.get(tid).add(ws);
+    }
+    return { byKey, byTaskId };
+  }
+
+  _canAccessEntry(entry, taskIndex, viewer) {
     if (!viewer || this._isAdmin(viewer)) return true;
     if (entry && entry.workspace) {
       return workspacesMod.canAccessWorkspace(viewer, entry.workspace);
     }
     const tid = entry && entry.taskId ? String(entry.taskId).trim() : '';
     if (tid) {
-      if (!taskWsMap.has(tid)) return false; // 未知或已删除 taskId 默认拒绝（fail-closed）
-      return workspacesMod.canAccessWorkspace(viewer, taskWsMap.get(tid));
+      const pid = entry && entry.projectId ? String(entry.projectId).trim() : '';
+      if (pid) {
+        const key = `${pid}::${tid}`;
+        if (!taskIndex || !taskIndex.byKey || !taskIndex.byKey.has(key)) return false;
+        return workspacesMod.canAccessWorkspace(viewer, taskIndex.byKey.get(key));
+      }
+      // 无 projectId 时检查全部同名 taskId 候选；若跨工作区存在不可见候选则 fail-closed
+      const wsSet = taskIndex && taskIndex.byTaskId ? taskIndex.byTaskId.get(tid) : null;
+      if (!wsSet || wsSet.size === 0) return false;
+      for (const ws of wsSet) {
+        if (!workspacesMod.canAccessWorkspace(viewer, ws)) return false;
+      }
+      return true;
     }
-    const msg = String((entry && (entry.message || entry.content)) || '');
-    const m = /#([A-Za-z0-9_-]+)/.exec(msg);
-    if (m) {
-      if (!taskWsMap.has(m[1])) return false;
-      return workspacesMod.canAccessWorkspace(viewer, taskWsMap.get(m[1]));
-    }
-    // 无 workspace 且无 taskId 的日志对非 admin 默认拒绝
+    // 无 workspace 且无 taskId 的日志对非 admin 默认拒绝（已移除正文 #编号 回退归属）
     return false;
   }
 
@@ -376,8 +396,9 @@ class MonitorStore {
     const m = st.members[name] || {};
     const visible = this._visibleTasks(st, viewer);
     const mine = visible.filter(t => t.owner === name);
-    const hideCurrentTask = viewer && !this._isAdmin(viewer) && v.taskId &&
-      !visible.some(t => t.id === v.taskId);
+    const matchingCurr = v.taskId ? st.tasks.filter(t => t.id === v.taskId) : [];
+    const hideCurrentTask = !!(viewer && !this._isAdmin(viewer) && v.taskId &&
+      (matchingCurr.length === 0 || matchingCurr.some(t => !workspacesMod.canAccessWorkspace(viewer, t.workspace))));
 
     let hbAt = 0, hbSource = '无';
     for (const t of mine) {
@@ -493,13 +514,13 @@ class MonitorStore {
         updatedAt: v.updatedAt
       };
     }
-    return st.names.map(n => agentsMod.buildAgentView(n, st.members[n], {
+    return views.map(v => agentsMod.buildAgentView(v.name, st.members[v.name], {
       stats: st.stats,
       tasks: visible,
       taskHistory: {},
       records: {},
       modelProbe: null,
-      runtime: runtimeByName[n],
+      runtime: runtimeByName[v.name],
       now: now
     }));
   }
@@ -588,20 +609,32 @@ class MonitorStore {
     };
   }
 
-  _historyForTask(st, taskId) {
-    return st.history.filter(e => e && e.taskId === taskId);
+  _historyForTask(st, taskId, projectId) {
+    const pid = String(projectId || '').trim();
+    const sameIdCount = st.tasks.filter(x => x.id === taskId).length;
+    return st.history.filter(e => {
+      if (!e || e.taskId !== taskId) return false;
+      const ePid = String(e.projectId || '').trim();
+      if (ePid) return !pid || ePid === pid;
+      return sameIdCount <= 1;
+    });
   }
 
-  async taskDetail(id, viewer) {
+  async taskDetail(id, viewer, projectId) {
     const st = this._readCore();
     const now = Date.now();
-    const t = st.tasks.find(x => x.id === id);
-    if (!t) return null;
-    if (viewer && !this._isAdmin(viewer) && !workspacesMod.canAccessWorkspace(viewer, t.workspace)) {
-      return { forbidden: true };
+    const pid = String(projectId || '').trim();
+    const matches = st.tasks.filter(x => x.id === id && (!pid || x.projectId === pid));
+    if (!matches.length) return null;
+    if (viewer && !this._isAdmin(viewer)) {
+      // 无 projectId 且跨项目存在多个同号任务时，任一候选无权访问即 fail-closed
+      if (matches.some(x => !workspacesMod.canAccessWorkspace(viewer, x.workspace))) {
+        return { forbidden: true };
+      }
     }
+    const t = matches[0];
     const proj = st.projects.find(p => p.id === t.projectId) || {};
-    const events = this._historyForTask(st, id)
+    const events = this._historyForTask(st, id, t.projectId)
       .slice().sort((a, b) => (a.at || 0) - (b.at || 0));
     const files = this.filesForTask(proj, t);
     const resultFiles = files.filter(f => /_result_/.test(f.name));
@@ -749,18 +782,19 @@ class MonitorStore {
   async logs(query, viewer) {
     const q = query || {};
     const st = this._readCore();
-    const taskWsMap = new Map();
-    for (const t of st.tasks) taskWsMap.set(t.id, t.workspace || 'shared');
+    const taskIndex = this._buildTaskWsIndex(st);
     const all = this._readLogEntries();
     const agent = q.agent && q.agent !== '全部' ? q.agent : '';
     const taskId = q.taskId || '';
+    const projectId = q.projectId || '';
     const level = q.level && q.level !== '全部' ? q.level : '';
     const category = q.category || '';
     const limit = Math.max(1, Math.min(200, Number(q.limit) || 50));
     const matched = all.filter(e => {
-      if (!this._canAccessEntry(e, taskWsMap, viewer)) return false;
+      if (!this._canAccessEntry(e, taskIndex, viewer)) return false;
       if (agent && e.agent !== agent) return false;
       if (taskId && e.taskId !== taskId) return false;
+      if (projectId && e.projectId !== projectId) return false;
       if (level && e.level !== level) return false;
       if (category && e.category !== category) return false;
       return true;
@@ -790,13 +824,12 @@ class MonitorStore {
   logsAfter(cursor, limit, viewer) {
     const c = cursor || { ts: 0, id: '' };
     const st = this._readCore();
-    const taskWsMap = new Map();
-    for (const t of st.tasks) taskWsMap.set(t.id, t.workspace || 'shared');
+    const taskIndex = this._buildTaskWsIndex(st);
     const all = this._readLogEntries();
     const out = [];
     for (const e of all) {
       if (e.ts > c.ts || (e.ts === c.ts && e.id > c.id)) {
-        if (!this._canAccessEntry(e, taskWsMap, viewer)) continue;
+        if (!this._canAccessEntry(e, taskIndex, viewer)) continue;
         out.push(e);
         if (out.length >= (limit || 100)) break;
       }
@@ -814,10 +847,10 @@ class MonitorStore {
   async history(query, viewer) {
     const q = query || {};
     const st = this._readCore();
-    const taskWsMap = new Map();
-    for (const t of st.tasks) taskWsMap.set(t.id, t.workspace || 'shared');
+    const taskIndex = this._buildTaskWsIndex(st);
     const agent = (q.agent && q.agent !== '全部' ? q.agent : '') || q.member || '';
     const taskId = q.taskId || '';
+    const projectId = q.projectId || '';
     const type = q.type && q.type !== '全部' ? q.type : '';
     const from = q.from ? Number(q.from) : null;
     const to = q.to ? Number(q.to) : null;
@@ -827,9 +860,10 @@ class MonitorStore {
       workspace: e.workspace || '',
       taskId: e.taskId || '', projectId: e.projectId || ''
     })).filter(e => {
-      if (!this._canAccessEntry(e, taskWsMap, viewer)) return false;
+      if (!this._canAccessEntry(e, taskIndex, viewer)) return false;
       if (agent && e.member !== agent) return false;
       if (taskId && e.taskId !== taskId) return false;
+      if (projectId && e.projectId !== projectId) return false;
       if (type && e.type !== type) return false;
       if (from !== null && Number.isFinite(from) && (e.at || 0) < from) return false;
       if (to !== null && Number.isFinite(to) && (e.at || 0) > to) return false;
@@ -1060,8 +1094,7 @@ class MonitorStore {
       };
     }
     const st = this._readCore();
-    const taskWsMap = new Map();
-    for (const t of st.tasks) taskWsMap.set(t.id, t.workspace || 'shared');
+    const taskIndex = this._buildTaskWsIndex(st);
     const now = new Date();
     const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
     const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
@@ -1071,7 +1104,7 @@ class MonitorStore {
     const byTier = {};
     for (const e of entries) {
       if (!e || (e.ts || 0) < monthStart) continue;
-      if (!this._canAccessEntry(e, taskWsMap, viewer)) continue;
+      if (!this._canAccessEntry(e, taskIndex, viewer)) continue;
       const tokens = Number.isFinite(e.totalTokens)
         ? e.totalTokens
         : ((e.promptTokens || 0) + (e.completionTokens || 0));

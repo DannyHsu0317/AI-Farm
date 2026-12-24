@@ -39,14 +39,15 @@ function enforceGuardrailMessages(task, rawMessages) {
   const isControlledWs = String((task && task.workspace) || '').toLowerCase() === 'accounting';
   if (!tpl && !isControlledWs) return rawMessages;
 
-  // 剥离客户端可能伪造的 system / developer 消息，统一前置权威护栏消息
+  // 剥离客户端可能伪造的 system / developer 消息（先 trim 再转小写），统一前置权威护栏消息
   const filtered = (Array.isArray(rawMessages) ? rawMessages : []).filter(m => {
-    const role = String((m && m.role) || '').toLowerCase();
+    const role = String((m && m.role) || '').trim().toLowerCase();
     return role !== 'system' && role !== 'developer';
   });
   const sysParts = [];
   if (tpl) {
-    sysParts.push(templatesMod.buildTemplatePrompt(tpl.id, { title: task.title || '' }));
+    // 不把不可信的 task.title 拼入权威 system 护栏消息
+    sysParts.push(templatesMod.buildTemplatePrompt(tpl.id, { title: '' }));
   } else {
     sysParts.push('【通用护栏规则（不可违反）】\n' + templatesMod.GUARDRAIL_RULES.map((r, i) => `${i + 1}. ${r}`).join('\n'));
   }

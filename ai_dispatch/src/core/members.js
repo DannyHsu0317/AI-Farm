@@ -439,7 +439,7 @@ async function probeWorkBuddy(explicitPath) {
     };
   }
   try {
-    const v = await runCli(['--version'], 30000);
+    const v = await runCli(['--version'], 30000, { explicitPath });
     const ver = (v.match(/\d+\.\d+\.\d+/) || ['未知'])[0];
     return {
       access: ACCESS.MANUAL, conn: CONN.UNVERIFIED, source: CONN_SOURCE.REAL,

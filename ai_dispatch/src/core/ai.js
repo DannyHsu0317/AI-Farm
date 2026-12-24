@@ -9,18 +9,18 @@
 
 const https = require('https');
 const http = require('http');
-const { validateApiUrl, validateApiKeyEnv } = require('./net-guard');
+const { validateApiUrl, validateApiKeyEnv, validateProviderHost } = require('./net-guard');
 
 const MAX_RESPONSE_BYTES = 5 * 1024 * 1024; // 5 MB
 
-/** 判断地址是否合规（委托给共享 net-guard） */
+/** 判断地址是否合规（委托给共享 net-guard，本机 http 同样要求显式 opt-in） */
 function isAllowedUrl(url, opts) {
-  return validateApiUrl(url, opts || { allowLocalHttp: true }).ok;
+  return validateApiUrl(url, opts || { allowLocalHttp: false, requireLocalOptIn: true }).ok;
 }
 
 /**
  * 调用 AI 接口。
- * agent: { name, mode, url, model, env, allowLocalHttp? }
+ * agent: { name, mode, url, model, env, providerId?, allowLocalHttp?, allowCustomHost? }
  */
 function ask(agent, prompt) {
   return new Promise((resolve, reject) => {
@@ -34,7 +34,7 @@ function ask(agent, prompt) {
       reject(Object.assign(new Error('请先配置接口地址和模型'), { code: 'NOT_CONFIGURED' }));
       return;
     }
-    const uv = validateApiUrl(url, { allowLocalHttp: a.allowLocalHttp === true });
+    const uv = validateApiUrl(url, { allowLocalHttp: a.allowLocalHttp === true, requireLocalOptIn: true });
     if (!uv.ok) {
       reject(Object.assign(new Error(uv.error), { code: 'UNSAFE_URL' }));
       return;
@@ -42,6 +42,11 @@ function ask(agent, prompt) {
     const ev = validateApiKeyEnv(a.env || '', a.providerId || '');
     if (!ev.ok) {
       reject(Object.assign(new Error(ev.error), { code: 'UNSAFE_ENV' }));
+      return;
+    }
+    const hv = validateProviderHost(url, a.providerId || '', a.env || '', { allowCustomHost: a.allowCustomHost === true });
+    if (!hv.ok) {
+      reject(Object.assign(new Error(hv.error), { code: 'UNSAFE_HOST' }));
       return;
     }
     const key = a.env ? (process.env[a.env] || '') : '';
