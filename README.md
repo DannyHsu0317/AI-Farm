@@ -15,7 +15,7 @@
 | 智能调度中心 | 已实现（规则推荐） | 按任务类型、专业领域、能力标签、适合任务、优先级、总调度官、负载与额度打分推荐；支持任务拆解（串行依赖 / 并行）、转交、失败重试、项目结果汇总 |
 | 平台适配器目录（Platform Adapter） | 已实现（配置级扩展） | 内置 `openai-compatible-api` / `workbuddy-cli` / `local-client` / `web-manual` / `manual`；支持用户级 `platforms.json`；未验证的连接一律如实标注"未验证 / 未接入" |
 | AI 自主安装引导 | 已实现（脚本级） | `scripts/ai-bootstrap.js`：`check` / `template` / `init`，根据问答生成成员、模型、调度配置与调度方案，不写任何密钥 |
-| 云端任务队列服务 | 已实现（待部署） | 纯 Node HTTP 服务（`src/server/`），按成员 Bearer 令牌鉴权、多工作区（各自独立 + shared 共享区）隔离、租约领取与释放、用量聚合；部署示例见 `deploy/`（systemd + Caddy） |
+| 云端任务队列服务 | 已实现（已部署） | 纯 Node HTTP 服务（`src/server/`），已部署至 `farm.dannyhsu.top`（`deploy/deploy.sh`、systemd + Caddy），按成员 Bearer 令牌鉴权、多工作区隔离、租约领取与释放、用量聚合；代理安装脚本见 `deploy/proxy.sh` |
 | Windows 执行器 | 已实现 | 出站轮询领取云端任务（`src/executor/`），claim → start → heartbeat → result，API 模型通道可用；本地 GUI 客户端通道未接线，如实报错不伪造 |
 | 三档模型路由 | 已实现 | cheap / main / review 分档与升级链、估算成本、月度通道用量（桌面端、监控与云端 `/api/usage`） |
 | 多成员工作区与模板 | 已实现 | admin / member 角色与多工作区隔离；内置可扩展的示例任务模板（资料清单跟踪、清单核对、月度任务包、审核清单）与模板护栏规则 |
@@ -79,7 +79,7 @@ AI-Farm/
 
 ```powershell
 cd ai_dispatch
-npm test                 # 11 套单元测试共 694 项（core/monitor/server/routing/workspaces/advanced/executor/ipc-contract/e2e/onboarding/workflow）
+npm test                 # 11 套单元测试共 698 项（core/monitor/server/routing/workspaces/advanced/executor/ipc-contract/e2e/onboarding/workflow）
 npm start -- --remote-debugging-port=19230               # 另开终端后：
 npm run test:regression  # 117 项（需开发实例）
 npm run test:responsive  # 17 项（需开发实例）

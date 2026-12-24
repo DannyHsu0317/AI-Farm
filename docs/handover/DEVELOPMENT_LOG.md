@@ -225,3 +225,11 @@ docs/18 存在一处与实际配置不符的描述）。
 - **台账 fail-closed 与并发复核（第 5–7 项）**：`loadLedger` 区分文件缺失与解析/schema 非法，损坏时改名备份并落 `.quarantine` 隔离标记，持续拒绝派发与覆盖写；`member:dispatch` 在 `await` 后重读项目/任务/台账并核验负责人与 `attempt` 一致，冲突或任务已删除时丢弃结果且不写旧快照/不复活孤儿台账；`task:update` 改 `owner` 在存在在途派发或活跃状态时拒绝并引导走 `task:transfer`，渲染层智能指派与工作台返工入口同步对齐。
 - **测试结果**：`npm test` 11 套共 693 通过 / 0 失败（core 229 / monitor 152 / server 109 / routing 20 / workspaces 40 / advanced 10 / executor 20 / ipc-contract 42 / e2e 8 / onboarding 27 / workflow 36）；CDP `regression.test.js` 117 通过 / 0 失败；`ios/tools/check_swift.js` 0 错误 0 警告。
 - **状态**：提交推送更新 PR #6，未合并、未部署。
+
+## fix/backlog-2026-12-24（2026-12-24，基于 `00ced67`）
+
+- **执行器空闲存活回归测试**：在 `tests/executor.test.js` 新增用例，注入 `claim` 恒返回 `{ task: null }` 的假 client，验证多轮 poll 循环持续存活且 `stop()` 干净退出（覆盖 PR #7 修复）。
+- **`task:update` 终态离开清除 `review`**：离开 `已完成 / 失败 / 已取消` 时强制将 `review` 置为 `待确认`，阻止 `已完成 → 等待交接 → 已完成` 跳过复核直达终态；`已取消 → 等待交接` 重派路径保持可用。
+- **任务 ID 单调递增不复用**：`tasks.parseTaskSeq` / `nextTaskId(tasks, { lastSeq, extraIds })` 与 `ipc.js` `allocateTaskId` 结合持久化 `lastTaskSeq` 及派发台账历史，并在 `task:delete` / `projects:save` 维护最大值，防止删最高编号后新建任务复用 ID 导致旧台账串话。
+- **文档与注释同步**：更新 `README.md`、`AGENTS.md`、`HANDOVER.md`、`CHANGELOG.md`（云端队列已部署于 `farm.dannyhsu.top` / `deploy/deploy.sh`、`deploy/proxy.sh`、桌面端 1.10.0 已打包安装、PR #7 已合并、测试基线更新）；`ipc.js` 分区注释由「工作区隔离」改为「工作区视图过滤」。
+- **测试结果**：`npm test` 11 套共 698 通过 / 0 失败（较 694 基线 +4：`executor` 21、`workflow` 40）；`ios/tools/check_swift.js` 0 错误 0 警告。

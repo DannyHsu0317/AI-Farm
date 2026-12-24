@@ -38,7 +38,7 @@
 
 ### 测试与修复
 
-- 新增测试套件：`tests/server.test.js`、`tests/routing.test.js`（含 `/api/monitor/usage` 只读 HTTP 校验）、`tests/workspaces.test.js`、`tests/advanced.test.js`、`tests/executor.test.js`、`tests/ipc-contract.test.js`、`tests/e2e.test.js`、`tests/workflow.test.js`（已纳入 `npm test`，共 11 套 693 项）；CDP `regression` 117 项全绿，`check_swift.js` 0 错误 0 警告。
+- 新增测试套件：`tests/server.test.js`、`tests/routing.test.js`（含 `/api/monitor/usage` 只读 HTTP 校验）、`tests/workspaces.test.js`、`tests/advanced.test.js`、`tests/executor.test.js`、`tests/ipc-contract.test.js`、`tests/e2e.test.js`、`tests/workflow.test.js`（已纳入 `npm test`，共 11 套 698 项）；PR #7 修复执行器空闲退出并补回归测试，修复 `task:update` 离开终态清除 `review` 与任务 ID 单调递增不复用；CDP `regression` 117 项、`responsive` 17 项全绿，`check_swift.js` 0 错误 0 警告。
 - 合并前修复：任务接口不再外泄租约令牌；令牌强度与占位符校验；损坏队列备份并拒绝启动；新增 release 端点与云端 `GET /api/usage`；cancel 限创建者/admin。
 - PR #1（cloud-ready）与 PR #2（build.files 白名单补齐 15 个模块 + 覆盖断言）已合并至 main（`c2ec29c`）；全量验证单元 485 + CDP 回归 117 + 响应式 17 全绿，桌面端覆盖安装并启动验证数据完整。
 - 完成独立安全审计；P0+P1 安全加固及两轮外部复核修复已完成（`fix/security-p0-p1`，单元 603 / CDP 回归 117 / 响应式 17 / Swift 静态 0 错误），待外部复核合并，合并前不部署 VPS。

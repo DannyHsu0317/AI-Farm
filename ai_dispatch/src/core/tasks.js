@@ -57,12 +57,26 @@ function taskTemplate(id, owner) {
   };
 }
 
-/** 生成下一个任务编号：T-001, T-002 ... */
-function nextTaskId(tasks) {
+/** 提取任务编号序号：T-001 -> 1，非标准编号 -> 0 */
+function parseTaskSeq(id) {
+  const m = /^T-(\d+)$/.exec(String(id || ''));
+  return m ? parseInt(m[1], 10) : 0;
+}
+
+/** 生成下一个任务编号：T-001, T-002 ...（支持持久化 lastSeq 与台账历史 extraIds，单调递增不复用） */
+function nextTaskId(tasks, opts) {
   let max = 0;
-  for (const t of tasks) {
-    const m = /^T-(\d+)$/.exec(t.id || '');
-    if (m) max = Math.max(max, parseInt(m[1], 10));
+  for (const t of (tasks || [])) {
+    const n = parseTaskSeq(t && t.id);
+    if (n > max) max = n;
+  }
+  const o = opts || {};
+  if (Number.isInteger(o.lastSeq) && o.lastSeq > max) max = o.lastSeq;
+  if (Array.isArray(o.extraIds)) {
+    for (const id of o.extraIds) {
+      const n = parseTaskSeq(id);
+      if (n > max) max = n;
+    }
   }
   return 'T-' + String(max + 1).padStart(3, '0');
 }
@@ -199,7 +213,7 @@ function buildPrompt(task, memberName, project, options) {
 }
 
 module.exports = {
-  taskTemplate, nextTaskId, findTask, validateForDispatch,
+  taskTemplate, parseTaskSeq, nextTaskId, findTask, validateForDispatch,
   applyPatch, canTransition, tasksByOwner, summarize, buildPrompt,
   dependenciesReady
 };

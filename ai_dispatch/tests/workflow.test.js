@@ -483,7 +483,49 @@ async function main() {
       membersCore.runCli = origRunCli;
     }
 
-    console.log('\n--- 9. 派发台账损坏隔离与 fail-closed ---');
+    console.log('\n--- 9. task:update 终态离开清 review 与任务 ID 单调递增 ---');
+    // Item 2: completed -> waiting-handoff 清 review，再直达 completed 被拒；cancelled -> waiting-handoff 可用
+    const cRevBypass = await h3.get('task:create')(trustedEvent, {
+      title: '终态复核绕过回归', owner: 'MemberA', workspace: 'engineering', expect: '交付', basis: '依据'
+    });
+    await h3.get('handoff:mark')(trustedEvent, { taskId: cRevBypass.task.id, member: 'MemberA', viewer: engViewer });
+    await h3.get('result:import')(trustedEvent, { taskId: cRevBypass.task.id, member: 'MemberA', content: '首轮结果', viewer: engViewer });
+    const done1 = await h3.get('result:review')(trustedEvent, { taskId: cRevBypass.task.id, verdict: '已确认', viewer: engViewer });
+    const backToHandoff = await h3.get('task:update')(trustedEvent, { taskId: cRevBypass.task.id, patch: { status: '等待交接' } });
+    const reviewAfterBack = backToHandoff.task && backToHandoff.task.review;
+    const directDoneAgain = await h3.get('task:update')(trustedEvent, { taskId: cRevBypass.task.id, patch: { status: '已完成' } });
+    ok('completed→等待交接清除 review 且禁止直达已完成',
+      done1.ok && backToHandoff.ok && reviewAfterBack === '待确认' && !directDoneAgain.ok,
+      { done1, backToHandoff, reviewAfterBack, directDoneAgain });
+
+    const cCancelRe = await h3.get('task:create')(trustedEvent, {
+      title: '取消后重派回归', owner: 'MemberA', workspace: 'engineering', expect: '交付', basis: '依据'
+    });
+    await h3.get('task:update')(trustedEvent, { taskId: cCancelRe.task.id, patch: { status: '已取消' } });
+    const cancelToHandoff = await h3.get('task:update')(trustedEvent, { taskId: cCancelRe.task.id, patch: { status: '等待交接' } });
+    ok('cancelled→等待交接重新派发路径保持可用',
+      cancelToHandoff.ok && cancelToHandoff.task.status === '等待交接' && cancelToHandoff.task.review === '待确认',
+      cancelToHandoff);
+
+    // Item 3: 删除最高编号任务后新建任务 ID 单调递增不复用，旧台账不串话
+    const cMono1 = await h3.get('task:create')(trustedEvent, {
+      title: '高编号待删任务', owner: 'MemberA', workspace: 'engineering', expect: '交付', basis: '依据'
+    });
+    const monoSeq1 = require('../src/core/tasks').parseTaskSeq(cMono1.task.id);
+    await h3.get('handoff:mark')(trustedEvent, { taskId: cMono1.task.id, member: 'MemberA', viewer: engViewer });
+    await h3.get('task:delete')(trustedEvent, cMono1.task.id);
+    const cMono2 = await h3.get('task:create')(trustedEvent, {
+      title: '删后新建任务', owner: 'MemberA', workspace: 'engineering', expect: '交付', basis: '依据'
+    });
+    const monoSeq2 = require('../src/core/tasks').parseTaskSeq(cMono2.task.id);
+    const monoLedger = wfMod.loadLedger(path.join(tmpDir, 'dispatch-ledger.json'));
+    ok('删除最高编号任务后新建 ID 单调递增且无旧台账串话',
+      monoSeq1 > 0 && monoSeq2 > monoSeq1 && cMono2.task.id !== cMono1.task.id &&
+      !wfMod.latestEntry(monoLedger, 'proj-wf', cMono2.task.id) &&
+      wfMod.priorResults(monoLedger, 'proj-wf', cMono2.task.id, 3).length === 0,
+      { id1: cMono1.task.id, id2: cMono2.task.id, monoSeq1, monoSeq2 });
+
+    console.log('\n--- 10. 派发台账损坏隔离与 fail-closed ---');
     const missingLedPath = path.join(tmpDir, 'missing-ledger.json');
     const missingLoaded = wfMod.loadLedger(missingLedPath);
     ok('台账文件确实不存在时返回空台账', missingLoaded.version === 1 && missingLoaded.entries.length === 0);
