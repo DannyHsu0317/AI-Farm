@@ -43,7 +43,8 @@
 - 新增测试套件：`tests/server.test.js`、`tests/routing.test.js`（含 `/api/monitor/usage` 只读 HTTP 校验）、`tests/workspaces.test.js`、`tests/advanced.test.js`、`tests/executor.test.js`、`tests/ipc-contract.test.js`（含云端面板与执行器启停 8 项）、`tests/e2e.test.js`、`tests/workflow.test.js`（已纳入 `npm test`，共 11 套 706 项）；CDP `regression` 117 项、`responsive` 17 项全绿，`check_swift.js` 0 错误 0 警告。
 - 合并前修复：任务接口不再外泄租约令牌；令牌强度与占位符校验；损坏队列备份并拒绝启动；新增 release 端点与云端 `GET /api/usage`；cancel 限创建者/admin。
 - PR #1（cloud-ready）与 PR #2（build.files 白名单补齐 15 个模块 + 覆盖断言）已合并至 main（`c2ec29c`）；全量验证单元 485 + CDP 回归 117 + 响应式 17 全绿，桌面端覆盖安装并启动验证数据完整。
-- 完成独立安全审计；P0+P1 安全加固及两轮外部复核修复已完成（`fix/security-p0-p1`，单元 603 / CDP 回归 117 / 响应式 17 / Swift 静态 0 错误），待外部复核合并，合并前不部署 VPS。
+- 完成独立安全审计；P0+P1 安全加固及两轮外部复核修复已随 PR #4 合并；PR #5–#9 已全部合并（含安装访谈 profile、协作闭环 workflow-loop、执行器空闲退出修复、backlog 修复、桌面端云端队列面板与执行器启停管理）；协作方式为分支 + PR 复核合并。
+- 部署与代理：云端队列已部署于 `https://farm.dannyhsu.top`（`deploy/deploy.sh`，systemd + Caddy，Bearer 令牌鉴权）；`deploy/proxy.sh` 提供 VLESS Reality + Hysteria2 代理安装脚本；桌面端 1.10.0 已打包安装，含云端队列面板与执行器启停管理（PR #9）。
 - `tests/monitor.test.js` 启动前刷新心跳避免证书生成耗时导致时序偶发失败；`scripts/monitor-cert.js` `findOpenssl()` 去重候选路径并改用 `stdio: ['ignore', 'pipe', 'pipe']` 与 15s 超时。
 
 ---
@@ -74,7 +75,7 @@
 
 - 自动拆解/自动派发在未配置可用模型与密钥时不会自动调用模型，只做规则推荐与人工确认；模型真实调用链路因无 API Key 未做真实验证。
 - 平台适配器支持配置扩展与既有手动/CLI/API 路径，未对无公开接口的平台虚构自动控制能力；WorkBuddy 桌面/截图/脚本等仍未接入。
-- Git 历史仍含早期脱敏前文本；LICENSE、奶蛙素材授权、署名与远程推送待项目所有者确认。未经确认不 push、不公开。
+- Git 历史仍含早期脱敏前文本；LICENSE、奶蛙素材授权、署名与 appId 仍待项目所有者确认；仓库后续已公开（`DannyHsu0317/AI-Farm`），见 `docs/OPEN_SOURCE_CHECKLIST.md`。
 
 ---
 ## v1.8.0 · 2026-12-22

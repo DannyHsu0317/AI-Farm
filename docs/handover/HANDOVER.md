@@ -1,11 +1,11 @@
 # HANDOVER · 交接核心文件（最重要）
 
-> 更新：2026-12-24（`main` @ `00ced67`，含 PR #4/#5/#6/#7；云端队列已部署、桌面端 1.10.0 已打包安装）· 所有信息已对仓库实际状态核实
+> 更新：2026-12-24（`main` @ `9ca067e`，PR #1–#9 已全部合并；仓库已公开，云端队列已部署，桌面端 1.10.0 已打包安装）· 所有信息已对仓库实际状态核实
 > **新 AI 助理：请从本文件"接力入口"开始；统一入口另见仓库根 `AGENTS.md`。**
 
 ## 1. 当前项目版本
 
-- **v1.10.0**（`ai_dispatch/package.json` = 1.10.0；2026-12-24 已重新打包 Windows 安装包并覆盖安装验证）
+- **v1.10.0**（`ai_dispatch/package.json` = 1.10.0；2026-12-24 已重新打包 Windows 安装包并覆盖安装验证，含只读云端队列面板与执行器启停管理（PR #9））
 
 ## 2. 目录
 
@@ -14,19 +14,19 @@
 - iOS 子项目：`ios/AIFarmMonitor/`；工具：`ios/tools/`
 - 交接文档：`docs/handover/`；对外入口文档：根 `README.md`、`AGENTS.md`、`INSTALL_AI.md`、`QUICKSTART.md`、`docs/*.md`
 
-## 3. Git 状态（`main` @ `00ced67`，2026-12-24）
+## 3. Git 状态（`main` @ `9ca067e`，2026-12-24）
 
 - 发行目录：`AI-Farm`（独立于原始开发目录，原始项目与原始 Git 历史完整保留未改动）
-- 已合并：PR #1 `feat/cloud-ready`、PR #2 `fix/desktop-regression`、PR #4 `fix/security-p0-p1`、PR #5 `feat/onboarding-profile`、PR #6 `feat/workflow-loop`、PR #7 `fix/executor-idle-exit`；`v1.9.0` 标签仍为 `3a15c8c` 未动。
-- 当前功能分支：`feat/desktop-cloud-panel`（桌面端只读云端队列面板、safeStorage 加密令牌配置、执行器子进程启停与脱敏日志；单元 706 / CDP 回归 117 / 响应式 17 / Swift 静态 0 错误）。
-- 远程：`https://github.com/DannyHsu0317/AI-Farm.git`（公开仓库；协作走分支 + PR，不直推 main）
+- 已合并：PR #1–#9 全部合并（含 PR #4 安全加固、PR #5 安装访谈 profile、PR #6 协作闭环 workflow-loop、PR #7 执行器空闲退出修复、PR #8 backlog 修复、PR #9 桌面端云端队列面板与执行器启停管理）；`v1.9.0` 标签仍为 `3a15c8c` 未动。
+- 当前分支状态：`feat/desktop-cloud-panel` 已随 PR #9 合并至 `main`；主线测试基线为单元 706 / CDP 回归 117 / 响应式 17 / Swift 静态 0 错误。
+- 远程：`https://github.com/DannyHsu0317/AI-Farm.git`（公开仓库；协作走分支 + PR 复核合并，不直推 main）
 - `.gitignore` 排除依赖、构建产物、运行数据、密钥证书、日志、个人助手记忆、旧备份
 
 ## 4. 当前运行状态
 
-- 云端任务队列已部署于 `farm.dannyhsu.top`（`deploy/deploy.sh`，systemd + Caddy）；代理安装脚本位于 `deploy/proxy.sh`。
-- 桌面端 `1.10.0` 已在 Windows 打包并覆盖安装验证，原有用户数据完整（已备份）；执行器空闲退出问题已由 PR #7 修复并合并。
-- 2026-12-24 验证基线：PR #7 合并时单元 11 套 694 项；本轮小修后 698 项通过（+4），CDP 回归 117 / 响应式 17 全绿，`check_swift.js` 0 错误。
+- 云端任务队列已部署于 `https://farm.dannyhsu.top`（`deploy/deploy.sh`，systemd + Caddy，Bearer 令牌鉴权）；代理安装脚本 `deploy/proxy.sh` 提供 VLESS Reality + Hysteria2。
+- 桌面端 `1.10.0` 已在 Windows 打包并覆盖安装验证，原有用户数据完整（已备份），含云端队列面板与执行器启停管理（PR #9 已合并）；执行器空闲退出问题已由 PR #7 修复并合并。
+- 2026-12-24 验证基线：单元 11 套 706 项通过，CDP 回归 117 / 响应式 17 全绿，`check_swift.js` 0 错误（PR #1–#9 均已合并）。
 - 未配置真实模型 API Key，未执行真实模型网络调用；执行器 GUI 通道未接线（API messages 通道可用）。
 - iOS 云构建尚未首跑，无 Apple Secrets，未真机验证。
 
@@ -43,28 +43,26 @@
 
 ## 6. 尚未完成 / 未验证（不要当作已完成）
 
-1. **GitHub 上传**：仓库已可推送，等待所有者登录/授权后在 GitHub 创建 **Private** 仓库 `AI-Farm` 并推送 `main` 与 tag `v1.9.0`；不得推送原仓库历史、不得设为 Public。
-2. **授权与署名**：LICENSE 未选定；奶蛙素材公开授权或替换待所有者确认；`package.json` 现有 `author` 与 `appId` 字段未改动，去留/中性化待确认（见 `docs/OPEN_SOURCE_CHECKLIST.md`）。
+1. **授权与署名**：LICENSE 未选定；奶蛙素材公开授权或替换待项目所有者确认；`package.json` 现有 `author` 与 `appId` 字段未改动，去留/中性化待确认（见 `docs/OPEN_SOURCE_CHECKLIST.md`）。
+2. **Git 历史处理**：早期 Git 提交含真实内网 IP/路径（当前工作树已脱敏），是否重写历史待项目所有者拍板；公开仓库安全审计报告与漏洞细节不入仓。
 3. **iOS 云构建/真机**：工作流未首跑，未配置 Apple Secrets，未真机验证。
-4. **模型真实调用**：无 API Key，探针/调用网络路径、自动拆解/自动派发未真实验证。
+4. **模型真实调用**：当前未配置真实 API Key，探针/调用网络路径、自动拆解/自动派发未真实验证。
 5. **自动执行**：平台适配器目前为配置级目录 + 既有手动/CLI/API 路径；未新增真实外部平台自动控制；WorkBuddy 桌面/截图/脚本仍"未接入"；APNs 未实现。
-6. **安装版打包**：v1.9.0 未重新生成安装包；首次打包前退出旧实例。
 
 ## 7. 下一阶段待办
 
-1. 所有者登录/授权 GitHub，创建 Private 仓库 `AI-Farm` 并推送 `main` 与 tag `v1.9.0`。
-2. 首跑 Windows / iOS Actions；修复 iOS 编译问题（如有）。
-3. 配置真实模型环境变量验证探针/调用/Token 限额/自动拆解链路。
-4. 按真实平台接口逐步实现适配器（先有 API 再接；无接口保持手动）。
-5. 可选：Native Bridge 高危能力（需授权+白名单+审计设计）、APNs。
-6. 所有者确认 LICENSE、奶蛙素材授权、作者署名/appId 后，再评估是否转为 Public。
+1. 核对 GitHub Actions 实际运行状态（Windows `desktop-ci.yml` 运行记录待确认；iOS `ios-build.yml` 云构建尚未首跑），并修复 iOS 编译问题（如有）。
+2. 配置真实模型环境变量，验证探针/调用/Token 限额/自动拆解链路。
+3. 按真实平台接口逐步实现适配器（先有 API 再接；无接口保持手动）。
+4. 可选：Native Bridge 高危能力（需授权+白名单+审计设计）、APNs。
+5. 项目所有者确认 LICENSE、奶蛙素材授权、作者署名/appId 与 Git 历史处理方案（仓库已公开，相关事项仍待确认）。
 
 ## 8. 改代码前检查
 
-- 改 Windows 核心前跑全量测试基线：core 182 / monitor 131 / regression 117（需 CDP 19230）/ responsive 17。
+- 改 Windows 核心前跑全量测试基线：`npm test` 11 套 706 项、CDP regression 117（需 CDP 19230）、responsive 17、`check_swift.js` 0 错误。
 - 改 Swift 前：`node ios/tools/check_swift.js`（0 错误基线）；增删文件重跑 `gen-xcodeproj.js`；`api_contract_check.js` 需监控服务运行（本轮未跑）。
 - 跑 regression/responsive 先启动开发实例 `npm start -- --remote-debugging-port=19230`；不要用真实数据目录做写入测试。
-- 涉及删除/覆盖用户数据、公开仓库、push：必须先获用户同意。
+- 涉及删除/覆盖用户数据、公开仓库内容、push：必须先获用户同意。
 
 ## 9. 高危区（不要随意修改）
 
@@ -85,6 +83,6 @@
 2. 读 `docs/handover/` 全部 10 份
 3. `git status && git log -3` 核对状态
 4. 抽查关键模块源码并跑基线测试
-5. 向用户报告状态，等用户指定任务（未指定前不要擅自改代码/公开仓库）
+5. 向用户报告状态，等用户指定任务（未指定前不要擅自改代码/推送）
 
 > 可直接复制给下一位 AI 的开场指令见 `NEXT_AI_PROMPT.md`。

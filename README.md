@@ -2,20 +2,20 @@
 
 开放式、可由任何用户自行安装与扩展的多 AI 协作平台：**云端队列 24 小时排队派发，Windows 桌面端与执行器负责执行，iPhone 只读监督**。支持动态 Agent、可插拔模型服务商、开放式平台适配器、多成员工作区隔离与三档模型路由；默认保留 6 个成员作为示例，成员数量不固定。
 
-> 当前版本：**v1.10.0**（2026-12-24）。仓库地址：`https://github.com/DannyHsu0317/AI-Farm`。开源与隐私事项见 [docs/OPEN_SOURCE_CHECKLIST.md](docs/OPEN_SOURCE_CHECKLIST.md)。
+> 当前版本：**v1.10.0**（2026-12-24，PR #1–#9 已合并）。仓库地址：`https://github.com/DannyHsu0317/AI-Farm`。开源与隐私事项见 [docs/OPEN_SOURCE_CHECKLIST.md](docs/OPEN_SOURCE_CHECKLIST.md)。
 
 ## 功能概览
 
 | 模块 | 状态 | 说明 |
 | --- | --- | --- |
-| Windows 桌面端（Electron） | 已实现 | 11 个页面：首页、成员管理、成员工作台、派发、运行、审核、历史、MCP、模型服务、资料库、设置 |
+| Windows 桌面端（Electron） | 已实现（1.10.0 已打包安装） | 12 个页面：首页、派发、运行、云端队列、成员管理、成员工作台、审核、历史、MCP、模型服务、资料库、设置；含只读云端队列面板与执行器启停管理（PR #9） |
 | 动态 Agent 管理 | 已实现 | 新增 / 编辑 / 删除 / 启用 / 停用；名称、头像、角色、专业领域、能力标签、任务类型、权限、接入方式、优先级、并发、Token 成本限制 |
 | 默认六成员示例 | 已实现 | GPT、WorkBuddy、Gemini、Antigravity、豆包、Meta Muse；可删除，不会被自动补回 |
 | 模型服务商（Model Provider） | 已实现 | 内置 GLM / DeepSeek / OpenAI / Gemini 四家 OpenAI 兼容配置；可新增 / 编辑 / 删除自定义 Provider；API Key 只存环境变量名，不落盘 |
 | 智能调度中心 | 已实现（规则推荐） | 按任务类型、专业领域、能力标签、适合任务、优先级、总调度官、负载与额度打分推荐；支持任务拆解（串行依赖 / 并行）、转交、失败重试、项目结果汇总 |
 | 平台适配器目录（Platform Adapter） | 已实现（配置级扩展） | 内置 `openai-compatible-api` / `workbuddy-cli` / `local-client` / `web-manual` / `manual`；支持用户级 `platforms.json`；未验证的连接一律如实标注"未验证 / 未接入" |
 | AI 自主安装引导 | 已实现（脚本级） | `scripts/ai-bootstrap.js`：`check` / `template` / `init`，根据问答生成成员、模型、调度配置与调度方案，不写任何密钥 |
-| 云端任务队列服务 | 已实现（已部署） | 纯 Node HTTP 服务（`src/server/`），已部署至 `farm.dannyhsu.top`（`deploy/deploy.sh`、systemd + Caddy），按成员 Bearer 令牌鉴权、多工作区隔离、租约领取与释放、用量聚合；代理安装脚本见 `deploy/proxy.sh` |
+| 云端任务队列服务 | 已实现（已部署） | 纯 Node HTTP 服务（`src/server/`），已部署至 `farm.dannyhsu.top`（`deploy/deploy.sh`、systemd + Caddy），按成员 Bearer 令牌鉴权、多工作区隔离、租约领取与释放、用量聚合；代理安装脚本 `deploy/proxy.sh` 提供 VLESS Reality + Hysteria2 |
 | Windows 执行器 | 已实现 | 出站轮询领取云端任务（`src/executor/`），claim → start → heartbeat → result，API 模型通道可用；本地 GUI 客户端通道未接线，如实报错不伪造 |
 | 三档模型路由 | 已实现 | cheap / main / review 分档与升级链、估算成本、月度通道用量（桌面端、监控与云端 `/api/usage`） |
 | 多成员工作区与模板 | 已实现 | admin / member 角色与多工作区隔离；内置可扩展的示例任务模板（资料清单跟踪、清单核对、月度任务包、审核清单）与模板护栏规则 |
@@ -79,7 +79,7 @@ AI-Farm/
 
 ```powershell
 cd ai_dispatch
-npm test                 # 11 套单元测试共 698 项（core/monitor/server/routing/workspaces/advanced/executor/ipc-contract/e2e/onboarding/workflow）
+npm test                 # 11 套单元测试共 706 项（core/monitor/server/routing/workspaces/advanced/executor/ipc-contract/e2e/onboarding/workflow）
 npm start -- --remote-debugging-port=19230               # 另开终端后：
 npm run test:regression  # 117 项（需开发实例）
 npm run test:responsive  # 17 项（需开发实例）
@@ -222,4 +222,4 @@ npm run test:e2e
 
 - 仓库不包含 API Key、Token、证书、个人运行数据；请勿把 `%APPDATA%\AI 调度台*`、`.env`、证书或私钥提交进仓库。
 - `assets/naiwa/` 奶蛙素材为二创定制素材，授权范围待项目所有者确认；`LICENSE` 尚未选定，未选定前默认保留所有权利。
-- 协作走分支 + PR，不直推 `main`；安全审计报告与漏洞细节不写入公开仓库，修复提交只写泛称。
+- 协作走分支 + PR 复核合并，不直推 `main`；安全审计报告与漏洞细节不写入公开仓库，修复提交只写泛称。

@@ -30,12 +30,12 @@
                                                      └─ 用户数据：%APPDATA%\AI 调度台(-开发)\
 ```
 
-## 3. 当前进度（v1.10.0，2026-12-24，main @ 00ced67）
+## 3. 当前进度（v1.10.0，2026-12-24，main @ 9ca067e）
 
-- 已实现并合并：动态 Agent 与自定义模型服务商；规则化智能调度中心；平台适配器目录；`ai-bootstrap.js`；云端任务队列（按成员令牌、多工作区、租约/释放、用量聚合）；Windows 轮询执行器（API 通道，含 PR #7 空闲存活修复）；三档模型路由；多成员隔离与通用任务模板；任务独立工作目录、双模型赛马、逐段批注（IPC/数据通路）；协作闭环 workflow-loop（PR #6）；桌面端 1.10.0 已打包覆盖安装验证。
-- 已部署与脚本：云端队列服务已部署于 `farm.dannyhsu.top`（`deploy/deploy.sh`，systemd + Caddy）；代理安装脚本位于 `deploy/proxy.sh`。
-- 测试基线：单元 11 套 698（较 PR #7 合并时 694 基线 +4） / CDP regression 117 / responsive 17 / check_swift 0 错误。
-- 已合并：P0+P1 安全加固与模板通用化（PR #4）；安装访谈 profile 与本地专属模板（PR #5）；协作闭环 workflow-loop（PR #6）；执行器空闲退出修复（PR #7）。P2：Electron 大版本升级、Git 历史处理决策、iOS 细节。
+- 已实现并合并：动态 Agent 与自定义模型服务商；规则化智能调度中心；平台适配器目录；`ai-bootstrap.js`；云端任务队列（按成员令牌、多工作区、租约/释放、用量聚合）；Windows 轮询执行器（API 通道，含 PR #7 空闲存活修复）；三档模型路由；多成员隔离与通用任务模板；任务独立工作目录、双模型赛马、逐段批注（IPC/数据通路）；协作闭环 workflow-loop（PR #6）；桌面端 1.10.0 已打包安装，含云端队列面板与执行器启停管理（PR #9）。
+- 已部署与脚本：云端队列服务已部署于 `farm.dannyhsu.top`（`deploy/deploy.sh`，systemd + Caddy）；代理安装脚本 `deploy/proxy.sh` 提供 VLESS Reality + Hysteria2。
+- 测试基线：单元 11 套 706 / CDP regression 117 / responsive 17 / check_swift 0 错误。
+- 已合并：PR #1–#9 全部合并（含 P0+P1 安全加固与模板通用化 PR #4、安装访谈 profile 与本地专属模板 PR #5、协作闭环 workflow-loop PR #6、执行器空闲退出修复 PR #7、backlog 修复 PR #8、桌面端云端队列面板与执行器启停管理 PR #9）；协作方式为分支 + PR 复核合并。P2：Electron 大版本升级、Git 历史处理决策、iOS 细节。
 - 部分实现 / 受外部条件阻塞：模型真实调用（无 API Key）、执行器 GUI 通道未接线、iOS 真机编译签名。
 - 未实现：WorkBuddy 桌面窗口/截图/脚本执行、APNs 推送；不要伪造这些状态。
 
@@ -54,7 +54,7 @@
 
 ```powershell
 cd ai_dispatch
-npm test                                      # 11 套单元测试共 698 项
+npm test                                      # 11 套单元测试共 706 项
 $env:OPENSSL_BIN="<PortableGit>\usr\bin\openssl.exe"; node tests/monitor.test.js   # 131 项
 npm start -- --remote-debugging-port=19230    # 启动开发实例（另开终端）
 node tests/regression.test.js                 # 117 项，CDP 19230
@@ -82,7 +82,7 @@ node ai_dispatch/scripts/ai-bootstrap.js check
 4. 更新 `ai_dispatch/docs/CHANGELOG.md`（只写真实变更）；
 5. 如改动版本号，同步 `ai_dispatch/package.json` 与 `package-lock.json`；
 6. 跑隐私扫描（无真实 IP/密钥/Token/证书/个人数据），在本地分支 `git commit`；
-7. 在回复中列出：实际测试结果、改动文件、遗留问题、需要用户确认的事项。协作走分支 + PR、不直推 main；push 与合并按所有者当次授权执行。
+7. 在回复中列出：实际测试结果、改动文件、遗留问题、需要用户确认的事项。协作走分支 + PR 复核合并、不直推 main；push 与合并按当次授权执行。
 
 ## 8. 高危区（不要随意改）
 
