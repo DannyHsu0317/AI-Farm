@@ -9,9 +9,14 @@ struct AIFarmMonitorApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
-                .environmentObject(store)
-                .tint(Theme.brandDeep)
+            ZStack {
+                RootView()
+                    .environmentObject(store)
+                    .tint(Theme.brandDeep)
+                if scenePhase != .active {
+                    PrivacyMaskView()
+                }
+            }
         }
         .onChange(of: scenePhase) { phase in
             switch phase {
