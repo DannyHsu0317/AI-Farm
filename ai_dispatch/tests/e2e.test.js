@@ -91,8 +91,8 @@ async function main() {
   const accToken = 'e2e-acc-' + crypto.randomBytes(24).toString('hex');
   const adminToken = 'e2e-adm-' + crypto.randomBytes(24).toString('hex');
   const memberTokens = {};
-  memberTokens[engToken] = { memberId: 'husband', accessRole: 'member', workspace: 'engineering' };
-  memberTokens[accToken] = { memberId: 'wife', accessRole: 'member', workspace: 'accounting' };
+  memberTokens[engToken] = { memberId: 'member-a', accessRole: 'member', workspace: 'engineering' };
+  memberTokens[accToken] = { memberId: 'member-b', accessRole: 'member', workspace: 'accounting' };
   memberTokens[adminToken] = { memberId: 'admin', accessRole: 'admin', workspace: 'shared' };
 
   const quiet = { info: () => {}, warn: () => {}, error: () => {} };

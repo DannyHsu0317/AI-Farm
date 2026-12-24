@@ -103,7 +103,7 @@ async function main() {
     let ph2Refused = false;
     try { parseMemberTokens('', 'replace-with-random-token-1234567890abcdef'); } catch (e) { ph2Refused = /占位符/.test(String(e.message || '')); }
     let ph3Refused = false;
-    try { parseMemberTokens('', '<TOKEN_HUSBAND_PLACEHOLDER_12345678>'); } catch (e) { ph3Refused = /占位符/.test(String(e.message || '')); }
+    try { parseMemberTokens('', '<TOKEN_MEMBER_PLACEHOLDER_12345678>'); } catch (e) { ph3Refused = /占位符/.test(String(e.message || '')); }
     ok('低于 32 字符令牌拒绝启动（legacy 与 member）', shortRefused && shortMemberRefused);
     ok('模板占位符令牌拒绝启动', ph1Refused && ph2Refused && ph3Refused);
 
@@ -312,9 +312,9 @@ async function main() {
     const accTok = 'acc-' + crypto.randomBytes(18).toString('hex');
     const legacyTok = 'leg-' + crypto.randomBytes(18).toString('hex');
     const memberMap = {};
-    memberMap[engTok] = { memberId: 'husband', accessRole: 'member', workspace: 'engineering' };
+    memberMap[engTok] = { memberId: 'member-a', accessRole: 'member', workspace: 'engineering' };
     memberMap[engTok2] = { memberId: 'eng_colleague', accessRole: 'member', workspace: 'engineering' };
-    memberMap[accTok] = { memberId: 'wife', accessRole: 'member', workspace: 'accounting' };
+    memberMap[accTok] = { memberId: 'member-b', accessRole: 'member', workspace: 'accounting' };
     const authDir = path.join(tmpDir, 'member-auth');
     fs.mkdirSync(authDir, { recursive: true });
     srv = await createCloudServer({
@@ -331,7 +331,7 @@ async function main() {
     const hAdm = { Authorization: 'Bearer ' + legacyTok };
 
     const hzEng = await request(srv.url + '/healthz', { headers: hEng });
-    ok('healthz 返回令牌识别出的成员身份', hzEng.status === 200 && hzEng.json.memberId === 'husband' && hzEng.json.workspace === 'engineering');
+    ok('healthz 返回令牌识别出的成员身份', hzEng.status === 200 && hzEng.json.memberId === 'member-a' && hzEng.json.workspace === 'engineering');
 
     // 无令牌 401
     const noTok = await request(srv.url + '/api/tasks');
@@ -342,7 +342,7 @@ async function main() {
       method: 'POST', headers: hEng, body: { title: '工程BOM任务' }
     });
     ok('engineering member 创建任务强制 workspace=engineering 且记录 createdBy',
-      mEngCreate.status === 201 && mEngCreate.json.task.workspace === 'engineering' && mEngCreate.json.task.createdBy === 'husband');
+      mEngCreate.status === 201 && mEngCreate.json.task.workspace === 'engineering' && mEngCreate.json.task.createdBy === 'member-a');
 
     // member 试图在其他工作区建任务 -> 403
     const mEngCrossCreate = await request(srv.url + '/api/tasks', {
@@ -374,7 +374,7 @@ async function main() {
     const spoofRole = await request(srv.url + '/api/tasks?viewerRole=admin', { headers: hEng });
     const spoofWs = await request(srv.url + '/api/tasks?viewerWorkspace=accounting', { headers: hEng });
     const spoofFilter = await request(srv.url + '/api/tasks?workspace=accounting', { headers: hEng });
-    const spoofMember = await request(srv.url + '/api/tasks?memberId=wife', { headers: hEng });
+    const spoofMember = await request(srv.url + '/api/tasks?memberId=member-b', { headers: hEng });
     ok('伪造 viewerRole=admin 被拒（403）', spoofRole.status === 403);
     ok('伪造 viewerWorkspace=accounting 被拒（403）', spoofWs.status === 403);
     ok('越权筛选 workspace=accounting 被拒（403）', spoofFilter.status === 403);
