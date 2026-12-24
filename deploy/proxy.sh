@@ -172,6 +172,8 @@ proxies:
     password: $HY2_PASS
     sni: $SNI
     skip-cert-verify: true
+    up: "50 Mbps"
+    down: "100 Mbps"
 proxy-groups:
   - name: PROXY
     type: select
