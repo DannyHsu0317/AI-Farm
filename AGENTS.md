@@ -15,7 +15,7 @@
 
 ## 2. 项目架构（一句话）
 
-云端队列服务（`ai_dispatch/src/server/`，纯 Node、按成员令牌鉴权、双工作区隔离）负责 24 小时排队派发；Windows Electron 桌面端（`ai_dispatch/`）与轮询执行器（`src/executor/`）负责执行；核心业务在 `src/core/`，IPC 在 `src/ipc.js`（白名单经 `src/preload.js`）；只读监控服务 `src/monitor/` 独立读取用户数据目录；iOS（`ios/AIFarmMonitor/`）通过 HTTPS/WSS 只读展示。详见 `docs/handover/ARCHITECTURE.md`。
+云端队列服务（`ai_dispatch/src/server/`，纯 Node、按成员令牌鉴权、多工作区隔离）负责 24 小时排队派发；Windows Electron 桌面端（`ai_dispatch/`）与轮询执行器（`src/executor/`）负责执行；核心业务在 `src/core/`，IPC 在 `src/ipc.js`（白名单经 `src/preload.js`）；只读监控服务 `src/monitor/` 独立读取用户数据目录；iOS（`ios/AIFarmMonitor/`）通过 HTTPS/WSS 只读展示。详见 `docs/handover/ARCHITECTURE.md`。
 
 ```
 渲染层 src/renderer/ ── preload 白名单 ── src/ipc.js ── src/core/*
@@ -32,7 +32,7 @@
 
 ## 3. 当前进度（v1.10.0，2026-12-24，main @ c2ec29c）
 
-- 已实现并合并：动态 Agent 与自定义模型服务商；规则化智能调度中心；平台适配器目录；`ai-bootstrap.js`；云端任务队列（按成员令牌、双工作区、租约/释放、用量聚合）；Windows 轮询执行器（API 通道）；三档模型路由；双成员隔离与工程/会计模板；任务独立工作目录、双模型赛马、逐段批注（IPC/数据通路）；桌面端已打包覆盖安装验证。
+- 已实现并合并：动态 Agent 与自定义模型服务商；规则化智能调度中心；平台适配器目录；`ai-bootstrap.js`；云端任务队列（按成员令牌、多工作区、租约/释放、用量聚合）；Windows 轮询执行器（API 通道）；三档模型路由；多成员隔离与业务任务模板；任务独立工作目录、双模型赛马、逐段批注（IPC/数据通路）；桌面端已打包覆盖安装验证。
 - 测试基线：单元 9 套 485 / CDP regression 117 / responsive 17 / check_swift 0 错误。
 - 进行中：P0+P1 安全加固（分支 `fix/security-p0-p1`，合并前不部署 VPS）；`feat/workflow-loop` 待 rebase 单独 PR。P2：Electron 大版本升级、Git 历史处理决策、iOS 细节。
 - 部分实现 / 受外部条件阻塞：模型真实调用（无 API Key）、执行器 GUI 通道未接线、iOS 真机编译签名、VPS 未部署。

@@ -1,6 +1,6 @@
 # AI Farm · AI 调度台
 
-开放式、可由任何用户自行安装与扩展的多 AI 协作平台：**云端队列 24 小时排队派发，Windows 桌面端与执行器负责执行，iPhone 只读监督**。支持动态 Agent、可插拔模型服务商、开放式平台适配器、双成员工作区隔离与三档模型路由；默认保留 6 个成员作为示例，成员数量不固定。
+开放式、可由任何用户自行安装与扩展的多 AI 协作平台：**云端队列 24 小时排队派发，Windows 桌面端与执行器负责执行，iPhone 只读监督**。支持动态 Agent、可插拔模型服务商、开放式平台适配器、多成员工作区隔离与三档模型路由；默认保留 6 个成员作为示例，成员数量不固定。
 
 > 当前版本：**v1.10.0**（2026-12-24）。仓库地址：`https://github.com/DannyHsu0317/AI-Farm`。开源与隐私事项见 [docs/OPEN_SOURCE_CHECKLIST.md](docs/OPEN_SOURCE_CHECKLIST.md)。
 
@@ -15,10 +15,10 @@
 | 智能调度中心 | 已实现（规则推荐） | 按任务类型、专业领域、能力标签、适合任务、优先级、总调度官、负载与额度打分推荐；支持任务拆解（串行依赖 / 并行）、转交、失败重试、项目结果汇总 |
 | 平台适配器目录（Platform Adapter） | 已实现（配置级扩展） | 内置 `openai-compatible-api` / `workbuddy-cli` / `local-client` / `web-manual` / `manual`；支持用户级 `platforms.json`；未验证的连接一律如实标注"未验证 / 未接入" |
 | AI 自主安装引导 | 已实现（脚本级） | `scripts/ai-bootstrap.js`：`check` / `template` / `init`，根据问答生成成员、模型、调度配置与调度方案，不写任何密钥 |
-| 云端任务队列服务 | 已实现（待部署） | 纯 Node HTTP 服务（`src/server/`），按成员 Bearer 令牌鉴权、双工作区（engineering / accounting / shared）隔离、租约领取与释放、用量聚合；部署示例见 `deploy/`（systemd + Caddy） |
+| 云端任务队列服务 | 已实现（待部署） | 纯 Node HTTP 服务（`src/server/`），按成员 Bearer 令牌鉴权、多工作区（各自独立 + shared 共享区）隔离、租约领取与释放、用量聚合；部署示例见 `deploy/`（systemd + Caddy） |
 | Windows 执行器 | 已实现 | 出站轮询领取云端任务（`src/executor/`），claim → start → heartbeat → result，API 模型通道可用；本地 GUI 客户端通道未接线，如实报错不伪造 |
 | 三档模型路由 | 已实现 | cheap / main / review 分档与升级链、估算成本、月度通道用量（桌面端、监控与云端 `/api/usage`） |
-| 双成员工作区与模板 | 已实现 | admin / member 角色与工作区隔离；内置北美认证 21 项、BOM 证书核对、月度会计包、报销审核四查模板，会计三条硬性规则 |
+| 多成员工作区与模板 | 已实现 | admin / member 角色与多工作区隔离；内置可扩展的示例任务模板（资料清单跟踪、清单核对、月度任务包、审核清单）与模板护栏规则 |
 | 进阶协作 | 已实现（IPC/数据通路） | 单任务独立工作目录、双模型赛马并排对比、逐段批注打回修订；桌面交互 UI 部分待补 |
 | 只读监控服务 | 已实现 | 独立于 Electron 的 HTTPS/WSS 服务，Bearer 令牌，仅 GET，仅绑定本机 / 局域网 / Tailscale 网卡 |
 | iOS 只读监控端（SwiftUI） | 已实现（未真机验证） | 6 个只读页；工程文件由脚本生成；需 macOS / GitHub Actions 编译 |
@@ -105,13 +105,13 @@ sudo git clone https://github.com/DannyHsu0317/AI-Farm.git /opt/ai-farm
 
 ### 2. 配置环境变量与成员令牌（推荐按人签发）
 
-参考 `deploy/ai-farm.env.example`，为夫妻两人分别生成独立随机令牌，写入 `/etc/ai-farm/ai-farm.env`（不要把真实令牌写进仓库）：
+参考 `deploy/ai-farm.env.example`，为每位成员分别生成独立随机令牌，写入 `/etc/ai-farm/ai-farm.env`（不要把真实令牌写进仓库）：
 
 ```bash
 sudo cp /opt/ai-farm/deploy/ai-farm.env.example /etc/ai-farm/ai-farm.env
-TOKEN_HUSBAND="$(openssl rand -hex 32)"
-TOKEN_WIFE="$(openssl rand -hex 32)"
-MEMBER_JSON="{\"${TOKEN_HUSBAND}\":{\"memberId\":\"husband\",\"accessRole\":\"admin\",\"workspace\":\"engineering\"},\"${TOKEN_WIFE}\":{\"memberId\":\"wife\",\"accessRole\":\"member\",\"workspace\":\"accounting\"}}"
+TOKEN_ADMIN="$(openssl rand -hex 32)"
+TOKEN_MEMBER="$(openssl rand -hex 32)"
+MEMBER_JSON="{\"${TOKEN_ADMIN}\":{\"memberId\":\"admin\",\"accessRole\":\"admin\",\"workspace\":\"team-a\"},\"${TOKEN_MEMBER}\":{\"memberId\":\"member1\",\"accessRole\":\"member\",\"workspace\":\"team-b\"}}"
 echo "AI_FARM_MEMBER_TOKENS=${MEMBER_JSON}" | sudo tee -a /etc/ai-farm/ai-farm.env > /dev/null
 sudo sed -i "s|^AI_FARM_TOKEN=.*|# AI_FARM_TOKEN=|" /etc/ai-farm/ai-farm.env
 sudo chown root:aifarm /etc/ai-farm/ai-farm.env
