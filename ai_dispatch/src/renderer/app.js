@@ -92,6 +92,10 @@ function bindPage() {
     b.addEventListener('click', () => transferTask(b.dataset.transfer)));
   document.querySelectorAll('[data-retry]').forEach(b =>
     b.addEventListener('click', () => retryTask(b.dataset.retry)));
+  document.querySelectorAll('[data-race]').forEach(b =>
+    b.addEventListener('click', () => openRaceModal(b.dataset.race)));
+  document.querySelectorAll('[data-annotate]').forEach(b =>
+    b.addEventListener('click', () => openAnnotateModal(b.dataset.annotate)));
 
   const btnSaveScheduler = $('btnSaveScheduler');
   if (btnSaveScheduler) btnSaveScheduler.addEventListener('click', async () => {
@@ -1128,6 +1132,166 @@ async function aggregateProject() {
   if (!r.ok) { toast(r.error || '汇总失败'); return; }
   await reload();
   toast('已生成项目结果汇总：' + r.file);
+}
+
+// ---------- 双模型赛马与段落批注 UI ----------
+
+function openRaceModal(taskId) {
+  const t = findTask(taskId);
+  if (!t) { toast('任务不存在：' + taskId); return; }
+  (async () => {
+    const md = await ensureModelsForForm();
+    const enabled = ((md && md.providers) || []).filter(p => p && p.enabled);
+    const hasEnough = enabled.length >= 2;
+    const provOpts = enabled.map(p => `<option value="${esc(p.id)}">${esc(p.name)}（${esc(p.defaultModel || p.id)}）</option>`).join('');
+    const guide = !hasEnough
+      ? `<div class="note" style="margin-bottom:8px">当前仅检测到 ${enabled.length} 个已启用的模型服务商（至少需要 2 个）。请先前往「模型服务」页启用服务商并配置对应环境变量密钥后再发起赛马。</div>`
+      : '';
+    showModal('双模型赛马 · ' + t.id + ' ' + (t.title || ''),
+      guide +
+      '<div class="hint" style="margin-bottom:8px">对同一任务并行调用两个候选模型，并排展示结果、耗时与费用估算。系统绝不自动选胜，须由人工点击「选为胜者」后写入任务结果并记入台账。</div>' +
+      '<div class="row wrap" style="gap:10px;align-items:flex-end">' +
+      '<div><label class="field">选择方式</label><select id="raceModeSel"><option value="provider">按服务商选择</option><option value="tier">按档位选择</option></select></div>' +
+      '<div id="raceProvWrap" class="row wrap" style="gap:10px">' +
+      `<div><label class="field">候选 A</label><select id="raceCandA">${provOpts || '<option value="">（无已启用服务商）</option>'}</select></div>` +
+      `<div><label class="field">候选 B</label><select id="raceCandB">${provOpts || '<option value="">（无已启用服务商）</option>'}</select></div>` +
+      '</div>' +
+      '<div id="raceTierWrap" class="row wrap" style="gap:10px;display:none">' +
+      '<div><label class="field">档位 A</label><select id="raceTierA"><option value="cheap">cheap</option><option value="main" selected>main</option><option value="review">review</option></select></div>' +
+      '<div><label class="field">档位 B</label><select id="raceTierB"><option value="cheap">cheap</option><option value="main">main</option><option value="review" selected>review</option></select></div>' +
+      '</div>' +
+      '<button class="btn sm primary" id="btnRunRace" ' + (hasEnough ? '' : 'disabled') + '>开始并行赛马</button>' +
+      '</div>' +
+      '<div id="raceResultsArea" style="margin-top:12px"><div class="hint">点击「开始并行赛马」查看并排对比结果</div></div>',
+      '关闭', null,
+      modal => {
+        const modeSel = modal.querySelector('#raceModeSel');
+        const pw = modal.querySelector('#raceProvWrap');
+        const tw = modal.querySelector('#raceTierWrap');
+        const cb = modal.querySelector('#raceCandB');
+        if (cb && cb.options.length >= 2) cb.selectedIndex = 1;
+        if (modeSel) {
+          modeSel.addEventListener('change', () => {
+            const isTier = modeSel.value === 'tier';
+            pw.style.display = isTier ? 'none' : 'flex';
+            tw.style.display = isTier ? 'flex' : 'none';
+          });
+        }
+        const runBtn = modal.querySelector('#btnRunRace');
+        const area = modal.querySelector('#raceResultsArea');
+        if (!runBtn || !area) return;
+        runBtn.addEventListener('click', async () => {
+          runBtn.disabled = true;
+          area.innerHTML = '<div class="hint">正在并行调用两个模型，请稍候…</div>';
+          const isTier = modeSel && modeSel.value === 'tier';
+          const payload = { taskId: t.id };
+          if (isTier) {
+            payload.tiers = [modal.querySelector('#raceTierA').value, modal.querySelector('#raceTierB').value];
+          } else {
+            payload.candidates = [
+              { providerId: modal.querySelector('#raceCandA').value },
+              { providerId: modal.querySelector('#raceCandB').value }
+            ];
+          }
+          const res = await window.api.modelsRace(payload);
+          runBtn.disabled = false;
+          if (!res || (!res.ok && !Array.isArray(res.results))) {
+            area.innerHTML = `<div class="note">${esc((res && res.error) || '赛马调用失败，请检查模型配置')}</div>`;
+            return;
+          }
+          const entries = Array.isArray(res.results) ? res.results : [];
+          area.innerHTML = '<div class="grid g2" style="gap:10px">' + entries.map((e, idx) => `
+            <div class="mcard" style="padding:10px">
+              <div class="row" style="justify-content:space-between;margin-bottom:6px">
+                <b>候选 ${idx === 0 ? 'A' : 'B'}：${esc(e.providerId)} / ${esc(e.model || '—')}</b>
+                <span class="tag ${e.ok ? 'green' : 'red'}">${e.ok ? '成功' : '失败'}</span>
+              </div>
+              <div class="hint" style="margin-bottom:6px">耗时：${esc(e.latencyMs != null ? e.latencyMs + 'ms' : '—')} · Token：${esc((e.usage && e.usage.totalTokens) != null ? e.usage.totalTokens : '—')} · 估算费用：$${esc(Number(e.estimatedCostUsd || 0).toFixed(5))}</div>
+              <div class="workspace mono" style="max-height:180px;overflow:auto;white-space:pre-wrap">${esc(e.ok ? (e.content || '（空响应）') : (e.error || '调用失败'))}</div>
+              ${e.ok ? `<div style="margin-top:8px"><button class="btn sm primary" data-pick-race="${idx}">选为胜者并写入结果</button></div>` : ''}
+            </div>`).join('') + '</div>';
+          area.querySelectorAll('[data-pick-race]').forEach(btn => {
+            btn.addEventListener('click', async () => {
+              const cand = entries[Number(btn.dataset.pickRace)];
+              if (!cand || !cand.ok) return;
+              const sr = await window.api.taskRaceSelect({
+                taskId: t.id,
+                candidate: cand,
+                raceSummary: res.comparisonMarkdown || ''
+              });
+              if (!sr.ok) { toast(sr.error || '写入失败'); return; }
+              await reload();
+              toast('已选定胜者并写入「等待人工确认」');
+              const mask = $('modalMask');
+              if (mask) mask.classList.remove('show');
+            });
+          });
+        });
+      });
+  })();
+}
+
+function openAnnotateModal(taskId) {
+  const t = findTask(taskId);
+  if (!t) { toast('任务不存在：' + taskId); return; }
+  const roundNum = (Array.isArray(t.annotationRounds) ? t.annotationRounds.length : 0) + 1;
+  const seedText = t.returnReason || t.log || '';
+  showModal('段落批注打回 · ' + t.id + '（第 ' + roundNum + ' 轮）',
+    '<div class="hint" style="margin-bottom:6px">粘贴或编辑上轮结果文本（空行分段），点击「按段落拆分」后可逐段标记「同意 / 质疑 / 改写要求」并填写批注；提交后走现有退回流并持久化批注记录。</div>' +
+    '<textarea id="annSourceText" rows="5" placeholder="粘贴需要逐段批注的结果正文（段与段之间留一个空行）">' + esc(seedText) + '</textarea>' +
+    '<div class="row" style="margin:6px 0"><button class="btn sm" id="btnSplitParas">按段落拆分</button></div>' +
+    '<div id="annParaList"></div>' +
+    '<label class="field">总体意见（可选）</label><input type="text" id="annSummaryNote" placeholder="例如：整体框架可用，请重点补充第 2 段来源">',
+    '汇总批注并打回重派',
+    async () => {
+      const src = $('annSourceText').value;
+      const rows = Array.from(document.querySelectorAll('#annParaList [data-pidx]'));
+      const annotations = rows.map(row => ({
+        paragraphIndex: Number(row.dataset.pidx),
+        kind: row.querySelector('select').value,
+        comment: row.querySelector('input').value.trim()
+      })).filter(a => a.comment);
+      const summaryNote = $('annSummaryNote').value.trim();
+      if (!annotations.length && !summaryNote) {
+        toast('请至少填写一条段落批注或总体意见');
+        return false;
+      }
+      const r = await window.api.taskAnnotateReturn({
+        taskId: t.id,
+        previousResult: src,
+        annotations,
+        summaryNote
+      });
+      if (!r.ok) { toast(r.error || '批注提交失败'); return false; }
+      await reload();
+      toast(r.returned ? '已保存批注并退回至等待交接' : '已保存批注并生成修订提示词');
+      return true;
+    },
+    modal => {
+      const renderParas = () => {
+        const raw = (modal.querySelector('#annSourceText').value || '').replace(/\r\n/g, '\n').trim();
+        const paras = raw ? raw.split(/\n{2,}/).map(s => s.trim()).filter(Boolean) : [];
+        const box = modal.querySelector('#annParaList');
+        if (!box) return;
+        box.innerHTML = paras.length
+          ? paras.map((p, i) => `
+            <div class="mcard" data-pidx="${i + 1}" style="padding:8px;margin-bottom:6px">
+              <div class="hint"><b>P${i + 1}</b> · ${esc(p.slice(0, 180))}</div>
+              <div class="row" style="gap:8px;margin-top:6px">
+                <select style="width:120px">
+                  <option value="rewrite">改写要求</option>
+                  <option value="question">质疑</option>
+                  <option value="agree">同意</option>
+                </select>
+                <input type="text" style="flex:1" placeholder="填写该段批注">
+              </div>
+            </div>`).join('')
+          : '<div class="hint">请先输入正文后点击「按段落拆分」</div>';
+      };
+      const btn = modal.querySelector('#btnSplitParas');
+      if (btn) btn.addEventListener('click', renderParas);
+      renderParas();
+    });
 }
 
 // ---------- 成员配置 / 新增 / 编辑 ----------
