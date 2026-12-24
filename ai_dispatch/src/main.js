@@ -293,6 +293,7 @@ app.on('window-all-closed', e => { e.preventDefault(); });
 app.on('before-quit', () => {
   isQuitting = true;
   if (monitorBeat) { try { monitorBeat.stop(); } catch (e) { /* 忽略 */ } monitorBeat = null; }
+  try { require('./ipc').stopExecutor(); } catch (e) { /* 忽略 */ }
 });
 
 module.exports = {

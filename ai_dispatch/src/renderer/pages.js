@@ -351,17 +351,36 @@ function renderSettings() {
   </tr>`).join('');
 
   const sc = DATA.scheduler || {};
+  const cc = DATA.cloudConfig || {};
   const coordOpts = '<option value="">（未指定）</option>' + (DATA.members || []).map(m =>
     `<option value="${esc(m.name)}" ${sc.coordinator === m.name ? 'selected' : ''}>${esc(m.name)}${m.enabled === false ? '（已停用）' : ''}</option>`).join('');
   return `
   <div class="page-head"><img src="${A}settings.png" alt=""><div><h1>设置</h1>
-    <div class="desc">外观、调度中心、成员接入、配置备份与项目目录权限</div></div></div>
+    <div class="desc">外观、调度中心、云端队列与执行器、成员接入、配置备份与项目目录权限</div></div></div>
 
   <div class="card"><div class="sec-title"><img src="${A}settings.png" alt=""><h2>外观</h2></div>
     <div class="seg">
       <button data-theme="system" class="active">跟随系统</button>
       <button data-theme="light">浅色</button>
       <button data-theme="dark">深色</button>
+    </div>
+  </div>
+
+  <div class="card"><div class="sec-title"><img src="${A}dispatch.png" alt=""><h2>云端队列与执行器配置</h2></div>
+    <div class="hint" style="margin-bottom:8px">管理员令牌（只读查询云端状态）与执行器令牌（轮询领取任务）分开加密保存，经系统 safeStorage 加密落盘，绝不回传渲染层或写入日志。留空表示保持原有已保存令牌。</div>
+    ${cc.encryptionAvailable === false ? '<div class="note" style="margin-bottom:8px">当前环境 safeStorage 不可用，无法保存新令牌（禁止明文落盘）。</div>' : ''}
+    <div class="row wrap" style="align-items:flex-end;gap:12px">
+      <div style="min-width:260px;flex:1"><label class="field">云端服务器 URL</label><input type="text" id="cloudServerUrl" class="mono" placeholder="https://farm.dannyhsu.top" value="${esc(cc.serverUrl || '')}"></div>
+      <div><label class="field">默认执行器 handler</label><select id="cloudHandlerMode"><option value="default" ${cc.handlerMode !== 'echo' ? 'selected' : ''}>default（模型路由）</option><option value="echo" ${cc.handlerMode === 'echo' ? 'selected' : ''}>echo（联调回显）</option></select></div>
+      <div><label class="field">自动刷新云端状态</label><select id="cloudAutoRefresh"><option value="0" ${cc.autoRefresh ? '' : 'selected'}>关闭（推荐）</option><option value="1" ${cc.autoRefresh ? 'selected' : ''}>开启</option></select></div>
+      <div><label class="field">刷新间隔（秒，≥15）</label><input type="number" id="cloudRefreshSec" min="15" max="300" value="${esc(cc.refreshIntervalSec || 30)}" style="width:110px"></div>
+    </div>
+    <div class="row wrap" style="align-items:flex-end;gap:12px;margin-top:8px">
+      <div style="min-width:240px;flex:1"><label class="field">管理员令牌 ${cc.adminTokenConfigured ? '<span class="tag green">已配置</span>' : '<span class="tag gray">未配置</span>'}</label><input type="password" id="cloudAdminToken" class="mono" style="width:100%;min-width:220px" placeholder="输入新令牌以更新，留空不修改" autocomplete="off"></div>
+      <label class="field" style="margin-bottom:6px"><input type="checkbox" id="cloudClearAdmin"> 清除已存管理员令牌</label>
+      <div style="min-width:240px;flex:1"><label class="field">执行器令牌 ${cc.executorTokenConfigured ? '<span class="tag green">已配置</span>' : '<span class="tag gray">未配置</span>'}</label><input type="password" id="cloudExecutorToken" class="mono" style="width:100%;min-width:220px" placeholder="输入新令牌以更新，留空不修改" autocomplete="off"></div>
+      <label class="field" style="margin-bottom:6px"><input type="checkbox" id="cloudClearExecutor"> 清除已存执行器令牌</label>
+      <button class="btn sm primary" id="btnSaveCloudConfig">保存云端配置</button>
     </div>
   </div>
 
@@ -706,24 +725,136 @@ function renderModels() {
   </div>`;
 }
 
+// ============ 云端队列面板（只读状态 + 执行器启停） ============
+
+function cloudExecTag(state) {
+  const map = {
+    idle: ['gray', '未启动'],
+    starting: ['amber', '启动中'],
+    running: ['green', '运行中'],
+    stopping: ['amber', '停止中'],
+    stopped: ['gray', '已停止'],
+    crashed: ['red', '已崩溃（未自动重启）']
+  };
+  const pair = map[state] || ['gray', state || '未启动'];
+  return `<span class="tag ${pair[0]}">${esc(pair[1])}</span>`;
+}
+
+function renderCloud() {
+  const cfg = DATA.cloudConfig || {};
+  const st = DATA.cloudStatus || null;
+  const ex = DATA.cloudExecutor || { state: 'idle', running: false, logs: [] };
+  const h = (st && st.health) || null;
+  const tasksData = (st && st.tasks) || null;
+  const usageData = (st && st.usage) || null;
+  const items = (tasksData && Array.isArray(tasksData.items)) ? tasksData.items : [];
+  const byProv = (usageData && usageData.byProvider) || {};
+  const byTier = (usageData && usageData.byTier) || {};
+  const provRows = Object.keys(byProv).map(k => {
+    const v = byProv[k] || {};
+    return `<tr><td>${esc(k)}</td><td>${esc(v.calls != null ? v.calls : '—')}</td><td>${esc(v.totalTokens != null ? v.totalTokens : '—')}</td><td>${esc(v.estimatedCostUsd != null ? Number(v.estimatedCostUsd).toFixed(4) : '—')}</td></tr>`;
+  }).join('');
+  const tierRows = Object.keys(byTier).map(k => {
+    const v = byTier[k] || {};
+    return `<tr><td>${esc(k)}</td><td>${esc(v.calls != null ? v.calls : '—')}</td><td>${esc(v.totalTokens != null ? v.totalTokens : '—')}</td><td>${esc(v.estimatedCostUsd != null ? Number(v.estimatedCostUsd).toFixed(4) : '—')}</td></tr>`;
+  }).join('');
+  const taskRows = items.map(t => `<tr>
+    <td class="mono">${esc(t.id)}</td>
+    <td class="wrap">${esc(t.title || '—')}</td>
+    <td>${esc(t.workspace || 'shared')}</td>
+    <td>${statusTag(t.status || '—')}</td>
+    <td>${fmtTime(t.createdAt)}</td>
+  </tr>`).join('');
+  const logsHtml = (ex.logs && ex.logs.length)
+    ? ex.logs.slice(-40).map(l => `[${fmtTime(l.ts)}] [${l.stream}] ${l.text}`).join('\n')
+    : '暂无执行器日志';
+
+  return `
+  <div class="page-head"><img src="${A}dispatch.png" alt=""><div><h1>云端队列</h1>
+    <div class="desc">只读查看云端队列健康状态、任务列表与本月用量，并管理本机执行器子进程</div></div></div>
+
+  <div class="card">
+    <div class="sec-title"><img src="${A}dashboard.png" alt=""><h2>连接状态（只读）</h2>
+      <div class="spacer"></div>
+      <span class="hint" style="margin-right:8px">${cfg.autoRefresh ? `自动刷新：每 ${esc(cfg.refreshIntervalSec || 30)}s` : '自动刷新：关'}</span>
+      <button class="btn sm primary" id="btnCloudRefresh">立即刷新</button>
+      <button class="btn sm" id="btnCloudGoSettings">配置</button>
+    </div>
+    <div class="kv">
+      <span class="k">服务器地址</span><span class="v mono">${esc(cfg.serverUrl || '（未配置）')}</span>
+      <span class="k">管理员令牌</span><span class="v">${cfg.adminTokenConfigured ? '<span class="tag green">已配置</span>' : '<span class="tag gray">未配置</span>'}</span>
+      <span class="k">健康状态</span><span class="v">${h ? (h.ok ? '<span class="tag green">在线</span>' : `<span class="tag red">异常（${esc(h.error || '不可达')}）</span>`) : (st && st.error ? `<span class="tag red">${esc(st.error)}</span>` : '<span class="tag gray">未查询</span>')}</span>
+      <span class="k">运行时间 / 刷新时间</span><span class="v">${h && h.ok ? esc(h.uptimeSec + 's') : '—'} / ${st && st.fetchedAt ? fmtTime(st.fetchedAt) : '—'}</span>
+      <span class="k">队列概况</span><span class="v">${h && h.queue ? esc(Object.entries(h.queue).map(([k, v]) => `${k}:${v}`).join(' · ')) : '—'}</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="sec-title"><img src="${A}running.png" alt=""><h2>Windows 执行器</h2>
+      <div class="spacer"></div>
+      <select id="cloudExecHandlerSel" style="width:auto;min-width:175px" ${ex.running ? 'disabled' : ''}>
+        <option value="default" ${(ex.handlerMode || cfg.handlerMode) !== 'echo' ? 'selected' : ''}>default（模型路由）</option>
+        <option value="echo" ${(ex.handlerMode || cfg.handlerMode) === 'echo' ? 'selected' : ''}>echo（联调回显）</option>
+      </select>
+      <button class="btn sm primary" id="btnExecutorStart" ${ex.running ? 'disabled' : ''}>启动执行器</button>
+      <button class="btn sm" id="btnExecutorStop" ${ex.running || ex.state === 'stopping' ? '' : 'disabled'}>停止执行器</button>
+    </div>
+    <div class="kv">
+      <span class="k">运行状态</span><span class="v">${cloudExecTag(ex.state)} ${ex.pid ? `<span class="mono">PID ${esc(ex.pid)}</span>` : ''}</span>
+      <span class="k">执行器令牌</span><span class="v">${cfg.executorTokenConfigured ? '<span class="tag green">已配置</span>' : '<span class="tag gray">未配置</span>'}</span>
+      <span class="k">启动 / 停止时间</span><span class="v">${fmtTime(ex.startedAt)} / ${fmtTime(ex.stoppedAt)}</span>
+    </div>
+    ${ex.state === 'crashed' && ex.lastError ? `<div class="note" style="margin-top:8px">${esc(ex.lastError)}</div>` : ''}
+    <div class="hint" style="margin:10px 0 4px">最近日志（已自动脱敏，不显示令牌）</div>
+    <pre class="workspace mono" id="cloudExecutorLogs" style="max-height:180px;overflow:auto;margin:0;white-space:pre-wrap">${esc(logsHtml)}</pre>
+  </div>
+
+  <div class="card">
+    <div class="sec-title"><img src="${A}review.png" alt=""><h2>本月用量（/api/usage）</h2></div>
+    ${usageData && !usageData.ok ? `<div class="note">${esc(usageData.error || '用量查询失败')}</div>`
+      : (usageData ? `<div class="kv" style="margin-bottom:8px">
+          <span class="k">月份</span><span class="v">${esc(usageData.month || '—')}</span>
+          <span class="k">调用次数 / 总 Token</span><span class="v">${esc(usageData.totalCalls)} / ${esc(usageData.totalTokens)}</span>
+          <span class="k">估算费用（USD）</span><span class="v">${esc(Number(usageData.estimatedCostUsd || 0).toFixed(4))}</span>
+        </div>
+        <div class="row wrap" style="gap:16px">
+          <div style="flex:1;min-width:260px"><div class="hint" style="margin-bottom:4px">按通道</div>
+            ${provRows ? `<div class="tablewrap"><table><thead><tr><th>通道</th><th>调用</th><th>Token</th><th>费用(USD)</th></tr></thead><tbody>${provRows}</tbody></table></div>` : '<div class="hint">暂无通道用量记录</div>'}
+          </div>
+          <div style="flex:1;min-width:260px"><div class="hint" style="margin-bottom:4px">按档位</div>
+            ${tierRows ? `<div class="tablewrap"><table><thead><tr><th>档位</th><th>调用</th><th>Token</th><th>费用(USD)</th></tr></thead><tbody>${tierRows}</tbody></table></div>` : '<div class="hint">暂无档位用量记录</div>'}
+          </div>
+        </div>` : '<div class="hint">点击「立即刷新」获取本月用量</div>')}
+  </div>
+
+  <div class="card">
+    <div class="sec-title"><img src="${A}dashboard.png" alt=""><h2>云端任务列表（/api/tasks）</h2></div>
+    ${tasksData && !tasksData.ok ? `<div class="note">${esc(tasksData.error || '任务列表查询失败')}</div>`
+      : (items.length ? `<div class="tablewrap"><table>
+          <thead><tr><th>ID</th><th>标题</th><th>工作区</th><th>状态</th><th>创建时间</th></tr></thead>
+          <tbody>${taskRows}</tbody></table></div>`
+        : '<div class="hint">暂无云端任务（或尚未刷新）</div>')}
+  </div>`;
+}
+
 // ============ 页面注册表 ============
 
 const PAGES = {
   home: renderHome, members: renderMembers, dispatch: renderDispatch,
-  running: renderRunning, review: renderReview, history: renderHistory,
+  running: renderRunning, cloud: renderCloud, review: renderReview, history: renderHistory,
   mcp: renderMcp, library: renderLibrary, settings: renderSettings,
   workbench: renderWorkbench, models: renderModels
 };
 
 const TITLES = {
   home: '首页任务清单', members: '成员管理', dispatch: '派发区', running: '运行区',
-  review: '审核区', history: '历史记录', mcp: 'MCP 工具', library: '项目资料库',
+  cloud: '云端队列', review: '审核区', history: '历史记录', mcp: 'MCP 工具', library: '项目资料库',
   settings: '设置', workbench: '成员工作台', models: '模型服务'
 };
 
 /** 面包屑分组 */
 function groupOf(p) {
-  if (p === 'home' || p === 'dispatch' || p === 'running') return '工作台';
+  if (p === 'home' || p === 'dispatch' || p === 'running' || p === 'cloud') return '工作台';
   if (p === 'settings') return '系统';
   if (p === 'mcp' || p === 'library' || p === 'models') return '资源';
   return 'Agent 协作';

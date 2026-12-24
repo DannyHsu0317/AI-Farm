@@ -3,9 +3,11 @@
 
 let DATA = {
   members: [], adapters: [], models: null, modelsLoaded: false,
+  cloudConfig: null, cloudStatus: null, cloudExecutor: null, cloudLoaded: false,
   projects: { projects: [] }, history: [], agents: {}, workflow: [],
   mcp: { capabilities: [] }, currentProjectId: null
 };
+let cloudAutoTimer = null;
 let page = 'home';
 window.wbMember = '';
 const $ = id => document.getElementById(id);
@@ -199,6 +201,118 @@ function bindPage() {
 
   bindWorkbench();
   bindModels();
+  bindCloud();
+}
+
+// ---------- 云端队列面板与执行器启停 ----------
+
+function stopCloudAutoRefresh() {
+  if (cloudAutoTimer) {
+    clearInterval(cloudAutoTimer);
+    cloudAutoTimer = null;
+  }
+}
+
+function syncCloudAutoRefresh() {
+  stopCloudAutoRefresh();
+  const cfg = DATA.cloudConfig || {};
+  if (page !== 'cloud' || !cfg.autoRefresh || !cfg.serverUrl || !cfg.adminTokenConfigured) return;
+  const sec = Math.max(15, Math.min(300, Number(cfg.refreshIntervalSec) || 30));
+  cloudAutoTimer = setInterval(() => {
+    if (page === 'cloud') refreshCloudStatus(true);
+    else stopCloudAutoRefresh();
+  }, sec * 1000);
+}
+
+async function refreshCloudStatus(silent) {
+  if (!window.api || typeof window.api.cloudStatus !== 'function') return;
+  if (!silent) toast('正在拉取云端队列状态…');
+  try {
+    const r = await window.api.cloudStatus();
+    DATA.cloudStatus = r;
+    if (r && r.config) DATA.cloudConfig = r.config;
+    if (!silent) toast(r && r.ok ? '云端状态已刷新' : ((r && r.error) || '云端查询失败'));
+  } catch (e) {
+    DATA.cloudStatus = { ok: false, error: String((e && e.message) || e) };
+    if (!silent) toast('云端查询失败');
+  }
+  if (page === 'cloud') render();
+}
+
+function bindCloud() {
+  const btnSaveCloud = $('btnSaveCloudConfig');
+  if (btnSaveCloud) {
+    btnSaveCloud.addEventListener('click', async () => {
+      const payload = {
+        serverUrl: $('cloudServerUrl').value.trim(),
+        handlerMode: $('cloudHandlerMode').value,
+        autoRefresh: $('cloudAutoRefresh').value === '1',
+        refreshIntervalSec: Math.max(15, Math.min(300, Number($('cloudRefreshSec').value) || 30)),
+        clearAdminToken: !!($('cloudClearAdmin') && $('cloudClearAdmin').checked),
+        clearExecutorToken: !!($('cloudClearExecutor') && $('cloudClearExecutor').checked)
+      };
+      const adm = $('cloudAdminToken').value.trim();
+      const exe = $('cloudExecutorToken').value.trim();
+      if (adm) payload.adminToken = adm;
+      if (exe) payload.executorToken = exe;
+      const r = await window.api.cloudConfigSave(payload);
+      if (!r.ok) { toast(r.error || '保存失败'); return; }
+      DATA.cloudConfig = r.config;
+      DATA.cloudLoaded = true;
+      toast('云端队列配置已加密保存');
+      render();
+    });
+  }
+
+  if (page === 'settings' && !DATA.cloudConfig && window.api && typeof window.api.cloudConfigGet === 'function') {
+    window.api.cloudConfigGet().then(r => {
+      if (r && r.ok) {
+        DATA.cloudConfig = r.config;
+        if (page === 'settings') render();
+      }
+    }).catch(() => {});
+  }
+
+  if (page === 'cloud') {
+    if (!DATA.cloudLoaded && window.api && typeof window.api.cloudConfigGet === 'function') {
+      DATA.cloudLoaded = true;
+      Promise.all([
+        window.api.cloudConfigGet(),
+        window.api.cloudExecutorStatus()
+      ]).then(([cg, es]) => {
+        if (cg && cg.ok) DATA.cloudConfig = cg.config;
+        if (es && es.ok) DATA.cloudExecutor = es.status;
+        if (page === 'cloud') {
+          render();
+          syncCloudAutoRefresh();
+        }
+      }).catch(() => { DATA.cloudLoaded = false; });
+    } else {
+      syncCloudAutoRefresh();
+    }
+
+    const btnRef = $('btnCloudRefresh');
+    if (btnRef) btnRef.addEventListener('click', () => refreshCloudStatus(false));
+    const btnGo = $('btnCloudGoSettings');
+    if (btnGo) btnGo.addEventListener('click', () => { stopCloudAutoRefresh(); page = 'settings'; render(); });
+    const btnStart = $('btnExecutorStart');
+    if (btnStart) btnStart.addEventListener('click', async () => {
+      const sel = $('cloudExecHandlerSel');
+      const r = await window.api.cloudExecutorStart({ handlerMode: sel ? sel.value : undefined });
+      if (r && r.status) DATA.cloudExecutor = r.status;
+      toast(r && r.ok ? '执行器已启动' : ((r && r.error) || '启动失败'));
+      if (page === 'cloud') render();
+    });
+    const btnStop = $('btnExecutorStop');
+    if (btnStop) btnStop.addEventListener('click', async () => {
+      const r = await window.api.cloudExecutorStop();
+      if (r && r.status) DATA.cloudExecutor = r.status;
+      toast('执行器已停止');
+      if (page === 'cloud') render();
+    });
+  } else {
+    stopCloudAutoRefresh();
+  }
 }
 
 // ---------- 成员工作台（AI Farm 2.0） ----------
@@ -1492,6 +1606,26 @@ window.api.onMemberUpdate(m => {
   if (el) el.textContent = fmtDur(m.elapsed);
 });
 window.api.onProbeDone(() => { reload(); });
+if (window.api.onExecutorStatus) {
+  window.api.onExecutorStatus(st => {
+    const prevState = DATA.cloudExecutor && DATA.cloudExecutor.state;
+    DATA.cloudExecutor = st;
+    if (st && st.state === 'crashed' && prevState !== 'crashed') {
+      toast('执行器进程异常退出（未自动重启）');
+    }
+    if (page === 'cloud') {
+      if (prevState !== (st && st.state)) render();
+      else {
+        const pre = $('cloudExecutorLogs');
+        if (pre) {
+          pre.textContent = (st && st.logs && st.logs.length)
+            ? st.logs.slice(-40).map(l => `[${fmtTime(l.ts)}] [${l.stream}] ${l.text}`).join('\n')
+            : '暂无执行器日志';
+        }
+      }
+    }
+  });
+}
 
 // ---------- 主题覆盖（变量定义统一在 styles.css） ----------
 // 选择「浅色」时即使系统是深色也强制使用浅色变量，反之亦然；由 styles.css 的

@@ -233,3 +233,10 @@ docs/18 存在一处与实际配置不符的描述）。
 - **任务 ID 单调递增不复用**：`tasks.parseTaskSeq` / `nextTaskId(tasks, { lastSeq, extraIds })` 与 `ipc.js` `allocateTaskId` 结合持久化 `lastTaskSeq` 及派发台账历史，并在 `task:delete` / `projects:save` 维护最大值，防止删最高编号后新建任务复用 ID 导致旧台账串话。
 - **文档与注释同步**：更新 `README.md`、`AGENTS.md`、`HANDOVER.md`、`CHANGELOG.md`（云端队列已部署于 `farm.dannyhsu.top` / `deploy/deploy.sh`、`deploy/proxy.sh`、桌面端 1.10.0 已打包安装、PR #7 已合并、测试基线更新）；`ipc.js` 分区注释由「工作区隔离」改为「工作区视图过滤」。
 - **测试结果**：`npm test` 11 套共 698 通过 / 0 失败（较 694 基线 +4：`executor` 21、`workflow` 40）；`ios/tools/check_swift.js` 0 错误 0 警告。
+
+## feat/desktop-cloud-panel（2026-12-24，基于 `b6495f0`）
+
+- **阶段一（只读云端状态与加密配置）**：新增 `src/core/cloud.js`，管理员令牌与执行器令牌分离经 Electron `safeStorage` 加密写入 `userData/cloud-panel.json`（mode `0600`），`safeStorage` 不可用时拒绝明文落盘；只读查询 `/healthz`、`/api/tasks`、`/api/usage` 并如实展示错误（不伪造数据），令牌不出现在任何 IPC 返回值或日志中。
+- **阶段二（执行器子进程启停管理）**：新增 `src/core/executor-manager.js`，通过 `process.execPath` + `ELECTRON_RUN_AS_NODE=1` 启动 `src/executor/index.js`，令牌仅经环境变量注入并剔除 `AI_FARM_TOKEN` / `AI_FARM_MEMBER_TOKENS`；支持 `default` / `echo` 选择、防重入、日志脱敏、崩溃标 `crashed` 不自动重启、`before-quit` 优雅 `SIGTERM` 停止。
+- **界面与契约测试**：新增侧栏「云端队列」页面与设置页「云端队列与执行器配置」卡片；`ipc-contract.test.js` 新增 8 项验证（preload 白名单、未授权拒绝、加密落盘、真实本地队列服务查询、401 不泄漏、真实 echo 子进程启停防重入、崩溃不自动重启、`safeStorage` 不可用拒写）。
+- **测试结果**：`npm test` 11 套共 706 通过 / 0 失败（`ipc-contract` 42→50）；CDP `regression.test.js` 117 通过 / 0 失败、`responsive.test.js` 17 通过 / 0 失败；`ios/tools/check_swift.js` 0 错误 0 警告。

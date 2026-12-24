@@ -1,0 +1,417 @@
+// 云端队列面板核心模块：safeStorage 加密配置存取、日志脱敏与只读状态查询
+//
+// 安全边界：
+//   1. 管理员令牌与执行器令牌分开保存，均经 Electron safeStorage 加密后写入 userData/cloud-panel.json（mode 0600）；
+//   2. safeStorage 不可用时拒绝写入令牌，绝不降级明文落盘；
+//   3. 对渲染进程只返回配置状态（已配置/未配置）与服务器 URL，绝不返回令牌或密文；
+//   4. 只读状态查询仅发 GET 请求（/healthz、/api/tasks、/api/usage），出错如实回报，不伪造数据。
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const http = require('http');
+const https = require('https');
+const crypto = require('crypto');
+const netGuard = require('./net-guard');
+
+const CONFIG_FILE = 'cloud-panel.json';
+const DEFAULT_TIMEOUT_MS = 10000;
+const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+const MIN_REFRESH_SEC = 15;
+const MAX_REFRESH_SEC = 300;
+const DEFAULT_REFRESH_SEC = 30;
+const VALID_HANDLERS = new Set(['default', 'echo']);
+
+function configPathOf(userDataDir) {
+  return path.join(String(userDataDir || ''), CONFIG_FILE);
+}
+
+function isEncryptionAvailable(safeStorage) {
+  try {
+    return !!(safeStorage && typeof safeStorage.isEncryptionAvailable === 'function' &&
+      safeStorage.isEncryptionAvailable() === true &&
+      typeof safeStorage.encryptString === 'function' &&
+      typeof safeStorage.decryptString === 'function');
+  } catch (e) {
+    return false;
+  }
+}
+
+function readRawConfig(userDataDir) {
+  const file = configPathOf(userDataDir);
+  if (!fs.existsSync(file)) {
+    return {
+      version: 1,
+      serverUrl: '',
+      adminTokenEnc: '',
+      executorTokenEnc: '',
+      handlerMode: 'default',
+      autoRefresh: false,
+      refreshIntervalSec: DEFAULT_REFRESH_SEC
+    };
+  }
+  const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {
+      version: 1,
+      serverUrl: '',
+      adminTokenEnc: '',
+      executorTokenEnc: '',
+      handlerMode: 'default',
+      autoRefresh: false,
+      refreshIntervalSec: DEFAULT_REFRESH_SEC
+    };
+  }
+  return {
+    version: 1,
+    serverUrl: String(raw.serverUrl || '').trim(),
+    adminTokenEnc: typeof raw.adminTokenEnc === 'string' ? raw.adminTokenEnc : '',
+    executorTokenEnc: typeof raw.executorTokenEnc === 'string' ? raw.executorTokenEnc : '',
+    handlerMode: VALID_HANDLERS.has(raw.handlerMode) ? raw.handlerMode : 'default',
+    autoRefresh: raw.autoRefresh === true,
+    refreshIntervalSec: clampRefreshSec(raw.refreshIntervalSec)
+  };
+}
+
+function writeRawConfigAtomic(userDataDir, data) {
+  const file = configPathOf(userDataDir);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmp, file);
+  } catch (err) {
+    try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch (e) { /* ignore */ }
+    throw err;
+  }
+}
+
+function clampRefreshSec(val) {
+  const n = Math.round(Number(val));
+  if (!Number.isFinite(n)) return DEFAULT_REFRESH_SEC;
+  return Math.max(MIN_REFRESH_SEC, Math.min(MAX_REFRESH_SEC, n));
+}
+
+function validateServerUrl(raw) {
+  const s = String(raw == null ? '' : raw).trim().replace(/\/+$/, '');
+  if (!s) return { ok: true, url: '' };
+  const v = netGuard.validateApiUrl(s, { allowLocalHttp: true, requireLocalOptIn: false });
+  if (!v.ok) return { ok: false, error: '服务器 URL 无效：' + v.error };
+  return { ok: true, url: String(v.url || s).replace(/\/+$/, '') };
+}
+
+/** 清洗日志或错误信息中的令牌与 Bearer 凭据 */
+function scrubSecrets(text, secrets) {
+  let out = String(text == null ? '' : text);
+  if (Array.isArray(secrets)) {
+    for (const sec of secrets) {
+      const s = String(sec || '').trim();
+      if (s.length >= 4 && out.includes(s)) {
+        out = out.split(s).join('[REDACTED]');
+      }
+    }
+  }
+  out = out.replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]');
+  return out;
+}
+
+/** 对渲染进程安全暴露的配置视图（不含任何令牌或密文） */
+function getPublicConfig(userDataDir, safeStorage) {
+  let raw;
+  try {
+    raw = readRawConfig(userDataDir);
+  } catch (e) {
+    raw = {
+      serverUrl: '',
+      adminTokenEnc: '',
+      executorTokenEnc: '',
+      handlerMode: 'default',
+      autoRefresh: false,
+      refreshIntervalSec: DEFAULT_REFRESH_SEC
+    };
+  }
+  return {
+    serverUrl: raw.serverUrl || '',
+    adminTokenConfigured: Boolean(raw.adminTokenEnc),
+    executorTokenConfigured: Boolean(raw.executorTokenEnc),
+    handlerMode: VALID_HANDLERS.has(raw.handlerMode) ? raw.handlerMode : 'default',
+    autoRefresh: raw.autoRefresh === true,
+    refreshIntervalSec: clampRefreshSec(raw.refreshIntervalSec),
+    encryptionAvailable: isEncryptionAvailable(safeStorage)
+  };
+}
+
+/** 仅限主进程内部调用：解密管理员与执行器令牌 */
+function getDecryptedSecrets(userDataDir, safeStorage) {
+  const raw = readRawConfig(userDataDir);
+  const encOk = isEncryptionAvailable(safeStorage);
+  let adminToken = '';
+  let executorToken = '';
+  let decryptError = '';
+
+  if (encOk) {
+    if (raw.adminTokenEnc) {
+      try { adminToken = safeStorage.decryptString(Buffer.from(raw.adminTokenEnc, 'base64')); }
+      catch (e) { decryptError = '管理员令牌解密失败，请重新配置'; }
+    }
+    if (raw.executorTokenEnc) {
+      try { executorToken = safeStorage.decryptString(Buffer.from(raw.executorTokenEnc, 'base64')); }
+      catch (e) { decryptError = decryptError || '执行器令牌解密失败，请重新配置'; }
+    }
+  } else if (raw.adminTokenEnc || raw.executorTokenEnc) {
+    decryptError = '系统安全加密（safeStorage）当前不可用，无法解密已保存的令牌';
+  }
+
+  return {
+    serverUrl: raw.serverUrl || '',
+    handlerMode: VALID_HANDLERS.has(raw.handlerMode) ? raw.handlerMode : 'default',
+    adminToken: String(adminToken || '').trim(),
+    executorToken: String(executorToken || '').trim(),
+    decryptError
+  };
+}
+
+/** 保存云端配置：新令牌必须经 safeStorage 加密落盘，绝不写明文 */
+function saveConfig(userDataDir, patch, safeStorage) {
+  const p = patch || {};
+  let current;
+  try {
+    current = readRawConfig(userDataDir);
+  } catch (e) {
+    current = {
+      version: 1, serverUrl: '', adminTokenEnc: '', executorTokenEnc: '',
+      handlerMode: 'default', autoRefresh: false, refreshIntervalSec: DEFAULT_REFRESH_SEC
+    };
+  }
+
+  const next = Object.assign({}, current, { version: 1 });
+  if (p.serverUrl !== undefined) {
+    const uv = validateServerUrl(p.serverUrl);
+    if (!uv.ok) return { ok: false, error: uv.error };
+    next.serverUrl = uv.url;
+  }
+  if (p.handlerMode !== undefined) {
+    const mode = String(p.handlerMode || '').trim();
+    if (!VALID_HANDLERS.has(mode)) {
+      return { ok: false, error: '执行器 handler 模式仅允许 default 或 echo' };
+    }
+    next.handlerMode = mode;
+  }
+  if (p.autoRefresh !== undefined) {
+    next.autoRefresh = p.autoRefresh === true;
+  }
+  if (p.refreshIntervalSec !== undefined) {
+    next.refreshIntervalSec = clampRefreshSec(p.refreshIntervalSec);
+  }
+
+  if (p.clearAdminToken === true) {
+    next.adminTokenEnc = '';
+  } else if (p.adminToken !== undefined && String(p.adminToken).trim() !== '') {
+    if (!isEncryptionAvailable(safeStorage)) {
+      return { ok: false, error: '系统安全加密（safeStorage）不可用，已拒绝保存令牌（禁止明文落盘）' };
+    }
+    const tok = String(p.adminToken).trim();
+    if (tok.length < 8) {
+      return { ok: false, error: '管理员令牌长度过短' };
+    }
+    next.adminTokenEnc = safeStorage.encryptString(tok).toString('base64');
+  }
+
+  if (p.clearExecutorToken === true) {
+    next.executorTokenEnc = '';
+  } else if (p.executorToken !== undefined && String(p.executorToken).trim() !== '') {
+    if (!isEncryptionAvailable(safeStorage)) {
+      return { ok: false, error: '系统安全加密（safeStorage）不可用，已拒绝保存令牌（禁止明文落盘）' };
+    }
+    const tok = String(p.executorToken).trim();
+    if (tok.length < 8) {
+      return { ok: false, error: '执行器令牌长度过短' };
+    }
+    next.executorTokenEnc = safeStorage.encryptString(tok).toString('base64');
+  }
+
+  try {
+    writeRawConfigAtomic(userDataDir, next);
+  } catch (err) {
+    return { ok: false, error: '保存云端配置失败：' + scrubSecrets((err && err.message) || err, [p.adminToken, p.executorToken]) };
+  }
+
+  return { ok: true, config: getPublicConfig(userDataDir, safeStorage) };
+}
+
+function httpGetJson(baseUrl, apiPath, token, timeoutMs) {
+  return new Promise(resolve => {
+    let u;
+    try {
+      u = new URL(baseUrl + apiPath);
+    } catch (e) {
+      return resolve({ ok: false, statusCode: 0, error: 'URL 解析失败' });
+    }
+    const lib = u.protocol === 'https:' ? https : http;
+    const req = lib.request({
+      hostname: u.hostname,
+      port: u.port || (u.protocol === 'https:' ? 443 : 80),
+      path: u.pathname + u.search,
+      method: 'GET',
+      headers: {
+        Authorization: 'Bearer ' + token,
+        Accept: 'application/json'
+      },
+      timeout: timeoutMs || DEFAULT_TIMEOUT_MS
+    }, res => {
+      const chunks = [];
+      let total = 0;
+      let overflow = false;
+      res.on('data', chunk => {
+        total += chunk.length;
+        if (total > MAX_RESPONSE_BYTES) {
+          overflow = true;
+          req.destroy();
+          return;
+        }
+        chunks.push(chunk);
+      });
+      res.on('end', () => {
+        if (overflow) return resolve({ ok: false, statusCode: res.statusCode || 0, error: '响应体超出大小上限' });
+        const text = Buffer.concat(chunks).toString('utf8');
+        let json = null;
+        try { json = JSON.parse(text); } catch (e) { json = null; }
+        if (res.statusCode >= 200 && res.statusCode < 300) {
+          if (!json || typeof json !== 'object') {
+            return resolve({ ok: false, statusCode: res.statusCode, error: '响应格式不是有效 JSON' });
+          }
+          resolve({ ok: true, statusCode: res.statusCode, data: json });
+        } else {
+          const msg = (json && json.error) ? String(json.error) : `HTTP ${res.statusCode}`;
+          resolve({ ok: false, statusCode: res.statusCode || 0, error: scrubSecrets(msg, [token]) });
+        }
+      });
+    });
+
+    req.on('timeout', () => {
+      req.destroy();
+      resolve({ ok: false, statusCode: 0, error: '请求超时' });
+    });
+    req.on('error', err => {
+      resolve({ ok: false, statusCode: 0, error: scrubSecrets((err && err.message) || '网络错误', [token]) });
+    });
+    req.end();
+  });
+}
+
+/** 只读拉取云端队列状态（/healthz + /api/tasks + /api/usage），出错如实回报，不伪造数据 */
+async function fetchCloudStatus(userDataDir, safeStorage, opts) {
+  const o = opts || {};
+  const timeoutMs = Number(o.timeoutMs) || DEFAULT_TIMEOUT_MS;
+  const fetchedAt = Date.now();
+  const secrets = getDecryptedSecrets(userDataDir, safeStorage);
+  const pub = getPublicConfig(userDataDir, safeStorage);
+
+  if (!secrets.serverUrl) {
+    return { ok: false, configured: false, fetchedAt, config: pub, error: '尚未配置云端服务器 URL' };
+  }
+  if (secrets.decryptError && !secrets.adminToken) {
+    return { ok: false, configured: false, fetchedAt, config: pub, error: secrets.decryptError };
+  }
+  if (!secrets.adminToken) {
+    return { ok: false, configured: false, fetchedAt, config: pub, error: '尚未配置管理员令牌' };
+  }
+
+  const [healthRes, tasksRes, usageRes] = await Promise.all([
+    httpGetJson(secrets.serverUrl, '/healthz', secrets.adminToken, timeoutMs),
+    httpGetJson(secrets.serverUrl, '/api/tasks?limit=100', secrets.adminToken, timeoutMs),
+    httpGetJson(secrets.serverUrl, '/api/usage', secrets.adminToken, timeoutMs)
+  ]);
+
+  const scrub = s => scrubSecrets(s, [secrets.adminToken, secrets.executorToken]);
+
+  const health = healthRes.ok ? {
+    ok: true,
+    statusCode: healthRes.statusCode,
+    status: String(healthRes.data.status || 'ok'),
+    uptimeSec: Number(healthRes.data.uptimeSec) || 0,
+    queue: healthRes.data.queue || null,
+    error: ''
+  } : {
+    ok: false,
+    statusCode: healthRes.statusCode,
+    status: 'offline',
+    uptimeSec: 0,
+    queue: null,
+    error: scrub(healthRes.error)
+  };
+
+  const rawItems = tasksRes.ok && Array.isArray(tasksRes.data.tasks) ? tasksRes.data.tasks : [];
+  const tasks = tasksRes.ok ? {
+    ok: true,
+    statusCode: tasksRes.statusCode,
+    total: Number.isFinite(Number(tasksRes.data.total)) ? Number(tasksRes.data.total) : rawItems.length,
+    items: rawItems.map(t => ({
+      id: String((t && t.id) || ''),
+      title: String((t && t.title) || ''),
+      workspace: String((t && t.workspace) || 'shared'),
+      status: String((t && t.status) || ''),
+      owner: String((t && t.owner) || ''),
+      modelTier: String((t && (t.modelTier || t.tier)) || ''),
+      createdAt: (t && t.createdAt) || null
+    })),
+    error: ''
+  } : {
+    ok: false,
+    statusCode: tasksRes.statusCode,
+    total: 0,
+    items: [],
+    error: scrub(tasksRes.error)
+  };
+
+  const usage = usageRes.ok ? {
+    ok: true,
+    statusCode: usageRes.statusCode,
+    month: String(usageRes.data.month || ''),
+    totalTokens: Number(usageRes.data.totalTokens) || 0,
+    totalCalls: Number(usageRes.data.totalCalls) || 0,
+    estimatedCostUsd: Number(usageRes.data.estimatedCostUsd) || 0,
+    byProvider: usageRes.data.byProvider || {},
+    byTier: usageRes.data.byTier || {},
+    error: ''
+  } : {
+    ok: false,
+    statusCode: usageRes.statusCode,
+    month: '',
+    totalTokens: 0,
+    totalCalls: 0,
+    estimatedCostUsd: 0,
+    byProvider: {},
+    byTier: {},
+    error: scrub(usageRes.error)
+  };
+
+  const anyOk = health.ok || tasks.ok || usage.ok;
+  return {
+    ok: anyOk,
+    configured: true,
+    fetchedAt,
+    serverUrl: secrets.serverUrl,
+    config: pub,
+    health,
+    tasks,
+    usage,
+    error: anyOk ? '' : (health.error || tasks.error || usage.error || '无法连接云端队列服务')
+  };
+}
+
+module.exports = {
+  CONFIG_FILE,
+  MIN_REFRESH_SEC,
+  MAX_REFRESH_SEC,
+  DEFAULT_REFRESH_SEC,
+  configPathOf,
+  isEncryptionAvailable,
+  clampRefreshSec,
+  validateServerUrl,
+  scrubSecrets,
+  getPublicConfig,
+  getDecryptedSecrets,
+  saveConfig,
+  fetchCloudStatus
+};

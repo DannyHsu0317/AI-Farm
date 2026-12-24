@@ -1,0 +1,234 @@
+// 桌面端 Windows 执行器子进程管理器
+//
+// 安全与稳定性约束：
+//   1. 令牌仅经子进程环境变量 AI_FARM_EXECUTOR_TOKEN 注入，绝不写入命令行参数；
+//   2. 显式剔除父进程环境中的 AI_FARM_TOKEN / AI_FARM_MEMBER_TOKENS，保持最小权限；
+//   3. stdout / stderr 日志逐行脱敏（剔除令牌与 Bearer 凭据），仅保留最近 120 行；
+//   4. 防止重复启动重入；子进程异常退出标为 crashed 并提示，不自动重启；
+//   5. 应用退出或手动停止时先发 SIGTERM 优雅退出，超时再兜底终止。
+'use strict';
+
+const path = require('path');
+const { spawn } = require('child_process');
+const { scrubSecrets } = require('./cloud');
+
+const MAX_LOG_LINES = 120;
+const VALID_HANDLERS = new Set(['default', 'echo']);
+
+class ExecutorManager {
+  constructor() {
+    this.child = null;
+    this.state = 'idle'; // idle | starting | running | stopping | stopped | crashed
+    this.pid = null;
+    this.startedAt = null;
+    this.stoppedAt = null;
+    this.handlerMode = 'default';
+    this.serverUrl = '';
+    this.lastExitCode = null;
+    this.lastError = '';
+    this.logs = [];
+    this._stopRequested = false;
+    this._secrets = [];
+    this._onStatus = null;
+    this._stdoutBuf = '';
+    this._stderrBuf = '';
+    this._exitPromise = null;
+  }
+
+  _appendLog(stream, rawLine) {
+    const clean = scrubSecrets(String(rawLine || '').replace(/\r/g, ''), this._secrets).trim();
+    if (!clean) return;
+    this.logs.push({
+      ts: Date.now(),
+      stream: stream === 'stderr' ? 'stderr' : 'stdout',
+      text: clean.slice(0, 500)
+    });
+    if (this.logs.length > MAX_LOG_LINES) {
+      this.logs = this.logs.slice(-MAX_LOG_LINES);
+    }
+  }
+
+  _consumeChunk(stream, chunk) {
+    const text = chunk.toString('utf8');
+    if (stream === 'stderr') {
+      this._stderrBuf += text;
+      const parts = this._stderrBuf.split('\n');
+      this._stderrBuf = parts.pop() || '';
+      for (const line of parts) this._appendLog('stderr', line);
+    } else {
+      this._stdoutBuf += text;
+      const parts = this._stdoutBuf.split('\n');
+      this._stdoutBuf = parts.pop() || '';
+      for (const line of parts) this._appendLog('stdout', line);
+    }
+    this._emit();
+  }
+
+  _flushBuffers() {
+    if (this._stdoutBuf) {
+      this._appendLog('stdout', this._stdoutBuf);
+      this._stdoutBuf = '';
+    }
+    if (this._stderrBuf) {
+      this._appendLog('stderr', this._stderrBuf);
+      this._stderrBuf = '';
+    }
+  }
+
+  _emit() {
+    if (typeof this._onStatus === 'function') {
+      try { this._onStatus(this.getStatus()); } catch (e) { /* ignore */ }
+    }
+  }
+
+  getStatus() {
+    return {
+      state: this.state,
+      running: this.state === 'starting' || this.state === 'running',
+      pid: this.pid,
+      startedAt: this.startedAt,
+      stoppedAt: this.stoppedAt,
+      handlerMode: this.handlerMode,
+      serverUrl: this.serverUrl,
+      lastExitCode: this.lastExitCode,
+      lastError: scrubSecrets(this.lastError, this._secrets),
+      logs: this.logs.slice(-MAX_LOG_LINES)
+    };
+  }
+
+  start(options) {
+    const o = options || {};
+    if (this.state === 'starting' || this.state === 'running' || this.state === 'stopping') {
+      return { ok: false, error: '执行器已在运行中，请勿重复启动', status: this.getStatus() };
+    }
+    const serverUrl = String(o.serverUrl || '').trim();
+    const executorToken = String(o.executorToken || '').trim();
+    const handlerMode = VALID_HANDLERS.has(o.handlerMode) ? o.handlerMode : 'default';
+    if (!serverUrl) {
+      return { ok: false, error: '尚未配置云端服务器 URL', status: this.getStatus() };
+    }
+    if (!executorToken) {
+      return { ok: false, error: '尚未配置执行器令牌', status: this.getStatus() };
+    }
+    const appDir = String(o.appDir || '');
+    const entry = path.join(appDir, 'src', 'executor', 'index.js');
+
+    this._stopRequested = false;
+    this._onStatus = typeof o.onStatus === 'function' ? o.onStatus : null;
+    this._secrets = [executorToken, o.adminToken].filter(Boolean);
+    this._stdoutBuf = '';
+    this._stderrBuf = '';
+    this.logs = [];
+    this.state = 'starting';
+    this.handlerMode = handlerMode;
+    this.serverUrl = serverUrl;
+    this.startedAt = Date.now();
+    this.stoppedAt = null;
+    this.lastExitCode = null;
+    this.lastError = '';
+
+    const childEnv = Object.assign({}, process.env, o.extraEnv || {}, {
+      ELECTRON_RUN_AS_NODE: '1',
+      AI_FARM_SERVER_URL: serverUrl,
+      AI_FARM_EXECUTOR_TOKEN: executorToken,
+      AI_FARM_HANDLER: handlerMode
+    });
+    if (o.userDataDir) childEnv.AI_FARM_DATA_DIR = String(o.userDataDir);
+    delete childEnv.AI_FARM_TOKEN;
+    delete childEnv.AI_FARM_MEMBER_TOKENS;
+
+    let child;
+    try {
+      child = spawn(process.execPath, [entry], {
+        cwd: appDir || process.cwd(),
+        env: childEnv,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true
+      });
+    } catch (err) {
+      this.state = 'crashed';
+      this.lastError = '执行器启动失败：' + scrubSecrets((err && err.message) || err, this._secrets);
+      this._appendLog('stderr', this.lastError);
+      this._emit();
+      return { ok: false, error: this.lastError, status: this.getStatus() };
+    }
+
+    this.child = child;
+    this.pid = child.pid || null;
+    this.state = 'running';
+    this._appendLog('stdout', `已启动执行器子进程（handler=${handlerMode}, server=${serverUrl}）`);
+
+    if (child.stdout) child.stdout.on('data', chunk => this._consumeChunk('stdout', chunk));
+    if (child.stderr) child.stderr.on('data', chunk => this._consumeChunk('stderr', chunk));
+
+    this._exitPromise = new Promise(resolve => {
+      let settled = false;
+      const done = (code, signal, err) => {
+        if (settled) return;
+        settled = true;
+        this._flushBuffers();
+        this.child = null;
+        this.pid = null;
+        this.stoppedAt = Date.now();
+        this.lastExitCode = typeof code === 'number' ? code : null;
+        if (this._stopRequested) {
+          this.state = 'stopped';
+          this.lastError = '';
+          this._appendLog('stdout', '执行器已停止');
+        } else {
+          this.state = 'crashed';
+          const detail = err
+            ? scrubSecrets(err.message || String(err), this._secrets)
+            : `code=${code !== null && code !== undefined ? code : 'unknown'}${signal ? ', signal=' + signal : ''}`;
+          this.lastError = `执行器进程异常退出（${detail}），未自动重启，请检查日志后手动重启`;
+          this._appendLog('stderr', this.lastError);
+        }
+        this._emit();
+        resolve();
+      };
+      child.once('error', err => done(null, null, err));
+      child.once('exit', (code, signal) => done(code, signal, null));
+    });
+
+    this._emit();
+    return { ok: true, status: this.getStatus() };
+  }
+
+  async stop(timeoutMs) {
+    const waitMs = Math.max(500, Number(timeoutMs) || 5000);
+    if (!this.child) {
+      if (this.state === 'running' || this.state === 'starting') {
+        this.state = 'stopped';
+        this.stoppedAt = Date.now();
+      }
+      return { ok: true, status: this.getStatus() };
+    }
+    this._stopRequested = true;
+    this.state = 'stopping';
+    this._emit();
+    const target = this.child;
+    try { target.kill('SIGTERM'); } catch (e) { /* ignore */ }
+
+    const waitExit = this._exitPromise || Promise.resolve();
+    const timedOut = await Promise.race([
+      waitExit.then(() => false),
+      new Promise(resolve => {
+        const t = setTimeout(() => resolve(true), waitMs);
+        if (t.unref) t.unref();
+      })
+    ]);
+    if (timedOut && this.child === target) {
+      try { target.kill('SIGKILL'); } catch (e) { /* ignore */ }
+      await Promise.race([
+        waitExit,
+        new Promise(resolve => {
+          const t = setTimeout(resolve, 1000);
+          if (t.unref) t.unref();
+        })
+      ]);
+    }
+    return { ok: true, status: this.getStatus() };
+  }
+}
+
+module.exports = { ExecutorManager, MAX_LOG_LINES };

@@ -100,6 +100,14 @@ contextBridge.exposeInMainWorld('api', {
   tasksByWorkspace: payload => ipcRenderer.invoke('task:listByWorkspace', payload),
   taskAnnotate: payload => ipcRenderer.invoke('task:annotate', payload),
 
+  // 云端队列面板与执行器管理
+  cloudConfigGet: () => ipcRenderer.invoke('cloud:configGet'),
+  cloudConfigSave: patch => ipcRenderer.invoke('cloud:configSave', patch),
+  cloudStatus: () => ipcRenderer.invoke('cloud:status'),
+  cloudExecutorStatus: () => ipcRenderer.invoke('cloud:executorStatus'),
+  cloudExecutorStart: opts => ipcRenderer.invoke('cloud:executorStart', opts),
+  cloudExecutorStop: () => ipcRenderer.invoke('cloud:executorStop'),
+
   // 系统
   systemInfo: () => ipcRenderer.invoke('system:info'),
 
@@ -115,5 +123,6 @@ contextBridge.exposeInMainWorld('api', {
   // 事件订阅
   onFolded: cb => ipcRenderer.on('view:folded', (e, v) => cb(v)),
   onMemberUpdate: cb => ipcRenderer.on('member:update', (e, v) => cb(v)),
-  onProbeDone: cb => ipcRenderer.on('probe:done', (e, v) => cb(v))
+  onProbeDone: cb => ipcRenderer.on('probe:done', (e, v) => cb(v)),
+  onExecutorStatus: cb => ipcRenderer.on('executor:status', (e, v) => cb(v))
 });

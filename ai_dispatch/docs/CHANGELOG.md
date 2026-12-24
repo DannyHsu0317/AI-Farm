@@ -36,9 +36,11 @@
 - **端到端自测与分支保全**：新增 `tests/e2e.test.js`（`npm run test:e2e`）、`tests/executor.test.js`、`tests/ipc-contract.test.js`；原 `main` 上的 `2026-12-23` workflow-loop 暂存改动已恢复保全到独立分支 `feat/workflow-loop`。
 - **协作闭环（`feat/workflow-loop` rebase + PR #6 修复轮）**：新增 `src/core/workflow.js`（执行方式判定、交接上下文组装、受控工作区/模板通用护栏注入、阻塞与下一步推导）与持久化幂等台账 `dispatch-ledger.json`；`tasks.js` / `results.js` 增量兼容 `acceptance`、`execMode`、`returnReason`、`reviewCount`；`ipc.js` / `preload.js` 接入 `workflow:get`、`task:reopen` 及 `handoff:prompt` / `handoff:mark` / `member:dispatch` / `result:import` / `result:review` 闭环（明确桌面 IPC 为单操作者本机可信模型、`viewer` 仅用于本地 UI 工作区视图过滤而非安全鉴权；`review` 档位校验覆盖 prompt/mark/dispatch 三路、`data:load` 支持可选 `viewer` 过滤；三路交接/派发/回收统一 `assertHandoffDirSafe` 拒空值与越界；严格状态白名单与防重覆盖待审核、导入空内容/成员校验、台账损坏隔离 fail-closed 与 schema 校验、截断保留在途条目、关闭全部在途条目、`member:dispatch` await 后重读复核、`task:update` 禁直达已完成与在途改 owner 对齐 `task:transfer`）；同步 `pages.js` / `app.js` 入口与 `build.files`。
 
+- **云端队列面板与执行器启停（`feat/desktop-cloud-panel`）**：新增 `src/core/cloud.js`（`safeStorage` 加密存储管理员/执行器独立令牌，拒绝明文落盘、只读拉取 `/healthz` + `/api/tasks` + `/api/usage`、日志脱敏）与 `src/core/executor-manager.js`（执行器子进程启停、仅经环境变量注入令牌、防重入、崩溃标 `crashed` 不自动重启、退出优雅 `SIGTERM`）；`ipc.js` / `preload.js` / `main.js` 接入 6 个 `cloud:*` IPC 与 `before-quit` 停机钩子；新增侧栏「云端队列」页面与设置页「云端队列与执行器配置」卡片；`build.files` 纳入新模块。
+
 ### 测试与修复
 
-- 新增测试套件：`tests/server.test.js`、`tests/routing.test.js`（含 `/api/monitor/usage` 只读 HTTP 校验）、`tests/workspaces.test.js`、`tests/advanced.test.js`、`tests/executor.test.js`、`tests/ipc-contract.test.js`、`tests/e2e.test.js`、`tests/workflow.test.js`（已纳入 `npm test`，共 11 套 698 项）；PR #7 修复执行器空闲退出并补回归测试，修复 `task:update` 离开终态清除 `review` 与任务 ID 单调递增不复用；CDP `regression` 117 项、`responsive` 17 项全绿，`check_swift.js` 0 错误 0 警告。
+- 新增测试套件：`tests/server.test.js`、`tests/routing.test.js`（含 `/api/monitor/usage` 只读 HTTP 校验）、`tests/workspaces.test.js`、`tests/advanced.test.js`、`tests/executor.test.js`、`tests/ipc-contract.test.js`（含云端面板与执行器启停 8 项）、`tests/e2e.test.js`、`tests/workflow.test.js`（已纳入 `npm test`，共 11 套 706 项）；CDP `regression` 117 项、`responsive` 17 项全绿，`check_swift.js` 0 错误 0 警告。
 - 合并前修复：任务接口不再外泄租约令牌；令牌强度与占位符校验；损坏队列备份并拒绝启动；新增 release 端点与云端 `GET /api/usage`；cancel 限创建者/admin。
 - PR #1（cloud-ready）与 PR #2（build.files 白名单补齐 15 个模块 + 覆盖断言）已合并至 main（`c2ec29c`）；全量验证单元 485 + CDP 回归 117 + 响应式 17 全绿，桌面端覆盖安装并启动验证数据完整。
 - 完成独立安全审计；P0+P1 安全加固及两轮外部复核修复已完成（`fix/security-p0-p1`，单元 603 / CDP 回归 117 / 响应式 17 / Swift 静态 0 错误），待外部复核合并，合并前不部署 VPS。
