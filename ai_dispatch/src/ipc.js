@@ -2650,6 +2650,7 @@ ipc.handle('cloud:executorStart', (e, opts) => {
     ? o.handlerMode : secrets.handlerMode;
   const r = executorManager.start({
     appDir: ctx.appDir || appMain.ROOT,
+    resourcesPath: process.resourcesPath,
     userDataDir: ctx.userDataDir,
     serverUrl: secrets.serverUrl,
     executorToken: secrets.executorToken,

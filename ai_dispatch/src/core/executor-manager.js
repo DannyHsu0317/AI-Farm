@@ -8,12 +8,49 @@
 //   5. 应用退出或手动停止时先发 SIGTERM 优雅退出，超时再兜底终止。
 'use strict';
 
+const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const { scrubSecrets } = require('./cloud');
 
 const MAX_LOG_LINES = 120;
 const VALID_HANDLERS = new Set(['default', 'echo']);
+
+function isExistingDir(p) {
+  if (!p) return false;
+  try { return fs.statSync(p).isDirectory(); } catch (e) { return false; }
+}
+
+function isExistingFile(p) {
+  if (!p) return false;
+  try { return fs.statSync(p).isFile(); } catch (e) { return false; }
+}
+
+/**
+ * 解析执行器子进程的真实工作目录与入口脚本路径。
+ * 打包版中 appDir 为 resources/app.asar（文件而非目录），不能作为 spawn cwd；
+ * 优先使用 extraResources 解压到真实目录的 resources/executor-runtime。
+ */
+function resolveExecutorRuntime(opts) {
+  const o = opts || {};
+  const resourcesPath = o.resourcesPath !== undefined ? o.resourcesPath : process.resourcesPath;
+  const appDir = o.appDir ? String(o.appDir) : '';
+  const candidates = [];
+  if (resourcesPath) candidates.push(path.join(String(resourcesPath), 'executor-runtime'));
+  if (appDir) candidates.push(appDir);
+
+  for (const dir of candidates) {
+    const entry = path.join(dir, 'src', 'executor', 'index.js');
+    if (isExistingDir(dir) && isExistingFile(entry)) {
+      return { ok: true, cwd: dir, entry };
+    }
+  }
+  const checked = candidates.length ? candidates.join('、') : '（未提供）';
+  return {
+    ok: false,
+    error: `执行器运行目录不可用或入口文件缺失（已检查：${checked}）`
+  };
+}
 
 class ExecutorManager {
   constructor() {
@@ -84,7 +121,7 @@ class ExecutorManager {
   getStatus() {
     return {
       state: this.state,
-      running: this.state === 'starting' || this.state === 'running',
+      running: this.state === 'running',
       pid: this.pid,
       startedAt: this.startedAt,
       stoppedAt: this.stoppedAt,
@@ -111,7 +148,7 @@ class ExecutorManager {
       return { ok: false, error: '尚未配置执行器令牌', status: this.getStatus() };
     }
     const appDir = String(o.appDir || '');
-    const entry = path.join(appDir, 'src', 'executor', 'index.js');
+    const resourcesPath = o.resourcesPath !== undefined ? o.resourcesPath : process.resourcesPath;
 
     this._stopRequested = false;
     this._onStatus = typeof o.onStatus === 'function' ? o.onStatus : null;
@@ -127,6 +164,16 @@ class ExecutorManager {
     this.lastExitCode = null;
     this.lastError = '';
 
+    const runtime = resolveExecutorRuntime({ appDir, resourcesPath });
+    if (!runtime.ok) {
+      this.state = 'crashed';
+      this.stoppedAt = Date.now();
+      this.lastError = `${runtime.error}，未自动重启`;
+      this._appendLog('stderr', this.lastError);
+      this._emit();
+      return { ok: false, error: this.lastError, status: this.getStatus() };
+    }
+
     const childEnv = Object.assign({}, process.env, o.extraEnv || {}, {
       ELECTRON_RUN_AS_NODE: '1',
       AI_FARM_SERVER_URL: serverUrl,
@@ -139,14 +186,15 @@ class ExecutorManager {
 
     let child;
     try {
-      child = spawn(process.execPath, [entry], {
-        cwd: appDir || process.cwd(),
+      child = spawn(process.execPath, [runtime.entry], {
+        cwd: runtime.cwd,
         env: childEnv,
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true
       });
     } catch (err) {
       this.state = 'crashed';
+      this.stoppedAt = Date.now();
       this.lastError = '执行器启动失败：' + scrubSecrets((err && err.message) || err, this._secrets);
       this._appendLog('stderr', this.lastError);
       this._emit();
@@ -155,8 +203,7 @@ class ExecutorManager {
 
     this.child = child;
     this.pid = child.pid || null;
-    this.state = 'running';
-    this._appendLog('stdout', `已启动执行器子进程（handler=${handlerMode}, server=${serverUrl}）`);
+    this._appendLog('stdout', `正在启动执行器子进程（handler=${handlerMode}, server=${serverUrl}）`);
 
     if (child.stdout) child.stdout.on('data', chunk => this._consumeChunk('stdout', chunk));
     if (child.stderr) child.stderr.on('data', chunk => this._consumeChunk('stderr', chunk));
@@ -177,15 +224,28 @@ class ExecutorManager {
           this._appendLog('stdout', '执行器已停止');
         } else {
           this.state = 'crashed';
-          const detail = err
-            ? scrubSecrets(err.message || String(err), this._secrets)
-            : `code=${code !== null && code !== undefined ? code : 'unknown'}${signal ? ', signal=' + signal : ''}`;
+          let detail;
+          if (err) {
+            const msg = scrubSecrets(err.message || String(err), this._secrets);
+            detail = err.code === 'ENOENT'
+              ? `找不到可执行文件或工作目录无效：${msg}（cwd=${runtime.cwd}）`
+              : msg;
+          } else {
+            detail = `code=${code !== null && code !== undefined ? code : 'unknown'}${signal ? ', signal=' + signal : ''}`;
+          }
           this.lastError = `执行器进程异常退出（${detail}），未自动重启，请检查日志后手动重启`;
           this._appendLog('stderr', this.lastError);
         }
         this._emit();
         resolve();
       };
+      child.once('spawn', () => {
+        if (settled || this._stopRequested) return;
+        this.pid = child.pid || this.pid;
+        this.state = 'running';
+        this._appendLog('stdout', `执行器子进程已启动（pid=${this.pid || 'unknown'}）`);
+        this._emit();
+      });
       child.once('error', err => done(null, null, err));
       child.once('exit', (code, signal) => done(code, signal, null));
     });
@@ -231,4 +291,4 @@ class ExecutorManager {
   }
 }
 
-module.exports = { ExecutorManager, MAX_LOG_LINES };
+module.exports = { ExecutorManager, resolveExecutorRuntime, MAX_LOG_LINES };
