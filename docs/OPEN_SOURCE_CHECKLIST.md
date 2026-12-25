@@ -1,7 +1,7 @@
 # OPEN_SOURCE_CHECKLIST.md · 开源 / GitHub 交付检查清单
 
 > 适用范围：**AI-Farm 公开仓库**（v1.9.0 干净发行起步，当前 v1.10.0）。
-> 状态截至 2026-12-24：仓库已公开（`https://github.com/DannyHsu0317/AI-Farm`），`main` 为默认分支，PR #1–#9 已全部合并；协作方式为分支 + PR 复核合并。标注「待确认」的事项仍待项目所有者拍板。
+> 状态截至 2026-12-25：仓库已公开（`https://github.com/DannyHsu0317/AI-Farm`），`main` 为默认分支（`518c6bb`），PR #1–#14 已全部合并；协作方式为分支 + PR 复核合并。标注「待确认」的事项仍待项目所有者拍板。
 
 ## 1. 发行版本与仓库
 
@@ -22,8 +22,8 @@
 
 ## 3. 托管平台上的仓库设置（公开阶段）
 
-- [x] GitHub 仓库 `DannyHsu0317/AI-Farm` 已公开，`main` 为默认分支；PR #1–#9 均已通过分支 + PR 复核合并。
-- [ ] 检查 Actions 实际运行：`.github/workflows/desktop-ci.yml` 运行记录待确认；`.github/workflows/ios-build.yml` 云构建未首跑。
+- [x] GitHub 仓库 `DannyHsu0317/AI-Farm` 已公开，`main` 为默认分支；PR #1–#14 均已通过分支 + PR 复核合并。
+- [ ] 检查 Actions 实际运行：`.github/workflows/desktop-ci.yml` 运行记录待确认；`.github/workflows/ios-build.yml` 云构建未首跑（PR #12 的 iOS 改动仅通过 `check_swift.js` 静态检查，未云构建/真机验证）。
 - [ ] 为 `main` 配置分支保护（可选但推荐）；开启 secret scanning + push protection（当前状态待确认）。
 - [ ] GitHub Actions Secrets 仅在需要 iOS 签名时配置，名称见 `docs/handover/BUILD_GUIDE.md`；不得在仓库/日志中写真实值。
 
@@ -36,6 +36,7 @@
 - [ ] **Git 历史敏感串**：早期提交含真实内网 IP/路径（工作树已脱敏），重写历史或接受现状待项目所有者拍板；建议全历史跑 gitleaks 确认无真实令牌。
 - [ ] **可选公开内容复核**：`ai_dispatch/templates/` 为示例模板；如不希望继续随公开仓库分发可后续移除（不影响运行）。
 - [ ] **iOS 云构建/真机与真实模型调用**：需要项目所有者提供/配置签名 Secrets 与模型 API Key 后验证；当前为未验证状态。
+- [ ] **Electron 升级后打包安装验证（PR #14）**：依赖已升级至 Electron 44.13.3 / electron-builder ^26.18.0，升级后是否重新打包、覆盖安装与启动验证待确认。
 
 ## 5. 禁止事项
 

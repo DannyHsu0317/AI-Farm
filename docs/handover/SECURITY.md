@@ -9,7 +9,7 @@
 | --- | --- | --- |
 | 监控服务访问令牌 | `%APPDATA%\AI 调度台\monitor\config.json` 的 `token` 字段 | 48 位 hex，首次启动自动生成 |
 | 监控 TLS 证书/私钥 | `%APPDATA%\AI 调度台\monitor\certs\`（server.crt / server.key / server.cer） | 自签名，SAN 含本机地址 |
-| iOS 令牌 | iPhone Keychain（service `com.aifarm.monitor`） | Keychain 项，不落 plist |
+| iOS 令牌 | iPhone Keychain（service `com.aifarm.monitor`） | Keychain 项；旧版 UserDefaults/配置 JSON 中的明文令牌首次加载时迁移到 Keychain 并立即清除明文（PR #12） |
 | 模型 API Key | **不存在任何文件里**——配置只存环境变量名（`apiKeyEnv`/成员 `env`），运行时读 `process.env` | 环境变量 |
 | GitHub Actions 签名材料 | 仓库 Secrets（见 §六） | GitHub 加密存储 |
 
@@ -35,7 +35,7 @@ p12_base64.txt  profile_base64.txt
 .DS_Store  Thumbs.db
 ```
 
-再加一道人工防线：发布/公开前对 staged 文件 grep 真实令牌与 `BEGIN.*PRIVATE KEY`（本机已执行过，结果为空）。
+再加一道人工防线：提交/发布前对 staged 文件 grep 真实令牌与 `BEGIN.*PRIVATE KEY`（本机已执行过，结果为空）。
 
 ## 四、API 认证方式（监控服务）
 
@@ -51,15 +51,19 @@ p12_base64.txt  profile_base64.txt
 - 真正防线在服务端：监控服务只注册 GET 路由（其余方法 405）+ 文件预览白名单
   （仅项目 02_输出_可写 / 03_交接记录 / 04_待确认，realpath 校验拒绝穿越与符号链接逃逸）。
 - iOS 端不实现任何证书绕过；HTTPS 依赖系统信任的 server.cer。
+- PR #12（2026-12-24）：`Info.plist` 移除 `NSAllowsArbitraryLoads`，仅保留 `NSAllowsLocalNetworking`，应用默认强制 HTTPS/WSS；仅 localhost / `.local` / `::1` / RFC1918 / Tailscale CGNAT 主机在调试开关下允许 HTTP（`isLocalOrLanHost`）；`normalizeBaseURL` 拒绝空白/控制字符、userinfo、fragment；外部链接经 `validateExternalWebURL` 校验，必须 HTTPS 且拒绝回环/私网/链路本地/CGNAT/保留/元数据地址；应用非活跃时覆盖隐私遮罩，避免任务切换器快照泄露任务标题与用量。
 
 ## 六、Windows 权限校验
 
 - 文件写：`bridge.assertWritable` 只放行项目 `02_输出_可写`（以项目 baseDir 为基准解析，
   拒绝原件目录与 `..` 穿越；安装版场景以 baseDir 为基准——有专项测试）。
+- 多项目隔离（PR #10）：`project.assertProjectWritable` 拒绝归档项目的全部写操作（任务创建/更新/删除/拆解/转交/重试/重开/汇总/交接/派发/导入结果/审核/写文件等）；项目级 `disabledMembers` 在创建/改派/转交/派发/调度中心强制校验；运行态、成员统计、历史事件与 workflow 台账按当前项目隔离。
 - 任务状态机：`task:update / handoff:mark / member:dispatch` 服务端强制
   `canTransition` + `dependenciesReady`，非法补丁键被白名单丢弃。
 - 权限范围：`PERMISSION_SCOPE`（READ/ANALYZE/EXECUTE/APPROVE）由成员 permission 推导，
   `hasScope` 供服务端检查；模型调用、工具审批写审计日志（history + model-usage.json）。
+- 云端队列面板令牌（PR #9）：管理员/执行器令牌分开保存，经 Electron `safeStorage` 加密后写入 `userData/cloud-panel.json`（mode 0600）；`safeStorage` 不可用时拒绝明文落盘；令牌不出现在 IPC 返回值或日志中，执行器子进程仅经环境变量接收令牌。
+- 双模型赛马（PR #11）：`models:race` 仅允许最多 2 个候选并做工作区访问校验；赛马结果并排展示但系统绝不自动选胜，只有人工调用 `task:raceSelect` 才写入结果与台账；批注退回（`task:annotateReturn`）校验任务状态与归档只读。
 - 渲染层：`preload.js` 白名单桥，禁止 nodeIntegration 泄漏。
 
 ## 七、Tailscale 网络边界
@@ -90,7 +94,7 @@ p12_base64.txt  profile_base64.txt
 
 ---
 
-## 十、v1.9.0 安全更新与公开前状态（2026-12-22）
+## 十、v1.9.0 安全更新与公开后状态（2026-12-22 起，更新至 2026-12-25）
 
 ### 已执行的清理
 - `.gitignore` 已包含：`dist/ build/ out/ generated-images/ searched-images/ screenshots/ *.zip *.exe *.blockmap *.msi *.dmg *.ipa *.app`、`node_modules/`、`*.log`、`logs/**/*.log`、`data/ backups/ certs/`、`*.local`、`*.local.json`、`.env` / `.env.*`（允许 `.env.example`）、`*.p12 *.mobileprovision *.cer *.crt *.pem *.key *.pfx *.p8 *.jks *.keystore *.ppk id_rsa* *.token *.secret`、`p12_base64.txt`、`profile_base64.txt`、`*.miora`、`.workbuddy/`。
@@ -100,12 +104,18 @@ p12_base64.txt  profile_base64.txt
 - 密钥与证书仍只存在于 `%APPDATA%\AI 调度台(-开发)\monitor\` 等用户目录，不在仓库内；Provider 配置只保存环境变量名并通过 `validateProvider` 拒绝疑似密钥值；成员调用受月度/单次 Token 限制。
 - `scripts/ai-bootstrap.js` 不写入任何密钥值字段。
 
-### 仍需人工确认（公开前）
+### 仍需人工确认 / 已公开后的持续事项
 1. **README/署名/标识**：`ai_dispatch/package.json` 保留现有 `author` 与 `appId`（含原组织标识）字段，未擅自修改；是否中性化待所有者确认。
 2. **LICENSE、奶蛙素材 `assets/naiwa` 公开授权或替换**：均未确定，见 `docs/OPEN_SOURCE_CHECKLIST.md`。
 3. **真实密钥**：本机无任何模型 API Key / Apple Secrets；任何人不得把真实密钥填入仓库文件。
-4. **公开动作**：首次上传为 GitHub Private 仓库；未经所有者明确确认，不得把仓库设为 Public。
-5. **发行仓库与旧仓库隔离**：本发行仓库使用全新 Git 历史，只含脱敏后的 v1.9.0 初始提交；原始开发仓库（含旧历史）保留在独立目录，不得把旧历史推送到发行仓库。
+4. **公开状态**：仓库已公开于 GitHub（`DannyHsu0317/AI-Farm`）；未经所有者明确确认，不得更改仓库可见性、不得泄露运行凭据或内部资料。
+5. **发行仓库与旧仓库隔离**：本发行仓库使用全新 Git 历史，从脱敏后的 v1.9.0 初始提交起步；原始开发仓库（含旧历史）保留在独立目录，不得把旧历史推送到发行仓库。
+
+### PR #10–#14 安全相关增量（2026-12-24）
+- **PR #10 多项目隔离**：归档项目只读（`assertProjectWritable`）；项目级 `disabledMembers` 在创建/改派/转交/派发/调度中心强制校验；历史事件与 workflow 台账按当前项目隔离。
+- **PR #11 赛马与批注**：`models:race` 候选上限 2 个并校验工作区访问；系统不自动选胜，须人工 `task:raceSelect` 写入；批注退回校验任务状态与归档只读。
+- **PR #12 iOS 安全**：移除 `NSAllowsArbitraryLoads`（仅保留 `NSAllowsLocalNetworking`）、旧明文令牌迁移 Keychain 并清除 UserDefaults、限制调试 HTTP 仅本地/局域网/`100.64.0.0/10` 主机、外部链接 HTTPS/私网拦截（`validateExternalWebURL`）、后台隐私遮罩。
+- **PR #14 依赖**：`electron` 44.13.3、`electron-builder` ^26.18.0；升级后打包/安装验证待确认。
 
 ## 十一、已知边界说明
 

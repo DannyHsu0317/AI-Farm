@@ -3,7 +3,7 @@
 ## 1. 准备环境（Windows）
 
 - Windows 10/11
-- Node.js ≥ 18（推荐 20 LTS / 22；`node -v` 检查）
+- Node.js ≥ 22.12（Electron 44 依赖要求；推荐 22 LTS 或更新；`node -v` 检查）
 - npm（随 Node 安装）
 - Git（可选，用于版本管理）
 - 运行监控服务测试时需要 OpenSSL（Git for Windows 自带 `usr\bin\openssl.exe`）
@@ -59,7 +59,7 @@ node tests/regression.test.js
 node tests/responsive.test.js
 ```
 
-基线：core 182、monitor 131、regression 117、responsive 17；`node ios/tools/check_swift.js` 0 错误。
+基线（2026-12-25 实测）：`npm test` 11 套 722 项（core 231、monitor 152 等）、`node ios/tools/check_swift.js` 0 错误 0 警告。CDP regression / responsive 上次实测 117 / 17（PR #10/#11 新增回归用例后待重跑，需先 `npm install`）。
 
 ## 7. 打包 Windows 安装包（可选）
 
@@ -79,7 +79,7 @@ iOS 端只读，用于手机查看农场状态。本机没有 macOS 时走 GitHu
 - 令牌查看：`node src/monitor/server.js --print-token`
 - 打印 iOS 工程与静态检查：`node ios/tools/gen-xcodeproj.js`、`node ios/tools/check_swift.js`
 
-注意：iOS 云构建尚未首次运行、真机安装未验证；详见 `docs/handover/KNOWN_ISSUES.md`。
+注意：iOS 云构建尚未首次运行、真机安装未验证（PR #12 的 ATS/Keychain/隐私遮罩改动仅通过 Swift 静态检查）；详见 `docs/handover/KNOWN_ISSUES.md`。
 
 ## 9. 常见问题
 

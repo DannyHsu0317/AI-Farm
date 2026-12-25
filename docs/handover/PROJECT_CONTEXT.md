@@ -1,6 +1,6 @@
 # PROJECT_CONTEXT · AI Farm 项目背景
 
-> 交接文件 · 更新于 2026-12-22（v1.9.0）· 依据实际代码核实
+> 交接文件 · 更新于 2026-12-25（v1.10.0，`main` @ `518c6bb`）· 依据实际代码核实
 > 仓库根：`AI-Farm`；Windows 子项目 `ai_dispatch/`；iOS 子项目 `ios/AIFarmMonitor/`
 
 ## 一、项目目标
@@ -14,7 +14,8 @@
 
 ## 二、当前版本与发展历程
 
-- **v1.9.0**（2026-12-22）：动态 Agent + 自定义模型服务商 + 智能调度中心 + 平台适配器目录 + AI 自主安装脚本 + 隐私脱敏 + 开源交付文档；本地已提交，未推送 GitHub。
+- **v1.10.0**（2026-12-24，基于 v1.9.0）：云端任务队列（按成员令牌鉴权、多工作区隔离、租约、用量聚合）、三档模型路由、Windows 轮询执行器、协作闭环 workflow-loop、云端队列面板与执行器启停管理（PR #9）、项目文件夹切换器与多项目隔离/归档只读（PR #10）、双模型赛马与段落批注桌面 UI（PR #11）、iOS ATS/Keychain/隐私遮罩/URL 校验加固（PR #12）、Electron 44.13.3 / electron-builder ^26.18.0 升级（PR #14）；仓库已公开于 GitHub，PR #1–#14 均已合并。
+- **v1.9.0**（2026-12-22）：动态 Agent + 自定义模型服务商 + 智能调度中心 + 平台适配器目录 + AI 自主安装脚本 + 隐私脱敏 + 开源交付文档；已作为公开仓库的干净发行起点（全新 Git 历史）。
 - v1.8.0：统一 Agent Adapter、六个成员工作台、模型服务层、`/api/v1/monitor/*` 版本化 API、任务取消/依赖。
 - v1.7.0：只读监控服务 + iOS 工程骨架 + 证书/自启脚本。
 - v1.6.0：新增第 6 名成员 Meta Muse、分配规则、工作台折叠窗。
@@ -39,18 +40,18 @@
 
 | 层 | 技术 |
 | --- | --- |
-| Windows 桌面端 | Electron 28.3.3 + 原生 JavaScript/CSS（CommonJS），运行期零第三方依赖 |
+| Windows 桌面端 | Electron 44.13.3 + 原生 JavaScript/CSS（CommonJS），运行期零第三方依赖 |
 | 监控后台 | Node 内置模块 + 手写 RFC6455 WebSocket 子集 |
 | iOS | Swift 5 + SwiftUI（iOS 16+），零第三方依赖 |
 | 测试 | 纯 Node 断言 + CDP 连接真实 Electron 实例 |
-| 构建 | electron-builder 24（NSIS + 便携版）；iOS 用 GitHub Actions（macos-14 + Xcode） |
+| 构建 | electron-builder ^26.18.0（NSIS + 便携版）；iOS 用 GitHub Actions（macos-14 + Xcode） |
 
 ## 六、开发/运行环境
 
-- Node.js 22.x、npm 10.x；Windows 10/11；监控测试需 OpenSSL（Git 自带）。
+- Node.js ≥ 22.12（Electron 44 依赖要求）、npm；Windows 10/11；监控测试需 OpenSSL（Git 自带）。
 - 安装版用户数据：`%APPDATA%\AI 调度台\`；开发版：`%APPDATA%\AI 调度台-开发\`；均不在仓库内。
-- 用户数据文件：`data/members.json`、`data/projects.json`、`data/history.json`、`data/mcp.json`、`data/model-usage.json`、`models.json`、`scheduler.json`、`scheduling-plan.md`、`platforms.json`（可选用户扩展）、`logs/`、`monitor/`、`projects/`、`backups/`。
-- 本机无 macOS/Xcode；本轮未重新打包安装版。
+- 用户数据文件：`data/members.json`、`data/projects.json`、`data/history.json`、`data/mcp.json`、`data/model-usage.json`、`models.json`、`scheduler.json`、`scheduling-plan.md`、`platforms.json`（可选用户扩展）、`dispatch-ledger.json`、`cloud-panel.json`（safeStorage 加密令牌）、`logs/`、`monitor/`、`projects/`、`backups/`。
+- 本机无 macOS/Xcode；桌面端 2026-12-24 曾打包安装 1.10.0（PR #9 后）；PR #14 升级 Electron 44.13.3 / electron-builder ^26.18.0 后未重新打包安装（待确认）。
 
 ## 七、核心设计原则（新 AI 必须遵守）
 
@@ -63,6 +64,6 @@
 7. 高风险操作需授权 + 审计；服务端强制校验（状态机、分配规则、Token 限额、Provider 校验）。
 8. 平台接入按实际开放接口实现，不虚构自动控制能力。
 
-## 八、公开前待确认
+## 八、待确认事项（仓库已公开）
 
-LICENSE、奶蛙素材授权、署名/`appId`、Git 历史重写、backup/legacy 去留、GitHub 仓库与可见性——详见 `docs/OPEN_SOURCE_CHECKLIST.md`。
+LICENSE、奶蛙素材授权、署名/`appId`、Git 历史重写、backup/legacy 去留、Electron 44 升级后重新打包安装验证、iOS 云构建首跑与真机——详见 `docs/OPEN_SOURCE_CHECKLIST.md` 与 `KNOWN_ISSUES.md`。
