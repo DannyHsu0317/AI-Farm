@@ -59,7 +59,7 @@ node tests/regression.test.js
 node tests/responsive.test.js
 ```
 
-基线（2026-12-25 实测）：`npm test` 11 套 722 项（core 231、monitor 152 等）、`node ios/tools/check_swift.js` 0 错误 0 警告。CDP regression / responsive 上次实测 117 / 17（PR #10/#11 新增回归用例后待重跑，需先 `npm install`）。
+基线（2026-12-25 实测）：`npm test` 11 套 725 项（core 231、monitor 152、ipc-contract 67 等）、`node ios/tools/check_swift.js` 0 错误 0 警告；CDP regression 122 项、responsive 17 项（需先 `npm install` 并启动开发实例）。
 
 ## 7. 打包 Windows 安装包（可选）
 

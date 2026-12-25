@@ -30,12 +30,12 @@
                                                      └─ 用户数据：%APPDATA%\AI 调度台(-开发)\
 ```
 
-## 3. 当前进度（v1.10.0，2026-12-25，main @ 518c6bb）
+## 3. 当前进度（v1.10.0，2026-12-25，main @ ae7b9a5）
 
-- 已实现并合并：动态 Agent 与自定义模型服务商；规则化智能调度中心；平台适配器目录；`ai-bootstrap.js`；云端任务队列（按成员令牌、多工作区、租约/释放、用量聚合）；Windows 轮询执行器（API 通道，含 PR #7 空闲存活修复）；三档模型路由；多成员隔离与通用任务模板；任务独立工作目录、双模型赛马与逐段批注的桌面 UI 及人工选定/审回流（PR #11）；协作闭环 workflow-loop（PR #6）；桌面端 1.10.0 已打包安装，含云端队列面板与执行器启停管理（PR #9）；多项目文件夹切换器、项目级数据隔离、项目级成员停用与归档只读（PR #10）；iOS 安全加固（移除任意加载、仅保留本地网络例外，旧明文令牌迁移 Keychain，后台隐私遮罩，外部链接校验，PR #12）；依赖升级 Electron 44.13.3 / electron-builder ^26.18.0（PR #14）。
+- 已实现并合并：动态 Agent 与自定义模型服务商；规则化智能调度中心；平台适配器目录；`ai-bootstrap.js`；云端任务队列（按成员令牌、多工作区、租约/释放、用量聚合）；Windows 轮询执行器（API 通道，含 PR #7 空闲存活修复；打包版运行时解压到 `resources/executor-runtime`、等待 `spawn` 事件后才报运行中，PR #16）；三档模型路由；多成员隔离与通用任务模板；任务独立工作目录、双模型赛马与逐段批注的桌面 UI 及人工选定/审回流（PR #11）；协作闭环 workflow-loop（PR #6）；桌面端 1.10.0 已重新打包、覆盖安装并启动验证，含云端队列面板与执行器启停管理（PR #9）；多项目文件夹切换器、项目级数据隔离、项目级成员停用与归档只读（PR #10）；iOS 安全加固（移除任意加载、仅保留本地网络例外，旧明文令牌迁移 Keychain，后台隐私遮罩，外部链接校验，PR #12）；依赖升级 Electron 44.13.3 / electron-builder ^26.18.0（PR #14，已重新打包、覆盖安装并启动验证）。
 - 部署与脚本：云端队列服务已部署（`deploy/deploy.sh`，systemd + Caddy，Bearer 令牌鉴权）；`deploy/proxy.sh` 为可选网络代理安装脚本；具体服务器地址、令牌与凭据不写入文档。
-- 测试基线：单元 11 套 722（2026-12-25 实测）；`check_swift.js` 0 错误 0 警告（2026-12-25 实测）；CDP regression 117 / responsive 17（上次实测 2026-12-24，PR #10/#11 新增回归用例后待重跑）；`api_contract_check.js` 44 项待重跑。
-- 已合并：PR #1–#14 全部合并（含 P0+P1 安全加固与模板通用化 PR #4、安装访谈 profile 与本地专属模板 PR #5、协作闭环 workflow-loop PR #6、执行器空闲退出修复 PR #7、backlog 修复 PR #8、桌面端云端队列面板与执行器启停管理 PR #9、项目文件夹切换器 PR #10、双模型赛马与段落批注 UI PR #11、iOS 监控优化 PR #12、Electron 依赖升级 PR #14）；协作方式为分支 + PR 复核合并。待办/待确认：Electron 升级后重新打包安装验证、Git 历史处理决策、iOS 真机与云构建首跑。
+- 测试基线：单元 11 套 725（2026-12-25 实测，`ipc-contract` 67）；`check_swift.js` 0 错误 0 警告（2026-12-25 实测）；CDP regression 122 / responsive 17（2026-12-25 实测通过）；`api_contract_check.js` 44 项本轮未重跑（待确认）。
+- 已合并：PR #1–#16 全部合并（含 P0+P1 安全加固与模板通用化 PR #4、安装访谈 profile 与本地专属模板 PR #5、协作闭环 workflow-loop PR #6、执行器空闲退出修复 PR #7、backlog 修复 PR #8、桌面端云端队列面板与执行器启停管理 PR #9、项目文件夹切换器 PR #10、双模型赛马与段落批注 UI PR #11、iOS 监控优化 PR #12、Electron 依赖升级 PR #14、文档状态同步 PR #15、打包版执行器运行时解压与 spawn 时机修复 PR #16）；协作方式为分支 + PR 复核合并。待办/待确认：Git 历史处理决策、iOS 真机与云构建首跑、`api_contract_check.js` 重跑、真实模型 Key 验证。
 - 部分实现 / 受外部条件阻塞：模型真实调用（无 API Key）、执行器 GUI 通道未接线、iOS 真机编译签名。
 - 未实现：WorkBuddy 桌面窗口/截图/脚本执行、APNs 推送；不要伪造这些状态。
 
@@ -54,11 +54,11 @@
 
 ```powershell
 cd ai_dispatch
-npm test                                      # 11 套单元测试共 722 项
+npm test                                      # 11 套单元测试共 725 项
 $env:OPENSSL_BIN="<PortableGit>\usr\bin\openssl.exe"; node tests/monitor.test.js   # 152 项
 npm start -- --remote-debugging-port=19230    # 启动开发实例（另开终端；需先 npm install）
-node tests/regression.test.js                 # 上次实测 117 项，CDP 19230；PR #10/#11 新增用例后待重跑
-node tests/responsive.test.js                 # 上次实测 17 项，CDP 19230；待重跑
+node tests/regression.test.js                 # 122 项（2026-12-25 实测），CDP 19230
+node tests/responsive.test.js                 # 17 项（2026-12-25 实测），CDP 19230
 cd ..; node ios/tools/check_swift.js          # Swift 静态自检
 node ios/tools/gen-xcodeproj.js               # 增删 Swift 文件后必须重跑
 node ai_dispatch/scripts/ai-bootstrap.js check
@@ -71,7 +71,7 @@ node ai_dispatch/scripts/ai-bootstrap.js check
 ## 6. 历史决策、已知问题与未完成项
 
 - 重要决策见 `docs/handover/DECISIONS.md`（Windows 执行中心、iOS 只读、Tailscale、统一 Adapter、Provider 解耦、数据在仓库外、手动交接优先、不伪造能力、多项目隔离与归档只读、双模型赛马仅人工选定、iOS 默认强制 HTTPS）。
-- 已知问题见 `docs/handover/KNOWN_ISSUES.md`；未完成项包括：iOS 云构建首跑与真机验证（含 PR #12 改动）、Electron 升级后打包安装验证、真实模型 API 调用验证、Native Bridge 高危能力、APNs、Git 历史脱敏/重写决定、LICENSE 与素材授权。
+- 已知问题见 `docs/handover/KNOWN_ISSUES.md`；未完成项包括：iOS 云构建首跑与真机验证（含 PR #12 改动）、`api_contract_check.js` 重跑、真实模型 API 调用验证、Native Bridge 高危能力、APNs、Git 历史脱敏/重写决定、LICENSE 与素材授权、`v1.10.0` 标签确认。
 - 历史敏感项：早期 Git 提交含真实内网 IP/路径（当前工作树已脱敏），是否重写历史待所有者拍板；仓库已公开，安全审计报告与漏洞细节不入仓，修复提交只写泛称。
 
 ## 7. 每次开发结束后的必做动作

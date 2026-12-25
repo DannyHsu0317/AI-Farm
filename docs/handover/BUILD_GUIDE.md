@@ -25,12 +25,12 @@ npm start            # 开发版运行（用户数据目录 = %APPDATA%\AI 调�
 # 启动带调试端口的实例（集成/视觉测试需要）
 npm start -- --remote-debugging-port=19230
 
-# 全量测试（另一个终端；npm test 共 11 套 722 项）
+# 全量测试（另一个终端；npm test 共 11 套 725 项）
 node tests/core.test.js          # 231 项，无需应用
-node tests/regression.test.js    # 上次实测 117 项，需 CDP 19230；PR #10/#11 新增用例后待重跑
-node tests/responsive.test.js    # 上次实测 17 项，需 CDP 19230；待重跑
+node tests/regression.test.js    # 122 项（2026-12-25 实测），需 CDP 19230
+node tests/responsive.test.js    # 17 项（2026-12-25 实测），需 CDP 19230
 node tests/monitor.test.js       # 152 项，无需应用（临时目录夹具）
-node ../ios/tools/api_contract_check.js   # 44 项，用真实用户数据（%APPDATA%\AI 调度台）；本轮未重跑
+node ../ios/tools/api_contract_check.js   # 44 项，用真实用户数据（%APPDATA%\AI 调度台）；本轮未重跑，待确认
 ```
 
 - CDP 端口固定 19230（`tests/cdp.js`）。集成测试会创建/删除临时任务，属预期。
@@ -57,7 +57,7 @@ npx electron-builder --win        # 产出 ../dist/：NSIS 安装包 + 便携版
 ```
 
 - 产物命名 `AI 调度台-<版本>-x64.exe`；版本号在 `package.json`（改后同步 package-lock）。
-- `extraResources` 会把 `src/core` + `src/monitor` 复制为 `resources/monitor-src/`（安装版独立跑监控用）。
+- `extraResources` 会把 `src/core` + `src/monitor` 复制为 `resources/monitor-src/`（安装版独立跑监控用）；另将 `src/executor`、`src/core`、`src/paths.js`、`config/models.default.json` 解压为 `resources/executor-runtime/` 供打包版执行器启动（PR #16）。
 - 安装（静默）：`"dist\AI 调度台-x.y.z-x64.exe" /S /D=<安装目录>`
   - 升级前必须退出旧实例（含托盘）；否则 exe/asar 被锁，安装器会跳过覆盖（asar 版本不变是判断依据）。
   - 若报"卸载旧文件失败:2"，先跑 `Uninstall AI 调度台.exe /S /currentuser` 清理再装。
@@ -120,7 +120,7 @@ GitHub Secrets（只列名称，值自行配置，绝不入库/入文档/入聊�
 | npm install 慢/失败 | 国内镜像或代理；electron 二进制走 Electron 镜像 |
 | electron-builder 报图标错误 | `afterPack.js` 注入图标；确认 `icon.ico` 存在 |
 | 安装包升级后 asar 版本没变 | 旧实例未退出锁文件——先杀进程再装（详见 DELIVERY.md §六） |
-| 测试基线数字下降 | 立即停止改动，定位回归；当前基线：`npm test` 11 套 722（core 231 / monitor 152 / server 109 / routing 20 / workspaces 40 / advanced 10 / executor 21 / ipc-contract 64 / e2e 8 / onboarding 27 / workflow 40）；regression 117 / responsive 17（上次实测，待重跑）；契约 44（需监控服务，待重跑） |
+| 测试基线数字下降 | 立即停止改动，定位回归；当前基线：`npm test` 11 套 725（core 231 / monitor 152 / server 109 / routing 20 / workspaces 40 / advanced 10 / executor 21 / ipc-contract 67 / e2e 8 / onboarding 27 / workflow 40）；regression 122 / responsive 17（2026-12-25 实测）；契约 44（需监控服务，本轮未重跑，待确认） |
 
 ---
 
@@ -128,11 +128,11 @@ GitHub Secrets（只列名称，值自行配置，绝不入库/入文档/入聊�
 
 ```powershell
 cd ai_dispatch
-npm test                              # 11 套 722 项（core/monitor/server/routing/workspaces/advanced/executor/ipc-contract/e2e/onboarding/workflow）
+npm test                              # 11 套 725 项（core/monitor/server/routing/workspaces/advanced/executor/ipc-contract/e2e/onboarding/workflow）
 npm run test:core                     # 231 项
 npm run test:monitor                  # 需 OPENSSL_BIN（152 项）
-npm run test:regression               # 需 CDP 19230 开发实例（上次实测 117 项，待重跑）
-npm run test:responsive               # 需 CDP 19230 开发实例（上次实测 17 项，待重跑）
+npm run test:regression               # 需 CDP 19230 开发实例（122 项，2026-12-25 实测）
+npm run test:responsive               # 需 CDP 19230 开发实例（17 项，2026-12-25 实测）
 npm run swift                          # ios/tools/check_swift.js（0 错误 0 警告）
 npm run gen:xcodeproj                  # 重建 iOS pbxproj
 npm run bootstrap:check                # scripts/ai-bootstrap.js check
@@ -144,6 +144,6 @@ npm run dist                           # 同上
 ```
 
 - GitHub Actions：`.github/workflows/desktop-ci.yml`（windows-latest：跑全部 Node 测试 / Swift 静态检查；`workflow_dispatch` 时 `npm run dist` 并上传产物）与 `.github/workflows/ios-build.yml`（macOS，iOS 构建；尚未首跑）。
-- 2026-12-25 状态：PR #14 已将依赖升级至 Electron 44.13.3 / electron-builder ^26.18.0；升级后尚未重新执行 `npm run dist` / 覆盖安装验证（待确认）；安装前先退出旧实例。
+- 2026-12-25 状态：PR #14 将依赖升级至 Electron 44.13.3 / electron-builder ^26.18.0 后，已重新执行 `npm run dist`、覆盖安装并启动验证通过；打包版执行器启动 `spawn ENOENT` 问题由 PR #16 修复（运行时解压到 `resources/executor-runtime/`，`spawn` 事件后才置 running）；安装前先退出旧实例。
 - 集成测试会生成临时的 `项目结果汇总_*.md` 到开发数据目录的项目输出文件夹，属测试产物。
-- 2026-12-25 实测：`npm test` 11 套 722 通过 / 0 失败；`check_swift.js` 0 错误 0 警告；CDP regression / responsive 与 `api_contract_check.js` 本轮未重跑（`node_modules` 未安装 / 未启动监控服务）。
+- 2026-12-25 实测：`npm test` 11 套 725 通过 / 0 失败（`ipc-contract` 67）；`check_swift.js` 0 错误 0 警告；CDP regression 122 项 / responsive 17 项实测通过；`api_contract_check.js` 44 项本轮未重跑（未启动监控服务，待确认）。

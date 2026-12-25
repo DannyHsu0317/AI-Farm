@@ -279,3 +279,22 @@ docs/18 存在一处与实际配置不符的描述）。
 - **文档状态同步（仅修改 `.md` 文档）**：按当前事实更新 PR #10（项目文件夹切换器/多项目隔离/归档只读/项目级成员停用）、PR #11（双模型赛马 UI 与人工选胜、段落批注与退回）、PR #12（iOS ATS 收紧、旧令牌迁移 Keychain、后台隐私遮罩、外部 URL 校验）、PR #14（Electron 44.13.3 / electron-builder ^26.18.0，重打包安装待确认）；PR 范围更新为 #1–#14；部署/代理描述改为通用说法，不记录服务器地址与凭据。
 - **涉及文档**：`README.md`、`AGENTS.md`、`docs/handover/{HANDOVER,KNOWN_ISSUES,DEVELOPMENT_LOG,ARCHITECTURE,BUILD_GUIDE,NEXT_AI_PROMPT,PROJECT_CONTEXT,SECURITY,DECISIONS}.md`、`ai_dispatch/docs/CHANGELOG.md`、`ai_dispatch/tests/README.md`、`docs/{OPEN_SOURCE_CHECKLIST,GIT_WORKFLOW,COLLEAGUE_GUIDE}.md`、`QUICKSTART.md`、`INSTALL_AI.md`、`ios/AIFarmMonitor/{README,CI}.md`。
 - **验证**：`npm test` 11 套 722 通过 / 0 失败；`node ios/tools/check_swift.js` 0 错误 0 警告；CDP regression/responsive 与 `api_contract_check.js` 本轮未重跑（依赖未安装/未启动服务），实测数字待确认；`git diff --name-only` 仅 `.md` 文件；未改动代码、依赖或版本号。
+
+## PR #15 文档状态同步（2026-12-25，`308e644` 合并，仅改 `.md`）
+
+- 仅修改 `.md` 文档：补记 PR #10 项目文件夹切换器/多项目隔离、PR #11 双模型赛马与段落批注 UI、PR #12 iOS 安全优化、PR #14 Electron 依赖升级；PR 范围更新为 #1–#14，部署/代理描述改为通用说法（不记录服务器地址与凭据）。
+
+## PR #16 打包版执行器运行时解压与 spawn 时机修复（2026-12-25，`e320723`，`ae7b9a5` 合并）
+
+- **问题**：打包版 Electron 的 `appDir` 指向 `app.asar` 文件，不能作为执行器子进程 `spawn` 的 `cwd`，执行器源码也未解压到真实目录，启动打包版执行器报 `spawn ENOENT`；且原实现在 `spawn()` 调用后立即置 `running`，未等待子进程真实启动。
+- **`ai_dispatch/package.json`**：`build.extraResources` 新增将 `src/executor`、`src/core`、`src/paths.js`、`config/models.default.json` 解压为 `resources/executor-runtime/…`（`executor-runtime/src/executor`、`executor-runtime/src/core`、`executor-runtime/src/paths.js`、`executor-runtime/config/models.default.json`）。
+- **`ai_dispatch/src/core/executor-manager.js`**：新增并导出 `resolveExecutorRuntime()`，优先使用 `resourcesPath/executor-runtime`，开发版回退 `appDir`，启动前校验运行目录与 `src/executor/index.js` 存在；`spawn` 使用解析后的真实目录与入口；仅在子进程触发 `spawn` 事件后才置 `state='running'` 并记录启动日志（`pid`）；ENOENT 等错误信息包含 `cwd` 并直接标 `crashed`、不自动重启；`getStatus().running` 仅在 `state === 'running'` 时为 true。
+- **`ai_dispatch/src/ipc.js`**：向执行器管理器传入 `resourcesPath`。
+- **测试**：`ai_dispatch/tests/ipc-contract.test.js` 新增 3 项断言（`extraResources` 解压项目、打包版运行时解析、`spawn` 触发后才报告 running），`ipc-contract` 64→67；`npm test` 11 套 725 通过 / 0 失败。
+
+## docs/status-correction-2026-12-25（2026-12-25，基于 `ae7b9a5`，仅改 `.md`）
+
+- **文档状态修正（仅修改 `.md` 文档）**：同步 2026-12-25 实测事实与 PR #16 修复——CDP regression 122 项 / responsive 17 项已实测通过；单元测试 725 项（`ipc-contract` 64→67）；Electron 44.13.3 / electron-builder ^26.18.0 升级后已重新打包、覆盖安装并启动验证通过；打包版执行器 `spawn ENOENT` 已由 PR #16 修复（`extraResources` 解压 `resources/executor-runtime`、`spawn` 事件后才报 running）；PR 范围更新为 #1–#16，`main` 最新提交 `ae7b9a5`。
+- **涉及文档**：`README.md`、`AGENTS.md`、`QUICKSTART.md`、`docs/OPEN_SOURCE_CHECKLIST.md`、`docs/handover/{HANDOVER,KNOWN_ISSUES,DEVELOPMENT_LOG,ARCHITECTURE,BUILD_GUIDE,NEXT_AI_PROMPT,PROJECT_CONTEXT,DECISIONS,SECURITY}.md`、`ai_dispatch/docs/CHANGELOG.md`、`ai_dispatch/tests/README.md`。
+- **保留待确认**：`api_contract_check.js` 44 项本轮未重跑；iOS 云构建未首跑/真机未验证；GitHub Actions 实际运行记录待核对；`v1.10.0` 标签待确认；LICENSE、奶蛙素材授权、署名/`appId`、Git 历史处理待所有者决定。
+- **验证**：`npm test` 11 套 725 通过 / 0 失败；`node ios/tools/check_swift.js` 0 错误 0 警告；CDP regression 122 / responsive 17 按 2026-12-25 实测记录同步；`git diff --name-only` 仅 `.md` 文件；未改动代码、依赖或版本号。

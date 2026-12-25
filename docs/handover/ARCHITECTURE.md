@@ -1,6 +1,6 @@
 # ARCHITECTURE · 架构说明
 
-> 交接文件 · 与仓库实际代码核对（2026-12-25，`main` @ `518c6bb`，含 PR #10–#14 增量）
+> 交接文件 · 与仓库实际代码核对（2026-12-25，`main` @ `ae7b9a5`，含 PR #10–#16 增量）
 
 ## 一、整体架构
 
@@ -51,7 +51,7 @@ flowchart LR
 | `src/core/workspaces.js` / `templates.js` | 多成员工作区隔离、通用任务模板与冻结护栏 `GUARDRAIL_RULES` |
 | `src/core/workflow.js` | 协作闭环：执行方式判定、交接上下文、派发台账 `dispatch-ledger.json`（按项目隔离） |
 | `src/core/task-workdir.js` / `race.js` / `annotations.js` | 单任务独立工作目录、双模型赛马并排对比（不自动选胜）、逐段批注拆分与修订提示词 |
-| `src/core/cloud.js` / `executor-manager.js` | 云端队列只读面板（令牌经 safeStorage 加密写入 userData/cloud-panel.json）与执行器子进程启停管理 |
+| `src/core/cloud.js` / `executor-manager.js` | 云端队列只读面板（令牌经 safeStorage 加密写入 userData/cloud-panel.json）与执行器子进程启停管理；PR #16 起 `resolveExecutorRuntime` 在打包版优先使用 `resources/executor-runtime`，校验运行目录与入口，`spawn` 事件后才置 `running`，失败标 `crashed` 不假报运行中 |
 | `src/core/bridge.js` | Native Bridge：文件读写（assertWritable 白名单）/目录列举/启动客户端/systemInfo/客户端探测 |
 | `src/core/mcp.js` | MCP 能力登记 |
 | `src/core/ai.js` | 成员 CLI 派发封装（dispatchViaCli） |
@@ -177,10 +177,12 @@ launchClient（启动成员客户端）、systemInfo（系统/Node/Electron 信�
 - 渲染层：成员页新增/编辑/删除/启停与头像选择；模型服务页自定义 Provider 增删改；设置页调度中心；派发区智能分配/新建任务/拆解/转交/重试/汇总项目结果。
 - 用户数据目录新增文件：`data/members.json`（含墓碑文件）、`models.json`、`scheduler.json`、`scheduling-plan.md`、可选 `platforms.json`。
 
-## 十二、v1.10.0 增量架构（PR #9–#14，2026-12-24）
+## 十二、v1.10.0 增量架构（PR #9–#16，2026-12-24/25）
 
-- **云端队列面板与执行器管理（PR #9）**：`src/core/cloud.js`（`safeStorage` 加密令牌写入 `cloud-panel.json`，只读查询 `/healthz`、`/api/tasks`、`/api/usage`，错误如实展示，令牌不出现在 IPC 返回值或日志）与 `src/core/executor-manager.js`（`ELECTRON_RUN_AS_NODE=1` 启动执行器、令牌仅经环境变量注入、防重入、崩溃标 `crashed` 不自动重启、退出优雅停止）；侧栏新增「云端队列」页。
+- **云端队列面板与执行器管理（PR #9）**：`src/core/cloud.js`（`safeStorage` 加密令牌写入 `cloud-panel.json`，只读查询 `/healthz`、`/api/tasks`、`/api/usage`，错误如实展示，令牌不出现在 IPC 返回值或日志）与 `src/core/executor-manager.js`（`ELECTRON_RUN_AS_NODE=1` 启动执行器、令牌仅经环境变量注入、防重入、崩溃标 `crashed` 不自动重启、退出优雅停止）；侧栏新增「云端队列」页。PR #16 起打包版执行器改由 `resolveExecutorRuntime` 解析 `resources/executor-runtime/` 真实目录并在 `spawn` 事件后才标记 `running`（见下）。
 - **多项目文件夹切换器（PR #10）**：`project.js` 持久化 `currentProjectId` 与项目字段 `archived / archivedAt / disabledMembers / lastTaskSeq / updatedAt`；`project:rename / archive / setMemberEnabled` 等 IPC；归档项目 `assertProjectWritable` 拒绝写操作；任务、运行态、成员统计、历史事件、workflow 台账按项目隔离；`disabledMembers` 在创建/改派/转交/派发/调度中心强制校验。
 - **双模型赛马与段落批注 UI（PR #11）**：赛马侧 `models:race` 并行对比最多 2 个候选、`task:raceSelect` 人工选胜写入结果并记录 `raceHistory`；`task:annotateReturn` 逐段批注（同意/质疑/改写要求）持久化 `annotationRounds`（最近 20 轮）并在有待审核台账时退回「等待交接」；`annotations.js` 新增 `KIND_LABELS / normalizeKind`。
 - **iOS 监控优化（PR #12）**：`Info.plist` 仅保留 `NSAllowsLocalNetworking`（移除 `NSAllowsArbitraryLoads`），默认强制 HTTPS/WSS；`ServerConfig.swift` 旧明文令牌迁移 Keychain 并清除 UserDefaults、本地/局域网主机白名单、`normalizeBaseURL` 与 `validateExternalWebURL` 校验；`AIFarmMonitorApp.swift` 非活跃状态隐私遮罩；`FarmStore.swift` 令牌缺失提示。
-- **依赖升级（PR #14）**：`electron` 44.13.3、`electron-builder` ^26.18.0（Node ≥ 22.12）；仅依赖清单与锁文件变更，升级后重新打包/安装验证待确认。
+- **依赖升级（PR #14）**：`electron` 44.13.3、`electron-builder` ^26.18.0（Node ≥ 22.12）；仅依赖清单与锁文件变更，2026-12-25 已在该依赖组合下重新打包、覆盖安装并启动验证通过。
+- **文档状态同步（PR #15）**：2026-12-25 仅改 `.md`，补记项目文件夹切换器、赛马/批注 UI、iOS 安全优化与 Electron 升级（`electron` 44.13.3 / `electron-builder` ^26.18.0），并把部署/代理描述改为通用说法（不记录服务器地址与凭据）。
+- **打包版执行器运行时修复（PR #16）**：`package.json` 的 `build.extraResources` 新增 `src/executor`、`src/core`、`src/paths.js`、`config/models.default.json` → `executor-runtime/...`（打包版落到 `resources/executor-runtime/`）；`src/core/executor-manager.js` 新增 `resolveExecutorRuntime`（优先 `resourcesPath/executor-runtime`，开发版回退 `appDir`，启动前校验运行目录与 `src/executor/index.js` 存在），ENOENT 报错含 `cwd` 并直接标 `crashed` 不自动重启；子进程触发 `spawn` 事件后才置 `state='running'` 并记录启动日志，`getStatus().running` 仅在 `running` 时为 true；`src/ipc.js` 传入 `resourcesPath`；`ipc-contract.test.js` 新增 3 项断言（64→67）。
