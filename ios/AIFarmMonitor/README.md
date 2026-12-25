@@ -27,7 +27,7 @@ ios/AIFarmMonitor/
 │   │   └── Components.swift            # 卡片、药丸、统计磁贴、奶蛙形象、进度条、横幅
 │   ├── Models/Models.swift             # 与 Windows API 一一对应的 Codable 模型
 │   ├── Services/
-│   │   ├── ServerConfig.swift          # 地址校验 + UserDefaults + Keychain 令牌存储
+│   │   ├── ServerConfig.swift          # 地址校验 + 旧令牌迁移 Keychain + 本地/局域网判断 + 外部链接校验
 │   │   ├── APIClient.swift             # URLSession 只读 GET 客户端 + 中文错误翻译
 │   │   ├── WebSocketClient.swift       # wss 连接、指数退避重连、心跳与 45s 看门狗
 │   │   └── Formatters.swift            # 时间 / 时长 / 容量 / 状态文案与颜色
@@ -130,7 +130,7 @@ ios/AIFarmMonitor/
 3. 选择归档 → **Distribute App**：
    - **Development**：导出到已注册的开发设备（需连接过该 Mac 或已登记 UDID）；
    - **Ad Hoc**：导出给已登记 UDID 的设备安装；
-   - **App Store Connect**：上架 / TestFlight（需要付费开发者账号；上架前建议移除 Info.plist 中的 `NSAllowsArbitraryLoads`，见下文安全说明）。
+   - **App Store Connect**：上架 / TestFlight（需要付费开发者账号；`Info.plist` 已移除 `NSAllowsArbitraryLoads`，仅保留 `NSAllowsLocalNetworking`，默认强制 HTTPS/WSS）。
 4. 导出得到 `AIFarmMonitor.ipa`，用 Apple Configurator / Xcode Devices / 爱思助手等安装到 iPhone。
 
 ### 方式 B：命令行
@@ -189,11 +189,13 @@ xcodebuild -exportArchive -archivePath build/AIFarmMonitor.xcarchive \
 
 ### 安全
 
-- 默认只接受 `https://` 地址；「允许明文 HTTP（仅调试）」默认关闭，打开后才会接受 `http://`，且总览与系统页会明确标注「HTTP / WS 明文（调试模式）」。
-- 访问令牌存 Keychain（`kSecClassGenericPassword`，service `com.aifarm.monitor`），不落 UserDefaults 明文。
+- 默认只接受 `https://` 地址；「允许明文 HTTP（仅调试）」默认关闭，打开后也仅对 localhost、`.local`、`::1`、RFC1918 私网与 Tailscale CGNAT（`100.64.0.0/10`）等本地/局域网主机放行 `http://`，且总览与系统页会明确标注「HTTP / WS 明文（调试模式）」；公网地址一律拒绝明文。
+- 访问令牌存 Keychain（`kSecClassGenericPassword`，service `com.aifarm.monitor`）；旧版保存在 UserDefaults 或旧配置 JSON 中的明文令牌会在首次加载时迁移到 Keychain 并立即清除 UserDefaults 明文；有地址但 Keychain 无令牌时提示重新填写。
 - 不实现任何证书绕过（`URLSession` 默认信任评估，依赖系统安装并信任的 `server.cer`）。
 - 只调用 GET 接口与 WebSocket 订阅；服务端对非 GET 返回 405，文件预览仅限输出 / 交接 / 待确认目录。
-- `Info.plist` 中的 `NSAllowsArbitraryLoads` 仅用于让调试开关生效；应用层默认强制 HTTPS。若上架 App Store，可删除该键与 `NSAllowsLocalNetworking`（始终使用 HTTPS + 受信任证书）。
+- `Info.plist` 已移除 `NSAllowsArbitraryLoads`，仅保留 `NSAllowsLocalNetworking`；应用默认强制 HTTPS/WSS。
+- 后台隐私遮罩：应用不在前台（`scenePhase != .active`）时覆盖隐私遮罩，避免任务切换器快照泄露任务标题与用量。
+- 外部链接（如成员网页入口）必须为 HTTPS，且拒绝回环、私网、链路本地、CGNAT、保留与云元数据地址。
 
 ---
 
@@ -221,16 +223,17 @@ xcodebuild -exportArchive -archivePath build/AIFarmMonitor.xcarchive \
 3. iPhone 上安装并信任自签名证书后的 HTTPS / WSS 真实连通；
 4. iPhone 端 Tailscale 组网访问 `<TAILSCALE_IP>:8443`；
 5. 断网 / 切后台 / 杀进程后的重连表现与长时前台稳定性；
-6. APNs 远程推送（本期未实现，属后续增强）。
+6. APNs 远程推送（本期未实现，属后续增强）；
+7. PR #12 的 ATS 收紧、旧令牌迁移 Keychain、后台隐私遮罩与外部链接校验在真机上的表现（仅通过 `check_swift.js` 静态检查，0 错误 0 警告）。
 
-Windows 端监控服务（HTTPS API、WebSocket、鉴权、只读、过期判定、重连快照）已在真实数据与真实 Tailscale IP 上通过自动化测试与冒烟测试，详见 `docs/17_远程监控服务与iOS端说明.md`。
+Windows 端监控服务（HTTPS API、WebSocket、鉴权、只读、过期判定、重连快照）已在真实数据与真实 Tailscale IP 上通过自动化测试与冒烟测试。
 
 ---
 
 ## 八、没有 Mac？用 GitHub Actions 云构建出 IPA
 
 不需要本机 Xcode：工程已内置 CI 工作流（`.github/workflows/ios-build.yml`，macOS 云机器 + Xcode 编译）。
-推送代码到 GitHub 后即可在 Actions 页面下载 IPA：
+在仓库的 Actions 页面手动触发工作流（或 push `ios/**`）后即可下载 IPA：
 
 - 路线 A（免费 Apple ID）：下载 **unsigned IPA** → Windows 上用 Sideloadly 个人签安装（7 天重签）
 - 路线 B（付费开发者账号）：配置 4 个 Secrets → 云端直接出 **Ad Hoc 签名 IPA**（1 年有效）

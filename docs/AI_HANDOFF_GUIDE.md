@@ -31,7 +31,7 @@
 5. 在 `ai_dispatch/docs/CHANGELOG.md` 顶部追加版本记录（只写真实发生的变化）；
 6. 如改版本号，同步 `package.json` 与 `package-lock.json`；
 7. 隐私扫描并检查 `git diff`；
-8. 本地 commit（遵循 `docs/GIT_WORKFLOW.md`）；未经用户确认不得 push、不得公开仓库；
+8. 在分支上 commit（遵循 `docs/GIT_WORKFLOW.md`）；push 与合并按当次授权执行，协作走分支 + PR 复核合并、不直推 `main`；
 9. 最终回复包含：实际测试结果、功能清单、安装/使用说明、遗留问题、需用户人工确认事项。
 
 ## 4. 交接写作要求
@@ -46,4 +46,4 @@
 - 不删用户真实数据目录，不提交 `%APPDATA%` 内容、`.env`、证书、私钥、运行日志、构建产物；
 - 不绕过状态机/分配规则/Token 限额服务端校验；
 - 不将未接入功能显示成在线/成功；
-- 不擅自更改 LICENSE、公开仓库或推送远程。
+- 不擅自更改 LICENSE、仓库可见性或泄露运行凭据；push/合并按当次授权执行。

@@ -35,6 +35,10 @@
 | 4 | 监控服务长期运行稳定性 / 断网重连长时表现 | OPEN | 短时冒烟通过；7×24 未观察 |
 | 5 | monitor-autostart.ps1 -Mode task（计划任务） | OPEN | 需要管理员权限，未实测；startup 模式 status 已验证 |
 | 6 | Electron 主进程崩溃后心跳清理 | OPEN | 正常退出路径已测；强杀后心跳残留（监控端按 stale 处理，属设计行为） |
+| 7 | Electron 44.13.3 / electron-builder ^26.18.0（PR #14）升级后打包与安装 | OPEN | 仅核对 `package.json` / `package-lock.json`，未重新打包安装 |
+| 8 | 多项目切换 / 归档只读 / 项目级成员停用（PR #10）的桌面端真实 UI 回归 | OPEN | 单元与 IPC 契约通过；CDP 回归待重跑 |
+| 9 | 双模型赛马人工选胜与逐段批注退回（PR #11）的桌面端真实 UI 回归 | OPEN | 单元与 IPC 契约通过；CDP 回归待重跑 |
+| 10 | PR #12 iOS 安全改动真机表现（ATS、Keychain 迁移、隐私遮罩、外部链接拦截） | OPEN / BLOCKED | 静态检查通过；云构建未首跑、真机未验证 |
 
 ## 四、需要真实 API Key 才能验证的功能
 
@@ -45,12 +49,12 @@
 | 3 | Function Calling → 调度中心审批链 | BLOCKED | 支持 function-calling 的 Provider + Key |
 | 4 | 工作台"等待模型密钥"按钮解锁（自动拆解/交叉验证/豆包写作类） | BLOCKED | 同 #1 |
 
-## 五、iOS 云构建与签名（全部未执行）
+## 五、iOS 云构建与签名（云构建未首跑，真机未验证）
 
 | # | 事项 | 状态 |
 |---|---|---|
-| 1 | GitHub 仓库创建与首次 push | OPEN（本地 git 已就绪，无 remote） |
-| 2 | Actions 首次构建（unsigned IPA） | OPEN |
+| 1 | GitHub 仓库创建与首次 push | 已完成（仓库已公开，`main` 为默认分支） |
+| 2 | Actions 首次构建（unsigned IPA） | OPEN（工作流存在但尚未首跑；PR #12 的 iOS 改动只通过静态检查） |
 | 3 | Apple 开发者账号 / p12 / 描述文件 / Secrets 配置 | OPEN（可选，走免费签可跳过） |
 | 4 | signed IPA 出包与真机安装 | OPEN |
 | 5 | TestFlight 分发 | OPEN |
@@ -73,7 +77,7 @@
 
 | # | 风险 | 状态 | 缓解 |
 |---|---|---|---|
-| 1 | 现有文档（CHANGELOG/docs/17/DELIVERY/logs）含真实内网 IP 与主机名，公开仓库前必须脱敏 | OPEN | 见 SECURITY.md §7 |
+| 1 | 早期文档/提交历史（CHANGELOG/docs/17/DELIVERY/logs 等，旧开发仓库）含真实内网 IP 与主机名 | 部分处理（当前工作树已脱敏） | 发行仓库为全新历史；是否重写历史由所有者拍板（见 SECURITY.md §十） |
 | 2 | 监控令牌/证书在用户数据目录，若误把 %APPDATA% 内容拷入仓库会泄漏 | OPEN | .gitignore 已排除 *.p12/*.key/*.cer；发布前再人工扫一遍 |
 | 3 | Windows 主机断电/休眠 → iOS 端显示离线（设计行为），但无推送提醒 | OPEN | APNs 未实现 |
 | 4 | 监控服务与桌面端共享用户数据文件，极端并发下 JSON 读写依赖原子写（tmp+rename） | VERIFIED | 原子写已实现；监控端只读 |
@@ -102,5 +106,26 @@
 | 7 | UI 响应式视觉回归与 CDP 集成 | VERIFIED | v1.9.0 重跑 regression 117、responsive 17 全过 |
 | 8 | `api_contract_check.js`（44 项） | OPEN | 需真实监控服务运行；v1.9.0 本轮未重跑 |
 | 9 | 桌面端打包安装 | 已验证 | 2026-12-24 合并后 main 重新打包、静默覆盖安装并启动，数据完整；版本标签 v1.10.0 待打 |
-| 10 | `ai_dispatch/backup/*.json`、`legacy/*` 是否随公开仓库保留 | OPEN（待用户确认） | 当前内容已脱敏/无真实密钥，仍建议公开前复核 |
+| 10 | `ai_dispatch/backup/*.json`、`legacy/*` 是否随公开仓库保留 | OPEN（待用户确认） | 当前内容已脱敏/无真实密钥，仍建议复核 |
 | 11 | `.workbuddy/memory`、`legacy/old-config` 去向 | 已处理跟踪（.workbuddy 不再入库） | `.workbuddy` 本机保留并忽略；`legacy` 已脱敏保留，待确认是否公开 |
+
+---
+
+## 十、2026-12-25 文档同步更新（优先于上文旧条目）
+
+> 基于 `main` @ `518c6bb`（PR #1–#14 已合并）。以下为仍未完成/未验证事项的当前口径：
+
+| # | 事项 | 状态 | 说明 |
+|---|---|---|---|
+| 1 | 单元测试基线 | VERIFIED | 2026-12-25 实测 `npm test` 11 套 722 通过 / 0 失败（core 231 / monitor 152 / server 109 / routing 20 / workspaces 40 / advanced 10 / executor 21 / ipc-contract 64 / e2e 8 / onboarding 27 / workflow 40） |
+| 2 | Swift 静态检查 | VERIFIED | 2026-12-25 实测 `node ios/tools/check_swift.js` 0 错误 0 警告（19 个 Swift 文件，100 个类型声明） |
+| 3 | PR #10 项目文件夹切换器 / 多项目隔离 | 部分验证 | 单元与 IPC 契约测试通过；CDP regression / responsive 本轮未重跑（`node_modules` 未安装），实测数字待确认 |
+| 4 | PR #11 双模型赛马与段落批注 UI | 部分验证 | 单元与 IPC 契约测试通过（core / ipc-contract / regression 均新增用例）；CDP regression / responsive 本轮未重跑，待重跑 |
+| 5 | PR #12 iOS 监控优化（ATS、Keychain 迁移、隐私遮罩、URL 校验） | 部分验证 | `check_swift.js` 0 错误 0 警告；xcodebuild 云构建未首跑、真机未验证 |
+| 6 | PR #14 Electron 44.13.3 / electron-builder ^26.18.0 | 待确认 | 仅改 `package.json` 与 `package-lock.json`；升级后重新打包、覆盖安装、启动与数据兼容性未验证 |
+| 7 | CDP `regression.test.js` / `responsive.test.js` | OPEN | 上次实测 2026-12-24：117 / 17；PR #10/#11 新增回归用例后未重跑，需安装依赖并启动开发实例 |
+| 8 | `api_contract_check.js` | OPEN | 44 项，需真实监控服务运行；2026-12-25 本轮未重跑 |
+| 9 | iOS 云构建首跑 / 真机 / TestFlight | OPEN / BLOCKED | 工作流存在但未首跑，无 Apple Secrets；本机无 macOS |
+| 10 | 真实模型 API 调用（探针/调用/Token 限额/自动拆解/双模型赛马真实调用） | BLOCKED | 无真实 API Key；无密钥路径已测且如实报错 |
+| 11 | GitHub Actions 实际运行记录（Windows `desktop-ci.yml`） | 待确认 | 需在 GitHub Actions 页面核对 |
+| 12 | LICENSE、奶蛙素材授权、署名/appId、Git 历史重写 | OPEN（待用户确认） | 见 `docs/OPEN_SOURCE_CHECKLIST.md` |

@@ -6,7 +6,7 @@
 
 - 不修改业务代码，不删除用户已有数据；已有配置默认不覆盖。
 - **绝不要求用户把 API Key 发在聊天里**，也不要写入任何文件；只让用户在本机设置环境变量，配置中仅保存环境变量名。
-- 不自动 push GitHub、不公开仓库、不改本机防火墙或网络策略。
+- 未经用户确认不 push GitHub、不更改仓库可见性、不改本机防火墙或网络策略。
 - 所有未验证事项（如模型真实调用、iOS 真机）如实告知，不伪造成功。
 
 ## 1. 环境检查
@@ -18,7 +18,7 @@ cd ai_dispatch
 node scripts/ai-bootstrap.js check
 ```
 
-要求 Node.js ≥ 18、npm；git 可选。Linux/macOS 同样可运行核心与监控测试，但 Electron 桌面打包面向 Windows。
+要求 Node.js ≥ 22.12、npm；git 可选。Linux/macOS 同样可运行核心与监控测试，但 Electron 桌面打包面向 Windows。
 
 ## 2. 安装依赖并跑基线测试
 

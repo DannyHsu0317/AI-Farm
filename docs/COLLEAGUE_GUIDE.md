@@ -5,7 +5,7 @@
 ## 1. 下载项目
 
 ```powershell
-# 由项目维护者提供仓库地址（当前仅本地 Git，尚未推送 GitHub）
+# 由项目维护者提供仓库地址（现为公开仓库，见根 README.md）
 git clone <仓库地址> AI-Farm
 cd AI-Farm\ai_dispatch
 npm install

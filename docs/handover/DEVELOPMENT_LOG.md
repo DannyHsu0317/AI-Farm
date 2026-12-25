@@ -231,7 +231,7 @@ docs/18 存在一处与实际配置不符的描述）。
 - **执行器空闲存活回归测试**：在 `tests/executor.test.js` 新增用例，注入 `claim` 恒返回 `{ task: null }` 的假 client，验证多轮 poll 循环持续存活且 `stop()` 干净退出（覆盖 PR #7 修复）。
 - **`task:update` 终态离开清除 `review`**：离开 `已完成 / 失败 / 已取消` 时强制将 `review` 置为 `待确认`，阻止 `已完成 → 等待交接 → 已完成` 跳过复核直达终态；`已取消 → 等待交接` 重派路径保持可用。
 - **任务 ID 单调递增不复用**：`tasks.parseTaskSeq` / `nextTaskId(tasks, { lastSeq, extraIds })` 与 `ipc.js` `allocateTaskId` 结合持久化 `lastTaskSeq` 及派发台账历史，并在 `task:delete` / `projects:save` 维护最大值，防止删最高编号后新建任务复用 ID 导致旧台账串话。
-- **文档与注释同步**：更新 `README.md`、`AGENTS.md`、`HANDOVER.md`、`CHANGELOG.md`（云端队列已部署于 `farm.dannyhsu.top` / `deploy/deploy.sh`、`deploy/proxy.sh`、桌面端 1.10.0 已打包安装、PR #7 已合并、测试基线更新）；`ipc.js` 分区注释由「工作区隔离」改为「工作区视图过滤」。
+- **文档与注释同步**：更新 `README.md`、`AGENTS.md`、`HANDOVER.md`、`CHANGELOG.md`（云端队列已部署、`deploy/deploy.sh`、`deploy/proxy.sh`、桌面端 1.10.0 已打包安装、PR #7 已合并、测试基线更新）；`ipc.js` 分区注释由「工作区隔离」改为「工作区视图过滤」。
 - **当时测试结果**：`npm test` 11 套共 698 通过 / 0 失败（较此前 694 基线 +4：`executor` 21、`workflow` 40）；`ios/tools/check_swift.js` 0 错误 0 警告；当前主线基线已更新为 706（见下）。
 
 ## feat/desktop-cloud-panel（2026-12-24，基于 `b6495f0`，PR #9 已合并）
@@ -244,6 +244,38 @@ docs/18 存在一处与实际配置不符的描述）。
 
 ## docs/status-refresh-2026-12-24（2026-12-24，基于 `9ca067e`）
 
-- **文档状态同步（仅修改 `.md` 文档）**：按当前事实核对并修正过时状态——仓库已公开（`https://github.com/DannyHsu0317/AI-Farm`）、版本 1.10.0、云端队列已部署于 `https://farm.dannyhsu.top`（`deploy/deploy.sh`，Bearer 令牌鉴权）、代理脚本 `deploy/proxy.sh`（VLESS Reality + Hysteria2）、桌面端 1.10.0 已打包安装并含云端队列面板与执行器启停管理、PR #1–#9 全部合并、协作方式为分支 + PR 复核合并、测试基线单元 11 套 706 / CDP regression 117 / responsive 17。
+- **文档状态同步（仅修改 `.md` 文档）**：按当前事实核对并修正过时状态——仓库已公开（`https://github.com/DannyHsu0317/AI-Farm`）、版本 1.10.0、云端队列已部署（`deploy/deploy.sh`，Bearer 令牌鉴权）、可选网络代理脚本 `deploy/proxy.sh`、桌面端 1.10.0 已打包安装并含云端队列面板与执行器启停管理、PR #1–#9 全部合并、协作方式为分支 + PR 复核合并、测试基线单元 11 套 706 / CDP regression 117 / responsive 17。
 - **涉及文档**：`README.md`、`AGENTS.md`、`docs/handover/HANDOVER.md`、`docs/handover/DEVELOPMENT_LOG.md`、`ai_dispatch/docs/CHANGELOG.md`、`docs/OPEN_SOURCE_CHECKLIST.md`。
 - **验证**：`git diff --name-only` 仅 `.md` 文件；文档全文扫描无令牌/密码样式字符串、无个人关系措辞；未改动代码与测试。
+
+## PR #10 项目文件夹切换器与多项目隔离（2026-12-24，`f864b56`，已合并）
+
+- **项目切换与持久化**：侧栏项目文件夹切换器（`index.html` / `renderer/pages.js` / `renderer/app.js`），`projects.json` 持久化 `currentProjectId`，`currentProject()` 优先读取持久化 ID 并回退首个未归档项目。
+- **项目字段与 IPC**：项目新增 `archived / archivedAt / disabledMembers / lastTaskSeq / updatedAt`；新增 IPC/preload `project:rename`、`project:archive`、`project:setMemberEnabled`，`data:load` 返回 `projectArchived`、`projectDisabledMembers`。
+- **归档只读与隔离**：归档项目经 `assertProjectWritable` 拒绝任务创建/更新/删除/拆解/转交/重试/重开/汇总/交接/派发/导入结果/审核/写文件等写操作，提示「已归档项目为只读，请先恢复后再操作」；运行态 `hydrateRuntime`、成员统计、历史事件、workflow 台账按当前项目隔离；项目级停用成员在创建/改派/转交/派发/调度中心均校验。
+- **测试**：`ipc-contract.test.js` 新增多项目切换与项目级隔离断言，`regression.test.js` 新增第 29 节项目文件夹切换器；当前单元基线由 PR #11 一并更新为 722（见下）。
+
+## PR #11 双模型赛马与段落批注界面（2026-12-24，`e22a4c2`，已合并）
+
+- **双模型赛马 UI**：派发页与审核页新增「双模型赛马」按钮；可按服务商或档位选两个候选（至少需 2 个已启用服务商），并行调用 `models:race` 并排展示结果、耗时、Token、费用估算；界面明确系统不自动选胜，只能人工点击「选为胜者并写入结果」（`task:raceSelect`），写入结果进入「等待人工确认」并记录 `raceHistory`、`actualProvider/actualModel` 与台账；`models:race` 增加工作区访问校验、候选上限 2 个与档位映射。
+- **段落批注 UI**：审核页新增「段落批注」按钮；粘贴/编辑上轮结果，按空行拆分 `P1..Pn`，逐段选择「同意 / 质疑 / 改写要求」并填写批注与总体意见；`task:annotateReturn` 持久化 `annotationRounds`（保留最近 20 轮）；任务在「等待人工确认」且有台账待审核时退回「等待交接」，否则保存批注并生成修订提示词；至少需一条批注或总体意见；归档项目只读。
+- **相关模块**：`annotations.js` 新增 `KIND_LABELS` / `normalizeKind`，`tasks.js` 兼容 `annotationRounds`，preload 暴露 `taskRaceSelect` / `taskAnnotateReturn`。
+- **测试**：core / ipc-contract / regression 新增用例；`npm test` 11 套 722 通过 / 0 失败（core 231 / monitor 152 / server 109 / routing 20 / workspaces 40 / advanced 10 / executor 21 / ipc-contract 64 / e2e 8 / onboarding 27 / workflow 40）。
+
+## PR #12 iOS 监控优化（2026-12-24，`8484700`，已合并）
+
+- **ATS 收紧**：`Info.plist` 移除 `NSAllowsArbitraryLoads`，仅保留 `NSAllowsLocalNetworking`；应用默认强制 HTTPS/WSS。
+- **令牌与地址校验**：`ServerConfig.swift` 的 `migrateLegacyTokenIfNeeded()` 将旧版 UserDefaults 及旧配置 JSON 中的明文令牌迁移到 Keychain 并立即清除 UserDefaults 明文；`isLocalOrLanHost` 仅 localhost / `.local` / `::1` / RFC1918 / Tailscale CGNAT 主机在调试开关下允许 HTTP；`normalizeBaseURL` 拒绝空白/控制字符、userinfo、fragment；新增 `validateExternalWebURL`，外部链接必须 HTTPS 且拒绝回环/私网/链路本地/CGNAT/保留/元数据地址。
+- **隐私与提示**：`AIFarmMonitorApp.swift` 在 `scenePhase != .active` 时覆盖隐私遮罩，避免任务切换器快照泄露任务标题与用量；`FarmStore.swift` 加载时迁移旧令牌，并在有地址但 Keychain 缺失令牌时提示重新填写；`AgentsView` 外部链接改用 `validateExternalWebURL`。
+- **验证**：`node ios/tools/check_swift.js` 0 错误 0 警告（19 个 Swift 文件，100 个类型声明）；未执行 xcodebuild 云构建与真机验证。
+
+## PR #14 Electron 依赖升级（2026-12-24，`84bcb94`，已合并）
+
+- `ai_dispatch/package.json` 与 `package-lock.json` 将 `electron` 升级至 `44.13.3`、`electron-builder` 升级至 `^26.18.0`（锁文件解析 electron-builder 26.18.0，electron 包 engines 要求 Node >= 22.12.0）。
+- 未改动业务代码与版本号（仍为 1.10.0）；升级后重新打包、覆盖安装与启动验证待确认。
+
+## docs/status-refresh-2026-12-25（2026-12-25，基于 `518c6bb`）
+
+- **文档状态同步（仅修改 `.md` 文档）**：按当前事实更新 PR #10（项目文件夹切换器/多项目隔离/归档只读/项目级成员停用）、PR #11（双模型赛马 UI 与人工选胜、段落批注与退回）、PR #12（iOS ATS 收紧、旧令牌迁移 Keychain、后台隐私遮罩、外部 URL 校验）、PR #14（Electron 44.13.3 / electron-builder ^26.18.0，重打包安装待确认）；PR 范围更新为 #1–#14；部署/代理描述改为通用说法，不记录服务器地址与凭据。
+- **涉及文档**：`README.md`、`AGENTS.md`、`docs/handover/{HANDOVER,KNOWN_ISSUES,DEVELOPMENT_LOG,ARCHITECTURE,BUILD_GUIDE,NEXT_AI_PROMPT,PROJECT_CONTEXT,SECURITY,DECISIONS}.md`、`ai_dispatch/docs/CHANGELOG.md`、`ai_dispatch/tests/README.md`、`docs/{OPEN_SOURCE_CHECKLIST,GIT_WORKFLOW,COLLEAGUE_GUIDE}.md`、`QUICKSTART.md`、`INSTALL_AI.md`、`ios/AIFarmMonitor/{README,CI}.md`。
+- **验证**：`npm test` 11 套 722 通过 / 0 失败；`node ios/tools/check_swift.js` 0 错误 0 警告；CDP regression/responsive 与 `api_contract_check.js` 本轮未重跑（依赖未安装/未启动服务），实测数字待确认；`git diff --name-only` 仅 `.md` 文件；未改动代码、依赖或版本号。

@@ -2,26 +2,26 @@
 
 开放式、可由任何用户自行安装与扩展的多 AI 协作平台：**云端队列 24 小时排队派发，Windows 桌面端与执行器负责执行，iPhone 只读监督**。支持动态 Agent、可插拔模型服务商、开放式平台适配器、多成员工作区隔离与三档模型路由；默认保留 6 个成员作为示例，成员数量不固定。
 
-> 当前版本：**v1.10.0**（2026-12-24，PR #1–#9 已合并）。仓库地址：`https://github.com/DannyHsu0317/AI-Farm`。开源与隐私事项见 [docs/OPEN_SOURCE_CHECKLIST.md](docs/OPEN_SOURCE_CHECKLIST.md)。
+> 当前版本：**v1.10.0**（2026-12-25 文档同步，基于 `main` @ `518c6bb`；PR #1–#14 已全部合并）。仓库地址：`https://github.com/DannyHsu0317/AI-Farm`。开源与隐私事项见 [docs/OPEN_SOURCE_CHECKLIST.md](docs/OPEN_SOURCE_CHECKLIST.md)。
 
 ## 功能概览
 
 | 模块 | 状态 | 说明 |
 | --- | --- | --- |
-| Windows 桌面端（Electron） | 已实现（1.10.0 已打包安装） | 12 个页面：首页、派发、运行、云端队列、成员管理、成员工作台、审核、历史、MCP、模型服务、资料库、设置；含只读云端队列面板与执行器启停管理（PR #9） |
+| Windows 桌面端（Electron） | 已实现（1.10.0 已打包安装；Electron 升级后重打包待确认） | 12 个页面：首页、派发、运行、云端队列、成员管理、成员工作台、审核、历史、MCP、模型服务、资料库、设置；含只读云端队列面板与执行器启停管理（PR #9）、侧栏项目文件夹切换器（多项目数据隔离、项目级成员停用、归档项目只读，PR #10）。依赖已升级至 Electron 44.13.3 / electron-builder ^26.18.0（PR #14，升级后重新打包安装待确认） |
 | 动态 Agent 管理 | 已实现 | 新增 / 编辑 / 删除 / 启用 / 停用；名称、头像、角色、专业领域、能力标签、任务类型、权限、接入方式、优先级、并发、Token 成本限制 |
 | 默认六成员示例 | 已实现 | GPT、WorkBuddy、Gemini、Antigravity、豆包、Meta Muse；可删除，不会被自动补回 |
 | 模型服务商（Model Provider） | 已实现 | 内置 GLM / DeepSeek / OpenAI / Gemini 四家 OpenAI 兼容配置；可新增 / 编辑 / 删除自定义 Provider；API Key 只存环境变量名，不落盘 |
 | 智能调度中心 | 已实现（规则推荐） | 按任务类型、专业领域、能力标签、适合任务、优先级、总调度官、负载与额度打分推荐；支持任务拆解（串行依赖 / 并行）、转交、失败重试、项目结果汇总 |
 | 平台适配器目录（Platform Adapter） | 已实现（配置级扩展） | 内置 `openai-compatible-api` / `workbuddy-cli` / `local-client` / `web-manual` / `manual`；支持用户级 `platforms.json`；未验证的连接一律如实标注"未验证 / 未接入" |
 | AI 自主安装引导 | 已实现（脚本级） | `scripts/ai-bootstrap.js`：`check` / `template` / `init`，根据问答生成成员、模型、调度配置与调度方案，不写任何密钥 |
-| 云端任务队列服务 | 已实现（已部署） | 纯 Node HTTP 服务（`src/server/`），已部署至 `farm.dannyhsu.top`（`deploy/deploy.sh`、systemd + Caddy），按成员 Bearer 令牌鉴权、多工作区隔离、租约领取与释放、用量聚合；代理安装脚本 `deploy/proxy.sh` 提供 VLESS Reality + Hysteria2 |
+| 云端任务队列服务 | 已实现（可自托管部署） | 纯 Node HTTP 服务（`src/server/`），可按 `deploy/` 示例自行部署（systemd + Caddy），按成员 Bearer 令牌鉴权、多工作区隔离、租约领取与释放、用量聚合；部署地址与网络代理脚本不在文档中记录具体值 |
 | Windows 执行器 | 已实现 | 出站轮询领取云端任务（`src/executor/`），claim → start → heartbeat → result，API 模型通道可用；本地 GUI 客户端通道未接线，如实报错不伪造 |
 | 三档模型路由 | 已实现 | cheap / main / review 分档与升级链、估算成本、月度通道用量（桌面端、监控与云端 `/api/usage`） |
 | 多成员工作区与模板 | 已实现 | admin / member 角色与多工作区隔离；内置可扩展的示例任务模板（资料清单跟踪、清单核对、月度任务包、审核清单）与模板护栏规则 |
-| 进阶协作 | 已实现（IPC/数据通路） | 单任务独立工作目录、双模型赛马并排对比、逐段批注打回修订；桌面交互 UI 部分待补 |
+| 进阶协作 | 已实现（含桌面 UI，PR #11） | 单任务独立工作目录、双模型赛马并排对比（人工点选胜者，系统不自动选）、逐段批注打回修订（按段落同意/质疑/改写要求，保留最近 20 轮批注） |
 | 只读监控服务 | 已实现 | 独立于 Electron 的 HTTPS/WSS 服务，Bearer 令牌，仅 GET，仅绑定本机 / 局域网 / Tailscale 网卡 |
-| iOS 只读监控端（SwiftUI） | 已实现（未真机验证） | 6 个只读页；工程文件由脚本生成；需 macOS / GitHub Actions 编译 |
+| iOS 只读监控端（SwiftUI） | 已实现（未真机验证） | 6 个只读页；工程文件由脚本生成；需 macOS / GitHub Actions 编译；默认强制 HTTPS（仅保留本地网络例外，PR #12）、旧版明文令牌迁移至 Keychain 并清除、后台隐私遮罩、外部链接校验 |
 | 桌面端自动构建 CI | 已实现 | `.github/workflows/desktop-ci.yml`：Windows 跑全部 Node 测试、Swift 静态检查；手动触发打包 |
 | 模型真实调用 / 自动拆解与执行 | 部分实现 | 调用链已实现，但未配置任何真实 API Key；没有密钥或未启用 Provider 时界面与接口如实报错，不伪造结果 |
 | WorkBuddy 桌面/窗口/截图/脚本执行、APNs 推送 | 未实现 | 工作台按钮与相关界面明确标注"未接入 / 未实现" |
@@ -30,7 +30,7 @@
 
 ## 快速开始
 
-要求：Windows 10/11、Node.js ≥ 18（推荐 20 LTS / 22）、npm；iOS 构建需要 macOS 或 GitHub Actions。
+要求：Windows 10/11、Node.js ≥ 22.12（Electron 44 依赖的 Node 版本要求；推荐 22 LTS 或更新）、npm；iOS 构建需要 macOS 或 GitHub Actions。
 
 ```powershell
 git clone https://github.com/DannyHsu0317/AI-Farm.git AI-Farm
@@ -79,10 +79,10 @@ AI-Farm/
 
 ```powershell
 cd ai_dispatch
-npm test                 # 11 套单元测试共 706 项（core/monitor/server/routing/workspaces/advanced/executor/ipc-contract/e2e/onboarding/workflow）
-npm start -- --remote-debugging-port=19230               # 另开终端后：
-npm run test:regression  # 117 项（需开发实例）
-npm run test:responsive  # 17 项（需开发实例）
+npm test                 # 11 套单元测试共 722 项（core/monitor/server/routing/workspaces/advanced/executor/ipc-contract/e2e/onboarding/workflow）
+npm start -- --remote-debugging-port=19230               # 另开终端后（需先安装依赖）：
+npm run test:regression  # 上次实测 117 项；PR #10/#11 新增用例后的数字待确认
+npm run test:responsive  # 上次实测 17 项（需开发实例）
 npm run build            # electron-builder：NSIS 安装包 + 便携版
 cd ..; node ios/tools/check_swift.js   # Swift 静态检查
 ```
@@ -142,12 +142,12 @@ sudo systemctl enable --now ai-farm
 sudo systemctl status ai-farm
 ```
 
-### 4. 配置 Caddy 反代 `farm.dannyhsu.top`
+### 4. 配置 Caddy 反代 `<YOUR_DOMAIN>`
 
-参考 `deploy/caddy/Caddyfile.example`：
+参考 `deploy/caddy/Caddyfile.example`（把示例域名替换为你自己的域名）：
 
 ```caddyfile
-farm.dannyhsu.top {
+<YOUR_DOMAIN> {
     encode gzip
     header {
         X-Content-Type-Options "nosniff"
@@ -163,7 +163,7 @@ farm.dannyhsu.top {
 所有接口均需请求头 `Authorization: Bearer <AI_FARM_TOKEN>`：
 
 ```bash
-curl -H "Authorization: Bearer ${TOKEN}" https://farm.dannyhsu.top/healthz
+curl -H "Authorization: Bearer ${TOKEN}" https://<YOUR_DOMAIN>/healthz
 ```
 
 | 方法与路径 | 说明 |
@@ -187,7 +187,7 @@ curl -H "Authorization: Bearer ${TOKEN}" https://farm.dannyhsu.top/healthz
 
 ```powershell
 cd ai_dispatch
-$env:AI_FARM_SERVER_URL = "https://farm.dannyhsu.top"
+$env:AI_FARM_SERVER_URL = "https://<YOUR_DOMAIN>"
 $env:AI_FARM_EXECUTOR_TOKEN = "<对应工作区的 executor 令牌>"
 # 可选：留空自动使用令牌绑定的 memberId；填写时必须与令牌 memberId 一致
 # $env:AI_FARM_WORKER_ID = "win-eng-01"

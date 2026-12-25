@@ -1,6 +1,6 @@
 # ARCHITECTURE · 架构说明
 
-> 交接文件 · 与仓库实际代码核对（2026-12-22）
+> 交接文件 · 与仓库实际代码核对（2026-12-25，`main` @ `518c6bb`，含 PR #10–#14 增量）
 
 ## 一、整体架构
 
@@ -35,20 +35,31 @@ flowchart LR
 | 文件/目录 | 职责 |
 | --- | --- |
 | `main.js` | Electron 主进程：窗口/托盘/折叠小窗/心跳写入（`appMain.win` 等导出给 ipc.js） |
-| `src/ipc.js` | 全部 ipcMain.handle（40+ handler）；`data:load` 是渲染层唯一数据入口；任务状态机与依赖校验在 handler 层强制 |
+| `src/ipc.js` | 全部 ipcMain.handle（共 78 个通道）；`data:load` 是渲染层唯一数据入口；任务状态机、项目归档只读、项目级成员停用与依赖校验在 handler 层强制 |
 | `src/preload.js` | `contextBridge.exposeInMainWorld('api', {...})` 白名单桥——渲染层唯一出海口 |
+| `src/project.js` | 项目与任务持久化：`projects.json` 的 `currentProjectId`、项目字段 `archived/archivedAt/disabledMembers/lastTaskSeq/updatedAt`、项目级成员停用与归档状态维护 |
 | `src/core/config.js` | 状态常量（TASK/AGENT_STATE/PERMISSION_SCOPE/STATUS_ZH）、成员标准化（normalize/denormalize/upgrade）、导入导出密钥清洗、原子写 JSON |
 | `src/core/members.js` | 成员运行时（内存态 rt）、agentStateOf、memberView、WorkBuddy CLI 探测/执行（runCli）、classifyMember、客户端探测 |
-| `src/core/tasks.js` | 任务模板/编号/白名单补丁/状态机/依赖检查/交接提示词 |
+| `src/core/tasks.js` | 任务模板/编号/白名单补丁/状态机/依赖检查/交接提示词；兼容 `annotationRounds` |
 | `src/core/results.js` | 结果回收/审核流转/recordsByOwner |
 | `src/core/logger.js` | 双写日志：history.json（事件流）+ logs/app-YYYYMMDD.log（运行日志） |
 | `src/core/agents.js` | **统一 Agent Adapter**（schemaVersion=2）：buildAgentView / 三态状态 / permissionScope |
-| `src/core/models.js` | **Model Provider 层**：注册表/探针/调用（OpenAI 兼容协议）/用量审计 |
+| `src/core/models.js` | **Model Provider 层**：注册表/探针/调用（OpenAI 兼容协议）/用量审计/档位与 Provider 校验 |
+| `src/core/router.js` | 三档模型路由（cheap / main / review 与升级链、估算成本） |
+| `src/core/scheduler.js` | 规则打分推荐与调度配置；排除停用/不适合/并发已满/额度超限；结合项目级成员停用 |
+| `src/core/platforms.js` | 平台适配器目录（配置级扩展，只允许真实 `connectionType`） |
+| `src/core/workspaces.js` / `templates.js` | 多成员工作区隔离、通用任务模板与冻结护栏 `GUARDRAIL_RULES` |
+| `src/core/workflow.js` | 协作闭环：执行方式判定、交接上下文、派发台账 `dispatch-ledger.json`（按项目隔离） |
+| `src/core/task-workdir.js` / `race.js` / `annotations.js` | 单任务独立工作目录、双模型赛马并排对比（不自动选胜）、逐段批注拆分与修订提示词 |
+| `src/core/cloud.js` / `executor-manager.js` | 云端队列只读面板（令牌经 safeStorage 加密写入 userData/cloud-panel.json）与执行器子进程启停管理 |
 | `src/core/bridge.js` | Native Bridge：文件读写（assertWritable 白名单）/目录列举/启动客户端/systemInfo/客户端探测 |
 | `src/core/mcp.js` | MCP 能力登记 |
 | `src/core/ai.js` | 成员 CLI 派发封装（dispatchViaCli） |
-| `src/renderer/` | pages.js（11 页渲染）/ app.js（状态与事件）/ components.js（成员卡/标签）/ styles.css |
-| `index.html` | 布局：标题栏 + 侧栏 11 分区 + 内容区 + 折叠小窗 + 通用弹窗 |
+| `src/core/net-guard.js` | URL / 域名 / 私网地址校验（Provider 与外部链接防护） |
+| `src/renderer/` | pages.js（12 页渲染，含云端队列）/ app.js（状态与事件、项目切换器、赛马与批注弹窗）/ components.js（成员卡/标签）/ styles.css |
+| `index.html` | 布局：标题栏 + 侧栏 12 分区（含项目文件夹切换器）+ 内容区 + 折叠小窗 + 通用弹窗 |
+| `src/server/` | 云端任务队列 HTTP 服务（纯 Node，按成员 Bearer 令牌鉴权、多工作区、租约/释放、用量聚合） |
+| `src/executor/` | Windows 轮询执行器（claim → start → heartbeat → result，默认走三档模型路由，未接线 GUI 通道如实报错） |
 
 ## 三、Windows 后台服务（`ai_dispatch/src/monitor/`）
 
@@ -69,12 +80,12 @@ WS 协议：连接即鉴权 → `hello`（版本协商）→ `snapshot` 全量 �
 
 ```
 AIFarmMonitor/
-├── AIFarmMonitorApp.swift      入口（前台恢复/后台断开）
-├── App/   FarmStore(全局状态) RootView(6页+自定义TabBar) Theme(明暗语义色) Components(卡片/头像/奶蛙形象)
+├── AIFarmMonitorApp.swift      入口（前台恢复/后台断开；非活跃状态覆盖隐私遮罩）
+├── App/   FarmStore(全局状态，含旧令牌迁移与缺失提示) RootView(6页+自定义TabBar) Theme(明暗语义色) Components(卡片/头像/奶蛙形象)
 ├── Models/Models.swift         全部 Codable（与监控 API 一一对应，兼容旧字段）
-├── Services/ APIClient(REST+getV1) WebSocketClient(重连/心跳/看门狗) ServerConfig(Keychain) Formatters
+├── Services/ APIClient(REST+getV1) WebSocketClient(重连/心跳/看门狗) ServerConfig(Keychain 令牌 + 旧版迁移 + HTTPS/本地网络/外部链接校验) Formatters
 ├── Views/  Overview Agents(+Detail) Tasks(+Detail) Logs Results FilePreview System Settings
-└── Resources/ Info.plist + Assets.xcassets(奶蛙 AppIcon/头像/状态)
+└── Resources/ Info.plist（仅 NSAllowsLocalNetworking，默认强制 HTTPS/WSS）+ Assets.xcassets(奶蛙 AppIcon/头像/状态)
 Config/*.xcconfig               Bundle ID com.aifarm.monitor / iOS 16 / Swift 5
 tools/  gen-xcodeproj.js(生成pbxproj) check_swift.js(静态自检) build_assets.py api_contract_check.js
 ```
@@ -108,6 +119,9 @@ tools/  gen-xcodeproj.js(生成pbxproj) check_swift.js(静态自检) build_asset
   或 `member:dispatch`（CLI 官方派发，未授权则如实失败）；
   三处入口都强制 `dependenciesReady` 与 `canTransition` 校验。
 - 交接闭环：导入结果（`result:import`，可写输出目录+authRecord）→ `result:review`（已确认/退回）。
+- 双模型赛马：`models:race` 并行调用最多 2 个候选并排展示；`task:raceSelect` 仅在人工点选后写入胜者结果，进入「等待人工确认」并记录 `raceHistory` 与台账；系统绝不自动选胜。
+- 逐段批注：`task:annotateReturn` 将上轮结果按段拆分并记录「同意/质疑/改写要求」批注；任务在「等待人工确认」且有台账待审核时退回「等待交接」，否则保存批注并生成修订提示词；`annotationRounds` 保留最近 20 轮。
+- 多项目隔离：`currentProjectId` 决定当前项目；任务、运行态、事件、workflow 台账按项目隔离；归档项目只读（拒绝全部写操作），项目级 `disabledMembers` 在创建/改派/转交/派发/调度中心强制校验。
 
 ## 八、数据与文件存储（"数据库"=JSON 文件 + 原子写）
 
@@ -115,7 +129,7 @@ tools/  gen-xcodeproj.js(生成pbxproj) check_swift.js(静态自检) build_asset
 %APPDATA%\AI 调度台\
 ├── data\
 │   ├── members.json        成员扁平配置（连接方式/能力/规则；env 只存变量名）
-│   ├── projects.json       项目 + 任务记录（任务字段见 tasks.taskTemplate）
+│   ├── projects.json       项目 + 任务记录（含 currentProjectId、archived/archivedAt、disabledMembers、lastTaskSeq、updatedAt；任务含 raceHistory、annotationRounds 等字段）
 │   ├── history.json        事件流（logger.record 双写源之一）
 │   ├── mcp.json            MCP 能力登记
 │   └── model-usage.json    模型调用/用量（JSON 行）
@@ -124,8 +138,16 @@ tools/  gen-xcodeproj.js(生成pbxproj) check_swift.js(静态自检) build_asset
 ├── monitor\certs\          server.crt/key/cer（**敏感**）
 ├── monitor\access.log      访问日志（token 已清洗）
 ├── projects\<项目>\        01_原件_只读 / 02_输出_可写 / 03_交接记录 / 04_待确认
-└── backups\                完整备份
+├── backups\                完整备份
+├── cloud-panel.json        云端队列面板配置（safeStorage 加密的管理员/执行器令牌；mode 0600）
+├── dispatch-ledger.json    协作闭环派发台账（按项目隔离）
+├── models.json             用户模型服务商配置（可覆盖默认；只存环境变量名）
+├── scheduler.json          调度中心配置
+├── scheduling-plan.md      调度方案
+└── platforms.json          用户级平台适配器扩展（可选）
 ```
+
+> 注：`dispatch-ledger.json`、`platforms.json`、`models.json`、`scheduler.json`、`scheduling-plan.md`、`cloud-panel.json` 位于用户数据根目录（与 `data/` 同级）。
 
 ## 九、Native Bridge（`src/core/bridge.js`）——能力边界
 
@@ -154,3 +176,11 @@ launchClient（启动成员客户端）、systemInfo（系统/Node/Electron 信�
 - `scripts/ai-bootstrap.js`：`check` 环境检查、`template` 生成问答模板、`init` 生成用户配置（成员/服务商/调度/`scheduling-plan.md`），不写密钥、默认拒绝覆盖、`--force` 自动备份。
 - 渲染层：成员页新增/编辑/删除/启停与头像选择；模型服务页自定义 Provider 增删改；设置页调度中心；派发区智能分配/新建任务/拆解/转交/重试/汇总项目结果。
 - 用户数据目录新增文件：`data/members.json`（含墓碑文件）、`models.json`、`scheduler.json`、`scheduling-plan.md`、可选 `platforms.json`。
+
+## 十二、v1.10.0 增量架构（PR #9–#14，2026-12-24）
+
+- **云端队列面板与执行器管理（PR #9）**：`src/core/cloud.js`（`safeStorage` 加密令牌写入 `cloud-panel.json`，只读查询 `/healthz`、`/api/tasks`、`/api/usage`，错误如实展示，令牌不出现在 IPC 返回值或日志）与 `src/core/executor-manager.js`（`ELECTRON_RUN_AS_NODE=1` 启动执行器、令牌仅经环境变量注入、防重入、崩溃标 `crashed` 不自动重启、退出优雅停止）；侧栏新增「云端队列」页。
+- **多项目文件夹切换器（PR #10）**：`project.js` 持久化 `currentProjectId` 与项目字段 `archived / archivedAt / disabledMembers / lastTaskSeq / updatedAt`；`project:rename / archive / setMemberEnabled` 等 IPC；归档项目 `assertProjectWritable` 拒绝写操作；任务、运行态、成员统计、历史事件、workflow 台账按项目隔离；`disabledMembers` 在创建/改派/转交/派发/调度中心强制校验。
+- **双模型赛马与段落批注 UI（PR #11）**：赛马侧 `models:race` 并行对比最多 2 个候选、`task:raceSelect` 人工选胜写入结果并记录 `raceHistory`；`task:annotateReturn` 逐段批注（同意/质疑/改写要求）持久化 `annotationRounds`（最近 20 轮）并在有待审核台账时退回「等待交接」；`annotations.js` 新增 `KIND_LABELS / normalizeKind`。
+- **iOS 监控优化（PR #12）**：`Info.plist` 仅保留 `NSAllowsLocalNetworking`（移除 `NSAllowsArbitraryLoads`），默认强制 HTTPS/WSS；`ServerConfig.swift` 旧明文令牌迁移 Keychain 并清除 UserDefaults、本地/局域网主机白名单、`normalizeBaseURL` 与 `validateExternalWebURL` 校验；`AIFarmMonitorApp.swift` 非活跃状态隐私遮罩；`FarmStore.swift` 令牌缺失提示。
+- **依赖升级（PR #14）**：`electron` 44.13.3、`electron-builder` ^26.18.0（Node ≥ 22.12）；仅依赖清单与锁文件变更，升级后重新打包/安装验证待确认。

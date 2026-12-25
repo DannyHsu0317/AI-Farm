@@ -3,8 +3,8 @@
 ## 1. 仓库与远程
 
 - 默认分支：`main`，始终可运行、测试通过。
-- 当前状态：仅本地仓库，**尚未配置 remote、未 push、未公开**。是否公开、推送到哪个 GitHub 仓库/组织由项目所有者确认后执行（见 `OPEN_SOURCE_CHECKLIST.md`）。
-- 禁止直接向 `main` 强推 (`--force`)；共享仓库后保护 `main`，所有改动走分支 + Pull Request。
+- 当前状态：公开仓库 `https://github.com/DannyHsu0317/AI-Farm`，`origin` 已配置，`main` 为默认分支；协作走分支 + Pull Request 复核合并，不直接向 `main` 推送（见 `OPEN_SOURCE_CHECKLIST.md`）。
+- 禁止直接向 `main` 强推 (`--force`)；保持 `main` 受保护，所有改动走分支 + Pull Request。
 
 ## 2. 分支模型（轻量 GitHub Flow）
 
@@ -42,7 +42,7 @@ git push -u origin feature/your-topic
 
 - 语义化版本 `主版本.次版本.修订号`：不兼容的数据/接口改动升主版本；向后兼容的新功能升次版本；修复升修订号。
 - 版本号位置：`ai_dispatch/package.json`、`ai_dispatch/package-lock.json`、`ai_dispatch/docs/CHANGELOG.md`（顶部追加）、`docs/handover/HANDOVER.md`。
-- 发布时在 `main` 上打 annotated tag：`git tag -a v1.9.0 -m "AI Farm v1.9.0"`（推送 tag 需所有者授权）。
+- 发布时在 `main` 上打 annotated tag，例：`git tag -a v1.10.0 -m "AI Farm v1.10.0"`（推送 tag 需所有者授权）。
 - iOS 与监控 API 的数据契约用 `schemaVersion` / `featureFlags` 兼容演进，不破坏旧客户端。
 
 ## 5. 评审清单（PR）
@@ -56,12 +56,12 @@ git push -u origin feature/your-topic
 
 ## 6. 自动测试与构建（GitHub Actions）
 
-- `.github/workflows/desktop-ci.yml`（Windows）：push / PR 时运行 core、monitor、Swift 静态检查；`workflow_dispatch` 可手动执行 `npm run dist` 并上传 Windows 打包产物。
+- `.github/workflows/desktop-ci.yml`（Windows）：push / PR 时运行 Node 测试与 Swift 静态检查；`workflow_dispatch` 可手动执行 `npm run dist` 并上传 Windows 打包产物。
 - `.github/workflows/ios-build.yml`（macOS）：push `ios/**` 或手动触发，生成 unsigned IPA；配置 Apple Secrets 后可产出签名 IPA（详见 `ios/AIFarmMonitor/CI.md`）。
-- 两个工作流不包含任何真实密钥；CI 首次运行情况见 `KNOWN_ISSUES.md`（iOS 尚未首跑，Windows 工作流也需推送后首跑）。
+- 两个工作流不包含任何真实密钥；CI 实际运行情况见 `KNOWN_ISSUES.md`（iOS 尚未首跑，Windows 运行记录待确认）。
 
 ## 7. 禁止事项
 
-- 未经所有者确认：不得 `git push`、不得把仓库设为 Public、不得添加 remote、不得上传私人配置/公司内部资料；
+- 未经所有者确认：不得更改仓库可见性或仓库设置、不得强推/删除 `main` 或 tag、不得泄露私有配置/内部资料；
 - 不得提交 `.workbuddy/` 个人记忆、`%APPDATA%` 数据、`.env*`、`*.p12/*.key/*.cer`、`dist/`、`*.zip`；
 - 不得为开源进行不必要的大规模重构；不得删除历史兼容字段。
