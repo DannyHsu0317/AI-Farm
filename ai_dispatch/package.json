@@ -140,6 +140,28 @@
       {
         "from": "scripts/monitor-cert.js",
         "to": "monitor-src/scripts/monitor-cert.js"
+      },
+      {
+        "from": "src/executor",
+        "to": "executor-runtime/src/executor",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "src/core",
+        "to": "executor-runtime/src/core",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "src/paths.js",
+        "to": "executor-runtime/src/paths.js"
+      },
+      {
+        "from": "config/models.default.json",
+        "to": "executor-runtime/config/models.default.json"
       }
     ],
     "win": {

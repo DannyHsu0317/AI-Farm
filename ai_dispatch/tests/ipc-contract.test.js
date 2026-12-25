@@ -503,7 +503,47 @@ async function main() {
         { startOk: exStart1.ok, dupBlocked: !exStartDup.ok, taskStatus: doneTask && doneTask.status, stopState: exStop.status.state });
 
       // 阶段二崩溃测试：子进程异常退出标记 crashed，不自动重启
-      const { ExecutorManager } = require('../src/core/executor-manager');
+      const { ExecutorManager, resolveExecutorRuntime } = require('../src/core/executor-manager');
+      // extraResources 包含执行器运行时文件与核心依赖（供打包版从真实目录启动）
+      const pkgJson = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf8'));
+      const extraTargets = new Set(((pkgJson.build && pkgJson.build.extraResources) || []).map(x => x.to));
+      ok('package.json extraResources 解压 executor-runtime 及核心依赖',
+        extraTargets.has('executor-runtime/src/executor') &&
+        extraTargets.has('executor-runtime/src/core') &&
+        extraTargets.has('executor-runtime/src/paths.js') &&
+        extraTargets.has('executor-runtime/config/models.default.json'),
+        Array.from(extraTargets));
+
+      // resolveExecutorRuntime 在 appDir 为 asar 文件时优先选 resourcesPath/executor-runtime
+      const fakeResDir = path.join(tmpDir, 'fake-resources');
+      const fakeExecEntry = path.join(fakeResDir, 'executor-runtime', 'src', 'executor', 'index.js');
+      const fakeAsarFile = path.join(tmpDir, 'app.asar');
+      fs.mkdirSync(path.dirname(fakeExecEntry), { recursive: true });
+      fs.writeFileSync(fakeExecEntry, '// stub\n');
+      fs.writeFileSync(fakeAsarFile, 'asar-placeholder');
+      const resolvedRt = resolveExecutorRuntime({ appDir: fakeAsarFile, resourcesPath: fakeResDir });
+      ok('resolveExecutorRuntime 在 appDir 为 asar 文件时选中真实 executor-runtime 目录',
+        resolvedRt.ok && resolvedRt.cwd === path.join(fakeResDir, 'executor-runtime') && resolvedRt.entry === fakeExecEntry,
+        resolvedRt);
+
+      // 无可用运行目录（如 asar 文件且无 executor-runtime）直接报 crashed，不假报 running
+      const seenStates = [];
+      const badDirMgr = new ExecutorManager();
+      const badDirStart = badDirMgr.start({
+        appDir: fakeAsarFile,
+        resourcesPath: path.join(tmpDir, 'no-such-resources'),
+        userDataDir: tmpDir,
+        serverUrl: cloudSrv.url,
+        executorToken: cloudExecTok,
+        handlerMode: 'echo',
+        onStatus: st => seenStates.push(st.state)
+      });
+      ok('运行目录无效时直接标为 crashed 且从未进入 running',
+        !badDirStart.ok && badDirStart.status.state === 'crashed' && !badDirStart.status.running &&
+        !seenStates.includes('running') && /不可用|缺失/.test(badDirStart.error),
+        { ok: badDirStart.ok, state: badDirStart.status.state, seenStates, error: badDirStart.error });
+
+      // spawn 前状态为 starting，收到 spawn 事件后才转 running；异常退出标为 crashed 且不自动重启
       const crashMgr = new ExecutorManager();
       crashMgr.start({
         appDir: path.resolve(__dirname, '..'),
@@ -512,21 +552,24 @@ async function main() {
         executorToken: cloudExecTok,
         handlerMode: 'invalid-never-used'
       });
-      // 用不存在的 appDir 触发子进程快速非零退出，验证 crashed 且不重启
+      const spawnStates = [];
       const crashMgr2 = new ExecutorManager();
       const crashStart = crashMgr2.start({
-        appDir: path.join(tmpDir, 'nonexistent-app-dir'),
+        appDir: path.resolve(__dirname, '..'),
+        resourcesPath: '',
         userDataDir: tmpDir,
-        serverUrl: cloudSrv.url,
+        serverUrl: 'http://invalid.example:1',
         executorToken: cloudExecTok,
-        handlerMode: 'echo'
+        handlerMode: 'echo',
+        onStatus: st => spawnStates.push(st.state)
       });
-      await new Promise(r => setTimeout(r, 400));
+      await new Promise(r => setTimeout(r, 600));
       const crashSt = crashMgr2.getStatus();
       await crashMgr.stop(1000);
-      ok('executor 子进程异常退出标记 crashed 且不自动重启',
-        crashStart.ok && crashSt.state === 'crashed' && !crashSt.running && /未自动重启/.test(crashSt.lastError),
-        { state: crashSt.state, lastError: crashSt.lastError });
+      ok('executor 启动先为 starting 再转 running，异常退出标记 crashed 且不自动重启',
+        crashStart.ok && crashStart.status.state === 'starting' && !crashStart.status.running &&
+        crashSt.state === 'crashed' && !crashSt.running && /未自动重启/.test(crashSt.lastError),
+        { initState: crashStart.status.state, state: crashSt.state, spawnStates, lastError: crashSt.lastError });
 
       // safeStorage 不可用时拒绝写入明文令牌
       const cloudCore = require('../src/core/cloud');
