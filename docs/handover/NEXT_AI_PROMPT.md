@@ -4,7 +4,7 @@
 
 ---
 
-你接手一个已运行到 **v1.10.0** 的真实项目"AI Farm / AI 调度台"（仓库已公开，`main` 在 `518c6bb` 附近，PR #1–#14 已合并）。前一位 AI 已完成云端队列、多项目隔离、赛马/批注 UI、iOS 安全优化与 Electron 依赖升级；资料在仓库根 `docs/handover/`。请按以下步骤工作：
+你接手一个已运行到 **v1.10.0** 的真实项目"AI Farm / AI 调度台"（仓库已公开，`main` 在 `ae7b9a5` 附近，PR #1–#16 已合并）。前一位 AI 已完成云端队列、多项目隔离、赛马/批注 UI、iOS 安全优化、Electron 依赖升级与打包版执行器运行时修复（PR #16）；资料在仓库根 `docs/handover/`。请按以下步骤工作：
 
 ## 第一步：建立事实基线（先读，不要动手）
 
@@ -16,30 +16,31 @@
 
 在仓库根执行：
 
-1. `git status` / `git log -5` / `git branch` / `git remote -v` —— 应为 `main` 或任务分支，remote 指向 GitHub 公开仓库，最新提交为 PR #14 合并或之后；工作区干净。
+1. `git status` / `git log -5` / `git branch` / `git remote -v` —— 应为 `main` 或任务分支，remote 指向 GitHub 公开仓库，最新提交为 PR #16 合并（`ae7b9a5`）或之后；工作区干净。
 2. `node -e "console.log(require('./ai_dispatch/package.json').version)"` —— 应为 `1.10.0`；同时核对 `electron`（44.13.3）与 `electron-builder`（^26.18.0）。
 3. 抽查关键模块源码：
-   - `ai_dispatch/src/core/scheduler.js`、`platforms.js`、`config.js`、`models.js`、`tasks.js`、`agents.js`、`project.js`、`cloud.js`、`workflow.js`
+   - `ai_dispatch/src/core/scheduler.js`、`platforms.js`、`config.js`、`models.js`、`tasks.js`、`agents.js`、`project.js`、`cloud.js`、`executor-manager.js`、`workflow.js`
+   - `ai_dispatch/package.json` 的 `build.extraResources`（`executor-runtime` 解压项）
    - `ai_dispatch/src/ipc.js`（项目切换/归档只读、赛马与批注 IPC）
    - `ai_dispatch/src/monitor/server.js`（只读语义）
    - `ios/AIFarmMonitor/AIFarmMonitor/Services/ServerConfig.swift`、`Resources/Info.plist`（ATS、Keychain 迁移、URL 校验）
    - `ai_dispatch/scripts/ai-bootstrap.js`
 4. 基线测试（需先 `npm install`；Node.js ≥ 22.12）：
-   - `cd ai_dispatch && npm test`（11 套 722 项，0 失败；含 core 231 / monitor 152 / server 109 / routing 20 / workspaces 40 / advanced 10 / executor 21 / ipc-contract 64 / e2e 8 / onboarding 27 / workflow 40）
+   - `cd ai_dispatch && npm test`（11 套 725 项，0 失败；含 core 231 / monitor 152 / server 109 / routing 20 / workspaces 40 / advanced 10 / executor 21 / ipc-contract 67 / e2e 8 / onboarding 27 / workflow 40）
    - 设置 `OPENSSL_BIN` 后可单跑 `node tests/monitor.test.js`（152）
-   - `npm start -- --remote-debugging-port=19230` 后（另开终端）`node tests/regression.test.js`、`node tests/responsive.test.js`（上次实测 117 / 17；PR #10/#11 新增回归用例后待重跑确认）
+   - `npm start -- --remote-debugging-port=19230` 后（另开终端）`node tests/regression.test.js`（122 项）、`node tests/responsive.test.js`（17 项）——2026-12-25 实测通过
    - `node ios/tools/check_swift.js`（0 错误 0 警告）
    - `node scripts/ai-bootstrap.js check`
 
 ## 第三步：向用户报告
 
-简洁汇报：版本、git 状态、测试基线是否全过（区分本轮已跑与待重跑/待确认）、未完成项（Electron 44 升级后重新打包安装验证、CDP regression/responsive 重跑、`api_contract_check.js` 重跑、iOS 云构建首跑与真机、模型真实密钥验证、外部平台自动控制未接入、LICENSE/奶蛙素材授权/署名/历史处理），以及代码与文档不一致处（如有）。
+简洁汇报：版本、git 状态、测试基线是否全过（区分本轮已跑与待确认/待重跑）、未完成项（`api_contract_check.js` 重跑、打包版执行器真实启停/云端任务验证、iOS 云构建首跑与真机、模型真实密钥验证、外部平台自动控制未接入、LICENSE/奶蛙素材授权/署名/历史处理/`v1.10.0` 标签），以及代码与文档不一致处（如有）。
 
 ## 第四步：等待用户指定任务再动手
 
 下一阶段方向（**未经用户明确指示不要擅自开始，尤其不要改仓库可见性、强推或重写 Git 历史、不要触碰用户真实数据**）：
-- 安装依赖后重跑 CDP regression / responsive 与 `api_contract_check.js`，补齐 PR #10/#11 的实测数字；
-- 验证 PR #14 升级 Electron 44.13.3 / electron-builder ^26.18.0 后的打包、覆盖安装与启动；
+- 安装依赖后重跑 `api_contract_check.js`（44 项，需监控服务），并复跑 CDP regression（122）/ responsive（17）复核基线；
+- 验证打包版执行器（PR #16 运行时解压与 spawn 就绪）在真实安装环境下的启停与云端任务执行；
 - 核对 Windows/iOS GitHub Actions 运行记录，首跑或修复 iOS 云构建；
 - 配置真实 API Key 验证模型调用、Token 限额与自动拆解/派发（含赛马真实调用）；
 - 按平台实际公开接口实现适配器；无接口保持手动交接；
@@ -49,7 +50,7 @@
 ## 铁律
 
 1. 增量修改，不重写架构；保留 Windows 桌面端、iOS 只读端、奶蛙视觉、任务/成员/结果/历史功能与多项目隔离能力。
-2. 高危区不得随意改：`tasks.js` 状态机与白名单、`monitor/server.js` 只读与鉴权、`agents.js` 三态契约、`models.js`（`tool_calls` 不自动执行、`apiKeyEnv` 仅存变量名）、`scheduler.js` 排除规则、`preload.js` 白名单、项目归档只读与项目级成员停用校验、iOS `Models.swift` 兼容解码与 `ServerConfig.swift` 的 HTTPS 校验。
+2. 高危区不得随意改：`tasks.js` 状态机与白名单、`monitor/server.js` 只读与鉴权、`agents.js` 三态契约、`models.js`（`tool_calls` 不自动执行、`apiKeyEnv` 仅存变量名）、`scheduler.js` 排除规则、`preload.js` 白名单、项目归档只读与项目级成员停用校验、`executor-manager.js` 打包版运行时解析与 spawn 就绪判定、iOS `Models.swift` 兼容解码与 `ServerConfig.swift` 的 HTTPS 校验。
 3. 一切状态按事实：未接入、未探测、未验证如实显示，绝不伪造在线/成功；不虚构平台控制能力；双模型赛马不自动选胜。
 4. 密钥/令牌/证书/真实内网地址/服务器地址/个人数据不入库、不入文档、不入对话输出；用占位符 `<TAILSCALE_IP>`、`<LAN_IP>`、`<YOUR_DOMAIN>` 等。
 5. 测试基线数字只增不减；改 Swift 同步 `gen-xcodeproj.js` 与 `check_swift.js`。

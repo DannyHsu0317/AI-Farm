@@ -11,6 +11,8 @@
 | 2 | 回归测试个别基线断言曾是硬编码（任务数 10/9），已改为相对断言 | VERIFIED | 2026-12-22 修复并复测 99 项全过 |
 | 3 | PowerShell 5.1 控制台显示中文 .ps1 输出乱码（代码页问题，脚本本身已用 UTF-8 BOM 可正常执行） | OPEN | 仅影响观感；可在脚本内加 `chcp 65001` 或忽略 |
 | 4 | 安装器升级时若旧实例未退出会静默跳过 asar 覆盖（文件锁） | VERIFIED | 已知行为；DELIVERY.md §六写了规避步骤；属 NSIS 特性非 Bug |
+| 5 | 打包版桌面端启动执行器子进程报 `spawn ENOENT`（`app.asar` 是文件不能作为 `cwd`，执行器源码未落到真实目录） | VERIFIED | 已由 PR #16 修复：`extraResources` 将 `src/executor`、`src/core`、`src/paths.js`、`config/models.default.json` 解压到 `resources/executor-runtime/`；`resolveExecutorRuntime` 优先使用该真实目录（开发版回退 `appDir`），启动前校验运行目录与入口存在，`spawn` 事件后才由 `starting` 置为 `running`；运行目录无效或 ENOENT 直接标 `crashed` 不自动重启、不假报 running；`ipc-contract.test.js` 新增断言覆盖（64→67） |
+| 6 | 2026-12-25 文档同步补充：旧文档中"Electron 44 升级后尚未重新打包/安装验证"已过时 | VERIFIED | 2026-12-25 已在 Electron 44.13.3 / electron-builder ^26.18.0 下重新打包、覆盖安装并启动验证通过 |
 
 ## 二、尚未接入的功能（工作台已如实标注"未接入"）
 
@@ -35,10 +37,7 @@
 | 4 | 监控服务长期运行稳定性 / 断网重连长时表现 | OPEN | 短时冒烟通过；7×24 未观察 |
 | 5 | monitor-autostart.ps1 -Mode task（计划任务） | OPEN | 需要管理员权限，未实测；startup 模式 status 已验证 |
 | 6 | Electron 主进程崩溃后心跳清理 | OPEN | 正常退出路径已测；强杀后心跳残留（监控端按 stale 处理，属设计行为） |
-| 7 | Electron 44.13.3 / electron-builder ^26.18.0（PR #14）升级后打包与安装 | OPEN | 仅核对 `package.json` / `package-lock.json`，未重新打包安装 |
-| 8 | 多项目切换 / 归档只读 / 项目级成员停用（PR #10）的桌面端真实 UI 回归 | OPEN | 单元与 IPC 契约通过；CDP 回归待重跑 |
-| 9 | 双模型赛马人工选胜与逐段批注退回（PR #11）的桌面端真实 UI 回归 | OPEN | 单元与 IPC 契约通过；CDP 回归待重跑 |
-| 10 | PR #12 iOS 安全改动真机表现（ATS、Keychain 迁移、隐私遮罩、外部链接拦截） | OPEN / BLOCKED | 静态检查通过；云构建未首跑、真机未验证 |
+| 7 | PR #12 iOS 安全改动真机表现（ATS、Keychain 迁移、隐私遮罩、外部链接拦截） | OPEN / BLOCKED | 静态检查通过；云构建未首跑、真机未验证 |
 
 ## 四、需要真实 API Key 才能验证的功能
 
@@ -111,21 +110,21 @@
 
 ---
 
-## 十、2026-12-25 文档同步更新（优先于上文旧条目）
+## 十、2026-12-25 文档同步与状态修正（优先于上文旧条目）
 
-> 基于 `main` @ `518c6bb`（PR #1–#14 已合并）。以下为仍未完成/未验证事项的当前口径：
+> 基于 `main` @ `ae7b9a5`（PR #1–#16 已合并，含 PR #15 文档同步与 PR #16 打包版执行器运行时修复）。以下为仍未完成/未验证事项的当前口径：
 
 | # | 事项 | 状态 | 说明 |
 |---|---|---|---|
-| 1 | 单元测试基线 | VERIFIED | 2026-12-25 实测 `npm test` 11 套 722 通过 / 0 失败（core 231 / monitor 152 / server 109 / routing 20 / workspaces 40 / advanced 10 / executor 21 / ipc-contract 64 / e2e 8 / onboarding 27 / workflow 40） |
+| 1 | 单元测试基线 | VERIFIED | 2026-12-25 实测 `npm test` 11 套 725 通过 / 0 失败（core 231 / monitor 152 / server 109 / routing 20 / workspaces 40 / advanced 10 / executor 21 / ipc-contract 67 / e2e 8 / onboarding 27 / workflow 40） |
 | 2 | Swift 静态检查 | VERIFIED | 2026-12-25 实测 `node ios/tools/check_swift.js` 0 错误 0 警告（19 个 Swift 文件，100 个类型声明） |
-| 3 | PR #10 项目文件夹切换器 / 多项目隔离 | 部分验证 | 单元与 IPC 契约测试通过；CDP regression / responsive 本轮未重跑（`node_modules` 未安装），实测数字待确认 |
-| 4 | PR #11 双模型赛马与段落批注 UI | 部分验证 | 单元与 IPC 契约测试通过（core / ipc-contract / regression 均新增用例）；CDP regression / responsive 本轮未重跑，待重跑 |
+| 3 | PR #10 项目文件夹切换器 / 多项目隔离 | VERIFIED | 单元与 IPC 契约测试通过；CDP regression 122 / responsive 17 已于 2026-12-25 实测通过（含 PR #10 新增回归用例） |
+| 4 | PR #11 双模型赛马与段落批注 UI | VERIFIED | 单元与 IPC 契约测试通过（core / ipc-contract / regression 均新增用例）；CDP regression 122 / responsive 17 已于 2026-12-25 实测通过 |
 | 5 | PR #12 iOS 监控优化（ATS、Keychain 迁移、隐私遮罩、URL 校验） | 部分验证 | `check_swift.js` 0 错误 0 警告；xcodebuild 云构建未首跑、真机未验证 |
-| 6 | PR #14 Electron 44.13.3 / electron-builder ^26.18.0 | 待确认 | 仅改 `package.json` 与 `package-lock.json`；升级后重新打包、覆盖安装、启动与数据兼容性未验证 |
-| 7 | CDP `regression.test.js` / `responsive.test.js` | OPEN | 上次实测 2026-12-24：117 / 17；PR #10/#11 新增回归用例后未重跑，需安装依赖并启动开发实例 |
+| 6 | PR #14 Electron 44.13.3 / electron-builder ^26.18.0 | VERIFIED | 仅改 `package.json` 与 `package-lock.json`；2026-12-25 已在该依赖组合下重新打包、覆盖安装并启动验证通过 |
+| 7 | CDP `regression.test.js` / `responsive.test.js` | VERIFIED | 2026-12-25 实测 regression 122 项 / responsive 17 项通过（覆盖 PR #10/#11 新增回归用例） |
 | 8 | `api_contract_check.js` | OPEN | 44 项，需真实监控服务运行；2026-12-25 本轮未重跑 |
 | 9 | iOS 云构建首跑 / 真机 / TestFlight | OPEN / BLOCKED | 工作流存在但未首跑，无 Apple Secrets；本机无 macOS |
 | 10 | 真实模型 API 调用（探针/调用/Token 限额/自动拆解/双模型赛马真实调用） | BLOCKED | 无真实 API Key；无密钥路径已测且如实报错 |
 | 11 | GitHub Actions 实际运行记录（Windows `desktop-ci.yml`） | 待确认 | 需在 GitHub Actions 页面核对 |
-| 12 | LICENSE、奶蛙素材授权、署名/appId、Git 历史重写 | OPEN（待用户确认） | 见 `docs/OPEN_SOURCE_CHECKLIST.md` |
+| 12 | LICENSE、奶蛙素材授权、署名/appId、Git 历史重写、`v1.10.0` 标签 | OPEN（待用户确认） | 见 `docs/OPEN_SOURCE_CHECKLIST.md` |

@@ -2,13 +2,13 @@
 
 开放式、可由任何用户自行安装与扩展的多 AI 协作平台：**云端队列 24 小时排队派发，Windows 桌面端与执行器负责执行，iPhone 只读监督**。支持动态 Agent、可插拔模型服务商、开放式平台适配器、多成员工作区隔离与三档模型路由；默认保留 6 个成员作为示例，成员数量不固定。
 
-> 当前版本：**v1.10.0**（2026-12-25 文档同步，基于 `main` @ `518c6bb`；PR #1–#14 已全部合并）。仓库地址：`https://github.com/DannyHsu0317/AI-Farm`。开源与隐私事项见 [docs/OPEN_SOURCE_CHECKLIST.md](docs/OPEN_SOURCE_CHECKLIST.md)。
+> 当前版本：**v1.10.0**（2026-12-25，基于 `main` @ `ae7b9a5`；PR #1–#16 已全部合并）。仓库地址：`https://github.com/DannyHsu0317/AI-Farm`。开源与隐私事项见 [docs/OPEN_SOURCE_CHECKLIST.md](docs/OPEN_SOURCE_CHECKLIST.md)。
 
 ## 功能概览
 
 | 模块 | 状态 | 说明 |
 | --- | --- | --- |
-| Windows 桌面端（Electron） | 已实现（1.10.0 已打包安装；Electron 升级后重打包待确认） | 12 个页面：首页、派发、运行、云端队列、成员管理、成员工作台、审核、历史、MCP、模型服务、资料库、设置；含只读云端队列面板与执行器启停管理（PR #9）、侧栏项目文件夹切换器（多项目数据隔离、项目级成员停用、归档项目只读，PR #10）。依赖已升级至 Electron 44.13.3 / electron-builder ^26.18.0（PR #14，升级后重新打包安装待确认） |
+| Windows 桌面端（Electron） | 已实现（1.10.0 已打包安装；Electron 44 升级后已重新打包、覆盖安装并启动验证通过） | 12 个页面：首页、派发、运行、云端队列、成员管理、成员工作台、审核、历史、MCP、模型服务、资料库、设置；含只读云端队列面板与执行器启停管理（PR #9）、侧栏项目文件夹切换器（多项目数据隔离、项目级成员停用、归档项目只读，PR #10）。依赖已升级至 Electron 44.13.3 / electron-builder ^26.18.0（PR #14），已重新打包、覆盖安装并启动验证通过 |
 | 动态 Agent 管理 | 已实现 | 新增 / 编辑 / 删除 / 启用 / 停用；名称、头像、角色、专业领域、能力标签、任务类型、权限、接入方式、优先级、并发、Token 成本限制 |
 | 默认六成员示例 | 已实现 | GPT、WorkBuddy、Gemini、Antigravity、豆包、Meta Muse；可删除，不会被自动补回 |
 | 模型服务商（Model Provider） | 已实现 | 内置 GLM / DeepSeek / OpenAI / Gemini 四家 OpenAI 兼容配置；可新增 / 编辑 / 删除自定义 Provider；API Key 只存环境变量名，不落盘 |
@@ -16,7 +16,7 @@
 | 平台适配器目录（Platform Adapter） | 已实现（配置级扩展） | 内置 `openai-compatible-api` / `workbuddy-cli` / `local-client` / `web-manual` / `manual`；支持用户级 `platforms.json`；未验证的连接一律如实标注"未验证 / 未接入" |
 | AI 自主安装引导 | 已实现（脚本级） | `scripts/ai-bootstrap.js`：`check` / `template` / `init`，根据问答生成成员、模型、调度配置与调度方案，不写任何密钥 |
 | 云端任务队列服务 | 已实现（可自托管部署） | 纯 Node HTTP 服务（`src/server/`），可按 `deploy/` 示例自行部署（systemd + Caddy），按成员 Bearer 令牌鉴权、多工作区隔离、租约领取与释放、用量聚合；部署地址与网络代理脚本不在文档中记录具体值 |
-| Windows 执行器 | 已实现 | 出站轮询领取云端任务（`src/executor/`），claim → start → heartbeat → result，API 模型通道可用；本地 GUI 客户端通道未接线，如实报错不伪造 |
+| Windows 执行器 | 已实现 | 出站轮询领取云端任务（`src/executor/`），claim → start → heartbeat → result，API 模型通道可用；本地 GUI 客户端通道未接线，如实报错不伪造。打包版由 PR #16 将执行器运行时解压到 `resources/executor-runtime/`，子进程触发 `spawn` 事件后才报告运行中 |
 | 三档模型路由 | 已实现 | cheap / main / review 分档与升级链、估算成本、月度通道用量（桌面端、监控与云端 `/api/usage`） |
 | 多成员工作区与模板 | 已实现 | admin / member 角色与多工作区隔离；内置可扩展的示例任务模板（资料清单跟踪、清单核对、月度任务包、审核清单）与模板护栏规则 |
 | 进阶协作 | 已实现（含桌面 UI，PR #11） | 单任务独立工作目录、双模型赛马并排对比（人工点选胜者，系统不自动选）、逐段批注打回修订（按段落同意/质疑/改写要求，保留最近 20 轮批注） |
@@ -79,10 +79,10 @@ AI-Farm/
 
 ```powershell
 cd ai_dispatch
-npm test                 # 11 套单元测试共 722 项（core/monitor/server/routing/workspaces/advanced/executor/ipc-contract/e2e/onboarding/workflow）
+npm test                 # 11 套单元测试共 725 项（core/monitor/server/routing/workspaces/advanced/executor/ipc-contract/e2e/onboarding/workflow）
 npm start -- --remote-debugging-port=19230               # 另开终端后（需先安装依赖）：
-npm run test:regression  # 上次实测 117 项；PR #10/#11 新增用例后的数字待确认
-npm run test:responsive  # 上次实测 17 项（需开发实例）
+npm run test:regression  # 122 项（2026-12-25 实测）
+npm run test:responsive  # 17 项（2026-12-25 实测，需开发实例）
 npm run build            # electron-builder：NSIS 安装包 + 便携版
 cd ..; node ios/tools/check_swift.js   # Swift 静态检查
 ```

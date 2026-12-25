@@ -1,6 +1,6 @@
 # 测试
 
-纯 Node 自动测试共 **11 套 722 项**（2026-12-25 实测通过，0 失败；`npm test` 一键运行，无需启动 Electron）：
+纯 Node 自动测试共 **11 套 725 项**（2026-12-25 实测通过，0 失败；`npm test` 一键运行，无需启动 Electron）：
 
 | 套件 | 用例数 | 需要应用在运行 | 说明 |
 |---|---:|---|---|
@@ -11,7 +11,7 @@
 | `workspaces.test.js` | 40 | 否 | 多成员工作区隔离、模板与护栏规则 |
 | `advanced.test.js` | 10 | 否 | 独立任务工作目录、赛马、逐段批注核心逻辑 |
 | `executor.test.js` | 21 | 否 | Windows 执行器客户端轮询/租约/退避/空闲存活 |
-| `ipc-contract.test.js` | 64 | 否 | IPC / preload 契约、安全纵深、云端面板与执行器启停、多项目隔离、赛马/批注 IPC |
+| `ipc-contract.test.js` | 67 | 否 | IPC / preload 契约、安全纵深、云端面板与执行器启停、打包版执行器运行时解析与 spawn 时机、多项目隔离、赛马/批注 IPC |
 | `e2e.test.js` | 8 | 否 | 云端队列 + 执行器 + 监控端到端自测 |
 | `onboarding.test.js` | 27 | 否 | AI 自主安装引导与配置校验 |
 | `workflow.test.js` | 40 | 否 | 协作闭环台账、状态门禁、并发复核 |
@@ -20,8 +20,8 @@
 
 | 脚本 | 用例数 | 需要应用/服务在运行 | 说明 |
 |---|---:|---|---|
-| `regression.test.js` | 上次实测 117（待重跑） | 是（CDP 19230） | 走真实 IPC 与真实磁盘写入；PR #10/#11 各新增一节回归用例（两节均编号 29），合并后数字待重跑确认 |
-| `responsive.test.js` | 上次实测 17（待重跑） | 是（CDP 19230） | 注入宽度与计算样式检查 |
+| `regression.test.js` | 122（2026-12-25 实测） | 是（CDP 19230） | 走真实 IPC 与真实磁盘写入；含 PR #10/#11 新增的项目切换器与赛马/批注 UI 回归用例 |
+| `responsive.test.js` | 17（2026-12-25 实测） | 是（CDP 19230） | 注入宽度与计算样式检查 |
 | `ios/tools/api_contract_check.js` | 44（本轮未重跑） | 需监控服务运行 | 逐字段校验 iOS Codable 模型 |
 | `ios/tools/check_swift.js` | 0 错误 0 警告（2026-12-25 实测） | 否 | 19 个 Swift 文件、100 个类型声明与资源/pbxproj 静态检查 |
 
@@ -77,4 +77,4 @@ node ios/tools/api_contract_check.js   # 44 项，需监控服务运行；本轮
 
 启动临时监控服务（真实证书 + 令牌），逐一请求 iOS 端会调用的全部接口与 WebSocket，校验 Codable 模型要求的字段存在性与类型（overview / agents / tasks / taskDetail / logs / history / results / system / filePreview / snapshot / v1 adapter 与 capabilities / hello 协商），并验证只读拒绝用例（路径穿越 403、原件目录 403、错误令牌 401）。
 
-> 2026-12-25 说明：`npm test` 11 套 722 项与 `check_swift.js` 已实测通过；PR #10/#11 修改了 `regression.test.js`（新增项目切换器与赛马/批注 UI 用例），本轮未安装 `node_modules`，CDP `regression` / `responsive` 与 `api_contract_check.js` 未重跑，待安装依赖并启动应用/监控服务后补测。
+> 2026-12-25 说明：`npm test` 11 套 725 项与 `check_swift.js` 已实测通过；CDP `regression`（122 项，含 PR #10/#11 新增的项目切换器与赛马/批注 UI 用例）与 `responsive`（17 项）已于 2026-12-25 实测通过；`api_contract_check.js`（44 项）本轮未重跑，待启动监控服务后补测。

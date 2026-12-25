@@ -111,11 +111,12 @@ p12_base64.txt  profile_base64.txt
 4. **公开状态**：仓库已公开于 GitHub（`DannyHsu0317/AI-Farm`）；未经所有者明确确认，不得更改仓库可见性、不得泄露运行凭据或内部资料。
 5. **发行仓库与旧仓库隔离**：本发行仓库使用全新 Git 历史，从脱敏后的 v1.9.0 初始提交起步；原始开发仓库（含旧历史）保留在独立目录，不得把旧历史推送到发行仓库。
 
-### PR #10–#14 安全相关增量（2026-12-24）
+### PR #10–#16 安全相关增量（2026-12-24/25）
 - **PR #10 多项目隔离**：归档项目只读（`assertProjectWritable`）；项目级 `disabledMembers` 在创建/改派/转交/派发/调度中心强制校验；历史事件与 workflow 台账按当前项目隔离。
 - **PR #11 赛马与批注**：`models:race` 候选上限 2 个并校验工作区访问；系统不自动选胜，须人工 `task:raceSelect` 写入；批注退回校验任务状态与归档只读。
 - **PR #12 iOS 安全**：移除 `NSAllowsArbitraryLoads`（仅保留 `NSAllowsLocalNetworking`）、旧明文令牌迁移 Keychain 并清除 UserDefaults、限制调试 HTTP 仅本地/局域网/`100.64.0.0/10` 主机、外部链接 HTTPS/私网拦截（`validateExternalWebURL`）、后台隐私遮罩。
-- **PR #14 依赖**：`electron` 44.13.3、`electron-builder` ^26.18.0；升级后打包/安装验证待确认。
+- **PR #14 依赖**：`electron` 44.13.3、`electron-builder` ^26.18.0；2026-12-25 已重新打包、覆盖安装并启动验证通过。
+- **PR #16 打包版执行器运行时**：`extraResources` 将 `src/executor`、`src/core`、`src/paths.js`、`config/models.default.json` 解压到 `resources/executor-runtime/`；打包版（`appDir` 为 `app.asar` 文件）改从真实目录启动执行器，启动前校验运行目录与入口，失败或 `spawn ENOENT` 直接标 `crashed` 且错误脱敏、不自动重启；子进程触发 `spawn` 事件后才由 `starting` 置为 `running`，避免假报运行中。
 
 ## 十一、已知边界说明
 
