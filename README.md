@@ -93,6 +93,8 @@ cd ..; node ios/tools/check_swift.js   # Swift 静态检查
 
 适用于 1 核 / 1 GB 的 Debian VPS，仅使用 Node 内置模块（无 Electron、无新增第三方依赖），提供 24 小时任务队列 HTTP 服务，后续 Windows 执行器通过 Bearer 令牌主动领取任务。
 
+> **⚠️ 升级必读（已有云端部署）**：已有部署在升级前，**必须先**在环境文件（如 `/etc/ai-farm/ai-farm.env`）中显式设置 `AI_FARM_DISPATCH_MODE=auto` 并配置 `AI_FARM_AUTO_DISPATCH_ALLOWLIST`（允许自动派发的创建者 `memberId` 白名单）；否则升级重启后会默认进入 `observe` 模式，新任务只记录路由判定、不会派发给执行器，导致**队列停摆**。**新部署默认保持 `observe` 不变**（建议先观察路由判定确认无误后再切 `auto`）。
+
 ### 1. 准备运行环境与代码
 
 ```bash
