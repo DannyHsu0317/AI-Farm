@@ -1,10 +1,12 @@
-// AI Farm Cloud Server · 原子落盘任务队列
+// AI Farm Cloud Server · 原子落盘任务队列（含 Router/Worker、observe/allowlist、Watchdog 与算存分离）
 //
 // 状态机：pending -> claimed -> running -> done | failed | cancelled
-//   - 领取带租约超时（leaseExpiresAt）：
-//     * 非幂等任务超时转 failed 待人工处理，不自动重跑
-//     * 幂等任务超过 maxAttempts 转 failed 死信，否则回 pending
-//   - JSON 文件原子写（mode 0600、tmp + fsync + rename + 目录 fsync），落盘失败回滚内存状态
+//   - 新任务先经 router 判定（是否可执行工作 / 目标执行器 / 优先级 / 白名单），observe 模式默认不派发；
+//   - 领取带租约超时（leaseExpiresAt）与可选心跳超时（heartbeatTimeoutMs）：
+//     * 非幂等任务超时转 failed 并生成 Watchdog 告警，不自动重跑
+//     * 幂等任务超过 maxAttempts 转 failed 死信并生成 Watchdog 告警，否则回 pending
+//   - 算存分离：queue.json 仅保存精简任务状态，执行日志独立存储于 queue-logs.json（可独立清理）；
+//     Watchdog 告警独立存储于 queue-alerts.json；全部采用原子写（mode 0600、tmp + fsync + rename）
 //   - 磁盘仅存 leaseToken SHA-256 摘要（leaseTokenHash），不落明文租约凭证
 //   - 队列损坏时复制备份并写 quarantine 标记，持续拒绝启动直至人工显式设置 AI_FARM_ALLOW_QUEUE_RESET=1
 'use strict';
@@ -12,6 +14,24 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+
+const {
+  tryFsyncDir,
+  tryChmod,
+  cleanupStaleTmpFiles,
+  writeJsonAtomic,
+  deriveSiblingFile,
+  ExecutionLogStore
+} = require('./log-store');
+const { WatchdogStore, ALERT_KIND } = require('./watchdog');
+const {
+  DISPATCH_MODES,
+  ROUTE_STATUS,
+  parseDispatchModeStrict,
+  parseAllowlist,
+  evaluateRoute,
+  buildTicket
+} = require('./router');
 
 const QUEUE_STATUS = Object.freeze({
   PENDING: 'pending',
@@ -61,73 +81,10 @@ function extractMaxSeqFromRaw(rawText, fallbackSeq) {
   return seq;
 }
 
-function tryFsyncDir(dir) {
-  let fd = null;
-  try {
-    fd = fs.openSync(dir, 'r');
-    fs.fsyncSync(fd);
-  } catch (e) {
-    // Windows / 部分文件系统不支持对目录执行 fsync，尽力而为
-  } finally {
-    if (fd !== null) {
-      try { fs.closeSync(fd); } catch (e) { /* ignore */ }
-    }
-  }
-}
-
-function tryChmod(file, mode) {
-  try { fs.chmodSync(file, mode); } catch (e) { /* ignore on Windows */ }
-}
-
-function cleanupStaleTmpFiles(file) {
-  const dir = path.dirname(file);
-  const prefix = path.basename(file) + '.';
-  if (!fs.existsSync(dir)) return 0;
-  let removed = 0;
-  try {
-    for (const name of fs.readdirSync(dir)) {
-      if (name.startsWith(prefix) && name.endsWith('.tmp')) {
-        try {
-          fs.unlinkSync(path.join(dir, name));
-          removed += 1;
-        } catch (e) { /* ignore */ }
-      }
-    }
-  } catch (e) { /* ignore */ }
-  return removed;
-}
-
-function writeJsonAtomic(file, data) {
-  const dir = path.dirname(file);
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const suffix = `${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}`;
-  const tmp = `${file}.${suffix}.tmp`;
-  const payload = Buffer.from(JSON.stringify(data, null, 2), 'utf8');
-  let fd = null;
-  try {
-    fd = fs.openSync(tmp, 'wx', 0o600);
-    let offset = 0;
-    while (offset < payload.length) {
-      offset += fs.writeSync(fd, payload, offset, payload.length - offset);
-    }
-    fs.fsyncSync(fd);
-    fs.closeSync(fd);
-    fd = null;
-    fs.renameSync(tmp, file);
-    tryChmod(file, 0o600);
-    tryFsyncDir(dir);
-  } catch (err) {
-    if (fd !== null) {
-      try { fs.closeSync(fd); } catch (e) { /* ignore */ }
-    }
-    try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch (e) { /* ignore */ }
-    throw err;
-  }
-}
-
 function serializeTaskForDisk(task) {
   const copy = Object.assign({}, task);
   delete copy.leaseToken;
+  delete copy.history; // 算存分离：执行日志由 ExecutionLogStore 独立落盘
   return copy;
 }
 
@@ -227,7 +184,14 @@ function readQueueFile(file, opts) {
       if (m) seq = Math.max(seq, parseInt(m[1], 10));
     }
     const migrated = migrateLegacyLeaseTokens(tasks);
-    return { schemaVersion: 2, seq, tasks, migratedLegacyLeaseTokens: migrated };
+    const persistedMode = parseDispatchModeStrict(parsed.dispatchMode);
+    return {
+      schemaVersion: 2,
+      seq,
+      dispatchMode: persistedMode || '',
+      tasks,
+      migratedLegacyLeaseTokens: migrated
+    };
   } catch (e) {
     const backup = `${file}.corrupt-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
     const backupName = path.basename(backup);
@@ -332,15 +296,69 @@ class TaskQueue {
     this.heartbeatFlushMs = o.heartbeatFlushMs !== undefined
       ? Math.max(0, Number(o.heartbeatFlushMs))
       : 5000;
+    this.heartbeatTimeoutMs = o.heartbeatTimeoutMs !== undefined
+      ? Math.max(0, Number(o.heartbeatTimeoutMs))
+      : (Number(process.env.AI_FARM_HEARTBEAT_TIMEOUT_MS) > 0
+        ? Math.floor(Number(process.env.AI_FARM_HEARTBEAT_TIMEOUT_MS))
+        : 0);
+    this.allowlist = parseAllowlist(
+      o.autoDispatchAllowlist !== undefined
+        ? o.autoDispatchAllowlist
+        : process.env.AI_FARM_AUTO_DISPATCH_ALLOWLIST
+    );
+    this.executors = Array.isArray(o.executors) ? o.executors.slice() : [];
+    this.onWarn = typeof o.onWarn === 'function' ? o.onWarn : null;
 
     this._flushTimer = null;
     this._dirty = false;
     this._pendingHeartbeats = new Map();
     this._lastFlushError = null;
     this._onError = typeof o.onError === 'function' ? o.onError : null;
+    this._pendingSideEffects = null;
 
     this.cleanedTmpCount = cleanupStaleTmpFiles(this.file);
     const loaded = readQueueFile(this.file, { allowQueueReset: o.allowQueueReset });
+
+    // dispatchMode 优先级：显式参数 > 环境变量 > 持久化值 > 默认 observe
+    let resolvedMode = '';
+    if (o.dispatchMode !== undefined && o.dispatchMode !== null && String(o.dispatchMode).trim() !== '') {
+      resolvedMode = parseDispatchModeStrict(o.dispatchMode);
+      if (!resolvedMode) {
+        throw new Error('dispatchMode 无效，仅允许 observe 或 auto');
+      }
+    } else if (process.env.AI_FARM_DISPATCH_MODE !== undefined && String(process.env.AI_FARM_DISPATCH_MODE).trim() !== '') {
+      resolvedMode = parseDispatchModeStrict(process.env.AI_FARM_DISPATCH_MODE);
+      if (!resolvedMode) {
+        throw new Error('AI_FARM_DISPATCH_MODE 无效，仅允许 observe 或 auto');
+      }
+    } else if (loaded.dispatchMode) {
+      resolvedMode = loaded.dispatchMode;
+    } else {
+      resolvedMode = DISPATCH_MODES.OBSERVE;
+    }
+    this.dispatchMode = resolvedMode;
+
+    const logFile = o.logFile ? path.resolve(o.logFile) : deriveSiblingFile(this.file, '-logs.json');
+    const alertsFile = o.alertsFile ? path.resolve(o.alertsFile) : deriveSiblingFile(this.file, '-alerts.json');
+    this.logStore = new ExecutionLogStore({
+      file: logFile,
+      onWarn: this.onWarn,
+      now: this.now
+    });
+    this.watchdog = new WatchdogStore({
+      file: alertsFile,
+      onWarn: this.onWarn,
+      now: this.now
+    });
+
+    // 迁移旧版 queue.json 中内嵌的 history 到独立日志库，并从内存精简状态中剥离
+    const migratedLogs = this.logStore.migrateFromTasks(loaded.tasks);
+    for (const t of loaded.tasks) {
+      if (t && typeof t === 'object' && 'history' in t) {
+        delete t.history;
+      }
+    }
+
     this.state = {
       schemaVersion: 2,
       seq: loaded.seq,
@@ -348,7 +366,7 @@ class TaskQueue {
       recoveredFromCorrupt: loaded.recoveredFromCorrupt === true,
       corruptBackupName: loaded.corruptBackupName || ''
     };
-    if (loaded.migratedLegacyLeaseTokens) {
+    if (loaded.migratedLegacyLeaseTokens || migratedLogs > 0) {
       this._persist();
     }
   }
@@ -357,6 +375,7 @@ class TaskQueue {
     return {
       schemaVersion: 2,
       seq: this.state.seq,
+      dispatchMode: this.dispatchMode,
       tasks: this.state.tasks.map(serializeTaskForDisk)
     };
   }
@@ -428,26 +447,75 @@ class TaskQueue {
     try { this.flush(); } catch (e) { /* ignore */ }
   }
 
-  /** 在变更前后快照内存状态；落盘失败时回滚内存状态再抛出 */
+  _enqueueLog(taskId, entry) {
+    if (this._pendingSideEffects) {
+      this._pendingSideEffects.logs.push({ taskId, entry });
+    } else {
+      this.logStore.append(taskId, entry);
+    }
+  }
+
+  _enqueueAlert(alertInput) {
+    if (this._pendingSideEffects) {
+      this._pendingSideEffects.alerts.push(alertInput);
+    } else {
+      this.watchdog.recordAlert(alertInput);
+    }
+  }
+
+  _flushSideEffects(fx) {
+    if (!fx) return;
+    if (fx.logs.length > 0) {
+      try {
+        this.logStore.appendMany(fx.logs);
+      } catch (err) {
+        if (this.onWarn) this.onWarn(`写入独立日志存储失败：${err && err.message || err}`);
+      }
+    }
+    for (const a of fx.alerts) {
+      try {
+        this.watchdog.recordAlert(a);
+      } catch (err) {
+        if (this.onWarn) this.onWarn(`写入 Watchdog 告警失败：${err && err.message || err}`);
+      }
+    }
+  }
+
+  /** 在变更前后快照内存状态；落盘失败时回滚内存状态再抛出，且不写日志/告警副作用 */
   _mutate(fn) {
     const backup = JSON.stringify({ seq: this.state.seq, tasks: this.state.tasks });
     const prevDirty = this._dirty;
+    const fx = { logs: [], alerts: [] };
+    const prevFx = this._pendingSideEffects;
+    this._pendingSideEffects = fx;
+    let result;
     try {
-      const result = fn();
-      if (result && result.ok === false) return result;
+      result = fn();
+      if (result && result.ok === false) {
+        this._pendingSideEffects = prevFx;
+        return result;
+      }
       if (result && result._skipPersist) {
+        this._pendingSideEffects = prevFx;
         delete result._skipPersist;
         return result;
       }
       this._persist();
-      return result;
+      this._pendingSideEffects = prevFx;
     } catch (err) {
+      this._pendingSideEffects = prevFx;
       const restored = JSON.parse(backup);
       this.state.seq = restored.seq;
       this.state.tasks = restored.tasks;
       this._dirty = prevDirty;
       throw err;
     }
+    this._flushSideEffects(fx);
+    if (result && result.task && result.task.id && fx.logs.length > 0) {
+      result.task.history = this.logStore.getTaskLogs(result.task.id);
+      result.task.logCount = result.task.history.length;
+    }
+    return result;
   }
 
   _find(id) {
@@ -461,7 +529,28 @@ class TaskQueue {
     delete copy.leaseTokenHash;
     if (rawLeaseToken) copy.leaseToken = rawLeaseToken;
     else delete copy.leaseToken;
+    const logs = this.logStore.getTaskLogs(copy.id);
+    copy.history = logs;
+    copy.logCount = logs.length;
     return copy;
+  }
+
+  _isClaimEligible(task) {
+    if (!task) return false;
+    if (task.routing && typeof task.routing === 'object') {
+      return task.routing.dispatchEligible === true;
+    }
+    // 兼容无 routing 字段的旧任务：仅在 auto 模式下可自动领取
+    return this.dispatchMode === DISPATCH_MODES.AUTO;
+  }
+
+  _claimBlockMessage(task) {
+    const r = task && task.routing;
+    if (!r) return '队列当前处于 observe 模式，禁止自动派发';
+    if (r.status === ROUTE_STATUS.REJECTED_NON_WORK) return '路由判定为非可执行工作项，不可领取';
+    if (r.status === ROUTE_STATUS.PENDING_APPROVAL) return '创建者不在自动派发白名单内，等待人工批准';
+    if (r.status === ROUTE_STATUS.OBSERVED) return '队列处于 observe 模式，仅记录路由判定不真派发';
+    return '任务当前不可领取';
   }
 
   /** 清理超过 retentionDays 的终态任务（落盘失败回滚内存） */
@@ -493,58 +582,95 @@ class TaskQueue {
   }
 
   /**
-   * 回收所有租约已过期的 claimed / running 任务：
-   *   - 非幂等任务转 failed（等待人工处理，不自动重跑）
-   *   - 幂等任务且 attempts >= maxAttempts 转 failed 死信
-   *   - 否则退回 pending 并记录 history
+   * Watchdog 回收所有心跳超时或租约已过期的 claimed / running 任务：
+   *   - 非幂等任务转 failed 并记录告警（等待人工处理，绝不自动重跑）
+   *   - 幂等任务且 attempts >= maxAttempts 转 failed 死信并记录告警
+   *   - 否则退回 pending 并记录日志与告警
    */
   reclaimExpired(ts) {
     const now = Number.isFinite(Number(ts)) ? Number(ts) : this.now();
     const reclaimed = [];
+    const logsToWrite = [];
+    const alertsToWrite = [];
     const backup = JSON.stringify({ seq: this.state.seq, tasks: this.state.tasks });
+
     for (const task of this.state.tasks) {
       if (task.status !== QUEUE_STATUS.CLAIMED && task.status !== QUEUE_STATUS.RUNNING) continue;
       if (task.leaseExpiresAt === null || task.leaseExpiresAt === undefined) continue;
-      if (task.leaseExpiresAt <= now) {
-        const prevStatus = task.status;
-        const prevWorker = task.workerId || '';
-        const isIdempotent = !!(task.payload && task.payload.idempotent === true);
-        const attempts = Number(task.attempts) || 0;
-        let nextStatus = QUEUE_STATUS.PENDING;
-        let reason = 'lease_expired';
 
-        if (!isIdempotent) {
-          nextStatus = QUEUE_STATUS.FAILED;
-          reason = 'lease_expired_non_idempotent';
-          task.error = 'lease_expired_non_idempotent';
-          task.finishedAt = now;
-        } else if (attempts >= this.maxAttempts) {
-          nextStatus = QUEUE_STATUS.FAILED;
-          reason = 'max_attempts_exceeded';
-          task.error = 'max_attempts_exceeded';
-          task.finishedAt = now;
-        }
+      const lastSeen = Number(task.lastHeartbeatAt || task.startedAt || task.claimedAt || 0);
+      const leaseExpired = task.leaseExpiresAt <= now;
+      const hbTimedOut = !leaseExpired &&
+        this.heartbeatTimeoutMs > 0 &&
+        task.status === QUEUE_STATUS.RUNNING &&
+        lastSeen > 0 &&
+        (now - lastSeen) >= this.heartbeatTimeoutMs;
 
-        task.status = nextStatus;
-        task.workerId = null;
-        task.leaseToken = null;
-        task.leaseTokenHash = null;
-        task.leaseExpiresAt = null;
-        task.claimedAt = null;
-        task.startedAt = null;
-        task.lastHeartbeatAt = null;
-        task.updatedAt = now;
-        task.history = Array.isArray(task.history) ? task.history : [];
-        task.history.push({
-          at: now,
-          from: prevStatus,
-          to: nextStatus,
-          reason,
-          workerId: prevWorker
-        });
-        reclaimed.push(task.id);
+      if (!leaseExpired && !hbTimedOut) continue;
+
+      const prevStatus = task.status;
+      const prevWorker = task.workerId || '';
+      const ticketId = (task.ticket && task.ticket.ticketId) || '';
+      const isIdempotent = !!(task.payload && task.payload.idempotent === true);
+      const attempts = Number(task.attempts) || 0;
+      let nextStatus = QUEUE_STATUS.PENDING;
+      let reason = hbTimedOut ? 'heartbeat_timeout' : 'lease_expired';
+      let alertKind = hbTimedOut ? ALERT_KIND.HEARTBEAT_TIMEOUT : ALERT_KIND.LEASE_EXPIRED;
+
+      if (!isIdempotent) {
+        nextStatus = QUEUE_STATUS.FAILED;
+        reason = hbTimedOut ? 'heartbeat_timeout_non_idempotent' : 'lease_expired_non_idempotent';
+        task.error = reason;
+        task.finishedAt = now;
+      } else if (attempts >= this.maxAttempts) {
+        nextStatus = QUEUE_STATUS.FAILED;
+        reason = 'max_attempts_exceeded';
+        alertKind = ALERT_KIND.MAX_ATTEMPTS_EXCEEDED;
+        task.error = 'max_attempts_exceeded';
+        task.finishedAt = now;
       }
+
+      task.status = nextStatus;
+      task.workerId = null;
+      task.leaseToken = null;
+      task.leaseTokenHash = null;
+      task.leaseExpiresAt = null;
+      task.claimedAt = null;
+      task.startedAt = null;
+      task.lastHeartbeatAt = null;
+      task.updatedAt = now;
+      task.watchdogFlag = {
+        kind: alertKind,
+        flaggedAt: now,
+        reason,
+        requiresHumanAction: nextStatus === QUEUE_STATUS.FAILED
+      };
+
+      logsToWrite.push({
+        taskId: task.id,
+        entry: { at: now, from: prevStatus, to: nextStatus, reason, workerId: prevWorker, ticketId }
+      });
+      alertsToWrite.push({
+        kind: alertKind,
+        severity: nextStatus === QUEUE_STATUS.FAILED ? 'high' : 'warning',
+        taskId: task.id,
+        workspace: task.workspace || 'shared',
+        workerId: prevWorker,
+        ticketId,
+        sideEffectTask: !isIdempotent,
+        autoRerunBlocked: !isIdempotent || nextStatus === QUEUE_STATUS.FAILED,
+        requiresHumanAction: nextStatus === QUEUE_STATUS.FAILED,
+        reason,
+        message: !isIdempotent
+          ? `任务 ${task.id}（非幂等）触发 ${reason}，已转 failed 等待人工确认，未自动重跑`
+          : (nextStatus === QUEUE_STATUS.FAILED
+            ? `任务 ${task.id} 达到最大尝试次数（${this.maxAttempts}），已转 failed 死信待人工处理`
+            : `任务 ${task.id} 触发 ${reason}，已退回 pending`),
+        now
+      });
+      reclaimed.push(task.id);
     }
+
     if (reclaimed.length > 0) {
       try {
         this._persist();
@@ -554,6 +680,7 @@ class TaskQueue {
         this.state.tasks = restored.tasks;
         throw err;
       }
+      this._flushSideEffects({ logs: logsToWrite, alerts: alertsToWrite });
     }
     return reclaimed;
   }
@@ -642,14 +769,39 @@ class TaskQueue {
         result: null,
         error: '',
         modelUsage: null,
+        routing: null,
+        ticket: null,
+        watchdogFlag: null,
         createdAt: now,
         updatedAt: now,
         claimedAt: null,
         startedAt: null,
-        finishedAt: null,
-        history: [{ at: now, from: null, to: QUEUE_STATUS.PENDING, reason: 'created' }]
+        finishedAt: null
       };
+      const routing = evaluateRoute(task, {
+        dispatchMode: this.dispatchMode,
+        allowlist: this.allowlist,
+        executors: this.executors,
+        allowAutoDispatch: data.allowAutoDispatch,
+        ticketSeq: 1,
+        now
+      });
+      task.routing = routing;
+      if (routing.ticket) {
+        task.ticket = routing.ticket;
+        task.priority = routing.priority;
+      }
       this.state.tasks.push(task);
+      this._enqueueLog(task.id, {
+        at: now,
+        from: null,
+        to: QUEUE_STATUS.PENDING,
+        reason: 'created',
+        event: 'routing_evaluated',
+        ticketId: routing.ticket ? routing.ticket.ticketId : '',
+        sessionId: routing.ticket ? routing.ticket.sessionId : '',
+        detail: `mode=${routing.mode}, status=${routing.status}, actionable=${routing.actionable}, allowlisted=${routing.allowlisted}`
+      });
       return { ok: true, task: this._clone(task) };
     });
   }
@@ -710,9 +862,13 @@ class TaskQueue {
         if (task.status !== QUEUE_STATUS.PENDING) {
           return { ok: false, code: 409, error: `任务当前状态为 ${task.status}，不可领取` };
         }
+        if (!this._isClaimEligible(task)) {
+          return { ok: false, code: 409, error: this._claimBlockMessage(task) };
+        }
       } else {
         const candidates = this.state.tasks.filter(t => {
           if (t.status !== QUEUE_STATUS.PENDING) return false;
+          if (!this._isClaimEligible(t)) return false;
           if (o.workspace && (t.workspace || 'shared') !== String(o.workspace).trim().toLowerCase()) return false;
           if (o.owner && t.owner !== String(o.owner).trim()) return false;
           if (typeof o.predicate === 'function' && !o.predicate(t)) return false;
@@ -739,8 +895,15 @@ class TaskQueue {
       task.startedAt = null;
       task.attempts = (task.attempts || 0) + 1;
       task.updatedAt = now;
-      task.history = Array.isArray(task.history) ? task.history : [];
-      task.history.push({ at: now, from: QUEUE_STATUS.PENDING, to: QUEUE_STATUS.CLAIMED, workerId, leaseMs });
+      this._enqueueLog(task.id, {
+        at: now,
+        from: QUEUE_STATUS.PENDING,
+        to: QUEUE_STATUS.CLAIMED,
+        workerId,
+        leaseMs,
+        ticketId: (task.ticket && task.ticket.ticketId) || '',
+        sessionId: (task.ticket && task.ticket.sessionId) || ''
+      });
       return { ok: true, task: this._clone(task, rawLeaseToken) };
     });
   }
@@ -785,7 +948,14 @@ class TaskQueue {
       task.leaseExpiresAt = now + leaseMs;
       task.lastHeartbeatAt = null; // 放行 start 后的首跳心跳，避免短租约任务 429 饿死
       task.updatedAt = now;
-      task.history.push({ at: now, from: QUEUE_STATUS.CLAIMED, to: QUEUE_STATUS.RUNNING, workerId: task.workerId });
+      this._enqueueLog(task.id, {
+        at: now,
+        from: QUEUE_STATUS.CLAIMED,
+        to: QUEUE_STATUS.RUNNING,
+        workerId: task.workerId,
+        ticketId: (task.ticket && task.ticket.ticketId) || '',
+        sessionId: (task.ticket && task.ticket.sessionId) || ''
+      });
       return { ok: true, task: this._clone(task) };
     });
   }
@@ -875,6 +1045,10 @@ class TaskQueue {
 
     return this._mutate(() => {
       const prevStatus = task.status;
+      const prevWorker = task.workerId || '';
+      const ticketId = (task.ticket && task.ticket.ticketId) || '';
+      const sessionId = (task.ticket && task.ticket.sessionId) || '';
+      const isIdempotent = !!(task.payload && task.payload.idempotent === true);
       task.status = targetStatus;
       task.result = o.result !== undefined ? o.result : null;
       task.error = targetStatus === QUEUE_STATUS.FAILED ? String(o.error || '执行失败') : '';
@@ -885,7 +1059,39 @@ class TaskQueue {
       task.leaseTokenHash = null;
       task.leaseExpiresAt = null;
       task.lastHeartbeatAt = null;
-      task.history.push({ at: now, from: prevStatus, to: targetStatus, workerId: task.workerId });
+      const isAbnormalExit = targetStatus === QUEUE_STATUS.FAILED &&
+        (o.abnormalExit === true || task.error === 'executor_shutdown');
+      if (isAbnormalExit) {
+        task.watchdogFlag = {
+          kind: ALERT_KIND.WORKER_ABNORMAL_EXIT,
+          flaggedAt: now,
+          reason: task.error,
+          requiresHumanAction: true
+        };
+        this._enqueueAlert({
+          kind: ALERT_KIND.WORKER_ABNORMAL_EXIT,
+          severity: 'high',
+          taskId: task.id,
+          workspace: task.workspace || 'shared',
+          workerId: prevWorker,
+          ticketId,
+          sideEffectTask: !isIdempotent,
+          autoRerunBlocked: true,
+          requiresHumanAction: true,
+          reason: task.error,
+          message: `任务 ${task.id} 执行器异常退出（${task.error}），已标记待人工处理，未自动重跑`,
+          now
+        });
+      }
+      this._enqueueLog(task.id, {
+        at: now,
+        from: prevStatus,
+        to: targetStatus,
+        workerId: prevWorker,
+        ticketId,
+        sessionId,
+        reason: targetStatus === QUEUE_STATUS.FAILED ? task.error : 'completed'
+      });
       return { ok: true, task: this._clone(task) };
     });
   }
@@ -910,7 +1116,13 @@ class TaskQueue {
       task.lastHeartbeatAt = null;
       task.finishedAt = now;
       task.updatedAt = now;
-      task.history.push({ at: now, from: prevStatus, to: QUEUE_STATUS.CANCELLED, reason: task.error || 'cancelled' });
+      this._enqueueLog(task.id, {
+        at: now,
+        from: prevStatus,
+        to: QUEUE_STATUS.CANCELLED,
+        reason: task.error || 'cancelled',
+        ticketId: (task.ticket && task.ticket.ticketId) || ''
+      });
       return { ok: true, task: this._clone(task) };
     });
   }
@@ -954,10 +1166,136 @@ class TaskQueue {
         task.finishedAt = now;
       }
       task.updatedAt = now;
-      task.history = Array.isArray(task.history) ? task.history : [];
-      task.history.push({ at: now, from: prevStatus, to: nextStatus, reason, workerId: prevWorker });
+      this._enqueueLog(task.id, {
+        at: now,
+        from: prevStatus,
+        to: nextStatus,
+        reason,
+        workerId: prevWorker,
+        ticketId: (task.ticket && task.ticket.ticketId) || ''
+      });
       return { ok: true, task: this._clone(task) };
     });
+  }
+
+  /** 切换全局调度模式 observe / auto（可选将已 observe 的白名单任务批量放行生成工单） */
+  setDispatchMode(mode, options) {
+    const parsed = parseDispatchModeStrict(mode);
+    if (!parsed) {
+      return { ok: false, code: 400, error: 'mode 无效，仅允许 observe 或 auto' };
+    }
+    const o = options || {};
+    const now = this.now();
+    const prevMode = this.dispatchMode;
+    const backup = JSON.stringify({ seq: this.state.seq, tasks: this.state.tasks });
+    const releasedTaskIds = [];
+    const logsToWrite = [];
+
+    this.dispatchMode = parsed;
+    if (parsed === DISPATCH_MODES.AUTO && o.releaseObserved === true) {
+      for (const task of this.state.tasks) {
+        if (task.status !== QUEUE_STATUS.PENDING) continue;
+        if (!task.routing || task.routing.status !== ROUTE_STATUS.OBSERVED) continue;
+        if (!task.routing.actionable || !task.routing.allowlisted) continue;
+        const ticket = task.routing.plannedTicket
+          ? Object.assign({}, task.routing.plannedTicket, { createdAt: now })
+          : buildTicket(task, { targetExecutor: task.routing.targetExecutor, priority: task.routing.priority, seq: 1, now });
+        task.routing.mode = DISPATCH_MODES.AUTO;
+        task.routing.status = ROUTE_STATUS.DISPATCHED;
+        task.routing.dispatchEligible = true;
+        task.routing.blockReason = '';
+        task.routing.plannedTicket = null;
+        task.routing.ticket = ticket;
+        task.routing.releasedAt = now;
+        task.routing.releasedBy = String(o.by || '').trim();
+        task.ticket = ticket;
+        task.priority = task.routing.priority;
+        task.updatedAt = now;
+        releasedTaskIds.push(task.id);
+        logsToWrite.push({
+          taskId: task.id,
+          entry: {
+            at: now,
+            event: 'routing_released',
+            ticketId: ticket.ticketId,
+            sessionId: ticket.sessionId,
+            reason: `mode_switched_to_auto:${String(o.by || 'admin')}`
+          }
+        });
+      }
+    }
+
+    try {
+      this._persist();
+    } catch (err) {
+      this.dispatchMode = prevMode;
+      const restored = JSON.parse(backup);
+      this.state.seq = restored.seq;
+      this.state.tasks = restored.tasks;
+      throw err;
+    }
+    this._flushSideEffects({ logs: logsToWrite, alerts: [] });
+    return { ok: true, mode: this.dispatchMode, releasedTaskIds };
+  }
+
+  /** 人工批准待确认任务（非白名单拦截或 observe 观察中），生成工单并允许领取 */
+  approveTask(id, options) {
+    const now = this.now();
+    this.reclaimExpired(now);
+    const task = this._find(id);
+    if (!task) return { ok: false, code: 404, error: `任务不存在：${id}` };
+    if (task.status !== QUEUE_STATUS.PENDING) {
+      return { ok: false, code: 409, error: `任务当前状态为 ${task.status}，无法批准派发` };
+    }
+    const o = options || {};
+    if (task.routing && task.routing.status === ROUTE_STATUS.REJECTED_NON_WORK && o.forceActionable !== true) {
+      return { ok: false, code: 409, error: '该任务被路由判定为非可执行工作项，如需强行放行请显式设置 forceActionable=true' };
+    }
+    return this._mutate(() => {
+      const prevRouting = task.routing || {};
+      const ticket = prevRouting.plannedTicket
+        ? Object.assign({}, prevRouting.plannedTicket, { createdAt: now })
+        : buildTicket(task, { targetExecutor: prevRouting.targetExecutor, priority: task.priority, seq: 1, now });
+      task.routing = Object.assign({}, prevRouting, {
+        mode: this.dispatchMode,
+        status: ROUTE_STATUS.DISPATCHED,
+        actionable: true,
+        allowlisted: prevRouting.allowlisted === true,
+        wouldDispatch: true,
+        dispatchEligible: true,
+        blockReason: '',
+        plannedTicket: null,
+        ticket,
+        approvedBy: String(o.approvedBy || 'admin').trim(),
+        approvedAt: now
+      });
+      task.ticket = ticket;
+      task.updatedAt = now;
+      this._enqueueLog(task.id, {
+        at: now,
+        event: 'routing_approved',
+        ticketId: ticket.ticketId,
+        sessionId: ticket.sessionId,
+        reason: `approved_by:${String(o.approvedBy || 'admin').trim()}`
+      });
+      return { ok: true, task: this._clone(task) };
+    });
+  }
+
+  getTaskLogs(id) {
+    return this.logStore.getTaskLogs(id);
+  }
+
+  pruneLogs(options) {
+    return this.logStore.prune(options);
+  }
+
+  listAlerts(filter) {
+    return this.watchdog.list(filter);
+  }
+
+  acknowledgeAlert(id, options) {
+    return this.watchdog.acknowledge(id, options);
   }
 
   /** 从队列任务的 modelUsage 聚合当前自然月用量（结构与 MonitorStore.monthlyUsage 一致） */
@@ -1044,6 +1382,9 @@ class TaskQueue {
 module.exports = {
   QUEUE_STATUS,
   TERMINAL_STATUSES,
+  DISPATCH_MODES,
+  ROUTE_STATUS,
+  ALERT_KIND,
   TaskQueue,
   writeJsonAtomic,
   readQueueFile,

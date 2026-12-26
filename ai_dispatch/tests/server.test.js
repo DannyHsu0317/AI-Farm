@@ -132,6 +132,8 @@ async function main() {
       port: 0,
       defaultLeaseMs: 2000,
       minHeartbeatIntervalMs: 0,
+      dispatchMode: 'auto',
+      autoDispatchAllowlist: '*',
       sweepMs: 60000,
       warn: msg => startupWarnings.push(msg)
     });
@@ -299,7 +301,7 @@ async function main() {
     await srv.close();
     const staleTmp = path.join(tmpDir, 'queue.json.stale.tmp');
     fs.writeFileSync(staleTmp, 'stale', 'utf8');
-    srv = await createCloudServer({ token, dataDir: tmpDir, host: '127.0.0.1', port: 0, sweepMs: 60000 });
+    srv = await createCloudServer({ token, dataDir: tmpDir, host: '127.0.0.1', port: 0, dispatchMode: 'auto', autoDispatchAllowlist: '*', sweepMs: 60000 });
     ok('启动自动清理过期 .tmp 文件', !fs.existsSync(staleTmp));
     const afterRestart = await request(srv.url + '/api/tasks', { headers: authHeader });
     ok('重启后任务不丢失', afterRestart.status === 200 && afterRestart.json.tasks.length === 4);
@@ -314,6 +316,8 @@ async function main() {
       maxAttempts: 3,
       minHeartbeatIntervalMs: 200,
       heartbeatFlushMs: 5000,
+      dispatchMode: 'auto',
+      autoDispatchAllowlist: '*',
       now: () => clock
     });
     const ltIdem1 = leaseQueue.create({ title: '幂等租约超时-claimed', payload: { idempotent: true } }).task;
@@ -412,6 +416,8 @@ async function main() {
       host: '127.0.0.1',
       port: 0,
       minHeartbeatIntervalMs: 0,
+      dispatchMode: 'auto',
+      autoDispatchAllowlist: '*',
       sweepMs: 60000
     });
     const hEng = { Authorization: 'Bearer ' + engTok };
@@ -699,7 +705,15 @@ async function main() {
     const raceDir = path.join(tmpDir, 'race-audit');
     fs.mkdirSync(raceDir, { recursive: true });
     await srv.close();
-    srv = await createCloudServer({ token: legacyTok, dataDir: raceDir, host: '127.0.0.1', port: 0, sweepMs: 60000 });
+    srv = await createCloudServer({
+      token: legacyTok,
+      dataDir: raceDir,
+      host: '127.0.0.1',
+      port: 0,
+      dispatchMode: 'auto',
+      autoDispatchAllowlist: '*',
+      sweepMs: 60000
+    });
     await request(srv.url + '/api/tasks', { method: 'POST', headers: hAdm, body: { title: '唯一竞态任务' } });
     const [rc1, rc2] = await Promise.all([
       request(srv.url + '/api/tasks/claim', { method: 'POST', headers: hAdm, body: { workerId: 'admin' } }),
@@ -726,7 +740,7 @@ async function main() {
 
     // 终态保留期清理
     let retClock = 1_000_000;
-    const retQ = new TaskQueue({ file: path.join(tmpDir, 'ret.json'), retentionDays: 1, now: () => retClock });
+    const retQ = new TaskQueue({ file: path.join(tmpDir, 'ret.json'), retentionDays: 1, dispatchMode: 'auto', autoDispatchAllowlist: '*', now: () => retClock });
     const rt1 = retQ.create({ title: 'old-done' }).task;
     const rcl = retQ.claim({ taskId: rt1.id, workerId: 'w1' }).task;
     retQ.complete(rt1.id, { workerId: 'w1', leaseToken: rcl.leaseToken, status: 'done', result: 'ok' });
@@ -738,7 +752,7 @@ async function main() {
     // PR #4 复核回归：title/result 长度上限、priority 范围、leaseMs <= 1h、终态淘汰不堵新建、落盘失败回滚、短租约心跳缩放、deep schema quarantine、member 路由封顶
     const capDir = path.join(tmpDir, 'cap-review');
     fs.mkdirSync(capDir, { recursive: true });
-    const capQ = new TaskQueue({ file: path.join(capDir, 'queue.json'), maxTasks: 1, maxActivePerWorkspace: 1, maxResultChars: 32, minHeartbeatIntervalMs: 5000 });
+    const capQ = new TaskQueue({ file: path.join(capDir, 'queue.json'), maxTasks: 1, maxActivePerWorkspace: 1, maxResultChars: 32, minHeartbeatIntervalMs: 5000, dispatchMode: 'auto', autoDispatchAllowlist: '*' });
     const badTitleRes = capQ.create({ title: 't'.repeat(300) });
     ok('title 超长返回 400', badTitleRes.ok === false && badTitleRes.code === 400, badTitleRes);
     const badPrioRes = capQ.create({ title: 'p', priority: 99 });
@@ -747,7 +761,7 @@ async function main() {
     const cl1 = capQ.claim({ taskId: ct1.id, workerId: 'w1', leaseMs: 999999999 }).task;
     ok('leaseMs 被钳制 <= 3600000ms', (cl1.leaseExpiresAt - Date.now()) <= 3601000);
     // 短租约心跳缩放不被 10000ms 节流饿死
-    const hbShortQ = new TaskQueue({ file: path.join(capDir, 'hb.json'), minHeartbeatIntervalMs: 10000 });
+    const hbShortQ = new TaskQueue({ file: path.join(capDir, 'hb.json'), minHeartbeatIntervalMs: 10000, dispatchMode: 'auto', autoDispatchAllowlist: '*' });
     const hbT = hbShortQ.create({ title: 'short-lease' }).task;
     const hbC = hbShortQ.claim({ taskId: hbT.id, workerId: 'w1', leaseMs: 200 }).task;
     await new Promise(r => setTimeout(r, 80));
@@ -855,7 +869,7 @@ async function main() {
     ok('claimed 且 leaseExpiresAt:null 触发 quarantine', nullLeaseQuarantined && fs.existsSync(nullLeaseFile + '.quarantine'));
 
     // start 后首跳心跳不被 429 饿死（短租约 200ms）
-    const firstHbQ = new TaskQueue({ file: path.join(r2Dir, 'firsthb.json'), minHeartbeatIntervalMs: 10000 });
+    const firstHbQ = new TaskQueue({ file: path.join(r2Dir, 'firsthb.json'), minHeartbeatIntervalMs: 10000, dispatchMode: 'auto', autoDispatchAllowlist: '*' });
     const fhT = firstHbQ.create({ title: 'first-hb' }).task;
     const fhC = firstHbQ.claim({ taskId: fhT.id, workerId: 'w1', leaseMs: 200 }).task;
     const fhS = firstHbQ.start(fhT.id, { workerId: 'w1', leaseToken: fhC.leaseToken, leaseMs: 200 });
@@ -869,6 +883,8 @@ async function main() {
       file: path.join(r2Dir, 'fb.json'),
       heartbeatFlushMs: 25,
       minHeartbeatIntervalMs: 0,
+      dispatchMode: 'auto',
+      autoDispatchAllowlist: '*',
       onError: () => { flushErrSeen = true; }
     });
     const fbT = fbQ.create({ title: 'debounce-fail' }).task;

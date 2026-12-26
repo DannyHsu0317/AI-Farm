@@ -8,17 +8,39 @@ const path = require('path');
 const bridge = require('../core/bridge');
 const { loadExecutorConfig } = require('./config');
 const { createDefaultHandler, createEchoHandler } = require('./handlers');
+const { probeAgentDesktop, createGuiHandler } = require('./gui-agent-desktop');
 const { TaskExecutor } = require('./executor');
 
 async function main() {
   const config = loadExecutorConfig(process.env);
   const dataDir = bridge.resolveUserDataDir();
   const appDir = path.join(__dirname, '..', '..');
-  const handler = config.handlerMode === 'echo'
-    ? createEchoHandler()
-    : createDefaultHandler({ dataDir, appDir });
+  const workdirBase = config.workdirBase || path.join(dataDir, 'executor-workdirs');
 
-  const executor = new TaskExecutor({ config, handler });
+  let handler;
+  if (config.handlerMode === 'echo') {
+    handler = createEchoHandler();
+  } else if (config.handlerMode === 'gui') {
+    const probe = await probeAgentDesktop({
+      transport: config.guiTransport,
+      binPath: config.guiBin
+    });
+    if (!probe.ok) {
+      throw new Error(`GUI 后端探测未通过（${probe.errorCode}）：${probe.error}`);
+    }
+    process.stdout.write(
+      `[executor] GUI 后端就绪：agent-desktop ${probe.version}（mode=${config.guiMode}, transport=${config.guiTransport}, permissions=${probe.permissions.status}）\n`
+    );
+    handler = createGuiHandler({
+      guiMode: config.guiMode,
+      transport: config.guiTransport,
+      binPath: config.guiBin
+    });
+  } else {
+    handler = createDefaultHandler({ dataDir, appDir });
+  }
+
+  const executor = new TaskExecutor({ config, handler, workdirBase });
 
   let shuttingDown = false;
   const shutdown = async sig => {

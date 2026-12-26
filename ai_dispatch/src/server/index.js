@@ -13,6 +13,9 @@ async function main() {
     `  监听地址：${srv.url}`,
     `  数据目录：${srv.dataDir}`,
     `  队列文件：${srv.queueFile}`,
+    `  执行日志：${srv.logFile}`,
+    `  告警存储：${srv.alertsFile}`,
+    `  调度模式：${srv.dispatchMode}（默认 observe，仅记录不真派发）`,
     `  已加载令牌身份数：${srv.principalCount}`,
     '  鉴权方式：Authorization: Bearer <token>（按 AI_FARM_MEMBER_TOKENS / AI_FARM_TOKEN 识别身份，不打印令牌）',
     ''

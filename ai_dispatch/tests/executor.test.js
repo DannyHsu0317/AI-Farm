@@ -61,6 +61,8 @@ async function main() {
       port: 0,
       defaultLeaseMs: 220,
       minHeartbeatIntervalMs: 0,
+      dispatchMode: 'auto',
+      autoDispatchAllowlist: '*',
       sweepMs: 5000
     });
     const t1 = srv.queue.create({ title: '心跳保活任务', workspace: 'engineering' }).task;

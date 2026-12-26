@@ -101,11 +101,12 @@ class QueueClient {
     });
   }
 
-  reportResult(taskId, { workerId, leaseToken, status, result, error, modelUsage }) {
+  reportResult(taskId, { workerId, leaseToken, status, result, error, modelUsage, abnormalExit }) {
     const body = { workerId, leaseToken, status };
     if (result !== undefined) body.result = result;
     if (error !== undefined) body.error = error;
     if (modelUsage !== undefined) body.modelUsage = modelUsage;
+    if (abnormalExit === true) body.abnormalExit = true;
     return this.request('POST', `/api/tasks/${encodeURIComponent(taskId)}/result`, body);
   }
 

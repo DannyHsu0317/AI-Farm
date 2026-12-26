@@ -105,7 +105,7 @@ async function main() {
 
   try {
     console.log('--- 1. 启动临时云端队列服务 ---');
-    srv = await createCloudServer({ memberTokens, dataDir, host: '127.0.0.1', port: 0, sweepMs: 60000 });
+    srv = await createCloudServer({ memberTokens, dataDir, host: '127.0.0.1', port: 0, dispatchMode: 'auto', autoDispatchAllowlist: '*', sweepMs: 60000 });
     const hEng = { Authorization: 'Bearer ' + engToken };
     const hAcc = { Authorization: 'Bearer ' + accToken };
     const hAdm = { Authorization: 'Bearer ' + adminToken };
@@ -205,7 +205,7 @@ async function main() {
 
     console.log('\n--- 5. 重启云端队列服务，任务不丢失 ---');
     await srv.close();
-    srv = await createCloudServer({ memberTokens, dataDir, host: '127.0.0.1', port: 0, sweepMs: 60000 });
+    srv = await createCloudServer({ memberTokens, dataDir, host: '127.0.0.1', port: 0, dispatchMode: 'auto', autoDispatchAllowlist: '*', sweepMs: 60000 });
     const afterRestart = await reqJson(srv.url + '/api/tasks', { headers: hAdm });
     ok('重启后 2 条任务与 done 状态完整保留',
       afterRestart.status === 200 && afterRestart.json.tasks.length === 2 &&

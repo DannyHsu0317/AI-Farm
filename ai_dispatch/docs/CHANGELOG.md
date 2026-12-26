@@ -7,6 +7,21 @@
 
 ---
 
+## [Unreleased · feat/superagent-gui-channel] · 2026-12-26（待 PR 复核，未合并）
+
+**主题：任务流转层升级（Router/Worker、observe、白名单、Watchdog、算存分离）与可选 `agent-desktop` GUI 后端**
+
+- **任务流转层（`src/server/`，纯 Node 无新增依赖）**：
+  - `src/server/log-store.js`：执行日志与任务状态拆分存储（`queue.json` / `queue-logs.json`），支持原子写、损坏备份恢复、旧内嵌 `history` 迁移与 `POST /api/logs/prune` 独立清理。
+  - `src/server/watchdog.js`：独立告警存储（`queue-alerts.json`），覆盖心跳超时、租约过期、尝试次数耗尽、worker 异常退出；非幂等任务绝不自动重跑；新增 `GET /api/alerts` 与 `POST /api/alerts/:id/ack`。
+  - `src/server/router.js`：入队先经路由判定（是否可执行、目标执行器、优先级），默认 `observe` 模式仅记录不真派发；非白名单任务停留 `pending_approval` 待人工批准；新增 `GET/POST /api/dispatch-mode` 与 `POST /api/tasks/:id/approve`。
+- **执行器与可选 GUI 通道（`src/executor/`）**：
+  - `executor.js` / `client.js`：按工单分配隔离工作目录（`task-workdirs/<workdirKey>`），异常退出携带 `abnormalExit: true` 触发 Watchdog。
+  - `gui-agent-desktop.js`：可选 `agent-desktop` 后端（CLI / MCP stdio），提供安装/版本/权限探针（未安装明确报错）、默认 `observe`（仅 `snapshot`）、审批卡绑定单步执行、快照全文脱敏、`STALE_REF` 重快照重试（硬上限 `MAX_GUI_RETRIES = 2`）。
+- **测试与打包白名单**：`package.json` `build.files` 纳入 4 个新模块；新增 `tests/superagent-gui.test.js`（34 项）；`npm test` 12 套共 759 通过 / 0 失败；`check_swift.js` 0 错误 0 警告。
+
+---
+
 ## v1.10.0 · 2026-12-24
 
 **主题：云端化地基 · 三档模型路由 · 双成员工作区隔离与内置模板 · 独立工作目录/双模型赛马/逐段批注**

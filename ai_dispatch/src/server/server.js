@@ -17,6 +17,7 @@ const templatesMod = require('../core/templates');
 const { canAccessWorkspace, normalizeAccessRole } = require('../core/workspaces');
 const { parseMemberTokens, authenticateRequest } = require('./auth');
 const { TaskQueue, parseWorkspaceStrict } = require('./queue');
+const { isCreatorAllowlisted } = require('./router');
 
 const MAX_BODY_BYTES = 1024 * 1024; // 1 MB
 const DEFAULT_MAX_CONCURRENT_BODIES = 20;
@@ -179,6 +180,10 @@ async function createCloudServer(options) {
     warnFn(`警告：AI_FARM_HOST=${host} 为非回环地址，直接暴露公网存在风险，建议绑定 127.0.0.1 并由 Caddy 反代 HTTPS。`);
   }
 
+  const executors = tokenEntries
+    .filter(e => e.principal && e.principal.accessRole === 'executor')
+    .map(e => ({ memberId: e.principal.memberId, workspace: e.principal.workspace }));
+
   const queue = new TaskQueue({
     file: queueFile,
     defaultLeaseMs,
@@ -190,6 +195,13 @@ async function createCloudServer(options) {
     maxPayloadChars: o.maxPayloadChars,
     minHeartbeatIntervalMs: o.minHeartbeatIntervalMs,
     heartbeatFlushMs: o.heartbeatFlushMs,
+    heartbeatTimeoutMs: o.heartbeatTimeoutMs,
+    dispatchMode: o.dispatchMode,
+    autoDispatchAllowlist: o.autoDispatchAllowlist,
+    executors,
+    logFile: o.logFile,
+    alertsFile: o.alertsFile,
+    onWarn: warnFn,
     now: o.now
   });
   if (queue.state && queue.state.recoveredFromCorrupt) {
@@ -313,8 +325,101 @@ async function createCloudServer(options) {
           memberId: principal.memberId,
           accessRole: principal.accessRole,
           workspace: principal.workspace,
+          dispatchMode: queue.dispatchMode,
+          openAlerts: queue.watchdog.countOpen(a => canViewTask(principal, { workspace: a.workspace })),
           queue: queue.stats(visiblePredicate)
         });
+      }
+
+      // 调度模式开关（observe / auto）
+      if (pathname === '/api/dispatch-mode') {
+        if (isExecutor) {
+          return sendJson(res, 403, { ok: false, error: 'Forbidden: executor 令牌无权访问调度模式接口' });
+        }
+        if (method === 'GET') {
+          const resp = {
+            ok: true,
+            mode: queue.dispatchMode,
+            allowlisted: isCreatorAllowlisted({
+              createdBy: principal.memberId,
+              allowAutoDispatch: principal.allowAutoDispatch,
+              allowlist: queue.allowlist
+            }),
+            allowlistWildcard: queue.allowlist.wildcard === true,
+            allowlistCount: queue.allowlist.members.size
+          };
+          if (isAdmin) resp.allowlist = Array.from(queue.allowlist.members);
+          return sendJson(res, 200, resp);
+        }
+        if (method === 'POST') {
+          if (!isAdmin) {
+            return sendJson(res, 403, { ok: false, error: 'Forbidden: 仅 admin 可切换调度模式' });
+          }
+          const body = await readJsonBody(req);
+          const switched = queue.setDispatchMode(body.mode, {
+            releaseObserved: body.releaseObserved === true,
+            by: principal.memberId
+          });
+          if (!switched.ok) return sendJson(res, switched.code || 400, { ok: false, error: switched.error });
+          return sendJson(res, 200, switched);
+        }
+        return sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });
+      }
+
+      // Watchdog 告警列表与确认（executor 禁止，按工作区过滤）
+      if (pathname === '/api/alerts') {
+        if (method !== 'GET') return sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });
+        if (isExecutor) {
+          return sendJson(res, 403, { ok: false, error: 'Forbidden: executor 令牌无权查看 Watchdog 告警' });
+        }
+        const q = url.searchParams;
+        const alerts = queue.listAlerts({
+          status: q.get('status') || '',
+          taskId: q.get('taskId') || '',
+          predicate: a => canViewTask(principal, { workspace: a.workspace })
+        });
+        return sendJson(res, 200, {
+          ok: true,
+          alerts,
+          openCount: queue.watchdog.countOpen(a => canViewTask(principal, { workspace: a.workspace }))
+        });
+      }
+
+      const alertAckMatch = /^\/api\/alerts\/([^/]+)\/ack$/.exec(pathname);
+      if (alertAckMatch) {
+        if (method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });
+        if (isExecutor) {
+          return sendJson(res, 403, { ok: false, error: 'Forbidden: executor 令牌无权确认告警' });
+        }
+        const alertId = decodeSegment(alertAckMatch[1]);
+        const existingAlert = queue.watchdog.get(alertId);
+        if (!existingAlert) return sendJson(res, 404, { ok: false, error: `告警不存在：${alertId}` });
+        if (!canViewTask(principal, { workspace: existingAlert.workspace })) {
+          return sendJson(res, 403, { ok: false, error: 'Forbidden: 无权操作其他工作区的告警' });
+        }
+        const body = await readJsonBody(req);
+        const acked = queue.acknowledgeAlert(alertId, {
+          acknowledgedBy: principal.memberId,
+          note: body.note || ''
+        });
+        if (!acked.ok) return sendJson(res, acked.code || 409, { ok: false, error: acked.error });
+        return sendJson(res, 200, acked);
+      }
+
+      // 独立日志清理接口（算存分离，仅 admin）
+      if (pathname === '/api/logs/prune') {
+        if (method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });
+        if (!isAdmin) {
+          return sendJson(res, 403, { ok: false, error: 'Forbidden: 仅 admin 可清理执行日志' });
+        }
+        const body = await readJsonBody(req);
+        const pruned = queue.pruneLogs({
+          beforeTs: body.beforeTs,
+          maxAgeDays: body.maxAgeDays,
+          taskId: body.taskId,
+          clearAll: body.clearAll === true
+        });
+        return sendJson(res, 200, Object.assign({ ok: true }, pruned));
       }
 
       // 本月用量聚合（executor 禁止）
@@ -404,6 +509,7 @@ async function createCloudServer(options) {
           const enforcedBody = Object.assign({}, body, {
             createdBy: principal.memberId,
             createdByRole: principal.accessRole,
+            allowAutoDispatch: principal.allowAutoDispatch,
             owner: isAdmin ? (body.owner || '') : principal.memberId,
             workspace: targetWorkspace,
             templateId: tpl ? tpl.id : String(body.templateId || '').trim(),
@@ -480,6 +586,39 @@ async function createCloudServer(options) {
         return sendJson(res, 200, { ok: true, task: claimed.task });
       }
 
+      // 人工批准待确认任务（仅 admin）
+      const approveMatch = /^\/api\/tasks\/([^/]+)\/approve$/.exec(pathname);
+      if (approveMatch) {
+        if (method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });
+        if (!isAdmin) {
+          return sendJson(res, 403, { ok: false, error: 'Forbidden: 仅 admin 可批准任务派发' });
+        }
+        const id = decodeSegment(approveMatch[1]);
+        const body = await readJsonBody(req);
+        const approved = queue.approveTask(id, {
+          approvedBy: principal.memberId,
+          forceActionable: body.forceActionable === true
+        });
+        if (!approved.ok) return sendJson(res, approved.code || 409, { ok: false, error: approved.error });
+        return sendJson(res, 200, { ok: true, task: sanitizeTask(approved.task) });
+      }
+
+      // 独立读取任务执行日志（算存分离，executor 禁止）
+      const logsMatch = /^\/api\/tasks\/([^/]+)\/logs$/.exec(pathname);
+      if (logsMatch) {
+        if (method !== 'GET') return sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });
+        if (isExecutor) {
+          return sendJson(res, 403, { ok: false, error: 'Forbidden: executor 令牌无权读取任务日志' });
+        }
+        const id = decodeSegment(logsMatch[1]);
+        const existing = queue.get(id);
+        if (!existing) return sendJson(res, 404, { ok: false, error: `任务不存在：${id}` });
+        if (!canViewTask(principal, existing)) {
+          return sendJson(res, 403, { ok: false, error: 'Forbidden: 无权读取其他工作区的任务日志' });
+        }
+        return sendJson(res, 200, { ok: true, taskId: id, logs: queue.getTaskLogs(id) });
+      }
+
       // 单任务动作
       const actionMatch = /^\/api\/tasks\/([^/]+)\/(claim|start|heartbeat|result|cancel|release)$/.exec(pathname);
       if (actionMatch) {
@@ -518,7 +657,7 @@ async function createCloudServer(options) {
           } else if (action === 'heartbeat') {
             r = queue.renewLease(id, boundBody);
           } else if (action === 'result') {
-            r = queue.complete(id, boundBody);
+            r = queue.complete(id, Object.assign({}, boundBody, { abnormalExit: body.abnormalExit === true }));
           } else if (action === 'release') {
             r = queue.release(id, boundBody);
           }
@@ -599,6 +738,9 @@ async function createCloudServer(options) {
     url: `http://${host}:${actualPort}`,
     dataDir,
     queueFile,
+    logFile: queue.logStore.file,
+    alertsFile: queue.watchdog.file,
+    dispatchMode: queue.dispatchMode,
     principalCount: tokenEntries.length,
     hasLegacyAdminToken,
     close
