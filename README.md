@@ -255,6 +255,16 @@ npm run start:executor
   - **可选 `agent-desktop` GUI 后端**：支持 CLI 与 stdio MCP 调用方式，先探针检测安装/版本/权限（未安装明确报错）；默认 `observe` 只 `snapshot` 不点击，交互动作须通过人工审批卡单步执行；`snapshot` 原文视作敏感数据不写公开日志、不回传云端全文；`STALE_REF` 强制重新 `snapshot` 后再解析新 `ref`，硬编码重试上限 `MAX_GUI_RETRIES = 2`。
 - **明确不做的边界**：不安装/不依赖 DeepSeek Harness；不引入 `danger-full-access` 全盘/无人值守权限；不为 agent 创建独立 GitHub 账号；不监听外部平台消息自动开工；不做无人值守多步点击。
 
+### 6.2 iOS 云端遥控台 v1（`feat/ios-console`，待 PR 复核）
+
+- 现有 `ios/AIFarmMonitor/` 保留桌面端只读监控能力，并新增「遥控」标签页连接云端队列 API：
+  - **执行器 / Agent 状态**：合并云端活跃执行器（`running` / `claimed` 及当前任务）与监控端 Agent 状态，按事实展示。
+  - **任务流与详情**：按 `workspace`（`engineering` / `accounting` / `shared`）与状态过滤，查看路由判定、Watchdog 标记与可复制结果文本。
+  - **手机派任务**：标题 + 描述 + 工作区 + 优先级（`1–5`），走 `POST /api/tasks`。
+  - **审批卡与告警**：`pending_approval` 任务批准（`POST /api/tasks/:id/approve`）/ 拒绝取消（`POST /api/tasks/:id/cancel`）；Watchdog 开放告警列表与确认（`POST /api/alerts/:id/ack`）。
+- **安全边界**：云端令牌仅存系统 Keychain（不落 `UserDefaults` 明文），默认并强制 `https://`（拒绝任何明文 `http://` 地址、userinfo 与 fragment），保留 `Info.plist` ATS 加固与后台隐私遮罩。
+- **验证说明**：Windows 本机无 Xcode，仅通过 `node ios/tools/check_swift.js`（**24 个 Swift 文件，121 个类型声明，0 错误 0 警告**）及工程文件再生（`gen-xcodeproj.js`）；**尚未在 macOS Xcode 或真机编译签名验证**。
+
 ### 7. 本地端到端自测（E2E）
 
 无需远程服务器、无需真实令牌（测试自动在临时目录生成随机令牌）：

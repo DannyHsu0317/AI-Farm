@@ -7,7 +7,18 @@
 
 ---
 
-## [Unreleased · feat/screen-monitor] · 2026-12-27（基于 `main` @ `d3901ba`，待 PR 复核）
+## [Unreleased · feat/ios-console] · 2026-12-27（已 rebase 到 `main` @ `3ab7b14`，待 PR 复核）
+
+**主题：iOS 监控端升级为云端遥控台 v1（强制 HTTPS + Keychain）**
+
+- `ios/AIFarmMonitor/` 新增 `Models/CloudConsoleModels.swift`、`Services/CloudConsoleClient.swift`、`Views/ConsoleView.swift`、`Views/CreateTaskSheet.swift`、`Views/CloudTaskDetailView.swift`，并增量扩展 `Services/ServerConfig.swift`、`App/FarmStore.swift`、`App/RootView.swift`、`Views/SettingsView.swift`：
+  - 新增「遥控」标签页（带待审批+开放告警角标）：合并展示 Agent/执行器状态、按 `workspace` 与状态过滤云端任务流、手机派任务（标题+描述+工作区+优先级）、`pending_approval` 审批卡（批准/拒绝确认）、Watchdog 开放告警列表与确认（Ack）、任务详情与结果复制。
+  - 安全策略：云端令牌单独存入系统 Keychain（`cloud-console-token`），不写 `UserDefaults` 明文；云端地址默认并强制 `https://`（拒绝任何明文 `http://`）；保留 `Info.plist` ATS 收紧与后台隐私遮罩；旧监控端 `Models.swift` 完全向后兼容。
+- 工程与静态自检：`gen-xcodeproj.js` 同步注册 24 个 Swift 源文件；`check_swift.js` **0 错误 / 0 警告**（121 个类型声明）；`npm test` 14 套共 **801** 通过 / 0 失败。Windows 无 Xcode，**未执行 macOS/真机编译签名验证**。
+
+---
+
+## [已合入 main · PR #28] · 2026-12-27
 
 **主题：云端画面监测、卡死与等待确认告警、Windows 执行器可选截图与桌面端监测 UI**
 
@@ -16,18 +27,18 @@
 - `src/server/{server,index}.js`：新增 `readBinaryBody` 与 `POST /api/screenshots`（仅 `executor`）、`GET /api/screenshots`、`GET /api/screenshots/:executorId/latest`、`GET /api/screenshots/:executorId/:id`（仅 `member`/`admin`，工作区隔离、`executor` 互不可见），`/healthz` 暴露 `screenMonitor` 状态。
 - `src/executor/{config,client,screen-capture,executor,index}.js`：新增默认关闭的 Windows 截图采集模块（PowerShell + `.NET System.Drawing` + Win32，`shell: false`，环境变量传参），截不到跳过、故障完全隔离不影响主任务循环，本机状态原子写入 `executor-screen-state.json`。
 - `src/core/cloud.js`、`src/ipc.js`、`src/preload.js`、`src/renderer/{pages,app,styles}.*`：新增 `cloud:screenshots`、`cloud:screenshotImage`、`cloud:localScreenState`（渲染层不接触令牌）；云端面板新增「画面监测」卡片（缩略图、更新时间、原生 `<dialog closedby="any">` 大图灯箱、刷新、最近 20 张历史时间轴）与告警中心图标/标签区分（`screen_stalled` / `screen_waiting_confirm`）。
-- `package.json` & `tests/`：`build.files` 纳入 2 个新模块；新增 `tests/screen-monitor.test.js` 并入 `npm test`（14 套），扩展 `ipc-contract.test.js` 与 `regression.test.js`。
+- `package.json` & `tests/`：`build.files` 纳入 2 个新模块；新增 `tests/screen-monitor.test.js` 并入 `npm test`（14 套共 **801** 通过），扩展 `ipc-contract.test.js` 与 `regression.test.js`。
 
 ---
 
-## [Unreleased · feat/mcp-bridge] · 2026-12-27（已 rebase 到 `main` @ `44e6c6c`，待 PR 复核）
+## [已合入 main · PR #20] · 2026-12-27
 
-**主题：MCP Streamable HTTP 桥与 OAuth 2.1 最小授权集（PKCE S256）**
+**主题：MCP Streamable HTTP 桥与 OAuth 2.1 最小授权集（PKCE S256）及隐私示例清理**
 
 - `src/server/auth.js`：提取纯函数 `authenticateToken()` 供 HTTP 与 OAuth 授权页复用。
 - `src/server/oauth.js`：纯 Node OAuth 2.1 最小集（RFC 9728/8414 元数据、RFC 7591 动态客户端注册、授权码 + PKCE S256、一次性 CSRF/授权码、短期可撤销 Bearer access token、禁用 URL token、`executor` 禁止授权）。
 - `src/server/mcp.js`：`POST /mcp` Streamable HTTP（版本协商、`ping`、`tools/list`、`tools/call`、SSE/JSON 响应、JSON-RPC 错误码），暴露 5 个英文工具（`farm_health`、`farm_create_task`、`farm_list_tasks`、`farm_get_task`、`farm_cancel_task`），复用入队工作区隔离与护栏，审计日志脱敏。
-- `src/server/{server,index}.js` 与 `package.json`：共享 `createEnforcedTask`（保留 `allowAutoDispatch`）、挂载 OAuth/MCP 端点、`build.files` 纳入新模块；`tests/mcp.test.js`（17 项）并入 `npm test`（13 套共 **784** 项）。
+- `src/server/{server,index}.js` 与 `package.json`：共享 `createEnforcedTask`（保留 `allowAutoDispatch`）、挂载 OAuth/MCP 端点、`build.files` 纳入新模块；`tests/mcp.test.js`（17 项）并入 `npm test`（13 套共 **784** 项）；同步替换示例域名与移除硬编码公网 IP。
 
 ---
 

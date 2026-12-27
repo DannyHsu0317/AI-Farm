@@ -4,6 +4,7 @@ import SwiftUI
 
 enum AppTab: Int, CaseIterable, Identifiable {
     case overview = 0
+    case console
     case agents
     case tasks
     case logs
@@ -15,6 +16,7 @@ enum AppTab: Int, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .overview: return "总览"
+        case .console: return "遥控"
         case .agents: return "成员"
         case .tasks: return "任务"
         case .logs: return "日志"
@@ -26,6 +28,7 @@ enum AppTab: Int, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .overview: return "square.grid.2x2.fill"
+        case .console: return "paperplane.circle.fill"
         case .agents: return "person.3.fill"
         case .tasks: return "checklist"
         case .logs: return "text.alignleft"
@@ -42,7 +45,7 @@ struct RootView: View {
 
     var body: some View {
         Group {
-            if store.isConfigured {
+            if store.hasAnyConfiguration {
                 mainView
             } else {
                 SetupView()
@@ -61,6 +64,9 @@ struct RootView: View {
             layer(.overview) {
                 OverviewView(showSettings: $showSettings, goToTab: { tab = $0 })
             }
+            layer(.console) {
+                ConsoleView(showSettings: $showSettings)
+            }
             layer(.agents) {
                 AgentsView()
             }
@@ -78,7 +84,7 @@ struct RootView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            CustomTabBar(selection: $tab)
+            CustomTabBar(selection: $tab, consoleBadge: store.consoleBadgeCount)
         }
     }
 
@@ -98,6 +104,7 @@ struct RootView: View {
 
 struct CustomTabBar: View {
     @Binding var selection: AppTab
+    var consoleBadge: Int = 0
 
     var body: some View {
         HStack(spacing: 0) {
@@ -109,19 +116,30 @@ struct CustomTabBar: View {
                     selection = t
                 } label: {
                     VStack(spacing: 3) {
-                        ZStack {
-                            if selection == t {
-                                Capsule()
-                                    .fill(Theme.brand.opacity(0.24))
-                                    .frame(width: 40, height: 26)
+                        ZStack(alignment: .topTrailing) {
+                            ZStack {
+                                if selection == t {
+                                    Capsule()
+                                        .fill(Theme.brand.opacity(0.24))
+                                        .frame(width: 36, height: 26)
+                                }
+                                Image(systemName: t.icon)
+                                    .font(.system(size: 15, weight: selection == t ? .bold : .regular))
+                                    .foregroundStyle(selection == t ? Theme.brandDeep : Theme.faint)
                             }
-                            Image(systemName: t.icon)
-                                .font(.system(size: 16, weight: selection == t ? .bold : .regular))
-                                .foregroundStyle(selection == t ? Theme.brandDeep : Theme.faint)
+                            if t == .console && consoleBadge > 0 {
+                                Text(consoleBadge > 99 ? "99+" : "\(consoleBadge)")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(Color.white)
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, 1)
+                                    .background(Capsule().fill(Theme.bad))
+                                    .offset(x: 6, y: -3)
+                            }
                         }
                         .frame(height: 26)
                         Text(t.title)
-                            .font(.system(size: 10.5, weight: selection == t ? .bold : .medium))
+                            .font(.system(size: 10, weight: selection == t ? .bold : .medium))
                             .foregroundStyle(selection == t ? Theme.text : Theme.faint)
                     }
                     .frame(maxWidth: .infinity)

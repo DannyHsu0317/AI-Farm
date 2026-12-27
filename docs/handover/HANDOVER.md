@@ -1,6 +1,6 @@
 # HANDOVER · 交接核心文件（最重要）
 
-> 更新：2026-12-27（`main` @ `d3901ba`，PR #1–#16、#18–#23 已合并；待复核分支 `feat/screen-monitor` 基于 `d3901ba`，尚未合并）· 所有信息已对仓库实际状态核实
+> 更新：2026-12-27（`main` @ `3ab7b14`，PR #1–#16、#18–#23、#27–#28 已合并；待复核分支 `feat/ios-console` / PR #24 已 rebase 到 `3ab7b14`，尚未合并）· 所有信息已对仓库实际状态核实
 > **新 AI 助理：请从本文件"接力入口"开始；统一入口另见仓库根 `AGENTS.md`。**
 
 ## 1. 当前项目版本
@@ -17,9 +17,8 @@
 ## 3. Git 状态（`main` @ `ae7b9a5`，2026-12-25）
 
 - 发行目录：`AI-Farm`（独立于原始开发目录，原始项目与原始 Git 历史完整保留未改动）
-- 已合并：PR #1–#16、#18、#19、#21、#22、#23 全部合并（含 PR #19 任务流转层与可选 GUI 后端、PR #21 桌面端告警与审批 UI、PR #22 `agent-desktop` Windows 评估文档、PR #23 `agent-desktop 1.4.1` 适配修复）；PR #17 已 revert；`v1.9.0` 标签仍为 `3a15c8c` 未动，`v1.10.0` 标签待确认。
-- 当前分支状态：本分支 `feat/screen-monitor`（基于 `origin/main` @ `d3901ba`，**尚未合并**，待 PR 复核）；本分支实测基线：单元 14 套 **801** 项通过（0 失败，含 `screen-monitor.test.js` 16 项、`ipc-contract.test.js` 71 项）/ CDP regression **124** / responsive **17** / `check_swift.js` 0 错误 0 警告。
-- 待复核分支新增（未合入 `main`）：画面监测完整服务端与桌面端——`POST /api/screenshots`（仅 `executor`，JPEG ≤500KB，按 `executorId` 保留 20 张）、`GET /api/screenshots` 与单图读取（仅 `member`/`admin`，工作区隔离、`executor` 互不可见）、连续 3 次同哈希 + `running` 超 10 分钟 `screen_stalled` 告警、本地 OCR 词表匹配 `screen_waiting_confirm` 告警（`tesseract` CLI / Windows WinRT `OcrEngine` / 无可用引擎诚实降级 `degraded_hash_only`，10 分钟去重、原文与图片不写日志不进任务结果）、默认关闭的 Windows 执行器采集与本机状态文件、桌面端云端面板「画面监测」区（缩略图/时间轴/原生 `<dialog closedby="any">` 灯箱）与告警中心图标区分。
+- 已合并：PR #1–#16、#18–#23、#27–#28 全部合并（含 PR #19 任务流转层与可选 GUI 后端、PR #20 MCP 桥与 OAuth 2.1 及隐私示例清理、PR #21 桌面端告警与审批 UI、PR #22 `agent-desktop` Windows 评估文档、PR #23 `agent-desktop 1.4.1` 适配修复、PR #27 画面监测规格文档、PR #28 画面监测服务端/执行器/桌面端 UI）；PR #17 已 revert；`v1.9.0` 标签仍为 `3a15c8c` 未动，`v1.10.0` 标签待确认。
+- 当前分支状态：本分支 `feat/ios-console`（PR #24，已 rebase 到 `origin/main` @ `3ab7b14`，**尚未合并**，待 PR 复核）新增 iOS 云端遥控台 v1（强制 HTTPS + Keychain、执行器/Agent 列表、workspace 任务流、派任务、审批卡、Watchdog 告警 ack、任务详情结果）。`check_swift.js`：24 个 Swift 文件、121 个类型声明、**0 错误 0 警告**（Windows 本机无 Xcode，未做真机/云构建验证）。`npm test` 14 套 **801** 项通过（0 失败，含 `screen-monitor.test.js` 16 项、`ipc-contract.test.js` 71 项）。
 
 > **⚠️ 升级必读（已有云端部署）**：合入并升级前，已有部署**必须先**在 env 文件（如 `/etc/ai-farm/ai-farm.env`）中设置 `AI_FARM_DISPATCH_MODE=auto` 并配置 `AI_FARM_AUTO_DISPATCH_ALLOWLIST`（允许自动派发的创建者 `memberId` 白名单）；否则升级后默认进入 `observe` 模式，任务只记录路由判定而不派发，会导致**队列停摆**。**新部署默认保持 `observe` 不变**。
 - 远程：`https://github.com/DannyHsu0317/AI-Farm.git`（公开仓库；协作走分支 + PR 复核合并，不直推 main）

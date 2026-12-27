@@ -9,10 +9,18 @@ struct ServerConfig: Codable, Equatable {
     var lastConnectedAt: Double?
 }
 
+struct CloudServerConfig: Codable, Equatable {
+    var baseURLString: String
+    var defaultWorkspace: String
+    var lastConnectedAt: Double?
+}
+
 enum ConfigStore {
     private static let configKey = "aifarm.server.config.v1"
+    private static let cloudConfigKey = "aifarm.cloud.config.v1"
     private static let tokenService = "com.aifarm.monitor"
     private static let tokenAccount = "monitor-token"
+    private static let cloudTokenAccount = "cloud-console-token"
     private static let legacyTokenKeys = [
         "aifarm.monitor.token",
         "aifarm.server.token",
@@ -114,6 +122,87 @@ enum ConfigStore {
             UserDefaults.standard.removeObject(forKey: key)
         }
         deleteToken()
+    }
+
+    // MARK: 云端遥控台配置（HTTPS 强制 + Keychain 存储令牌）
+
+    static func loadCloudConfig() -> CloudServerConfig? {
+        guard let data = UserDefaults.standard.data(forKey: cloudConfigKey) else { return nil }
+        return try? JSONDecoder().decode(CloudServerConfig.self, from: data)
+    }
+
+    static func saveCloudConfig(_ config: CloudServerConfig) {
+        if let data = try? JSONEncoder().encode(config) {
+            UserDefaults.standard.set(data, forKey: cloudConfigKey)
+        }
+    }
+
+    static func saveCloudToken(_ token: String) {
+        guard let data = token.data(using: .utf8) else { return }
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: tokenService,
+            kSecAttrAccount as String: cloudTokenAccount
+        ]
+        SecItemDelete(query as CFDictionary)
+        var add = query
+        add[kSecValueData as String] = data
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        SecItemAdd(add as CFDictionary, nil)
+    }
+
+    static func loadCloudToken() -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: tokenService,
+            kSecAttrAccount as String: cloudTokenAccount,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        guard status == errSecSuccess, let data = item as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    static func deleteCloudToken() {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: tokenService,
+            kSecAttrAccount as String: cloudTokenAccount
+        ]
+        SecItemDelete(query as CFDictionary)
+    }
+
+    static func clearCloud() {
+        UserDefaults.standard.removeObject(forKey: cloudConfigKey)
+        deleteCloudToken()
+    }
+
+    /// 遥控台地址严格要求 HTTPS（拒绝明文 HTTP、userinfo、fragment、空白与控制字符）
+    static func normalizeCloudURL(_ raw: String) -> URL? {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        while s.hasSuffix("/") { s.removeLast() }
+        if s.isEmpty || containsWhitespaceOrControl(s) { return nil }
+        if !s.contains("://") {
+            s = "https://" + s
+        }
+        guard let comps = URLComponents(string: s),
+              let scheme = comps.scheme?.lowercased(),
+              scheme == "https",
+              let host = comps.host, !host.isEmpty else { return nil }
+        if comps.user != nil || comps.password != nil || comps.fragment != nil { return nil }
+        return comps.url
+    }
+
+    static func validateCloudURLMessage(_ raw: String) -> String? {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.isEmpty { return "请输入云端队列地址，例如 https://<YOUR_DOMAIN>" }
+        if containsWhitespaceOrControl(s) { return "云端地址不能包含空格或控制字符" }
+        if normalizeCloudURL(s) == nil {
+            return "云端遥控台默认并强制使用 HTTPS（https://…），拒绝明文 HTTP、账号密码与 # 片段"
+        }
+        return nil
     }
 
     // MARK: 主机与地址校验
