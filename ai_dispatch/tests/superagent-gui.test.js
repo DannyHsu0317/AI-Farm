@@ -15,7 +15,13 @@ const { createDefaultHandler } = require('../src/executor/handlers');
 const {
   GUI_MODES,
   MAX_GUI_RETRIES,
+  resolveWindowsNativeBin,
+  findAgentDesktopBinary,
+  parsePermissionsResponse,
+  normalizeSnapshot,
+  buildCliActionArgs,
   probeAgentDesktop,
+  resolveElementRef,
   summarizeSnapshot,
   executeGuiTask,
   createGuiHandler
@@ -556,6 +562,178 @@ async function main() {
     });
     ok('执行器配置支持 handlerMode=gui 且 guiMode 默认 observe',
       guiCfg.handlerMode === 'gui' && guiCfg.guiMode === 'observe' && guiCfg.guiTransport === 'cli');
+
+    // agent-desktop 1.4.1 新旧格式兼容与 CLI/Windows 启动适配
+    const permsNewOk = parsePermissionsResponse({
+      version: '2.7',
+      ok: true,
+      command: 'permissions',
+      data: {
+        accessibility: { state: 'granted' },
+        automation: { state: 'not_required' },
+        screen_recording: { state: 'not_required' }
+      }
+    });
+    const permsNewDenied = parsePermissionsResponse({
+      version: '2.7',
+      ok: true,
+      data: { accessibility: { state: 'denied' } }
+    });
+    const permsLegacy = parsePermissionsResponse({ status: 'granted', detail: 'legacy ok' });
+    ok('permissions 解析兼容 1.4.1 嵌套结构与旧版扁平结构',
+      permsNewOk.status === 'granted' &&
+      permsNewOk.detail.includes('accessibility=granted') &&
+      permsNewDenied.status === 'denied' &&
+      permsLegacy.status === 'granted' &&
+      permsLegacy.detail === 'legacy ok',
+      { permsNewOk, permsNewDenied, permsLegacy });
+
+    const snapV141 = {
+      version: '2.7',
+      ok: true,
+      command: 'snapshot',
+      data: {
+        app: 'SecretApp-' + sensitiveSecret,
+        window: { title: 'Window-' + sensitiveSecret },
+        complete: true,
+        ref_count: 2,
+        snapshot_id: 's8f3k2p9',
+        tree: {
+          role: 'window',
+          name: 'Root-' + sensitiveSecret,
+          children: [
+            {
+              role: 'group',
+              children: [
+                { ref: '@s8f3k2p9:e1', role: 'button', name: 'Confirm', id: 'btn-ok' },
+                { ref: '@s8f3k2p9:e2', role: 'textfield', name: sensitiveSecret }
+              ]
+            }
+          ]
+        }
+      }
+    };
+    const normV141 = normalizeSnapshot(snapV141);
+    const sumV141 = summarizeSnapshot(snapV141, { target: { role: 'button', name: 'Confirm' } });
+    const sumLegacy = summarizeSnapshot({
+      snapshotId: 'legacy-1',
+      elements: [{ ref: 'r-old', role: 'button', name: 'OK' }]
+    }, { target: { role: 'button', name: 'OK' } });
+    ok('snapshot 解析兼容 1.4.1 递归 tree 与旧版 elements 且严禁泄漏原文',
+      normV141.snapshotId === 's8f3k2p9' &&
+      normV141.elementCount === 2 &&
+      normV141.complete === true &&
+      resolveElementRef(snapV141, { target: { id: 'btn-ok' } }) === '@s8f3k2p9:e1' &&
+      sumV141.snapshotId === 's8f3k2p9' &&
+      sumV141.elementCount === 2 &&
+      sumV141.complete === true &&
+      sumV141.targetRefFound === true &&
+      !JSON.stringify(sumV141).includes(sensitiveSecret) &&
+      !('tree' in sumV141) &&
+      !('elements' in sumV141) &&
+      sumLegacy.snapshotId === 'legacy-1' &&
+      sumLegacy.elementCount === 1 &&
+      sumLegacy.targetRefFound === true,
+      { sumV141, sumLegacy });
+
+    const snapArgs = buildCliActionArgs('snapshot', {});
+    const clickArgs = buildCliActionArgs('action', { action: 'click', ref: '@s8f3k2p9:e1' });
+    const dblArgs = buildCliActionArgs('action', { action: 'double_click', ref: '@s8f3k2p9:e1' });
+    const rclickArgs = buildCliActionArgs('action', { action: 'right_click', ref: '@s8f3k2p9:e1' });
+    const typeArgs = buildCliActionArgs('action', { action: 'type', ref: '@s8f3k2p9:e2', value: 'hello' });
+    ok('CLI 参数对齐 1.4.1（移除 --json，使用子命令与位置参数）',
+      JSON.stringify(snapArgs) === '["snapshot"]' &&
+      JSON.stringify(clickArgs) === '["click","@s8f3k2p9:e1"]' &&
+      JSON.stringify(dblArgs) === '["double-click","@s8f3k2p9:e1"]' &&
+      JSON.stringify(rclickArgs) === '["right-click","@s8f3k2p9:e1"]' &&
+      JSON.stringify(typeArgs) === '["type","@s8f3k2p9:e2","hello"]' &&
+      ![snapArgs, clickArgs, dblArgs, rclickArgs, typeArgs].some(a => a.includes('--json')));
+
+    // 1.4.1 nested probe/observe/approved/STALE_REF 执行流
+    let v141Step = 0;
+    let v141Interactive = 0;
+    const v141Refs = [];
+    const v141Runner = async (op, params) => {
+      if (op === 'probe') {
+        return {
+          installed: true,
+          version: 'agent-desktop 1.4.1',
+          data: { accessibility: { state: 'granted' }, automation: { state: 'not_required' } }
+        };
+      }
+      if (op === 'snapshot') {
+        v141Step += 1;
+        return {
+          version: '2.7',
+          ok: true,
+          data: {
+            snapshot_id: `s${v141Step}`,
+            ref_count: 1,
+            complete: true,
+            tree: { role: 'window', children: [{ ref: `@s${v141Step}:e1`, role: 'button', name: 'Run' }] }
+          }
+        };
+      }
+      v141Interactive += 1;
+      v141Refs.push(params.ref);
+      if (params.ref === '@s1:e1') {
+        return { ok: false, error: { code: 'STALE_REF', message: 'ref expired, snapshot again' } };
+      }
+      return { ok: true, data: { disposition: { delivery: 'semantic', retry: 'unsafe' } } };
+    };
+    const v141ObsDenied = await executeGuiTask(
+      { id: 'Q-V141-1', payload: { guiAction: { action: 'click', target: { role: 'button', name: 'Run' } } } },
+      { runner: v141Runner }
+    );
+    const v141Approved = await executeGuiTask(
+      {
+        id: 'Q-V141-2',
+        payload: {
+          guiAction: { action: 'click', target: { role: 'button', name: 'Run' } },
+          approval: { approved: true, approvedBy: 'admin', approvedAt: Date.now(), taskId: 'Q-V141-2', action: 'click' }
+        }
+      },
+      { guiMode: GUI_MODES.APPROVED_STEP, runner: v141Runner }
+    );
+    ok('1.4.1 嵌套格式下 observe 拦截且审批单步可识别对象形式 STALE_REF 重快照成功',
+      v141ObsDenied.errorCode === 'GUI_OBSERVE_ONLY' &&
+      v141Approved.ok === true &&
+      v141Approved.executed === true &&
+      v141Approved.verified === true &&
+      v141Approved.result.retriesUsed === 1 &&
+      JSON.stringify(v141Refs) === '["@s1:e1","@s2:e1"]' &&
+      v141Interactive === 2,
+      { v141ObsDenied, v141Approved, v141Refs });
+
+    // Windows 原生 .exe 解析与 AI_FARM_AGENT_DESKTOP_BIN fail-closed
+    const fakeShimDir = path.join(tmpDir, 'fake-npm-bin');
+    const fakeNativeExe = path.join(fakeShimDir, 'node_modules', 'agent-desktop', 'bin', 'agent-desktop-win32-x64.exe');
+    const fakeShim = path.join(fakeShimDir, 'agent-desktop.cmd');
+    fs.mkdirSync(path.dirname(fakeNativeExe), { recursive: true });
+    fs.writeFileSync(fakeShim, '@echo off', 'utf8');
+    fs.writeFileSync(fakeNativeExe, 'MZ', 'utf8');
+    const resolvedFromShim = resolveWindowsNativeBin(fakeShim, { platform: 'win32', arch: 'x64' });
+    const resolvedFromEnv = findAgentDesktopBinary(undefined, {
+      env: { AI_FARM_AGENT_DESKTOP_BIN: fakeNativeExe, PATH: '' },
+      platform: 'win32',
+      arch: 'x64'
+    });
+    const missingEnvFailClosed = findAgentDesktopBinary(undefined, {
+      env: { AI_FARM_AGENT_DESKTOP_BIN: path.join(tmpDir, 'missing.exe'), PATH: fakeShimDir },
+      platform: 'win32',
+      arch: 'x64'
+    });
+    const resolvedFromPath = findAgentDesktopBinary(undefined, {
+      env: { PATH: fakeShimDir },
+      platform: 'win32',
+      arch: 'x64'
+    });
+    ok('Windows .cmd shim 自动解析原生 .exe 且 AI_FARM_AGENT_DESKTOP_BIN 缺失时 fail-closed',
+      resolvedFromShim === path.resolve(fakeNativeExe) &&
+      resolvedFromEnv === path.resolve(fakeNativeExe) &&
+      resolvedFromPath === path.resolve(fakeNativeExe) &&
+      missingEnvFailClosed === '',
+      { resolvedFromShim, resolvedFromEnv, resolvedFromPath, missingEnvFailClosed });
   } finally {
     if (prevEnvMode !== undefined) process.env.AI_FARM_DISPATCH_MODE = prevEnvMode;
     if (prevEnvAllow !== undefined) process.env.AI_FARM_AUTO_DISPATCH_ALLOWLIST = prevEnvAllow;

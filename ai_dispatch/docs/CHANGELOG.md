@@ -7,7 +7,19 @@
 
 ---
 
-## [Unreleased · feat/superagent-gui-channel] · 2026-12-26（待 PR 复核，未合并）
+## [Unreleased · feat/gui-adapter-fix] · 2026-12-27（待 PR 复核，未合并）
+
+**主题：修复可选 `agent-desktop` 1.4.1 Windows CLI 与返回结构适配**
+
+- `src/executor/gui-agent-desktop.js`：
+  - CLI 调用移除 `--json`，改为对齐 1.4.1 子命令与位置参数（`permissions`、`snapshot`、`click <ref>`、`double-click <ref>`、`right-click <ref>`、`type <ref> <text>` 等）；同时兼容对象形式错误信封（`{ ok: false, error: { code, message } }`）与旧版扁平错误。
+  - 新增 `parsePermissionsResponse` 与 `normalizeSnapshot`（含内存态 DFS `flattenSnapshotTree`，防环与节点上限），兼容 1.4.1 嵌套结构（`data.accessibility.state`、`data.{snapshot_id,ref_count,tree,complete}`）与旧版扁平结构；严格保持 `summarizeSnapshot` 仅返回脱敏元数据，不输出 `tree`/`elements`/文本。
+  - 新增 `resolveWindowsNativeBin`：Windows 下支持 `AI_FARM_AGENT_DESKTOP_BIN` 直指原生 `.exe`（缺失时 fail-closed），并在 `PATH` 命中 `.cmd`/`.bat`/`.ps1` shim 时自动解析同级 `node_modules/agent-desktop/bin/agent-desktop-win32-<arch>.exe`，全程保持 `shell: false`。
+- `tests/superagent-gui.test.js`：新增 5 项新旧格式/参数/Windows 解析单元测试（34→39）；`npm test` 12 套共 **767** 通过 / 0 失败；真实 `agent-desktop 1.4.1` 二进制仅做只读 `probe`、`snapshot` 元数据与 `observe` 拦截验证（未记录快照原文、未执行点击）。
+
+---
+
+## [已合入 main · PR #19] · 2026-12-26
 
 **主题：任务流转层升级（Router/Worker、observe、白名单、Watchdog、算存分离）与可选 `agent-desktop` GUI 后端**
 

@@ -310,3 +310,11 @@ docs/18 存在一处与实际配置不符的描述）。
 - **涉及文档**：`README.md`、`AGENTS.md`、`QUICKSTART.md`、`docs/OPEN_SOURCE_CHECKLIST.md`、`docs/handover/{HANDOVER,KNOWN_ISSUES,DEVELOPMENT_LOG,ARCHITECTURE,BUILD_GUIDE,NEXT_AI_PROMPT,PROJECT_CONTEXT,DECISIONS,SECURITY}.md`、`ai_dispatch/docs/CHANGELOG.md`、`ai_dispatch/tests/README.md`。
 - **保留待确认**：`api_contract_check.js` 44 项本轮未重跑；iOS 云构建未首跑/真机未验证；GitHub Actions 实际运行记录待核对；`v1.10.0` 标签待确认；LICENSE、奶蛙素材授权、署名/`appId`、Git 历史处理待所有者决定。
 - **验证**：`npm test` 11 套 725 通过 / 0 失败；`node ios/tools/check_swift.js` 0 错误 0 警告；CDP regression 122 / responsive 17 按 2026-12-25 实测记录同步；`git diff --name-only` 仅 `.md` 文件；未改动代码、依赖或版本号。
+
+## feat/gui-adapter-fix（2026-12-27，基于 `fc598d6`，待 PR 复核，未合并）
+
+- 修复 `ai_dispatch/src/executor/gui-agent-desktop.js` 对 `agent-desktop 1.4.1` Windows 的 3 项适配差异：
+  1. 移除 CLI `--json` 参数并按 1.4.1 子命令/位置参数构造（`permissions`、`snapshot`、`click`/`double-click`/`right-click`/`type` 等），支持嵌套对象错误信封（`{ ok: false, error: { code, message } }`）。
+  2. `parsePermissionsResponse` 与 `normalizeSnapshot` 同时兼容 1.4.1 嵌套结构（`data.accessibility.state`、`data.{snapshot_id,ref_count,tree,complete}`）和旧版扁平结构；内存 DFS 防环展平，摘要继续严格脱敏不泄漏 `tree`/`elements`/文本。
+  3. Windows 支持 `AI_FARM_AGENT_DESKTOP_BIN` 直指原生 `.exe`（缺失 fail-closed）以及 `.cmd`/`.bat`/`.ps1` shim 自动解析同级原生 `.exe`，保持 `shell: false`。
+- 测试与实测：`tests/superagent-gui.test.js` 34→39，全量 `npm test` 12 套 **767** 通过 / 0 失败，`check_swift.js` 0 错误 0 警告；真实 `agent-desktop 1.4.1` 二进制仅执行只读 `probe`（`granted`）、脱敏 `snapshot` 元数据（`elementCount=112, complete=true`）与 `observe` 拦截验证（未留存快照原文、未执行点击）。

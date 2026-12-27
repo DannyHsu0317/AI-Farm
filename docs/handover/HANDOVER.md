@@ -17,8 +17,8 @@
 ## 3. Git 状态（`main` @ `ae7b9a5`，2026-12-25）
 
 - 发行目录：`AI-Farm`（独立于原始开发目录，原始项目与原始 Git 历史完整保留未改动）
-- 已合并：PR #1–#16、#18 全部合并（含 PR #4 安全加固、PR #5 安装访谈 profile、PR #6 协作闭环 workflow-loop、PR #7 执行器空闲退出修复、PR #8 backlog 修复、PR #9 桌面端云端队列面板与执行器启停管理、PR #10 项目文件夹切换器与多项目隔离、PR #11 双模型赛马与段落批注 UI、PR #12 iOS 监控安全与体验优化、PR #14 Electron 依赖升级、PR #15 文档状态同步、PR #16 打包版执行器运行时解压与 spawn 时机修复、PR #18 状态文档修正）；PR #17 已 revert；`v1.9.0` 标签仍为 `3a15c8c` 未动，`v1.10.0` 标签待确认。
-- 当前分支状态：`main` 主线基线为单元 11 套 725（`ipc-contract` 67）/ `check_swift.js` 0 错误 0 警告 / CDP 回归（regression）122 / 响应式（responsive）17（2026-12-25 实测通过）。当前待复核分支 `feat/superagent-gui-channel`（PR #19，基于 `origin/main` @ `9cbd91d`，**尚未合并**）实测基线：单元 12 套 **759** 项通过（0 失败，含新增 `superagent-gui.test.js` 34 项、`ipc-contract.test.js` 67 项）/ `check_swift.js` 0 错误 0 警告 / `ai-bootstrap.js check` 通过。
+- 已合并：PR #1–#16、#18、#19、#21、#22 全部合并（含 PR #19 任务流转层与可选 GUI 后端、PR #21 桌面端告警与审批 UI、PR #22 `agent-desktop` Windows 评估文档）；PR #17 已 revert；`v1.9.0` 标签仍为 `3a15c8c` 未动，`v1.10.0` 标签待确认。
+- 当前分支状态：本分支 `feat/gui-adapter-fix`（基于 `origin/main` @ `fc598d6`，**尚未合并**，待 PR 复核）实测基线：单元 12 套 **767** 项通过（0 失败，含 `superagent-gui.test.js` 39 项、`ipc-contract.test.js` 70 项）/ `check_swift.js` 0 错误 0 警告；真实 `agent-desktop 1.4.1` 二进制只读探针（`granted`）与脱敏快照元数据验证通过（零原文留存、零点击）。
 - 待复核分支新增（未合入 `main`）：Router/Worker 两级路由（默认 `observe`）、白名单准入与人工批准、Watchdog 异常告警（非幂等不自动重跑）、算存分离（`queue.json` / `queue-logs.json` / `queue-alerts.json`）、可选 `agent-desktop` GUI 后端（探针、默认 `observe`、审批后单步、脱敏摘要、`STALE_REF` 重快照上限 2 次）。
 
 > **⚠️ 升级必读（已有云端部署）**：合入并升级前，已有部署**必须先**在 env 文件（如 `/etc/ai-farm/ai-farm.env`）中设置 `AI_FARM_DISPATCH_MODE=auto` 并配置 `AI_FARM_AUTO_DISPATCH_ALLOWLIST`（允许自动派发的创建者 `memberId` 白名单）；否则升级后默认进入 `observe` 模式，任务只记录路由判定而不派发，会导致**队列停摆**。**新部署默认保持 `observe` 不变**。
