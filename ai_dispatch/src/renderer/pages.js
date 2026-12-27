@@ -420,7 +420,7 @@ function renderSettings() {
   </div>
 
   <div class="card" id="mascotSettingsCard"><div class="sec-title"><img src="${A}dashboard.png" alt=""><h2>奶蛙吉祥物设置</h2></div>
-    <div class="hint" style="margin-bottom:8px">右下角常驻 Blender 3D 透明底奶蛙小伙伴（7 套服装正侧面 + 6 种表情 + 3 段动画 WebP，&lt; 0.4 MB）：平时呆萌静止，事件触发才动；关闭后彻底移除节点、计时器与缓存，零资源占用。</div>
+    <div class="hint" style="margin-bottom:8px">右下角常驻 Blender 3D 透明底奶蛙基础模型（第一阶段：正面 + 侧面预览，无表情系统；待确认后再做 7 套服装与眨眼/呼吸动画）。关闭后彻底移除节点、计时器与缓存，零资源占用。</div>
     <div class="row wrap" style="align-items:center;gap:16px">
       <label class="cloud-switch-label" for="mascotEnabled">
         <input id="mascotEnabled" type="checkbox" ${(!window.NaiwaMascot || window.NaiwaMascot.getPrefs().enabled) ? 'checked' : ''}>
@@ -437,20 +437,6 @@ function renderSettings() {
         <input id="mascotAutoNight" type="checkbox" ${(!window.NaiwaMascot || window.NaiwaMascot.getPrefs().autoNightRobe) ? 'checked' : ''}>
         <span>夜间/深色自动换星星睡袍</span>
       </label>
-    </div>
-    <div class="row wrap" style="align-items:center;gap:6px;margin-top:12px">
-      <span class="hint">表情预览：</span>
-      <button type="button" class="btn sm" data-mascot-expr="derp">呆萌</button>
-      <button type="button" class="btn sm" data-mascot-expr="blink">眨眼</button>
-      <button type="button" class="btn sm" data-mascot-expr="happy">开心</button>
-      <button type="button" class="btn sm" data-mascot-expr="sleepy">困</button>
-      <button type="button" class="btn sm" data-mascot-expr="surprised">惊讶</button>
-      <button type="button" class="btn sm" data-mascot-expr="smug">得意</button>
-      <span class="hint" style="margin-left:8px">动作：</span>
-      <button type="button" class="btn sm" data-mascot-anim="wave">挥手</button>
-      <button type="button" class="btn sm" data-mascot-anim="jump">跳</button>
-      <button type="button" class="btn sm" data-mascot-anim="blink">眨眼动图</button>
-      <button type="button" class="btn sm" data-mascot-anim="breath">呼吸</button>
     </div>
   </div>
 

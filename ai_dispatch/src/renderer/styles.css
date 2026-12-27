@@ -485,14 +485,6 @@ dialog.screen-lightbox::backdrop{background:rgba(0,0,0,.62);overflow:hidden;over
     animation:mascotAlert 720ms cubic-bezier(.22,1,.36,1) 1;
     will-change:transform,opacity;
   }
-  .naiwa-mascot.mascot-act-wave .mascot-img{
-    animation:mascotWave 820ms cubic-bezier(.37,0,.63,1) 1;
-    will-change:transform,opacity;
-  }
-  .naiwa-mascot.mascot-act-jump .mascot-img{
-    animation:mascotJump 760ms cubic-bezier(.22,1,.36,1) 1;
-    will-change:transform,opacity;
-  }
   .naiwa-mascot.mascot-act-breath .mascot-img{
     animation:mascotBreath 3.8s cubic-bezier(.45,0,.55,1) 1;
     will-change:transform,opacity;
@@ -513,19 +505,6 @@ dialog.screen-lightbox::backdrop{background:rgba(0,0,0,.62);overflow:hidden;over
   22%{transform:rotate(5deg) translateY(-5px)}
   52%{transform:rotate(-4deg) translateY(-2px)}
   78%{transform:rotate(2deg) translateY(0)}
-}
-@keyframes mascotWave{
-  0%,100%{transform:rotate(0)}
-  25%{transform:rotate(-4deg) translateY(-2px)}
-  55%{transform:rotate(4deg) translateY(-3px)}
-  80%{transform:rotate(-2deg)}
-}
-@keyframes mascotJump{
-  0%{transform:translateY(0) scaleY(1) scaleX(1)}
-  15%{transform:translateY(2px) scaleY(.91) scaleX(1.06)}
-  48%{transform:translateY(-16px) scaleY(1.05) scaleX(.97)}
-  78%{transform:translateY(1px) scaleY(.95) scaleX(1.03)}
-  100%{transform:translateY(0) scaleY(1) scaleX(1)}
 }
 @keyframes mascotBreath{
   0%,100%{transform:translateY(0) scaleY(1)}
