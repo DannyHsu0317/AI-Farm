@@ -605,6 +605,23 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   ok('左上角项目切换器可用且多项目切换/归档/恢复正常',
     projSw.hasSwitcher && projSw.createOk && projSw.switchedId && projSw.emptyTasks && projSw.archOk && projSw.restOk, projSw);
 
+  console.log('--- 30. 云端告警、审批与调度模式 UI ---');
+  await evalJS(`document.querySelector('.nav-item[data-page="cloud"]').click()`);
+  await sleep(400);
+  const cloudUi = JSON.parse(await evalJS(`JSON.stringify({
+    hasAlertsCard: !!document.getElementById('cloudAlertsCard'),
+    hasApprovalCard: !!document.getElementById('cloudApprovalCard'),
+    hasSwitch: !!document.getElementById('cloudDispatchSwitch'),
+    switchRole: (document.getElementById('cloudDispatchSwitch')||{}).getAttribute ? document.getElementById('cloudDispatchSwitch').getAttribute('role') : '',
+    switchDisabled: !!(document.getElementById('cloudDispatchSwitch') && document.getElementById('cloudDispatchSwitch').disabled),
+    hasDialog: !!(document.getElementById('cloudConfirmDialog') && document.getElementById('cloudConfirmDialog').tagName === 'DIALOG'),
+    hasLiveRegion: !!document.getElementById('cloudLiveRegion')
+  })`));
+  ok('云端队列页渲染告警卡、审批卡、无障碍开关（未配 admin 默认禁用）、原生 dialog 与 live region',
+    cloudUi.hasAlertsCard && cloudUi.hasApprovalCard && cloudUi.hasSwitch &&
+    cloudUi.switchRole === 'switch' && cloudUi.switchDisabled === true &&
+    cloudUi.hasDialog && cloudUi.hasLiveRegion, cloudUi);
+
   console.log('');
   console.log('回归结果: '+pass+' 通过, '+fail+' 失败');
   process.exit(fail?1:0);

@@ -2635,6 +2635,42 @@ ipc.handle('cloud:status', async () => {
   return cloudMod.fetchCloudStatus(ctx.userDataDir, safeStorage);
 });
 
+ipc.handle('cloud:alertAck', async (e, payload) => {
+  const ctx = paths.context();
+  const r = await cloudMod.ackCloudAlert(ctx.userDataDir, safeStorage, payload || {});
+  if (r.ok) {
+    logger.record('确认云端告警', String((payload && payload.alertId) || ''), { level: logger.LEVEL.ACTION });
+  }
+  return r;
+});
+
+ipc.handle('cloud:taskApprove', async (e, payload) => {
+  const ctx = paths.context();
+  const r = await cloudMod.approveCloudTask(ctx.userDataDir, safeStorage, payload || {});
+  if (r.ok) {
+    logger.record('批准云端任务', String((payload && payload.taskId) || ''), { level: logger.LEVEL.ACTION });
+  }
+  return r;
+});
+
+ipc.handle('cloud:taskReject', async (e, payload) => {
+  const ctx = paths.context();
+  const r = await cloudMod.rejectCloudTask(ctx.userDataDir, safeStorage, payload || {});
+  if (r.ok) {
+    logger.record('拒绝云端任务', String((payload && payload.taskId) || ''), { level: logger.LEVEL.ACTION });
+  }
+  return r;
+});
+
+ipc.handle('cloud:setDispatchMode', async (e, payload) => {
+  const ctx = paths.context();
+  const r = await cloudMod.setCloudDispatchMode(ctx.userDataDir, safeStorage, payload || {});
+  if (r.ok) {
+    logger.record('切换云端调度模式', 'mode=' + r.mode, { level: logger.LEVEL.ACTION });
+  }
+  return r;
+});
+
 ipc.handle('cloud:executorStatus', () => {
   return { ok: true, status: executorManager.getStatus() };
 });

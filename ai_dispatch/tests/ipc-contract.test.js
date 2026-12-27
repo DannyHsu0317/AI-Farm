@@ -418,14 +418,22 @@ async function main() {
       { wbProbed, before: beforeProbe, after: afterProbeAgents.StrDisabled.connection.detail });
 
     console.log('\n--- 7. 云端队列面板与执行器启停（阶段一 + 阶段二）---');
-    const cloudPreload = ['cloudConfigGet', 'cloudConfigSave', 'cloudStatus', 'cloudExecutorStatus', 'cloudExecutorStart', 'cloudExecutorStop', 'onExecutorStatus'];
-    ok('preload 暴露全部 7 个云端面板与执行器 API',
+    const cloudPreload = [
+      'cloudConfigGet', 'cloudConfigSave', 'cloudStatus',
+      'cloudAlertAck', 'cloudTaskApprove', 'cloudTaskReject', 'cloudSetDispatchMode',
+      'cloudExecutorStatus', 'cloudExecutorStart', 'cloudExecutorStop', 'onExecutorStatus'
+    ];
+    ok('preload 暴露全部 11 个云端面板与执行器 API',
       cloudPreload.every(k => !!exposedApi && typeof exposedApi[k] === 'function'),
       cloudPreload.filter(k => !exposedApi || typeof exposedApi[k] !== 'function'));
 
-    const cloudChannels = ['cloud:configGet', 'cloud:configSave', 'cloud:status', 'cloud:executorStatus', 'cloud:executorStart', 'cloud:executorStop'];
+    const cloudChannels = [
+      'cloud:configGet', 'cloud:configSave', 'cloud:status',
+      'cloud:alertAck', 'cloud:taskApprove', 'cloud:taskReject', 'cloud:setDispatchMode',
+      'cloud:executorStatus', 'cloud:executorStart', 'cloud:executorStop'
+    ];
     const untrustedCloud = await Promise.all(cloudChannels.map(ch => handlers.get(ch)(null, {})));
-    ok('全部 6 个 cloud:* IPC 通道拒绝未授权来源',
+    ok('全部 10 个 cloud:* IPC 通道拒绝未授权来源',
       untrustedCloud.every(r => r && r.ok === false && /未授权/.test(r.error)));
 
     const crypto = require('crypto');
@@ -577,6 +585,66 @@ async function main() {
       const cloudCore = require('../src/core/cloud');
       const noEncSave = cloudCore.saveConfig(tmpDir, { adminToken: 'plain-should-reject' }, { isEncryptionAvailable: () => false });
       ok('safeStorage 不可用时拒绝保存令牌（禁止明文落盘）', !noEncSave.ok && /safeStorage/.test(noEncSave.error));
+
+      // 阶段3：Watchdog 告警确认、pending_approval 批准/拒绝、dispatch mode 仅 admin 可切换且不泄漏令牌
+      const memPanelTok = 'cp-mem-' + crypto.randomBytes(18).toString('hex');
+      const st3SrvDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-farm-alerts-ui-srv-'));
+      const st3Srv = await createCloudServer({
+        token: cloudAdmTok,
+        memberTokens: {
+          [memPanelTok]: { memberId: 'member-panel', accessRole: 'member', workspace: 'engineering' }
+        },
+        dataDir: st3SrvDir,
+        host: '127.0.0.1',
+        port: 0,
+        dispatchMode: 'auto',
+        autoDispatchAllowlist: ['admin'],
+        sweepMs: 5000
+      });
+      try {
+        // 创建一条待审批任务、一条待拒绝任务、一条 Watchdog 告警
+        const pendingApp = st3Srv.queue.create({ title: '待审批任务', workspace: 'engineering', createdBy: 'member-panel' }).task;
+        const pendingRej = st3Srv.queue.create({ title: '待拒绝任务', workspace: 'engineering', createdBy: 'member-panel' }).task;
+        const openAlert = st3Srv.queue.watchdog.recordAlert({
+          kind: 'lease_expired', taskId: pendingApp.id, workspace: 'engineering',
+          sideEffectTask: true, autoRerunBlocked: true, reason: 'lease_expired_non_idempotent', message: 'test alert'
+        });
+
+        await handlers.get('cloud:configSave')(trustedEvent, { serverUrl: st3Srv.url, adminToken: cloudAdmTok });
+        const stAdmin = await handlers.get('cloud:status')(trustedEvent);
+        ok('cloud:status 返回 alerts/dispatchMode/pending_approval 且 admin 可切换模式',
+          stAdmin.ok && stAdmin.canSwitchDispatchMode === true &&
+          stAdmin.alerts.ok && stAdmin.alerts.openCount === 1 &&
+          stAdmin.dispatchMode.ok && stAdmin.dispatchMode.mode === 'auto' &&
+          stAdmin.tasks.items.some(t => t.id === pendingApp.id && t.routing && t.routing.status === 'pending_approval') &&
+          !JSON.stringify(stAdmin).includes(cloudAdmTok),
+          { canSwitch: stAdmin.canSwitchDispatchMode, openCount: stAdmin.alerts && stAdmin.alerts.openCount });
+
+        const ackRes = await handlers.get('cloud:alertAck')(trustedEvent, { alertId: openAlert.id });
+        const appRes = await handlers.get('cloud:taskApprove')(trustedEvent, { taskId: pendingApp.id });
+        const rejRes = await handlers.get('cloud:taskReject')(trustedEvent, { taskId: pendingRej.id, reason: 'nope' });
+        const modeRes = await handlers.get('cloud:setDispatchMode')(trustedEvent, { mode: 'observe' });
+        ok('admin 经 IPC 完成告警确认、任务批准/拒绝与调度模式切换',
+          ackRes.ok && ackRes.alert.status === 'acknowledged' &&
+          appRes.ok && appRes.task.routing.status === 'dispatched' &&
+          rejRes.ok && rejRes.task.status === 'cancelled' &&
+          modeRes.ok && modeRes.mode === 'observe' &&
+          ![ackRes, appRes, rejRes, modeRes].some(x => JSON.stringify(x).includes(cloudAdmTok)),
+          { ack: ackRes.ok, app: appRes.ok, rej: rejRes.ok, mode: modeRes.ok });
+
+        // 非 admin（member）令牌：canSwitchDispatchMode=false 且切换模式返回 403
+        await handlers.get('cloud:configSave')(trustedEvent, { adminToken: memPanelTok });
+        const stMember = await handlers.get('cloud:status')(trustedEvent);
+        const modeDenied = await handlers.get('cloud:setDispatchMode')(trustedEvent, { mode: 'auto' });
+        ok('非 admin 令牌 canSwitchDispatchMode=false 且切换模式被拒（403）且不泄漏令牌',
+          stMember.ok && stMember.canSwitchDispatchMode === false &&
+          !modeDenied.ok && modeDenied.statusCode === 403 &&
+          !JSON.stringify([stMember, modeDenied]).includes(memPanelTok),
+          { canSwitch: stMember.canSwitchDispatchMode, denied: modeDenied });
+      } finally {
+        await st3Srv.close();
+        try { fs.rmSync(st3SrvDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+      }
     } finally {
       await ipcMod.stopExecutor();
       await cloudSrv.close();

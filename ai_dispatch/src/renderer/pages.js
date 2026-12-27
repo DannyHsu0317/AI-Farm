@@ -782,7 +782,15 @@ function renderCloud() {
   const h = (st && st.health) || null;
   const tasksData = (st && st.tasks) || null;
   const usageData = (st && st.usage) || null;
+  const alertsData = (st && st.alerts) || null;
+  const modeData = (st && st.dispatchMode) || null;
+  const currentMode = (modeData && modeData.mode) || (h && h.dispatchMode) || '';
+  const isAuto = currentMode === 'auto';
+  const canSwitchMode = Boolean(st && st.canSwitchDispatchMode);
   const items = (tasksData && Array.isArray(tasksData.items)) ? tasksData.items : [];
+  const pendingApprovals = items.filter(t => t && t.status === 'pending' && t.routing && t.routing.status === 'pending_approval');
+  const openAlerts = (alertsData && Array.isArray(alertsData.items)) ? alertsData.items : [];
+  const openAlertCount = alertsData && alertsData.ok ? alertsData.openCount : 0;
   const byProv = (usageData && usageData.byProvider) || {};
   const byTier = (usageData && usageData.byTier) || {};
   const provRows = Object.keys(byProv).map(k => {
@@ -800,29 +808,102 @@ function renderCloud() {
     <td>${statusTag(t.status || '—')}</td>
     <td>${fmtTime(t.createdAt)}</td>
   </tr>`).join('');
+  const alertRows = openAlerts.map(a => `<tr>
+    <td class="mono">${esc(a.id)}</td>
+    <td><span class="tag ${a.severity === 'high' ? 'red' : 'orange'}">${esc(a.kind || 'alert')}</span></td>
+    <td class="mono">${esc(a.taskId || '—')}</td>
+    <td>${esc(a.workspace || 'shared')}</td>
+    <td class="wrap">${esc(a.message || a.reason || '—')}${a.autoRerunBlocked ? ' <span class="tag gray">已阻止自动重跑</span>' : ''}</td>
+    <td>${fmtTime(a.createdAt)}</td>
+    <td><button type="button" class="btn sm" data-alert-ack="${esc(a.id)}" aria-label="确认告警 ${esc(a.id)}">确认</button></td>
+  </tr>`).join('');
+  const approvalRows = pendingApprovals.map(t => `<tr>
+    <td class="mono">${esc(t.id)}</td>
+    <td class="wrap">${esc(t.title || '—')}</td>
+    <td>${esc(t.workspace || 'shared')}</td>
+    <td>${esc(t.createdBy || '—')}</td>
+    <td>${esc((t.routing && t.routing.targetExecutor) || '—')}</td>
+    <td>${esc((t.routing && t.routing.blockReason) || 'pending_approval')}</td>
+    <td style="white-space:nowrap">
+      <button type="button" class="btn sm primary" data-approve-task="${esc(t.id)}" aria-label="批准任务 ${esc(t.id)}" ${canSwitchMode ? '' : 'disabled'}>批准</button>
+      <button type="button" class="btn sm" data-reject-task="${esc(t.id)}" aria-label="拒绝任务 ${esc(t.id)}" ${canSwitchMode ? '' : 'disabled'}>拒绝</button>
+    </td>
+  </tr>`).join('');
   const logsHtml = (ex.logs && ex.logs.length)
     ? ex.logs.slice(-40).map(l => `[${fmtTime(l.ts)}] [${l.stream}] ${l.text}`).join('\n')
     : '暂无执行器日志';
 
   return `
   <div class="page-head"><img src="${A}dispatch.png" alt=""><div><h1>云端队列</h1>
-    <div class="desc">只读查看云端队列健康状态、任务列表与本月用量，并管理本机执行器子进程</div></div></div>
+    <div class="desc">管理云端队列健康状态、调度模式、Watchdog 告警、待审批任务与本机执行器子进程（渲染层不接触令牌明文）</div></div></div>
+  <div id="cloudLiveRegion" class="visually-hidden" aria-live="polite"></div>
 
   <div class="card">
-    <div class="sec-title"><img src="${A}dashboard.png" alt=""><h2>连接状态（只读）</h2>
+    <div class="sec-title"><img src="${A}dashboard.png" alt=""><h2>连接状态与调度模式</h2>
       <div class="spacer"></div>
       <span class="hint" style="margin-right:8px">${cfg.autoRefresh ? `自动刷新：每 ${esc(cfg.refreshIntervalSec || 30)}s` : '自动刷新：关'}</span>
-      <button class="btn sm primary" id="btnCloudRefresh">立即刷新</button>
-      <button class="btn sm" id="btnCloudGoSettings">配置</button>
+      <button type="button" class="btn sm primary" id="btnCloudRefresh">立即刷新</button>
+      <button type="button" class="btn sm" id="btnCloudGoSettings">配置</button>
     </div>
     <div class="kv">
       <span class="k">服务器地址</span><span class="v mono">${esc(cfg.serverUrl || '（未配置）')}</span>
-      <span class="k">管理员令牌</span><span class="v">${cfg.adminTokenConfigured ? '<span class="tag green">已配置</span>' : '<span class="tag gray">未配置</span>'}</span>
+      <span class="k">管理员令牌</span><span class="v">${cfg.adminTokenConfigured ? '<span class="tag green">已配置</span>' : '<span class="tag gray">未配置</span>'}${h && h.accessRole ? ` <span class="tag blue">${esc(h.accessRole)}</span>` : ''}</span>
       <span class="k">健康状态</span><span class="v">${h ? (h.ok ? '<span class="tag green">在线</span>' : `<span class="tag red">异常（${esc(h.error || '不可达')}）</span>`) : (st && st.error ? `<span class="tag red">${esc(st.error)}</span>` : '<span class="tag gray">未查询</span>')}</span>
       <span class="k">运行时间 / 刷新时间</span><span class="v">${h && h.ok ? esc(h.uptimeSec + 's') : '—'} / ${st && st.fetchedAt ? fmtTime(st.fetchedAt) : '—'}</span>
       <span class="k">队列概况</span><span class="v">${h && h.queue ? esc(Object.entries(h.queue).map(([k, v]) => `${k}:${v}`).join(' · ')) : '—'}</span>
+      <span class="k">调度模式</span><span class="v">
+        <label class="cloud-switch-label" for="cloudDispatchSwitch">
+          <input id="cloudDispatchSwitch" type="checkbox" switch role="switch" aria-checked="${isAuto ? 'true' : 'false'}" ${isAuto ? 'checked' : ''} ${canSwitchMode ? '' : 'disabled'}>
+          <span>${currentMode ? (isAuto ? '<span class="tag green">auto（自动派发）</span>' : '<span class="tag orange">observe（仅观察）</span>') : '<span class="tag gray">未知</span>'}</span>
+        </label>
+        ${canSwitchMode ? '<span class="hint" style="margin-left:8px">切换为 auto 后白名单任务将自动生成工单派发</span>' : '<span class="hint" style="margin-left:8px">仅管理员令牌可切换调度模式</span>'}
+      </span>
     </div>
   </div>
+
+  <div class="card" id="cloudAlertsCard">
+    <div class="sec-title"><img src="${A}review.png" alt=""><h2>Watchdog 未确认告警</h2>
+      <span class="tag ${openAlertCount > 0 ? 'red' : 'gray'}" style="margin-left:6px">${esc(openAlertCount)} 条</span>
+    </div>
+    ${alertsData && !alertsData.ok ? `<div class="note">${esc(alertsData.error || '告警列表查询失败')}</div>`
+      : (openAlerts.length ? `<div class="tablewrap"><table>
+          <caption>当前未确认的 Watchdog 异常告警（有副作用任务不自动重跑）</caption>
+          <thead><tr><th scope="col">ID</th><th scope="col">类型</th><th scope="col">任务</th><th scope="col">工作区</th><th scope="col">说明</th><th scope="col">时间</th><th scope="col">操作</th></tr></thead>
+          <tbody>${alertRows}</tbody></table></div>`
+        : '<div class="hint">当前无未确认告警</div>')}
+  </div>
+
+  <div class="card" id="cloudApprovalCard">
+    <div class="sec-title"><img src="${A}dispatch.png" alt=""><h2>待审批任务（pending_approval）</h2>
+      <span class="tag ${pendingApprovals.length > 0 ? 'orange' : 'gray'}" style="margin-left:6px">${esc(pendingApprovals.length)} 条</span>
+    </div>
+    ${pendingApprovals.length ? `<div class="tablewrap"><table>
+        <caption>非白名单或待人工确认任务，需管理员批准后才生成工单派发</caption>
+        <thead><tr><th scope="col">ID</th><th scope="col">标题</th><th scope="col">工作区</th><th scope="col">创建者</th><th scope="col">目标执行器</th><th scope="col">拦截原因</th><th scope="col">操作</th></tr></thead>
+        <tbody>${approvalRows}</tbody></table></div>`
+      : '<div class="hint">暂无待审批任务</div>'}
+  </div>
+
+  <dialog id="cloudConfirmDialog" class="cloud-dialog" closedby="any" aria-labelledby="cloudConfirmTitle">
+    <h1 id="cloudConfirmTitle">确认操作</h1>
+    <p id="cloudConfirmDesc" class="hint" style="margin-bottom:12px"></p>
+    <form method="dialog">
+      <div id="cloudConfirmReleaseWrap" style="display:none;margin-bottom:10px">
+        <label style="display:flex;align-items:center;gap:8px;font-size:var(--fs-sm)">
+          <input type="checkbox" id="cloudConfirmRelease" checked>
+          <span>同时放行当前已观察（observed）的白名单任务</span>
+        </label>
+      </div>
+      <div id="cloudConfirmReasonWrap" style="display:none;margin-bottom:10px">
+        <label class="field" for="cloudConfirmReason">拒绝原因（可选）</label>
+        <input type="text" id="cloudConfirmReason" maxlength="200" placeholder="例如：信息不完整或需人工补充">
+      </div>
+      <div class="actions">
+        <button type="submit" class="btn sm" value="cancel" autofocus>取消</button>
+        <button type="submit" class="btn sm primary" id="cloudConfirmOk" value="confirm">确认</button>
+      </div>
+    </form>
+  </dialog>
 
   <div class="card">
     <div class="sec-title"><img src="${A}running.png" alt=""><h2>Windows 执行器</h2>
