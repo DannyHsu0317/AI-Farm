@@ -205,6 +205,33 @@ async function main() {
     }
     ok('build.files 覆盖 index.html 引用的全部 src/ 资源', htmlMissing.length === 0, htmlMissing);
 
+    const mascotOutfits = ['home', 'cloud', 'screen', 'alerts', 'settings', 'celebrate', 'night'];
+    const mascotInvalid = [];
+    for (const outfit of mascotOutfits) {
+      for (const suffix of ['', '_side']) {
+        const p = path.join(appRoot, 'assets', 'naiwa', 'mascot', outfit + suffix + '.png');
+        if (!fs.existsSync(p)) { mascotInvalid.push(outfit + suffix + ':missing'); continue; }
+        const head = fs.readFileSync(p).subarray(0, 8);
+        const isPng = head.length === 8 && head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4E && head[3] === 0x47;
+        if (!isPng) mascotInvalid.push(outfit + suffix + ':not-png');
+      }
+    }
+    ok('build.files 纳入 assets/naiwa/mascot/*.png 且 14 张正/侧面 3D 渲染图为有效 PNG',
+      buildFiles.has('assets/naiwa/mascot/*.png') && mascotInvalid.length === 0, mascotInvalid);
+
+    const blendPath = path.join(appRoot, 'assets', 'naiwa', '3d', 'naiwa_mascot.blend');
+    const scriptPath = path.join(appRoot, 'assets', 'naiwa', '3d', 'build_naiwa_3d.py');
+    const rootIcons = ['app_icon','compact','hero','dashboard','dispatch','running','review','settings','members','history','mcp','library'];
+    const iconInvalid = rootIcons.filter(name => {
+      const p = path.join(appRoot, 'assets', 'naiwa', name + '.png');
+      if (!fs.existsSync(p)) return true;
+      const head = fs.readFileSync(p).subarray(0, 8);
+      return !(head.length === 8 && head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4E && head[3] === 0x47);
+    });
+    ok('Blender 3D 工程文件与 12 张透明 3D UI 图标完整有效',
+      fs.existsSync(blendPath) && fs.existsSync(scriptPath) && iconInvalid.length === 0,
+      { blend: fs.existsSync(blendPath), script: fs.existsSync(scriptPath), iconInvalid });
+
     console.log('\n--- 7. 安全纵深防御静态与运行时断言 ---');
     const mainSrc = fs.readFileSync(path.join(appRoot, 'src/main.js'), 'utf8');
     ok('main.js 显式开启 sandbox/webSecurity 并禁用 webviewTag',

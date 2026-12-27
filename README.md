@@ -278,7 +278,7 @@ npm run start:executor
 ### 6.4 桌面端 UI 改版、奶蛙吉祥物与 iOS 灵动岛（`feat/desktop-ui-mascot`，已合入 main）
 
 - **桌面端 UI 改版（功能/API/IPC 零变更）**：设计令牌与规范见 [DESIGN.md](DESIGN.md)（结合 `ui-ux-pro-max` 与 Linear / Apple HIG 原则，支持浅色默认 / 深色可选且记忆选择）。固定左侧导航（任务 / 云端 / 画面监测 / 告警 / 设置，带待确认/告警红点徽标并保留既有二级页入口），顶部全局状态栏（执行器在线、运行中、待确认、最新告警红黄绿状态点），任务队列卡片状态色左边框，云端三栏摘要卡片，独立「画面监测」与「告警」页面（告警支持开放/已忽略/历史页签与本地忽略/恢复，不改动服务端 API），设置页分组卡片（令牌永不明文展示）。
-- **奶蛙吉祥物系统（`ai_dispatch/src/renderer/mascot.js`）**：纯自绘分层矢量 SVG（0 张新增外部位图资源；黄梨形身体、奶油圆肚子身份锚点永不被服装遮挡、绿眼与独立手/脚/服装/道具图层），支持 7 套服装（任务/云端/画面监测/告警/设置/完成庆祝西装定格 2 秒/夜间星星睡袍）、≤0.5 秒转身换装、灵动岛胶囊状态气泡、慢呼吸眨眼与按事件触发动作，遵守 `prefers-reduced-motion` 且关闭时零 DOM/零定时器/零监听。设置页支持开关、三档大小与自动夜间模式切换。
+- **奶蛙吉祥物系统与透明 3D 图标（`ai_dispatch/assets/naiwa/3d/`、`mascot.js`、`assets/naiwa/mascot/*.png`）**：采用 Blender 4.2.9 LTS 纯 Python 脚本建模与骨骼绑定（`naiwa_mascot.blend`，15 根骨骼覆盖头/手/脚/肚子），Cycles CPU 透明底渲染 7 套敞开式服装正面 + 侧面共 14 张 512×512 PNG（奶白大肚子均不遮挡），并重渲染 12 张侧栏/标题/页面透明 3D 图标与清理 `status/*.png` / `members/*.png` 外框白底；深色模式通过 `--icon-filter` / `--mascot-filter` 添加柔光描边；平时完全静止，仅在换装（中段闪切真实 3D 侧面图）、告警或完成时播放单次合成层动画，关闭时零 DOM/零定时器/零监听/零缓存。
 - **iOS 灵动岛 / Live Activity（`ios/AIFarmMonitor/`）**：基于 `ActivityKit` + `WidgetKit` 新增实时活动数据模型、管理器、视图组件与 `aifarm://console/confirm` 深链跳转；前台每 30 秒轮询刷新。
   - **诚实限制说明**：① Apple 系统限制灵动岛上不支持直接审批/确认操作，点击灵动岛会深链打开 App 遥控台确认视图；② 后台推送更新需 Apple 开发者账号与 APNs 证书，当前仅做前台轮询占位；③ `FarmLiveActivityWidget` 以 `#if canImport(WidgetKit) && canImport(ActivityKit)` 保护，需在 macOS Xcode 中添加 Widget Extension Target 并真机签名后方可生效。
 

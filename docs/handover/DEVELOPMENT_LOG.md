@@ -367,8 +367,15 @@ docs/18 存在一处与实际配置不符的描述）。
   - `node ios/tools/check_swift.js` **30 个 Swift 文件 / 132 个类型 / 0 错误 / 0 警告**；
   - 桌面渲染层 + `DESIGN.md` 较 `origin/main` 净增 `+61,066 B`（`+59.63 KB`），新增 iOS Swift 文件 `11,983 B`（`11.70 KB`）；隐私扫描 0 命中。
 
-## v1.12.0 版本发布（2026-12-27，`chore/release-1.12.0`，基于 `14a44ad`）
+## v1.12.0 版本发布（2026-12-27，`chore/release-1.12.0`，`8f2cf31` 合并）
 
 - 同步版本号 `1.11.0` → `1.12.0`（`ai_dispatch/package.json`、`package-lock.json`、`README.md`、`CHANGELOG.md`、`HANDOVER.md`、`DEVELOPMENT_LOG.md`），涵盖已合并的 PR #29–#30。
 - 打包产物不入仓库；本地先备份 `%APPDATA%\AI 调度台` 与 `%APPDATA%\AI 调度台-开发`（核对文件数一致）后静默覆盖安装并核验启动、新 UI 5 入口、奶蛙 7 套服装与圆肚子锚点、浅色/深色主题切换、成员/项目/任务数据条数一致。
 - 测试基线：单元 14 套 **801** 通过 / 0 失败；CDP regression **125** / responsive **17**；`check_swift.js` **30 个 Swift 文件 / 132 个类型 / 0 错误 / 0 警告**。
+
+## feat/mascot-3d（2026-12-27，基于 `8f2cf31`，待 PR 复核，未合并）
+
+- **Blender 4.2.9 LTS 建模与绑定**：`ai_dispatch/assets/naiwa/3d/build_naiwa_3d.py`（纯 Python 程序化构建，无手拉模型）与 `naiwa_mascot.blend`，含黄梨形哑光身体、奶白大肚子、绿圆眼、小嘴、短手短脚与 `Naiwa_Rig` 15 骨骼绑定。
+- **7 套敞开式服装正/侧面 + 12 张透明 3D 图标 + 去白底**：Cycles CPU 透明底渲染 14 张 512×512 PNG（`assets/naiwa/mascot/*.png`）与 12 张根级 `assets/naiwa/*.png`；清理 `status/*.png`（9 张）与 `members/*.png`（5 张）外框白底方块；`styles.css` 统一图标尺寸并为深色模式添加 `--icon-filter` / `--mascot-filter` 柔光描边。
+- **前端替换与静止待机**：`mascot.js` 以 3D PNG `<img class="mascot-img">` 替换原内联 SVG，移除常驻动画，仅在换装（420ms，中段闪切 `_side.png`）、告警（750ms）与完成（850ms，定格 2s）时动；关闭零 DOM/定时器/监听/缓存。
+- **验证**：`npm test` 14 套 **803** 通过 / 0 失败（`ipc-contract` 71→73）；CDP regression **125** / responsive **17**；`check_swift.js` 30 文件 / 132 类型 **0 错误 0 警告**。

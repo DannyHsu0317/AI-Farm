@@ -7,6 +7,18 @@
 
 ---
 
+## [Unreleased · feat/mascot-3d] · 2026-12-27
+
+**主题：Blender 4.2 3D 奶蛙建模/绑定/渲染（7 套正侧面透明 PNG）、透明 3D UI 图标与深色模式柔光描边**
+
+- **Blender 3D 工程（`ai_dispatch/assets/naiwa/3d/`）**：新增纯 Python 程序化建模/绑定/渲染脚本 `build_naiwa_3d.py` 与生成的 `naiwa_mascot.blend`（Blender 4.2.9 LTS），完成黄梨形哑光身体、奶白大肚子、绿圆眼（含高光）、小嘴、短手短脚与 `Naiwa_Rig` 15 骨骼绑定（`Root / Pelvis / Belly / Spine / Head / Shoulder.L|R / Arm.L|R / Hand.L|R / Leg.L|R / Foot.L|R`）。
+- **7 套敞开式服装正/侧面渲染（`assets/naiwa/mascot/*.png`）**：工装、宇航服（含悬浮迷你服务器）、侦探（放大镜 + 平板）、消防（反光带 + 小喇叭）、睡衣（抱枕 + 拖鞋）、庆功西装（墨镜 + 金链子）、夜间星星睡袍（坐云端垂腿），Cycles CPU 透明底共 14 张 512×512 RGBA PNG（肚子 100% 不遮挡）。
+- **透明 3D UI 图标与去白底**：重渲染 12 张根级 `assets/naiwa/*.png`（`app_icon / compact / hero / dashboard / dispatch / running / review / settings / members / history / mcp / library`），并清理 `status/*.png`（9 张）与 `members/*.png`（5 张）外框白底方块；`styles.css` 统一透明图标尺寸，深色模式追加 `--icon-filter` / `--mascot-filter` 暖色柔光描边，深浅底均清晰。
+- **渲染替换与静止待机**：`mascot.js` 与 `styles.css` 替换原内联 SVG 为 3D PNG `<img class="mascot-img">`；移除常驻呼吸/眨眼/晃动动画，平时完全静止，仅在换装（420ms，中段闪切真实 `_side.png`）、告警（750ms）与完成（850ms，西装定格 2s）时播放单次合成层动画；关闭零 DOM/定时器/监听/缓存。
+- **打包与验证**：`package.json` `build.files` 加入 `"assets/naiwa/mascot/*.png"`（`.blend` 与渲染脚本不入安装包）；`ipc-contract.test.js` 新增 2 项校验（14 张 PNG + `.blend` 与 12 张根图标，`71→73`）；`regression.test.js` §32 同步校验 `.mascot-img`、静止待机、正侧面换装与深色柔光滤镜。
+
+---
+
 ## v1.12.0 · 2026-12-27（`chore/release-1.12.0`，基于 `main` @ `14a44ad`）
 
 **主题：桌面端 1.12.0 版本发布（同步 PR #29–#30）**
