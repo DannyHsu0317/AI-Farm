@@ -101,6 +101,7 @@
       "src/renderer/styles.css",
       "src/renderer/components.js",
       "src/renderer/pages.js",
+      "src/renderer/mascot.js",
       "src/renderer/app.js",
       "config/members.default.json",
       "config/projects.default.json",

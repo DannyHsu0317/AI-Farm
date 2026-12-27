@@ -55,6 +55,11 @@ struct RootView: View {
             SettingsView()
                 .environmentObject(store)
         }
+        .onChange(of: store.pendingDeepLinkToConfirm) { jump in
+            if jump {
+                tab = .console
+            }
+        }
     }
 
     private var mainView: some View {

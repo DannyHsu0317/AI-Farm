@@ -681,6 +681,92 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
     screenUi.timelineItems === 2 && screenUi.hasStalledBadge &&
     screenUi.hasWaitingBadge && screenUi.distinctIcons, screenUi);
 
+  console.log('--- 32. 桌面 UI 改版、导航徽标、主题切换与奶蛙吉祥物 ---');
+  const uiRevamp = JSON.parse(await evalJS(`(function(){
+    var corePages = ['home','cloud','screen','alerts','settings'];
+    var hasAllCoreNav = corePages.every(function(p){ return !!document.querySelector('.nav-item[data-page="'+p+'"]'); });
+    var hasStatusBar = !!(document.getElementById('globalStatusBar') && document.getElementById('gsExecutor') && document.getElementById('gsRunning') && document.getElementById('gsPending') && document.getElementById('gsAlert'));
+
+    // 导航切换到画面监测与告警专页，并验证徽标与本地忽略/恢复
+    var prevStatus = DATA.cloudStatus;
+    DATA.cloudStatus = {
+      ok: true,
+      health: { ok: true, status: 'ok', dispatchMode: 'observe' },
+      tasks: { ok: true, items: [{ id: 'Q-9', title: '待审批演示', status: 'pending', workspace: 'engineering', routing: { status: 'pending_approval' } }] },
+      alerts: {
+        ok: true, openCount: 2,
+        items: [
+          { id: 'ALT-UI-1', kind: 'screen_stalled', severity: 'high', taskId: 'Q-1', workspace: 'engineering', message: '画面疑似卡死', createdAt: Date.now() },
+          { id: 'ALT-UI-2', kind: 'screen_waiting_confirm', severity: 'warning', taskId: 'Q-2', workspace: 'engineering', message: '疑似等待人工确认', createdAt: Date.now() }
+        ]
+      }
+    };
+    document.querySelector('.nav-item[data-page="screen"]').click();
+    var screenPageOk = document.querySelector('.crumb b').innerText === '画面监测' && !!document.getElementById('cloudScreenCard');
+    document.querySelector('.nav-item[data-page="alerts"]').click();
+    var alertBadgeText = document.getElementById('navAlertBadge').textContent;
+    var alertBadgeVisible = document.getElementById('navAlertBadge').style.display !== 'none';
+    var pendBadgeVisible = document.getElementById('navPendingBadge').style.display !== 'none';
+    var hasIgnoreBtn = !!document.querySelector('[data-alert-ignore="ALT-UI-1"]');
+    if (hasIgnoreBtn) document.querySelector('[data-alert-ignore="ALT-UI-1"]').click();
+    var afterIgnoreBadge = document.getElementById('navAlertBadge').textContent;
+    // 清理忽略状态
+    localStorage.removeItem('aifarm-ignored-alerts');
+    DATA.cloudStatus = prevStatus;
+
+    // 主题切换与持久化
+    var prevTheme = localStorage.getItem('nb-theme') || 'system';
+    setTheme('dark');
+    var darkApplied = document.documentElement.dataset.force === 'dark' && localStorage.getItem('nb-theme') === 'dark';
+    setTheme('light');
+    var lightApplied = document.documentElement.dataset.force === 'light' && localStorage.getItem('nb-theme') === 'light';
+    setTheme(prevTheme);
+
+    // 奶蛙吉祥物系统校验：7套换装保留圆肚子锚点、胶囊展开、打盹态、关闭零 DOM
+    var mascot = window.NaiwaMascot;
+    var origPrefs = mascot.getPrefs();
+    mascot.setPrefs({ enabled: true, size: 'md', autoNightRobe: false });
+    var outfits = ['home','cloud','screen','alerts','settings'];
+    var bellyOk = outfits.every(function(p){
+      mascot.setPage(p);
+      return !!document.getElementById('mascotBelly');
+    });
+    mascot.celebrate();
+    var celState = mascot.getState();
+    var celBelly = !!document.getElementById('mascotBelly');
+    var capExpanded = document.getElementById('mascotCapsule').classList.contains('expanded');
+    mascot.setPrefs({ autoNightRobe: true });
+    setTheme('dark');
+    var nightState = mascot.getState();
+    mascot.triggerIdle();
+    var napActive = document.getElementById('naiwaMascot').classList.contains('mascot-state-nap');
+    mascot.setPrefs({ enabled: false });
+    var removedWhenOff = !document.getElementById('naiwaMascot');
+    mascot.setPrefs(origPrefs);
+    setTheme(prevTheme);
+    document.querySelector('.nav-item[data-page="home"]').click();
+
+    return JSON.stringify({
+      hasAllCoreNav: hasAllCoreNav, hasStatusBar: hasStatusBar,
+      screenPageOk: screenPageOk,
+      alertBadgeVisible: alertBadgeVisible, alertBadgeText: alertBadgeText,
+      pendBadgeVisible: pendBadgeVisible,
+      hasIgnoreBtn: hasIgnoreBtn, afterIgnoreBadge: afterIgnoreBadge,
+      darkApplied: darkApplied, lightApplied: lightApplied,
+      bellyOk: bellyOk, celBelly: celBelly, celOutfit: celState.outfit,
+      capExpanded: capExpanded, napActive: napActive, removedWhenOff: removedWhenOff,
+      hasMascotSvg: !!document.querySelector('#naiwaMascot .mascot-svg')
+    });
+  })()`));
+  ok('UI改版与奶蛙吉祥物：5核心导航/徽标/告警忽略/主题持久化/7套换装保圆肚/胶囊展开/打盹/关闭零DOM',
+    uiRevamp.hasAllCoreNav && uiRevamp.hasStatusBar && uiRevamp.screenPageOk &&
+    uiRevamp.alertBadgeVisible && uiRevamp.alertBadgeText === '2' &&
+    uiRevamp.pendBadgeVisible && uiRevamp.hasIgnoreBtn && uiRevamp.afterIgnoreBadge === '1' &&
+    uiRevamp.darkApplied && uiRevamp.lightApplied &&
+    uiRevamp.bellyOk && uiRevamp.celBelly &&
+    uiRevamp.capExpanded && uiRevamp.napActive &&
+    uiRevamp.removedWhenOff && uiRevamp.hasMascotSvg, uiRevamp);
+
   console.log('');
   console.log('回归结果: '+pass+' 通过, '+fail+' 失败');
   process.exit(fail?1:0);

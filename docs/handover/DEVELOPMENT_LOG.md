@@ -345,8 +345,24 @@ docs/18 存在一处与实际配置不符的描述）。
 - 同步版本号 `1.10.0` → `1.11.0`（`ai_dispatch/package.json`、`package-lock.json`、`README.md`、`CHANGELOG.md`、`HANDOVER.md`、`DEVELOPMENT_LOG.md`），涵盖已合并的 PR #19–#24、#27–#28。
 - 打包产物不入仓库；本地先备份 `%APPDATA%\AI 调度台` 与 `%APPDATA%\AI 调度台-开发` 后静默覆盖安装并核验启动、云面板、告警/审批卡渲染与数据条数不变。
 
-## feat/ios-screen-monitor（2026-12-27，已 rebase 到 `1fd87a4`，待 PR 复核，未合并）
+## PR #29 iOS 画面监测与本地轮询通知占位（2026-12-27，`e31033a` 合并）
 
 - 新增 `Models/ScreenMonitorModels.swift`、`Services/LocalAlertNotifier.swift`、`Views/ScreenMonitorView.swift`，扩展 `Services/CloudConsoleClient.swift`、`App/FarmStore.swift`、`Views/CloudTaskDetailView.swift`、`Views/ConsoleView.swift`、`Views/SettingsView.swift`。
 - 实现任务详情「画面」入口（最新截图、更新时间、下拉刷新、最近 20 张历史左右滑动与时间轴跳转、点击大图预览，强制 HTTPS + Bearer + `no-store` + JPEG 魔数校验）、告警列表区分 `screen_stalled` / `screen_waiting_confirm` 图标，以及 `UNUserNotificationCenter` 前台 30s 轮询本地通知占位（明确标注远程推送需 APNs 证书）。
 - 同步运行 `node ios/tools/gen-xcodeproj.js`（27 个 Swift 文件）与 `node ios/tools/check_swift.js`（0 错误 0 警告，127 个类型声明）；`npm test` 14 套 **801** 通过 / 0 失败。Windows 本机无 Xcode，未执行 macOS 编译与真机签名验证。
+
+## feat/desktop-ui-mascot（2026-12-27，已 rebase 到 `e31033a`，待 PR 复核，未合并）
+
+- **桌面端 UI 改版（功能/数据格式/API/IPC 契约零变更）**：
+  - 新增根目录 `DESIGN.md`（基于 `ui-ux-pro-max` 生成令牌并融合 Linear / Apple HIG 原则，浅色默认/深色可选，系统字体栈与 `line-height: 1.5`）。
+  - `ai_dispatch/index.html`、`src/renderer/{styles,pages,app}.*`：固定左导航 5 核心入口（任务 / 云端 / 画面监测 / 告警 / 设置，含红点与数量徽标并保留既有二级页）、顶部全局状态栏 `#globalStatusBar`、任务队列状态色左边框、云端三栏摘要卡片、独立 `screen`「画面监测」页（复用 PR #28 组件）、统一 `alerts`「告警」页（开放/已忽略/历史页签，本地忽略/恢复，区分图标）、设置页分组卡片（`#mascotSettingsCard`，令牌永不明文）。
+- **奶蛙吉祥物系统（`ai_dispatch/src/renderer/mascot.js`）**：
+  - 纯自绘分层 SVG（`24,038 B`，零新增外部位图资源）：黄梨形身体、奶油圆肚子身份锚点永不被遮挡、绿眼与独立图层；7 套服装（含完成西装 2s 与夜间星星睡袍）；0.42s 转身换装、灵动岛胶囊状态气泡、慢呼吸与事件驱动动作；合成器属性动画 + `prefers-reduced-motion`；关闭时零 DOM/零定时器/零监听；已加入 `package.json` `build.files`。
+- **iOS 灵动岛 / Live Activity（`ios/AIFarmMonitor/`）**：
+  - 新增 `FarmLiveActivityAttributes.swift`、`LiveActivityManager.swift`、`FarmLiveActivityWidget.swift`（`#if canImport(WidgetKit) && canImport(ActivityKit)` 保护），更新 `Info.plist`（`NSSupportsLiveActivities` 与 `aifarm://` Scheme）、`AIFarmMonitorApp.swift`、`RootView.swift`、`FarmStore.swift`、`ConsoleView.swift`、`SettingsView.swift` 并重跑 `gen-xcodeproj.js`。
+  - 如实标注：Apple 不支持灵动岛直接审批确认（点击深链 `aifarm://console/confirm` 打开遥控台）；无 APNs 证书暂为前台 30s 轮询占位；需在 macOS Xcode 添加 Widget Extension Target 并真机验证。
+- **验证与体积**：
+  - `npm test` 14 套 **801** 通过 / 0 失败（core 231 / monitor 152 / server 109 / routing 20 / workspaces 40 / advanced 10 / executor 21 / ipc-contract 71 / e2e 8 / onboarding 27 / workflow 40 / superagent-gui 39 / mcp 17 / screen-monitor 16）；
+  - CDP `regression.test.js` **125** 通过 / 0 失败（含新增 §32）；CDP `responsive.test.js` **17** 通过 / 0 失败；
+  - `node ios/tools/check_swift.js` **30 个 Swift 文件 / 132 个类型 / 0 错误 / 0 警告**；
+  - 桌面渲染层 + `DESIGN.md` 较 `origin/main` 净增 `+61,066 B`（`+59.63 KB`），新增 iOS Swift 文件 `11,983 B`（`11.70 KB`）；隐私扫描 0 命中。

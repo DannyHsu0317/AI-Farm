@@ -71,10 +71,15 @@ final class FarmStore: ObservableObject {
     @Published var cloudScreenOcrAvailable: Bool = false
     @Published var localAlertNotificationsEnabled: Bool = false
     @Published var localAlertAuthState: LocalNotificationAuthState = .notDetermined
+    @Published var liveActivityEnabled: Bool = false
+    @Published var liveActivityActive: Bool = false
+    @Published var liveActivityStatusText: String = "未启用"
+    @Published var pendingDeepLinkToConfirm: Bool = false
 
     private(set) var api: APIClient?
     private(set) var cloudClient: CloudConsoleClient?
     private let alertNotifier = LocalAlertNotifier()
+    private let liveActivityManager = LiveActivityManager()
     private var ws: WebSocketClient?
     private var tickTimer: Timer?
     private var cloudPollTimer: Timer?
@@ -89,6 +94,8 @@ final class FarmStore: ObservableObject {
         loadStoredConfig()
         loadStoredCloudConfig()
         localAlertNotificationsEnabled = alertNotifier.isEnabled
+        liveActivityEnabled = liveActivityManager.isEnabled
+        liveActivityStatusText = liveActivityManager.availabilityDescription()
         startTicker()
         startCloudPollTimer()
         Task { @MainActor in
@@ -223,6 +230,7 @@ final class FarmStore: ObservableObject {
                 self.cloudError = nil
                 self.cloudLastRefreshAt = Date()
                 self.cloudLoading = false
+                self.syncLiveActivity()
                 if var cfg = ConfigStore.loadCloudConfig() {
                     cfg.lastConnectedAt = Date().timeIntervalSince1970 * 1000
                     ConfigStore.saveCloudConfig(cfg)
@@ -356,6 +364,66 @@ final class FarmStore: ObservableObject {
     func setLocalAlertNotificationsEnabled(_ enabled: Bool) {
         alertNotifier.setEnabled(enabled)
         localAlertNotificationsEnabled = enabled
+    }
+
+    // MARK: 灵动岛 Live Activity 与深链
+
+    var currentLiveActivitySnapshot: FarmLiveActivitySnapshot {
+        let runningTasks = cloudTasks.filter { ($0.status ?? "") == "running" }
+        let pending = pendingApprovalTasks.count
+        let alerts = openCloudAlerts.count
+        let runningCount = runningTasks.count
+        let severity: String
+        let summary: String
+        if alerts > 0 {
+            severity = "alert"
+            summary = "告警 \(alerts) 条"
+        } else if pending > 0 {
+            severity = "pending"
+            summary = "待确认 \(pending) 项"
+        } else if runningCount > 0 {
+            severity = "running"
+            summary = "运行中 \(runningCount) 项"
+        } else {
+            severity = "idle"
+            summary = "待机中"
+        }
+        let title = runningTasks.first?.title ?? pendingApprovalTasks.first?.title ?? openCloudAlerts.first?.message ?? "当前无运行中任务"
+        return FarmLiveActivitySnapshot(
+            runningCount: runningCount,
+            pendingConfirmCount: pending,
+            alertCount: alerts,
+            activeTaskTitle: title,
+            statusSummary: summary,
+            severity: severity,
+            updatedAt: Date().timeIntervalSince1970
+        )
+    }
+
+    func setLiveActivityEnabled(_ enabled: Bool) {
+        liveActivityManager.setEnabled(enabled)
+        liveActivityEnabled = enabled
+        if enabled {
+            syncLiveActivity()
+        } else {
+            liveActivityActive = false
+            liveActivityStatusText = "已关闭"
+        }
+    }
+
+    func syncLiveActivity() {
+        guard liveActivityEnabled else {
+            liveActivityActive = false
+            return
+        }
+        let ok = liveActivityManager.sync(snapshot: currentLiveActivitySnapshot, workspaceLabel: cloudDefaultWorkspace)
+        liveActivityActive = ok
+        liveActivityStatusText = ok ? "已同步（前台轮询占位，无 APNs）" : liveActivityManager.availabilityDescription()
+    }
+
+    func handleDeepLink(_ url: URL) {
+        guard url.scheme?.lowercased() == "aifarm" else { return }
+        pendingDeepLinkToConfirm = true
     }
 
     private func startCloudPollTimer() {

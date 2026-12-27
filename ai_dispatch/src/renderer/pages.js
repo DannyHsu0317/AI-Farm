@@ -89,6 +89,22 @@ function renderHome() {
   const ts = tasks();
   const s = stats();
   const memberCount = (DATA.members || []).length;
+  const qClassOf = t => {
+    if (t.status === '运行中') return 'st-running';
+    if (t.status === '已完成') return 'st-done';
+    if (t.status === '失败' || t.status === '已取消') return 'st-failed';
+    if (t.status === '等待人工确认' || t.status === '等待交接') return 'st-pending';
+    return 'st-idle';
+  };
+  const queueCards = ts.length ? `<div class="card">
+    <div class="sec-title"><img src="${A}dispatch.png" alt=""><h2>任务队列卡片</h2>
+      <span class="hint" style="margin-left:auto">边框色：运行蓝 · 待确认橙 · 完成绿 · 失败红</span></div>
+    <div class="task-queue-grid">${ts.slice(0, 12).map(t => `<div class="task-qcard ${qClassOf(t)}" data-task="${esc(t.id)}">
+      <div class="tq-head"><span class="mono">${esc(t.id)}</span>${statusTag(t.status || '空闲')}</div>
+      <div class="tq-title">${esc(t.title || '未命名任务')}</div>
+      <div class="tq-meta"><span>负责人：${esc(t.owner || '—')}</span><span>${esc(t.workspace || 'shared')}</span></div>
+    </div>`).join('')}</div>
+  </div>` : '';
   return `
   <div class="page-head">
     <img src="${A}dashboard.png" alt="">
@@ -97,12 +113,13 @@ function renderHome() {
     <img class="hero-mini" src="${A}hero.png" alt="">
   </div>
   ${archivedProjectBanner(p)}
-  <div class="grid g4" style="margin-bottom:15px">
+  <div class="grid g4" style="margin-bottom:16px">
     <div class="stat"><div class="lbl">任务总数</div><div class="val">${s.total}</div></div>
-    <div class="stat"><div class="lbl">运行中</div><div class="val">${s.running}</div></div>
-    <div class="stat"><div class="lbl">等待交接/确认</div><div class="val">${s.handoff}</div></div>
-    <div class="stat"><div class="lbl">已完成</div><div class="val">${s.done}</div></div>
+    <div class="stat"><div class="lbl">运行中</div><div class="val" style="color:var(--accent)">${s.running}</div></div>
+    <div class="stat"><div class="lbl">等待交接/确认</div><div class="val" style="color:var(--orange)">${s.handoff}</div></div>
+    <div class="stat"><div class="lbl">已完成</div><div class="val" style="color:var(--green)">${s.done}</div></div>
   </div>
+  ${queueCards}
   <div class="card">
     <div class="sec-title"><img src="${A}dashboard.png" alt=""><h2>任务清单</h2></div>
     ${ts.length ? `<div class="tablewrap"><table>
@@ -393,11 +410,33 @@ function renderSettings() {
   <div class="page-head"><img src="${A}settings.png" alt=""><div><h1>设置</h1>
     <div class="desc">外观、调度中心、云端队列与执行器、成员接入、配置备份与项目目录权限</div></div></div>
 
-  <div class="card"><div class="sec-title"><img src="${A}settings.png" alt=""><h2>外观</h2></div>
+  <div class="card"><div class="sec-title"><img src="${A}settings.png" alt=""><h2>外观与主题</h2></div>
+    <div class="hint" style="margin-bottom:8px">浅色为主、深色可选，切换即时生效并自动记住选择。</div>
     <div class="seg">
       <button data-theme="system" class="active">跟随系统</button>
       <button data-theme="light">浅色</button>
       <button data-theme="dark">深色</button>
+    </div>
+  </div>
+
+  <div class="card" id="mascotSettingsCard"><div class="sec-title"><img src="${A}dashboard.png" alt=""><h2>奶蛙吉祥物设置</h2></div>
+    <div class="hint" style="margin-bottom:8px">右下角常驻原创分层 SVG 小伙伴：平时安静，触发才动；关闭后彻底移除节点与计时器，零资源占用。</div>
+    <div class="row wrap" style="align-items:center;gap:16px">
+      <label class="cloud-switch-label" for="mascotEnabled">
+        <input id="mascotEnabled" type="checkbox" ${(!window.NaiwaMascot || window.NaiwaMascot.getPrefs().enabled) ? 'checked' : ''}>
+        <span>启用奶蛙吉祥物</span>
+      </label>
+      <div style="min-width:140px"><label class="field" for="mascotSize" style="margin-top:0">大小三档</label>
+        <select id="mascotSize">
+          <option value="sm" ${window.NaiwaMascot && window.NaiwaMascot.getPrefs().size === 'sm' ? 'selected' : ''}>小（72px）</option>
+          <option value="md" ${(!window.NaiwaMascot || window.NaiwaMascot.getPrefs().size === 'md') ? 'selected' : ''}>中（96px）</option>
+          <option value="lg" ${window.NaiwaMascot && window.NaiwaMascot.getPrefs().size === 'lg' ? 'selected' : ''}>大（120px）</option>
+        </select>
+      </div>
+      <label class="cloud-switch-label" for="mascotAutoNight">
+        <input id="mascotAutoNight" type="checkbox" ${(!window.NaiwaMascot || window.NaiwaMascot.getPrefs().autoNightRobe) ? 'checked' : ''}>
+        <span>夜间/深色自动换星星睡袍</span>
+      </label>
     </div>
   </div>
 
@@ -801,15 +840,22 @@ function renderOcrModeBadge(ocrMode) {
   return '<span class="tag gray">OCR: 未知</span>';
 }
 
-function renderCloud() {
-  const cfg = DATA.cloudConfig || {};
+function getAlertIgnoredSet() {
+  try {
+    const arr = JSON.parse(localStorage.getItem('aifarm-ignored-alerts') || '[]');
+    return new Set(Array.isArray(arr) ? arr.map(String) : []);
+  } catch (e) { return new Set(); }
+}
+
+function getAlertHistoryList() {
+  try {
+    const arr = JSON.parse(localStorage.getItem('aifarm-ack-history') || '[]');
+    return Array.isArray(arr) ? arr : [];
+  } catch (e) { return []; }
+}
+
+function renderScreenMonitorCardHtml() {
   const st = DATA.cloudStatus || null;
-  const ex = DATA.cloudExecutor || { state: 'idle', running: false, logs: [] };
-  const h = (st && st.health) || null;
-  const tasksData = (st && st.tasks) || null;
-  const usageData = (st && st.usage) || null;
-  const alertsData = (st && st.alerts) || null;
-  const modeData = (st && st.dispatchMode) || null;
   const screenMeta = (DATA.cloudScreen && DATA.cloudScreen.meta) || (st && st.screenshots) || null;
   const localScreen = (DATA.cloudScreen && DATA.cloudScreen.localState) || (st && st.localScreenState) || null;
   const screenExecs = (screenMeta && Array.isArray(screenMeta.executors)) ? screenMeta.executors : [];
@@ -830,6 +876,126 @@ function renderCloud() {
     </button></li>`;
   }).join('');
   const localSt = (localScreen && localScreen.available && localScreen.state) ? localScreen.state : null;
+  return `
+  <div class="card" id="cloudScreenCard">
+    <div class="sec-title"><img src="${A}running.png" alt=""><h2>画面监测</h2>
+      <span style="margin-left:6px">${renderOcrModeBadge(screenMeta && screenMeta.ocrMode)}</span>
+      <div class="spacer"></div>
+      ${screenExecs.length ? `<select id="cloudScreenExecSel" aria-label="选择执行器" style="width:auto;min-width:160px">${execOpts}</select>` : ''}
+      <button type="button" class="btn sm primary" id="btnCloudScreenRefresh">刷新画面</button>
+    </div>
+    ${screenErr ? `<div class="note" style="margin-bottom:8px">${esc(screenErr)}</div>` : ''}
+    <div class="screen-monitor-grid">
+      <div class="screen-preview-col">
+        ${screenImgUrl
+          ? `<button type="button" id="btnCloudScreenZoom" class="screen-thumb-btn" aria-label="点击查看大图">
+              <img id="cloudScreenThumb" src="${esc(screenImgUrl)}" alt="执行器 ${esc(activeExec ? activeExec.executorId : '')} 最新画面缩略图">
+              <span class="screen-zoom-hint">点击查看大图</span>
+            </button>`
+          : `<div class="screen-empty-box">${activeExec ? '点击「刷新画面」加载最新截图' : '暂无执行器上报的画面截图（执行器默认关闭截图，可通过环境变量开启）'}</div>`}
+      </div>
+      <div class="screen-meta-col">
+        <div class="kv">
+          <span class="k">当前执行器</span><span class="v mono">${esc(activeExec ? `${activeExec.executorId}（${activeExec.workspace}）` : '—')}</span>
+          <span class="k">更新时间</span><span class="v">${activeShot ? fmtTime(activeShot.uploadedAt || activeShot.capturedAt) : '—'}</span>
+          <span class="k">关联任务</span><span class="v mono">${esc((activeShot && activeShot.taskId) || '—')}</span>
+          <span class="k">画面哈希 / 连续相同</span><span class="v mono">${activeShot ? `${esc(String(activeShot.sha256 || '').slice(0, 12))}… / ${esc(activeExec ? activeExec.consecutiveSameHash : 0)} 次` : '—'}</span>
+          <span class="k">文件大小 / 历史数量</span><span class="v">${activeShot ? `${esc(Math.max(1, Math.round((Number(activeShot.sizeBytes) || 0) / 1024)))} KB / ${esc(activeExec ? activeExec.count : 0)} 张` : '—'}</span>
+          <span class="k">本机截图状态</span><span class="v">${localSt ? `${localSt.enabled ? '<span class="tag green">已开启</span>' : '<span class="tag gray">已关闭</span>'} ${esc(localSt.lastStatus || 'idle')}${localSt.lastCapturedAt ? ' · ' + fmtTime(localSt.lastCapturedAt) : ''}` : '<span class="tag gray">暂无本机记录</span>'}</span>
+        </div>
+      </div>
+    </div>
+    ${timelineHtml ? `<div class="hint" style="margin:10px 0 6px">历史时间轴（最近 20 张，点击切换查看）</div><ul id="cloudScreenTimeline" class="screen-timeline">${timelineHtml}</ul>` : ''}
+  </div>
+
+  <dialog id="cloudScreenLightbox" class="cloud-dialog screen-lightbox" closedby="any" aria-labelledby="cloudScreenLightboxTitle">
+    <h1 id="cloudScreenLightboxTitle">画面大图预览</h1>
+    <figure class="screen-lightbox-fig">
+      <img id="cloudScreenLightboxImg" src="${screenImgUrl ? esc(screenImgUrl) : ''}" alt="执行器画面大图">
+      <figcaption id="cloudScreenLightboxMeta" class="hint" style="margin-top:8px">${activeShot ? esc(`${activeShot.executorId} · ${fmtTime(activeShot.uploadedAt || activeShot.capturedAt)} · ${String(activeShot.sha256 || '').slice(0, 12)}`) : ''}</figcaption>
+    </figure>
+    <form method="dialog">
+      <div class="actions">
+        <button type="submit" class="btn sm primary" value="close" autofocus>关闭</button>
+      </div>
+    </form>
+  </dialog>`;
+}
+
+function renderScreenPage() {
+  const st = DATA.cloudStatus || null;
+  const alertsData = (st && st.alerts) || null;
+  const openAlerts = (alertsData && Array.isArray(alertsData.items)) ? alertsData.items : [];
+  const stalled = openAlerts.filter(a => a && a.kind === 'screen_stalled');
+  const waiting = openAlerts.filter(a => a && a.kind === 'screen_waiting_confirm');
+  return `
+  <div class="page-head"><img src="${A}running.png" alt=""><div><h1>画面监测</h1>
+    <div class="desc">复用云端截图监测组件：大图预览、20 张历史时间轴、卡死与等待确认状态徽标</div></div>
+    <button type="button" class="btn sm" id="btnCloudRefresh" style="margin-left:auto">同步云端状态</button></div>
+  <div id="cloudLiveRegion" class="visually-hidden" aria-live="polite"></div>
+  <div class="grid g4" style="margin-bottom:16px">
+    <div class="stat"><div class="lbl">卡死告警</div><div class="val" style="color:${stalled.length ? 'var(--red)' : 'var(--title)'}">${stalled.length}</div></div>
+    <div class="stat"><div class="lbl">等待人工确认</div><div class="val" style="color:${waiting.length ? 'var(--orange)' : 'var(--title)'}">${waiting.length}</div></div>
+    <div class="stat"><div class="lbl">监测状态</div><div class="val" style="font-size:16px">${stalled.length ? renderAlertKindBadge('screen_stalled', 'high') : (waiting.length ? renderAlertKindBadge('screen_waiting_confirm', 'warning') : '<span class="tag green">正常</span>')}</div></div>
+    <div class="stat"><div class="lbl">本机采集</div><div class="val" style="font-size:16px">${(st && st.localScreenState && st.localScreenState.state && st.localScreenState.state.enabled) ? '<span class="tag green">已开启</span>' : '<span class="tag gray">默认关闭</span>'}</div></div>
+  </div>
+  ${renderScreenMonitorCardHtml()}`;
+}
+
+function renderAlertsPage() {
+  const st = DATA.cloudStatus || null;
+  const alertsData = (st && st.alerts) || null;
+  const allOpen = (alertsData && Array.isArray(alertsData.items)) ? alertsData.items : [];
+  const ignoredSet = getAlertIgnoredSet();
+  const historyList = getAlertHistoryList();
+  const tab = window.alertCenterTab || 'open';
+  const activeOpen = allOpen.filter(a => !ignoredSet.has(a.id));
+  const ignoredOpen = allOpen.filter(a => ignoredSet.has(a.id));
+  const list = tab === 'ignored' ? ignoredOpen : (tab === 'history' ? historyList : activeOpen);
+  const rows = list.map(a => `<tr>
+    <td class="mono">${esc(a.id)}</td>
+    <td>${renderAlertKindBadge(a.kind, a.severity)}</td>
+    <td class="mono">${esc(a.taskId || '—')}</td>
+    <td>${esc(a.workspace || 'shared')}</td>
+    <td class="wrap">${esc(a.message || a.reason || '—')}</td>
+    <td>${fmtTime(a.acknowledgedAt || a.createdAt)}</td>
+    <td style="white-space:nowrap">${tab === 'history' ? '<span class="tag gray">已确认</span>'
+      : (tab === 'ignored'
+        ? `<button type="button" class="btn sm" data-alert-restore="${esc(a.id)}">恢复</button>`
+        : `<button type="button" class="btn sm primary" data-alert-ack="${esc(a.id)}">确认</button>
+           <button type="button" class="btn sm" data-alert-ignore="${esc(a.id)}">忽略</button>`)}</td>
+  </tr>`).join('');
+  return `
+  <div class="page-head"><img src="${A}review.png" alt=""><div><h1>告警中心</h1>
+    <div class="desc">统一查看卡死、等待确认与普通 Watchdog 告警（忽略仅作用于本机视图，不改动云端 API）</div></div>
+    <button type="button" class="btn sm primary" id="btnCloudRefresh" style="margin-left:auto">刷新告警</button></div>
+  <div id="cloudLiveRegion" class="visually-hidden" aria-live="polite"></div>
+  <div class="card">
+    <div class="sec-title"><img src="${A}review.png" alt=""><h2>告警列表</h2>
+      <div class="spacer"></div>
+      <div class="seg">
+        <button type="button" data-alert-tab="open" class="${tab === 'open' ? 'active' : ''}">未确认（${activeOpen.length}）</button>
+        <button type="button" data-alert-tab="ignored" class="${tab === 'ignored' ? 'active' : ''}">已忽略（${ignoredOpen.length}）</button>
+        <button type="button" data-alert-tab="history" class="${tab === 'history' ? 'active' : ''}">历史（${historyList.length}）</button>
+      </div>
+    </div>
+    ${list.length ? `<div class="tablewrap"><table>
+      <caption>按类型图标区分：画面卡死 / 等待人工确认 / 普通异常</caption>
+      <thead><tr><th>ID</th><th>类型</th><th>任务</th><th>工作区</th><th>说明</th><th>时间</th><th>操作</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>`
+      : `<div class="hint">${tab === 'history' ? '暂无本地确认历史记录' : (tab === 'ignored' ? '暂无已忽略告警' : '当前无未确认告警')}</div>`}
+  </div>`;
+}
+
+function renderCloud() {
+  const cfg = DATA.cloudConfig || {};
+  const st = DATA.cloudStatus || null;
+  const ex = DATA.cloudExecutor || { state: 'idle', running: false, logs: [] };
+  const h = (st && st.health) || null;
+  const tasksData = (st && st.tasks) || null;
+  const usageData = (st && st.usage) || null;
+  const alertsData = (st && st.alerts) || null;
+  const modeData = (st && st.dispatchMode) || null;
   const currentMode = (modeData && modeData.mode) || (h && h.dispatchMode) || '';
   const isAuto = currentMode === 'auto';
   const canSwitchMode = Boolean(st && st.canSwitchDispatchMode);
@@ -884,6 +1050,12 @@ function renderCloud() {
     <div class="desc">管理云端队列健康状态、调度模式、Watchdog 告警、待审批任务与本机执行器子进程（渲染层不接触令牌明文）</div></div></div>
   <div id="cloudLiveRegion" class="visually-hidden" aria-live="polite"></div>
 
+  <div class="grid g3" style="margin-bottom:16px">
+    <div class="stat"><div class="lbl">执行器在线状态</div><div class="val" style="font-size:16px;margin-top:8px">${cloudExecTag(ex.state)} ${ex.pid ? `<span class="mono hint">PID ${esc(ex.pid)}</span>` : ''}</div></div>
+    <div class="stat"><div class="lbl">本月用量 / 估算额度</div><div class="val" style="font-size:18px;margin-top:8px">${usageData && usageData.ok ? `${esc(usageData.totalTokens)} tok · $${esc(Number(usageData.estimatedCostUsd || 0).toFixed(4))}` : '—'}</div></div>
+    <div class="stat"><div class="lbl">连接与调度状态</div><div class="val" style="font-size:16px;margin-top:8px">${h && h.ok ? '<span class="tag green">云端在线</span>' : '<span class="tag gray">未连接</span>'} ${currentMode ? `<span class="tag ${isAuto ? 'green' : 'orange'}">${esc(currentMode)}</span>` : ''}</div></div>
+  </div>
+
   <div class="card">
     <div class="sec-title"><img src="${A}dashboard.png" alt=""><h2>连接状态与调度模式</h2>
       <div class="spacer"></div>
@@ -930,49 +1102,7 @@ function renderCloud() {
       : '<div class="hint">暂无待审批任务</div>'}
   </div>
 
-  <div class="card" id="cloudScreenCard">
-    <div class="sec-title"><img src="${A}running.png" alt=""><h2>画面监测</h2>
-      <span style="margin-left:6px">${renderOcrModeBadge(screenMeta && screenMeta.ocrMode)}</span>
-      <div class="spacer"></div>
-      ${screenExecs.length ? `<select id="cloudScreenExecSel" aria-label="选择执行器" style="width:auto;min-width:160px">${execOpts}</select>` : ''}
-      <button type="button" class="btn sm primary" id="btnCloudScreenRefresh">刷新画面</button>
-    </div>
-    ${screenErr ? `<div class="note" style="margin-bottom:8px">${esc(screenErr)}</div>` : ''}
-    <div class="screen-monitor-grid">
-      <div class="screen-preview-col">
-        ${screenImgUrl
-          ? `<button type="button" id="btnCloudScreenZoom" class="screen-thumb-btn" aria-label="点击查看大图">
-              <img id="cloudScreenThumb" src="${esc(screenImgUrl)}" alt="执行器 ${esc(activeExec ? activeExec.executorId : '')} 最新画面缩略图">
-              <span class="screen-zoom-hint">点击查看大图</span>
-            </button>`
-          : `<div class="screen-empty-box">${activeExec ? '点击「刷新画面」加载最新截图' : '暂无执行器上报的画面截图（执行器默认关闭截图，可通过环境变量开启）'}</div>`}
-      </div>
-      <div class="screen-meta-col">
-        <div class="kv">
-          <span class="k">当前执行器</span><span class="v mono">${esc(activeExec ? `${activeExec.executorId}（${activeExec.workspace}）` : '—')}</span>
-          <span class="k">更新时间</span><span class="v">${activeShot ? fmtTime(activeShot.uploadedAt || activeShot.capturedAt) : '—'}</span>
-          <span class="k">关联任务</span><span class="v mono">${esc((activeShot && activeShot.taskId) || '—')}</span>
-          <span class="k">画面哈希 / 连续相同</span><span class="v mono">${activeShot ? `${esc(String(activeShot.sha256 || '').slice(0, 12))}… / ${esc(activeExec ? activeExec.consecutiveSameHash : 0)} 次` : '—'}</span>
-          <span class="k">文件大小 / 历史数量</span><span class="v">${activeShot ? `${esc(Math.max(1, Math.round((Number(activeShot.sizeBytes) || 0) / 1024)))} KB / ${esc(activeExec ? activeExec.count : 0)} 张` : '—'}</span>
-          <span class="k">本机截图状态</span><span class="v">${localSt ? `${localSt.enabled ? '<span class="tag green">已开启</span>' : '<span class="tag gray">已关闭</span>'} ${esc(localSt.lastStatus || 'idle')}${localSt.lastCapturedAt ? ' · ' + fmtTime(localSt.lastCapturedAt) : ''}` : '<span class="tag gray">暂无本机记录</span>'}</span>
-        </div>
-      </div>
-    </div>
-    ${timelineHtml ? `<div class="hint" style="margin:10px 0 6px">历史时间轴（最近 20 张，点击切换查看）</div><ul id="cloudScreenTimeline" class="screen-timeline">${timelineHtml}</ul>` : ''}
-  </div>
-
-  <dialog id="cloudScreenLightbox" class="cloud-dialog screen-lightbox" closedby="any" aria-labelledby="cloudScreenLightboxTitle">
-    <h1 id="cloudScreenLightboxTitle">画面大图预览</h1>
-    <figure class="screen-lightbox-fig">
-      <img id="cloudScreenLightboxImg" src="${screenImgUrl ? esc(screenImgUrl) : ''}" alt="执行器画面大图">
-      <figcaption id="cloudScreenLightboxMeta" class="hint" style="margin-top:8px">${activeShot ? esc(`${activeShot.executorId} · ${fmtTime(activeShot.uploadedAt || activeShot.capturedAt)} · ${String(activeShot.sha256 || '').slice(0, 12)}`) : ''}</figcaption>
-    </figure>
-    <form method="dialog">
-      <div class="actions">
-        <button type="submit" class="btn sm primary" value="close" autofocus>关闭</button>
-      </div>
-    </form>
-  </dialog>
+  ${renderScreenMonitorCardHtml()}
 
   <dialog id="cloudConfirmDialog" class="cloud-dialog" closedby="any" aria-labelledby="cloudConfirmTitle">
     <h1 id="cloudConfirmTitle">确认操作</h1>
@@ -1047,21 +1177,22 @@ function renderCloud() {
 
 const PAGES = {
   home: renderHome, members: renderMembers, dispatch: renderDispatch,
-  running: renderRunning, cloud: renderCloud, review: renderReview, history: renderHistory,
+  running: renderRunning, cloud: renderCloud, screen: renderScreenPage, alerts: renderAlertsPage,
+  review: renderReview, history: renderHistory,
   mcp: renderMcp, library: renderLibrary, settings: renderSettings,
   workbench: renderWorkbench, models: renderModels
 };
 
 const TITLES = {
-  home: '首页任务清单', members: '成员管理', dispatch: '派发区', running: '运行区',
-  cloud: '云端队列', review: '审核区', history: '历史记录', mcp: 'MCP 工具', library: '项目资料库',
+  home: '任务', members: '成员管理', dispatch: '派发区', running: '运行区',
+  cloud: '云端', screen: '画面监测', alerts: '告警',
+  review: '审核区', history: '历史记录', mcp: 'MCP 工具', library: '项目资料库',
   settings: '设置', workbench: '成员工作台', models: '模型服务'
 };
 
 /** 面包屑分组 */
 function groupOf(p) {
-  if (p === 'home' || p === 'dispatch' || p === 'running' || p === 'cloud') return '工作台';
-  if (p === 'settings') return '系统';
+  if (p === 'home' || p === 'cloud' || p === 'screen' || p === 'alerts' || p === 'settings') return '核心视图';
   if (p === 'mcp' || p === 'library' || p === 'models') return '资源';
-  return 'Agent 协作';
+  return '协作与资源';
 }

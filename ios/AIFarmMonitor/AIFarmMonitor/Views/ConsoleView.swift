@@ -86,6 +86,7 @@ struct ConsoleView: View {
                         if !visibleAlerts.isEmpty {
                             alertsSection
                         }
+                        LiveActivityStatusCard()
                         executorsSection
                         taskStreamSection
                     }
@@ -151,6 +152,12 @@ struct ConsoleView: View {
             }
             Button("返回", role: .cancel) {
                 rejectTargetId = nil
+            }
+        }
+        .onChange(of: store.pendingDeepLinkToConfirm) { jump in
+            if jump {
+                statusFilter = "pending_approval"
+                store.pendingDeepLinkToConfirm = false
             }
         }
     }
