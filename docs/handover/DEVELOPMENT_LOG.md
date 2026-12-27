@@ -274,7 +274,7 @@ docs/18 存在一处与实际配置不符的描述）。
 - `ai_dispatch/package.json` 与 `package-lock.json` 将 `electron` 升级至 `44.13.3`、`electron-builder` 升级至 `^26.18.0`（锁文件解析 electron-builder 26.18.0，electron 包 engines 要求 Node >= 22.12.0）。
 - 未改动业务代码与版本号（仍为 1.10.0）；升级后重新打包、覆盖安装与启动验证待确认。
 
-## feat/superagent-gui-channel（2026-12-26，基于 `d8d3b8e`，待 PR 复核，未合并）
+## PR #19 任务流转层与可选 agent-desktop GUI 通道（2026-12-26 提交，2026-12-27 合并为 `012315b`）
 
 - **任务流转层（仅借鉴设计思路，未引入外部代码与新依赖）**：
   - 新增 `src/server/log-store.js`（算存分离：执行日志独立落盘 `queue-logs.json`，原子写 mode `0600` + 损坏备份恢复，支持独立清理不影响 `queue.json`，兼容旧内嵌 `history` 迁移）。
@@ -284,7 +284,36 @@ docs/18 存在一处与实际配置不符的描述）。
 - **可选 `agent-desktop` GUI 后端（`src/executor/gui-agent-desktop.js`）**：
   - 支持 CLI / MCP stdio 通道与探针检测（未安装明确报 `GUI_BACKEND_NOT_INSTALLED`，不静默）；默认 `observe` 仅 `snapshot`，点击/输入须通过人工审批卡单步执行（拒多步）；快照全文脱敏不入日志不回传云端；`STALE_REF` 强制重新 `snapshot` 后再解析新 `ref`，硬编码重试上限 `MAX_GUI_RETRIES = 2`。
   - 未引入 DeepSeek Harness、未引入 `danger-full-access` 全盘权限、无 agent 独立 GitHub 账号、无外部消息监听自动开工、无无人值守点击。
-- **验证**：新增 `tests/superagent-gui.test.js`（34 项）并纳入 `npm test` 与 `build.files`；`npm test` 12 套 **759** 通过 / 0 失败（core 231 / monitor 152 / server 109 / routing 20 / workspaces 40 / advanced 10 / executor 21 / ipc-contract 67 / e2e 8 / onboarding 27 / workflow 40 / superagent-gui 34）；`node ios/tools/check_swift.js` 0 错误 0 警告；`ai-bootstrap.js check` 通过；`build.files` 覆盖 33 个本地模块。
+- **验证（PR #19 合并前基线）**：新增 `tests/superagent-gui.test.js`（34 项）并纳入 `npm test` 与 `build.files`；`npm test` 12 套 **759** 通过 / 0 失败（core 231 / monitor 152 / server 109 / routing 20 / workspaces 40 / advanced 10 / executor 21 / ipc-contract 67 / e2e 8 / onboarding 27 / workflow 40 / superagent-gui 34）；`node ios/tools/check_swift.js` 0 错误 0 警告；`ai-bootstrap.js check` 通过。合并后 PR #21 将 `ipc-contract` 增至 70，总数为 762；PR #23 将 `superagent-gui` 增至 39，总数为 767（见下）。
+- **合并**：2026-12-27 由 PR #19 合并至 `main`（`012315b`）；版本号保持 1.10.0。升级已有云端部署前须显式设置 `AI_FARM_DISPATCH_MODE=auto` 与白名单，否则默认 `observe` 只记录不派发。
+
+## PR #21 桌面端云端告警、审批卡与调度模式切换（2026-12-27，`b4088e8` 合并，版本号仍 1.10.0）
+
+- **主进程云端客户端**：`src/core/cloud.js` 将 GET 泛化为 `httpJsonRequest`；`fetchCloudStatus` 同步拉取 `GET /api/alerts?status=open` 与 `GET /api/dispatch-mode`，返回 `health.accessRole`、`tasks.items[].routing`、`alerts`、`dispatchMode` 与 `canSwitchDispatchMode`；新增 `ackCloudAlert`、`approveCloudTask`、`rejectCloudTask`、`setCloudDispatchMode`（令牌仅主进程解密使用，不回传渲染层/日志）。
+- **IPC 与 preload**：新增 `cloud:alertAck`、`cloud:taskApprove`、`cloud:taskReject`、`cloud:setDispatchMode`（中央 `senderFrame` 校验）；preload 共 11 个云端面板/执行器 API、10 个 `cloud:*` 通道。
+- **渲染层 UI 与无障碍**：云端队列页新增 Watchdog 未确认告警卡（逐条确认、已阻止自动重跑角标）、`pending_approval` 待审批任务卡（批准 / 拒绝、非 admin 禁用）、调度模式 `role="switch"` 开关（非 admin 禁用并提示）；原生 modal `<dialog>` 二次确认切换 `observe`/`auto`（可选放行已观察白名单任务）与拒绝任务（可选原因），`aria-live="polite"` 状态播报；渲染层全程不接触令牌明文。
+- **验证（PR #21 实测，2026-12-27）**：`npm test` 12 套 **762** 通过 / 0 失败（`ipc-contract` 67→**70**，`superagent-gui` 34）；CDP 回归 **123** 通过 / 0 失败（新增第 30 节云端页 UI 断言）；响应式 **17** 通过 / 0 失败；`check_swift.js` 0 错误 0 警告（PR #23 后单元测试为 767 / `superagent-gui` 39）。版本号保持 1.10.0，未在合并后重新打包安装。
+
+## PR #22 agent-desktop Windows 只读评估报告（2026-12-27，`fc598d6` 合并，仅新增文档）
+
+- 新增 `docs/AGENT_DESKTOP_WINDOWS_EVAL.md`：`agent-desktop 1.4.1`（npm 官方包）本机只读实测——安装成功、无 SmartScreen 拦截，`permissions` 返回 `accessibility=granted`，只读 `snapshot` 成功（约 1.7s、约 57 KB、374 个可访问性节点；快照原文未保存/打印/上传）。
+- 记录与当前 `gui-agent-desktop.js` 骨架的差异（后续适配待办）：1.4.1 默认输出 JSON 且拒绝 `--json`；`permissions`/`snapshot` 字段位于 `data.*` 下；Windows 下 `shell: false` 宜直接用原生 `.exe`；快照原文保护必须继续执行。
+- 仅评估不改执行代码、不接交互点击；适配工作由 PR #23 完成（见下）。
+
+## PR #23 `agent-desktop 1.4.1` CLI/嵌套 Schema/Windows 原生可执行文件适配（2026-12-27，`44e6c6c` 合并）
+
+- 修复 `ai_dispatch/src/executor/gui-agent-desktop.js` 对 `agent-desktop 1.4.1` Windows 的 3 项适配差异：
+  1. 移除 CLI `--json` 参数并按 1.4.1 子命令/位置参数构造（`permissions`、`snapshot`、`click`/`double-click`/`right-click`/`type` 等），支持嵌套对象错误信封（`{ ok: false, error: { code, message } }`）。
+  2. `parsePermissionsResponse` 与 `normalizeSnapshot` 同时兼容 1.4.1 嵌套结构（`data.accessibility.state`、`data.{snapshot_id,ref_count,tree,complete}`）和旧版扁平结构；内存 DFS 防环展平，摘要继续严格脱敏不泄漏 `tree`/`elements`/文本。
+  3. Windows 支持 `AI_FARM_AGENT_DESKTOP_BIN` 直指原生 `.exe`（缺失 fail-closed）以及 `.cmd`/`.bat`/`.ps1` shim 自动解析同级原生 `.exe`，保持 `shell: false`。
+- 测试与实测：`tests/superagent-gui.test.js` 34→39，全量 `npm test` 12 套 **767** 通过 / 0 失败，`check_swift.js` 0 错误 0 警告；真实 `agent-desktop 1.4.1` 二进制仅执行只读 `probe`（`granted`）、脱敏 `snapshot` 元数据（`elementCount=112, complete=true`）与 `observe` 拦截验证（`GUI_OBSERVE_ONLY`；未留存快照原文、未执行点击）。
+- 边界与合并：仍保持默认 `observe`、审批单步、快照脱敏与 `shell: false`，未接入真实交互点击/输入回归；2026-12-27 由 PR #23 合并至 `main`（`44e6c6c`），版本号仍为 1.10.0。
+
+## docs/sync-20261227（2026-12-27，基于 `44e6c6c`，仅改 `.md`）
+
+- **文档同步（仅修改 `.md`）**：对齐当前 `main` @ `44e6c6c` 状态——版本号仍为 1.10.0（1.11.0 升级 PR #25 开放未合并）；PR #19/#21/#22/#23 已合并，PR #20/#24/#25 仍开放未合并；去除「待复核分支/未合入 main」等过期描述，修正云端队列、执行器 GUI 后端与 1.4.1 适配、桌面端云端 UI 与 CI 功能描述。
+- **测试基线**：2026-12-27 在 `main` @ `44e6c6c` 实测 12 套单元测试 **767** 项通过（`ipc-contract` 70、`superagent-gui` 39；PR #21 后为 762，PR #23 新增 5 项）；`check_swift.js` 0 错误 0 警告（19 个 Swift 文件、100 个类型声明）；`regression` 123 / `responsive` 17 采用 PR #21 于 2026-12-27 的实测记录，PR #23 后与本轮均未重跑；`api_contract_check.js` 44 项仍未重跑；本机未安装 `node_modules`，未打包。
+- **涉及文档**：`README.md`、`docs/handover/HANDOVER.md`、`docs/handover/DEVELOPMENT_LOG.md`、`ai_dispatch/docs/CHANGELOG.md`；未改动代码、依赖或版本号。其他文档（如 `AGENTS.md`、`ai_dispatch/tests/README.md` 等）未在本轮范围内，后续可单独同步。
 
 ## docs/status-refresh-2026-12-25（2026-12-25，基于 `518c6bb`）
 
@@ -311,10 +340,4 @@ docs/18 存在一处与实际配置不符的描述）。
 - **保留待确认**：`api_contract_check.js` 44 项本轮未重跑；iOS 云构建未首跑/真机未验证；GitHub Actions 实际运行记录待核对；`v1.10.0` 标签待确认；LICENSE、奶蛙素材授权、署名/`appId`、Git 历史处理待所有者决定。
 - **验证**：`npm test` 11 套 725 通过 / 0 失败；`node ios/tools/check_swift.js` 0 错误 0 警告；CDP regression 122 / responsive 17 按 2026-12-25 实测记录同步；`git diff --name-only` 仅 `.md` 文件；未改动代码、依赖或版本号。
 
-## feat/gui-adapter-fix（2026-12-27，基于 `fc598d6`，待 PR 复核，未合并）
 
-- 修复 `ai_dispatch/src/executor/gui-agent-desktop.js` 对 `agent-desktop 1.4.1` Windows 的 3 项适配差异：
-  1. 移除 CLI `--json` 参数并按 1.4.1 子命令/位置参数构造（`permissions`、`snapshot`、`click`/`double-click`/`right-click`/`type` 等），支持嵌套对象错误信封（`{ ok: false, error: { code, message } }`）。
-  2. `parsePermissionsResponse` 与 `normalizeSnapshot` 同时兼容 1.4.1 嵌套结构（`data.accessibility.state`、`data.{snapshot_id,ref_count,tree,complete}`）和旧版扁平结构；内存 DFS 防环展平，摘要继续严格脱敏不泄漏 `tree`/`elements`/文本。
-  3. Windows 支持 `AI_FARM_AGENT_DESKTOP_BIN` 直指原生 `.exe`（缺失 fail-closed）以及 `.cmd`/`.bat`/`.ps1` shim 自动解析同级原生 `.exe`，保持 `shell: false`。
-- 测试与实测：`tests/superagent-gui.test.js` 34→39，全量 `npm test` 12 套 **767** 通过 / 0 失败，`check_swift.js` 0 错误 0 警告；真实 `agent-desktop 1.4.1` 二进制仅执行只读 `probe`（`granted`）、脱敏 `snapshot` 元数据（`elementCount=112, complete=true`）与 `observe` 拦截验证（未留存快照原文、未执行点击）。

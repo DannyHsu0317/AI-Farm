@@ -2,27 +2,27 @@
 
 开放式、可由任何用户自行安装与扩展的多 AI 协作平台：**云端队列 24 小时排队派发，Windows 桌面端与执行器负责执行，iPhone 只读监督**。支持动态 Agent、可插拔模型服务商、开放式平台适配器、多成员工作区隔离与三档模型路由；默认保留 6 个成员作为示例，成员数量不固定。
 
-> 当前版本：**v1.10.0**（2026-12-25，基于 `main` @ `ae7b9a5`；PR #1–#16 已全部合并）。仓库地址：`https://github.com/DannyHsu0317/AI-Farm`。开源与隐私事项见 [docs/OPEN_SOURCE_CHECKLIST.md](docs/OPEN_SOURCE_CHECKLIST.md)。
+> 当前版本：**v1.10.0**（`ai_dispatch/package.json` = 1.10.0；文档同步基准 `main` @ `44e6c6c`，2026-12-27；PR #19、#21、#22、#23 已合并，PR #20、#24–#25 仍开放未合并；PR #17 已回滚；1.11.0 版本升级见开放 PR #25，尚未合并）。仓库地址：`https://github.com/DannyHsu0317/AI-Farm`。开源与隐私事项见 [docs/OPEN_SOURCE_CHECKLIST.md](docs/OPEN_SOURCE_CHECKLIST.md)。
 
 ## 功能概览
 
 | 模块 | 状态 | 说明 |
 | --- | --- | --- |
-| Windows 桌面端（Electron） | 已实现（1.10.0 已打包安装；Electron 44 升级后已重新打包、覆盖安装并启动验证通过） | 12 个页面：首页、派发、运行、云端队列、成员管理、成员工作台、审核、历史、MCP、模型服务、资料库、设置；含只读云端队列面板与执行器启停管理（PR #9）、侧栏项目文件夹切换器（多项目数据隔离、项目级成员停用、归档项目只读，PR #10）。依赖已升级至 Electron 44.13.3 / electron-builder ^26.18.0（PR #14），已重新打包、覆盖安装并启动验证通过 |
+| Windows 桌面端（Electron） | 已实现（1.10.0 已打包安装；Electron 44 升级后已重新打包、覆盖安装并启动验证通过；PR #19/#21/#23 合并后尚未重新打包） | 12 个页面：首页、派发、运行、云端队列、成员管理、成员工作台、审核、历史、MCP、模型服务、资料库、设置；含云端队列面板与执行器启停管理（PR #9）、侧栏项目文件夹切换器（多项目数据隔离、项目级成员停用、归档项目只读，PR #10）、Watchdog 告警确认、待审批任务批准/拒绝与管理员调度模式切换（PR #21）。依赖已升级至 Electron 44.13.3 / electron-builder ^26.18.0（PR #14），已重新打包、覆盖安装并启动验证通过 |
 | 动态 Agent 管理 | 已实现 | 新增 / 编辑 / 删除 / 启用 / 停用；名称、头像、角色、专业领域、能力标签、任务类型、权限、接入方式、优先级、并发、Token 成本限制 |
 | 默认六成员示例 | 已实现 | GPT、WorkBuddy、Gemini、Antigravity、豆包、Meta Muse；可删除，不会被自动补回 |
 | 模型服务商（Model Provider） | 已实现 | 内置 GLM / DeepSeek / OpenAI / Gemini 四家 OpenAI 兼容配置；可新增 / 编辑 / 删除自定义 Provider；API Key 只存环境变量名，不落盘 |
 | 智能调度中心 | 已实现（规则推荐） | 按任务类型、专业领域、能力标签、适合任务、优先级、总调度官、负载与额度打分推荐；支持任务拆解（串行依赖 / 并行）、转交、失败重试、项目结果汇总 |
 | 平台适配器目录（Platform Adapter） | 已实现（配置级扩展） | 内置 `openai-compatible-api` / `workbuddy-cli` / `local-client` / `web-manual` / `manual`；支持用户级 `platforms.json`；未验证的连接一律如实标注"未验证 / 未接入" |
 | AI 自主安装引导 | 已实现（脚本级） | `scripts/ai-bootstrap.js`：`check` / `template` / `init`，根据问答生成成员、模型、调度配置与调度方案，不写任何密钥 |
-| 云端任务队列服务 | 已实现（可自托管部署；分支待复核增量） | 纯 Node HTTP 服务（`src/server/`），可按 `deploy/` 示例自行部署（systemd + Caddy），按成员 Bearer 令牌鉴权、多工作区隔离、租约领取与释放、用量聚合；待复核分支 `feat/superagent-gui-channel` 新增 Router/Worker 两级路由（默认 `observe`）、白名单准入、Watchdog 告警与算存分离日志存储；部署地址与网络代理脚本不在文档中记录具体值 |
-| Windows 执行器 | 已实现（含可选 GUI 通道骨架） | 出站轮询领取云端任务（`src/executor/`），claim → start → heartbeat → result，API 模型通道可用；打包版由 PR #16 将执行器运行时解压到 `resources/executor-runtime/`，子进程触发 `spawn` 事件后才报告运行中；待复核分支新增独立任务工作目录隔离与可选 `agent-desktop` GUI 后端（`AI_FARM_HANDLER=gui`，默认 `observe` 仅 `snapshot`，交互动作须人工审批，未安装显式报错）；未启用时如实报错不伪造 |
+| 云端任务队列服务 | 已实现（可自托管部署；含 PR #19 任务流转层与 PR #21 桌面管理 UI） | 纯 Node HTTP 服务（`src/server/`），可按 `deploy/` 示例自行部署（systemd + Caddy），按成员 Bearer 令牌鉴权、多工作区隔离、租约领取与释放、用量聚合；Router/Worker 两级路由（默认 `observe`，切换仅限 `admin`）、白名单准入与 `pending_approval` 人工批准、Watchdog 告警（非幂等任务不自动重跑）、算存分离（`queue.json` / `queue-logs.json` / `queue-alerts.json`）；部署地址与网络代理脚本不在文档中记录具体值 |
+| Windows 执行器 | 已实现（含可选 `agent-desktop` GUI 后端） | 出站轮询领取云端任务（`src/executor/`），claim → start → heartbeat → result，默认走 API 模型通道；打包版由 PR #16 将执行器运行时解压到 `resources/executor-runtime/`，子进程触发 `spawn` 事件后才报告运行中；按工单分配独立任务工作目录；可选 `AI_FARM_HANDLER=gui`（默认 `observe` 仅 `snapshot`，交互动作须人工审批单步执行，未安装显式报错）。`agent-desktop 1.4.1` 的 CLI/嵌套 Schema/Windows 原生可执行文件适配已由 PR #23 合入（评估报告见 `docs/AGENT_DESKTOP_WINDOWS_EVAL.md`）；真实交互点击/输入回归未接入 |
 | 三档模型路由 | 已实现 | cheap / main / review 分档与升级链、估算成本、月度通道用量（桌面端、监控与云端 `/api/usage`） |
 | 多成员工作区与模板 | 已实现 | admin / member 角色与多工作区隔离；内置可扩展的示例任务模板（资料清单跟踪、清单核对、月度任务包、审核清单）与模板护栏规则 |
 | 进阶协作 | 已实现（含桌面 UI，PR #11） | 单任务独立工作目录、双模型赛马并排对比（人工点选胜者，系统不自动选）、逐段批注打回修订（按段落同意/质疑/改写要求，保留最近 20 轮批注） |
 | 只读监控服务 | 已实现 | 独立于 Electron 的 HTTPS/WSS 服务，Bearer 令牌，仅 GET，仅绑定本机 / 局域网 / Tailscale 网卡 |
 | iOS 只读监控端（SwiftUI） | 已实现（未真机验证） | 6 个只读页；工程文件由脚本生成；需 macOS / GitHub Actions 编译；默认强制 HTTPS（仅保留本地网络例外，PR #12）、旧版明文令牌迁移至 Keychain 并清除、后台隐私遮罩、外部链接校验 |
-| 桌面端自动构建 CI | 已实现 | `.github/workflows/desktop-ci.yml`：Windows 跑全部 Node 测试、Swift 静态检查；手动触发打包 |
+| 桌面端自动构建 CI | 已实现 | `.github/workflows/desktop-ci.yml`：Windows 跑 `core` / `monitor` 测试与 Swift 静态检查；手动触发打包 |
 | 模型真实调用 / 自动拆解与执行 | 部分实现 | 调用链已实现，但未配置任何真实 API Key；没有密钥或未启用 Provider 时界面与接口如实报错，不伪造结果 |
 | WorkBuddy 桌面/窗口/截图/脚本执行、APNs 推送 | 未实现 | 工作台按钮与相关界面明确标注"未接入 / 未实现" |
 
@@ -79,10 +79,10 @@ AI-Farm/
 
 ```powershell
 cd ai_dispatch
-npm test                 # 11 套单元测试共 725 项（core/monitor/server/routing/workspaces/advanced/executor/ipc-contract/e2e/onboarding/workflow）
+npm test                 # 12 套单元测试共 767 项（2026-12-27 在 main @ 44e6c6c 实测；含 superagent-gui 39；core/monitor/server/routing/workspaces/advanced/executor/ipc-contract/e2e/onboarding/workflow/superagent-gui）
 npm start -- --remote-debugging-port=19230               # 另开终端后（需先安装依赖）：
-npm run test:regression  # 122 项（2026-12-25 实测）
-npm run test:responsive  # 17 项（2026-12-25 实测，需开发实例）
+npm run test:regression  # 123 项（2026-12-27 PR #21 实测；含云端告警/审批/调度模式 UI 第 30 节）
+npm run test:responsive  # 17 项（2026-12-27 PR #21 实测，需开发实例）
 npm run build            # electron-builder：NSIS 安装包 + 便携版
 cd ..; node ios/tools/check_swift.js   # Swift 静态检查
 ```
@@ -140,6 +140,8 @@ sudo chmod 640 /etc/ai-farm/ai-farm.env
 | `AI_FARM_GUI_MODE` | 否 | `observe` | 执行器可选 GUI 后端模式：`observe`（默认，仅 `snapshot`）或 `approved_step`（须人工审批卡后单步执行） |
 | `AI_FARM_GUI_TRANSPORT` | 否 | `cli` | GUI 后端调用方式：`cli` 或 `mcp-stdio` |
 | `AI_FARM_AGENT_DESKTOP_BIN` | 否 | 自动探测 PATH | 可选：`agent-desktop` 可执行文件路径（未安装时探针显式报错） |
+| `AI_FARM_HANDLER` | 否 | `default` | 执行器处理器模式：`default`（模型路由）/ `echo`（联调回显）/ `gui`（可选 `agent-desktop` GUI 后端） |
+| `AI_FARM_WORKDIR_BASE` | 否 | 用户数据目录下 `executor-workdirs/` | 可选：执行器隔离工作目录根路径（`task-workdirs/<workdirKey>`） |
 
 ### 3. 启动 systemd 服务
 
@@ -168,7 +170,7 @@ sudo systemctl status ai-farm
 
 ### 5. 健康检查与队列接口
 
-所有接口均需请求头 `Authorization: Bearer <AI_FARM_TOKEN>`：
+所有接口均需请求头 `Authorization: Bearer <令牌>`（成员令牌，或向后兼容的 `AI_FARM_TOKEN`）：
 
 ```bash
 curl -H "Authorization: Bearer ${TOKEN}" https://<YOUR_DOMAIN>/healthz
@@ -209,13 +211,15 @@ $env:AI_FARM_EXECUTOR_TOKEN = "<对应工作区的 executor 令牌>"
 $env:AI_FARM_POLL_MS = "3000"
 # 仅队列联调时可开启 echo 处理器：
 # $env:AI_FARM_HANDLER = "echo"
+# 可选 GUI 后端（需另装 agent-desktop，默认 observe 仅 snapshot）：
+# $env:AI_FARM_HANDLER = "gui"
 npm run start:executor
 ```
 
-- 默认处理器会在本地已配置并启用对应模型 API Key 时走三档路由真实调用；尚未接线本地桌面客户端 GUI 执行通道（如 WorkBuddy 窗口操作），无可用模型 Key 时会如实回报失败，不会伪造成功。
+- 默认处理器会在本地已配置并启用对应模型 API Key 时走三档路由真实调用；无可用模型 Key 时会如实回报失败，不会伪造成功。WorkBuddy 窗口操作等本地桌面 GUI 通道仍未接线；可选 `AI_FARM_HANDLER=gui` 为 PR #19 合入、PR #23 完成 `agent-desktop 1.4.1` 适配的 GUI 后端（默认 `observe` 仅 `snapshot`，审批后单步；真实交互点击/输入回归未接入）。
 - 收到 `SIGINT` / `SIGTERM` 时会停止领取新任务，并尝试将正在运行任务的租约以 `executor_shutdown` 释放回队列。
 
-### 6.1 任务流转与可选 GUI 通道安全边界（`feat/superagent-gui-channel`，待 PR 复核）
+### 6.1 任务流转与可选 GUI 通道安全边界（PR #19，已合并）
 
 - **借鉴的设计思路（仅借鉴架构，未复制外部代码、未引入第三方依赖）**：
   - **Router / Worker 两级**：入队任务先经路由判定（是否可执行工作、目标执行器、优先级），放行后生成工单并在执行器侧分配独立工作目录（`task-workdirs/<workdirKey>`），结果回写原任务串；路由判定结果保存在任务 `routing` 字段中可查。
@@ -223,7 +227,21 @@ npm run start:executor
   - **Watchdog 告警**：心跳超时、租约过期、尝试耗尽或 worker 异常退出时自动标记并生成待处理告警（`/api/alerts`）；有副作用（非幂等）任务绝不自动重跑，只提醒人工。
   - **算存分离**：任务精简状态存于 `queue.json`，执行日志拆至独立 `queue-logs.json`，告警存于独立 `queue-alerts.json`，均采用原子写（mode `0600`、`tmp + fsync + rename`）；清理或恢复损坏日志不影响任务状态。
   - **可选 `agent-desktop` GUI 后端**：支持 CLI 与 stdio MCP 调用方式，先探针检测安装/版本/权限（未安装明确报错）；默认 `observe` 只 `snapshot` 不点击，交互动作须通过人工审批卡单步执行；`snapshot` 原文视作敏感数据不写公开日志、不回传云端全文；`STALE_REF` 强制重新 `snapshot` 后再解析新 `ref`，硬编码重试上限 `MAX_GUI_RETRIES = 2`。
+- **真实 `agent-desktop` 评估（PR #22，仅报告）与适配（PR #23）**：`docs/AGENT_DESKTOP_WINDOWS_EVAL.md` 记录 `agent-desktop 1.4.1` 在 Windows 的只读实测（安装、权限探针、只读 `snapshot` 可用），并确认 1.4.1 拒绝 `--json`、`permissions`/`snapshot` 字段位于 `data.*` 下、Windows 下 `shell: false` 宜直接指向原生 `.exe`。PR #23 已合入适配：CLI 移除 `--json`、兼容 1.4.1 嵌套结构与旧版扁平结构、Windows 支持 `AI_FARM_AGENT_DESKTOP_BIN` 直指 `.exe` 或从 `.cmd`/`.bat`/`.ps1` shim 解析同级原生 `.exe`（缺失 fail-closed，保持 `shell: false`）；`superagent-gui` 测试 34→39，真实二进制仅做只读 `probe`、脱敏 `snapshot` 元数据与 `observe` 拦截验证，未执行点击。
 - **明确不做的边界**：不安装/不依赖 DeepSeek Harness；不引入 `danger-full-access` 全盘/无人值守权限；不为 agent 创建独立 GitHub 账号；不监听外部平台消息自动开工；不做无人值守多步点击。
+
+### 6.2 云端队列桌面管理 UI（PR #21，已合并）
+
+- 「云端队列」页面展示 **Watchdog 未确认告警**（逐条确认）、**`pending_approval` 待审批任务**（批准生成工单 / 拒绝并取消）与**调度模式 `observe` / `auto` 开关**；切换模式与拒绝任务经原生 `<dialog>` 二次确认，并提供 `aria-live` 状态播报。
+- 仅 `admin` 令牌可切换调度模式；非 `admin` 令牌时开关禁用、`POST /api/dispatch-mode` 返回 `403`。令牌仅在 Electron 主进程解密使用，渲染层不接触明文，IPC 返回值与日志均脱敏。
+- 新增 `cloud:alertAck`、`cloud:taskApprove`、`cloud:taskReject`、`cloud:setDispatchMode` 通道；`preload` 共暴露 11 个云端面板/执行器 API。`build.files` 已纳入 `src/server/{log-store,watchdog,router}.js` 与 `src/executor/gui-agent-desktop.js`。
+
+### 6.3 `agent-desktop 1.4.1` 适配（PR #23，已合并）
+
+- CLI 调用移除 `--json`，对齐 1.4.1 子命令与位置参数（`permissions`、`snapshot`、`click`/`double-click`/`right-click`/`type` 等），并兼容对象形式错误信封与旧版扁平错误。
+- `permissions` / `snapshot` 解析同时兼容 1.4.1 嵌套结构（`data.accessibility.state`、`data.{snapshot_id,ref_count,tree,complete}`）与旧版扁平结构；摘要仅输出脱敏元数据，不输出 `tree`/`elements`/文本。
+- Windows 下支持 `AI_FARM_AGENT_DESKTOP_BIN` 直指原生 `.exe`（缺失 fail-closed），并在 `PATH` 命中 `.cmd`/`.bat`/`.ps1` shim 时解析同级原生 `agent-desktop-win32-<arch>.exe`，全程保持 `shell: false`。
+- 仍未接入真实交互点击/输入回归；保持默认 `observe`、审批单步、快照脱敏边界。
 
 ### 7. 本地端到端自测（E2E）
 
