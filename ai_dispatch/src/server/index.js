@@ -18,6 +18,7 @@ async function main() {
     `  调度模式：${srv.dispatchMode}（默认 observe，仅记录不真派发）`,
     `  已加载令牌身份数：${srv.principalCount}`,
     '  鉴权方式：Authorization: Bearer <token>（按 AI_FARM_MEMBER_TOKENS / AI_FARM_TOKEN 识别身份，不打印令牌）',
+    '  MCP 桥：POST /mcp（Streamable HTTP + OAuth 2.1 PKCE S256，发现端点 /.well-known/oauth-authorization-server）',
     ''
   ].join('\n'));
 

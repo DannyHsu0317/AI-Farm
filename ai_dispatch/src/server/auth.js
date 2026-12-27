@@ -138,11 +138,11 @@ function parseMemberTokens(rawMemberTokens, legacyAdminToken) {
 }
 
 /**
- * 校验请求 Bearer 令牌并返回对应身份。
+ * 校验原始 Bearer 令牌并返回对应身份（供 HTTP 与 OAuth 授权页复用）。
  * 始终遍历全部条目并使用 timingSafeEqual，避免提前返回造成时序泄露。
  */
-function authenticateRequest(req, tokenEntries) {
-  const provided = extractBearerToken(req);
+function authenticateToken(rawToken, tokenEntries) {
+  const provided = typeof rawToken === 'string' ? rawToken.trim() : '';
   if (!provided || !Array.isArray(tokenEntries) || tokenEntries.length === 0) {
     return { ok: false, providedPresent: !!provided, principal: null };
   }
@@ -159,6 +159,14 @@ function authenticateRequest(req, tokenEntries) {
   return { ok: true, providedPresent: true, principal: matched };
 }
 
+/**
+ * 校验请求 Bearer 令牌并返回对应身份。
+ * 始终遍历全部条目并使用 timingSafeEqual，避免提前返回造成时序泄露。
+ */
+function authenticateRequest(req, tokenEntries) {
+  return authenticateToken(extractBearerToken(req), tokenEntries);
+}
+
 module.exports = {
   MIN_TOKEN_LENGTH,
   isPlaceholderToken,
@@ -167,5 +175,6 @@ module.exports = {
   extractBearerToken,
   verifyBearerRequest,
   parseMemberTokens,
+  authenticateToken,
   authenticateRequest
 };

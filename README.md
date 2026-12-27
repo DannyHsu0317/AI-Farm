@@ -195,6 +195,24 @@ curl -H "Authorization: Bearer ${TOKEN}" https://<YOUR_DOMAIN>/healthz
 | `POST /api/alerts/:id/ack` | 确认 Watchdog 告警（按工作区校验，`executor` 禁止） |
 | `GET /api/tasks/:id/logs` | 独立读取任务执行日志（算存分离，`executor` 禁止） |
 | `POST /api/logs/prune` | 独立清理/裁剪执行日志，不影响 `queue.json` 任务状态（仅 `admin`） |
+| `POST /mcp` | MCP Streamable HTTP 端点（需 OAuth 2.1 Bearer access token，`executor` 禁止；`GET` 返回 `405`，`DELETE` 结束会话） |
+| `GET /.well-known/oauth-authorization-server` | OAuth 2.1 授权服务器元数据（RFC 8414，仅支持 `S256` PKCE） |
+| `GET /.well-known/oauth-protected-resource` | OAuth 2.1 受保护资源元数据（RFC 9728） |
+| `POST /oauth/register` | 动态客户端注册（RFC 7591，仅允许 `https` 或回环 `http` 回调） |
+| `GET/POST /oauth/authorize` | 授权码 + PKCE 授权页（使用现有 `member`/`admin` 令牌验身份，`executor` 返回 `403`） |
+| `POST /oauth/token` / `POST /oauth/revoke` | 交换短期 Bearer access token（一次性授权码 + S256 验证）与立即撤销 |
+
+### 5.1 MCP 桥与 OAuth 2.1 接入说明（`feat/mcp-bridge`，待 PR 复核）
+
+- **纯 Node 实现，无新第三方依赖**：遵循 MCP Streamable HTTP 与 JSON-RPC 2.0 规范（`initialize` 版本协商、`notifications/initialized`、`ping`、`tools/list`、`tools/call`）。
+- **暴露工具（英文描述与 `inputSchema`，`additionalProperties: false`）**：
+  - `farm_health`：健康状态、身份作用域与可见队列统计。
+  - `farm_create_task`：走现有入队校验与护栏（工作区强制隔离、`review` 档仅 `admin`、受控区需模板）。
+  - `farm_list_tasks`：按工作区/状态/档位过滤与分页（默认 20，上限 100）。
+  - `farm_get_task`：仅返回状态与截断结果摘要（上限 1000 字符），不含租约令牌与原始 payload。
+  - `farm_cancel_task`：严格仅限当前认证成员**自己创建**的任务。
+- **鉴权与安全边界**：严禁裸链接或 URL query 塞 token（带 `?token=` / `?access_token=` 一律 `400`）；必须通过 OAuth 2.1 授权码 + PKCE（`S256`）换取短期可撤销 Bearer access token（环境变量 `AI_FARM_MCP_TOKEN_TTL_SEC`，默认 `3600` 秒，范围 `60..86400`）；公网反向代理下建议配置 `AI_FARM_PUBLIC_URL=https://<YOUR_DOMAIN>`，Caddy 将 `/.well-known/*`、`/oauth/*`、`/mcp` 一并反代至本机端口；审计日志只记录方法/工具名/身份/工作区/结果码，绝不记录 token 或任务全文。
+- **Gemini 自定义应用（Custom Apps）资格限制说明**：若需在 Gemini 网页端接入自定义 MCP 应用，请留意其官方资格门槛（以官方最新政策为准）：**美国地区（US）、个人 Google 账号、开启 Gemini Apps Activity（History）记录、以及英文工具描述/Schema 与交互提示**。若不满足上述条件，可使用其他支持 OAuth 2.1 + Streamable HTTP 的 MCP 客户端接入。
 
 ### 6. 启动 Windows 执行器客户端
 

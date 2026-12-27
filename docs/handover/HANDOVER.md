@@ -17,9 +17,9 @@
 ## 3. Git 状态（`main` @ `ae7b9a5`，2026-12-25）
 
 - 发行目录：`AI-Farm`（独立于原始开发目录，原始项目与原始 Git 历史完整保留未改动）
-- 已合并：PR #1–#16、#18、#19、#21、#22 全部合并（含 PR #19 任务流转层与可选 GUI 后端、PR #21 桌面端告警与审批 UI、PR #22 `agent-desktop` Windows 评估文档）；PR #17 已 revert；`v1.9.0` 标签仍为 `3a15c8c` 未动，`v1.10.0` 标签待确认。
-- 当前分支状态：本分支 `feat/gui-adapter-fix`（基于 `origin/main` @ `fc598d6`，**尚未合并**，待 PR 复核）实测基线：单元 12 套 **767** 项通过（0 失败，含 `superagent-gui.test.js` 39 项、`ipc-contract.test.js` 70 项）/ `check_swift.js` 0 错误 0 警告；真实 `agent-desktop 1.4.1` 二进制只读探针（`granted`）与脱敏快照元数据验证通过（零原文留存、零点击）。
-- 待复核分支新增（未合入 `main`）：Router/Worker 两级路由（默认 `observe`）、白名单准入与人工批准、Watchdog 异常告警（非幂等不自动重跑）、算存分离（`queue.json` / `queue-logs.json` / `queue-alerts.json`）、可选 `agent-desktop` GUI 后端（探针、默认 `observe`、审批后单步、脱敏摘要、`STALE_REF` 重快照上限 2 次）。
+- 已合并：PR #1–#16、#18、#19、#21、#22、#23 全部合并（含 PR #19 任务流转层与可选 GUI 后端、PR #21 桌面端告警与审批 UI、PR #22 `agent-desktop` Windows 评估文档、PR #23 `agent-desktop 1.4.1` 适配修复）；PR #17 已 revert；`v1.9.0` 标签仍为 `3a15c8c` 未动，`v1.10.0` 标签待确认。
+- 当前分支状态：本分支 `feat/mcp-bridge`（PR #20，已 rebase 到 `origin/main` @ `44e6c6c`，**尚未合并**，待 PR 复核）；`main` 基线为单元 12 套 **767**（`superagent-gui` 39、`ipc-contract` 70）/ `check_swift.js` 0 错误 0 警告。本分支实测基线：单元 13 套 **784** 项通过（0 失败，含 `mcp.test.js` 17 项）/ `check_swift.js` 0 错误 0 警告。
+- 待复核分支新增（未合入 `main`）：`POST /mcp` Streamable HTTP MCP 桥 + OAuth 2.1 最小集（RFC 9728/8414/7591、授权码 + PKCE S256、短期可撤销 Bearer access token、禁用 URL token、`executor` 禁止接入、`farm_health/farm_create_task/farm_list_tasks/farm_get_task/farm_cancel_task` 5 个英文工具）。接入 Gemini 自定义应用需满足美国地区 / 个人账号 / 开启 History / 英文 Schema 等资格限制。
 
 > **⚠️ 升级必读（已有云端部署）**：合入并升级前，已有部署**必须先**在 env 文件（如 `/etc/ai-farm/ai-farm.env`）中设置 `AI_FARM_DISPATCH_MODE=auto` 并配置 `AI_FARM_AUTO_DISPATCH_ALLOWLIST`（允许自动派发的创建者 `memberId` 白名单）；否则升级后默认进入 `observe` 模式，任务只记录路由判定而不派发，会导致**队列停摆**。**新部署默认保持 `observe` 不变**。
 - 远程：`https://github.com/DannyHsu0317/AI-Farm.git`（公开仓库；协作走分支 + PR 复核合并，不直推 main）

@@ -7,7 +7,18 @@
 
 ---
 
-## [Unreleased · feat/gui-adapter-fix] · 2026-12-27（待 PR 复核，未合并）
+## [Unreleased · feat/mcp-bridge] · 2026-12-27（已 rebase 到 `main` @ `44e6c6c`，待 PR 复核）
+
+**主题：MCP Streamable HTTP 桥与 OAuth 2.1 最小授权集（PKCE S256）**
+
+- `src/server/auth.js`：提取纯函数 `authenticateToken()` 供 HTTP 与 OAuth 授权页复用。
+- `src/server/oauth.js`：纯 Node OAuth 2.1 最小集（RFC 9728/8414 元数据、RFC 7591 动态客户端注册、授权码 + PKCE S256、一次性 CSRF/授权码、短期可撤销 Bearer access token、禁用 URL token、`executor` 禁止授权）。
+- `src/server/mcp.js`：`POST /mcp` Streamable HTTP（版本协商、`ping`、`tools/list`、`tools/call`、SSE/JSON 响应、JSON-RPC 错误码），暴露 5 个英文工具（`farm_health`、`farm_create_task`、`farm_list_tasks`、`farm_get_task`、`farm_cancel_task`），复用入队工作区隔离与护栏，审计日志脱敏。
+- `src/server/{server,index}.js` 与 `package.json`：共享 `createEnforcedTask`（保留 `allowAutoDispatch`）、挂载 OAuth/MCP 端点、`build.files` 纳入新模块；`tests/mcp.test.js`（17 项）并入 `npm test`（13 套共 **784** 项）。
+
+---
+
+## [已合入 main · PR #23] · 2026-12-27
 
 **主题：修复可选 `agent-desktop` 1.4.1 Windows CLI 与返回结构适配**
 
@@ -30,7 +41,7 @@
 - **执行器与可选 GUI 通道（`src/executor/`）**：
   - `executor.js` / `client.js`：按工单分配隔离工作目录（`task-workdirs/<workdirKey>`），异常退出携带 `abnormalExit: true` 触发 Watchdog。
   - `gui-agent-desktop.js`：可选 `agent-desktop` 后端（CLI / MCP stdio），提供安装/版本/权限探针（未安装明确报错）、默认 `observe`（仅 `snapshot`）、审批卡绑定单步执行、快照全文脱敏、`STALE_REF` 重快照重试（硬上限 `MAX_GUI_RETRIES = 2`）。
-- **测试与打包白名单**：`package.json` `build.files` 纳入 4 个新模块；新增 `tests/superagent-gui.test.js`（34 项）；`npm test` 12 套共 759 通过 / 0 失败；`check_swift.js` 0 错误 0 警告。
+- **测试与打包白名单**：`package.json` `build.files` 纳入 4 个新模块；新增 `tests/superagent-gui.test.js`（34 项）；`npm test` 12 套共 762 通过 / 0 失败（含 PR #21 桌面端告警与审批 UI）；`check_swift.js` 0 错误 0 警告。
 
 ---
 
