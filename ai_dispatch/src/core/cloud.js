@@ -239,7 +239,7 @@ function saveConfig(userDataDir, patch, safeStorage) {
   return { ok: true, config: getPublicConfig(userDataDir, safeStorage) };
 }
 
-function httpGetJson(baseUrl, apiPath, token, timeoutMs) {
+function httpJsonRequest(method, baseUrl, apiPath, token, bodyObj, timeoutMs) {
   return new Promise(resolve => {
     let u;
     try {
@@ -248,15 +248,21 @@ function httpGetJson(baseUrl, apiPath, token, timeoutMs) {
       return resolve({ ok: false, statusCode: 0, error: 'URL 解析失败' });
     }
     const lib = u.protocol === 'https:' ? https : http;
+    const payload = bodyObj !== undefined ? JSON.stringify(bodyObj) : '';
+    const headers = {
+      Authorization: 'Bearer ' + token,
+      Accept: 'application/json'
+    };
+    if (payload) {
+      headers['Content-Type'] = 'application/json';
+      headers['Content-Length'] = Buffer.byteLength(payload);
+    }
     const req = lib.request({
       hostname: u.hostname,
       port: u.port || (u.protocol === 'https:' ? 443 : 80),
       path: u.pathname + u.search,
-      method: 'GET',
-      headers: {
-        Authorization: 'Bearer ' + token,
-        Accept: 'application/json'
-      },
+      method: String(method || 'GET').toUpperCase(),
+      headers,
       timeout: timeoutMs || DEFAULT_TIMEOUT_MS
     }, res => {
       const chunks = [];
@@ -295,11 +301,24 @@ function httpGetJson(baseUrl, apiPath, token, timeoutMs) {
     req.on('error', err => {
       resolve({ ok: false, statusCode: 0, error: scrubSecrets((err && err.message) || '网络错误', [token]) });
     });
+    if (payload) req.write(payload);
     req.end();
   });
 }
 
-/** 只读拉取云端队列状态（/healthz + /api/tasks + /api/usage），出错如实回报，不伪造数据 */
+function httpGetJson(baseUrl, apiPath, token, timeoutMs) {
+  return httpJsonRequest('GET', baseUrl, apiPath, token, undefined, timeoutMs);
+}
+
+function resolveAdminAuth(userDataDir, safeStorage) {
+  const secrets = getDecryptedSecrets(userDataDir, safeStorage);
+  if (!secrets.serverUrl) return { ok: false, error: '尚未配置云端服务器 URL' };
+  if (secrets.decryptError && !secrets.adminToken) return { ok: false, error: secrets.decryptError };
+  if (!secrets.adminToken) return { ok: false, error: '尚未配置管理员令牌' };
+  return { ok: true, secrets };
+}
+
+/** 只读拉取云端队列状态（/healthz + /api/tasks + /api/usage + /api/alerts + /api/dispatch-mode），出错如实回报，不伪造数据 */
 async function fetchCloudStatus(userDataDir, safeStorage, opts) {
   const o = opts || {};
   const timeoutMs = Number(o.timeoutMs) || DEFAULT_TIMEOUT_MS;
@@ -308,19 +327,21 @@ async function fetchCloudStatus(userDataDir, safeStorage, opts) {
   const pub = getPublicConfig(userDataDir, safeStorage);
 
   if (!secrets.serverUrl) {
-    return { ok: false, configured: false, fetchedAt, config: pub, error: '尚未配置云端服务器 URL' };
+    return { ok: false, configured: false, fetchedAt, config: pub, canSwitchDispatchMode: false, error: '尚未配置云端服务器 URL' };
   }
   if (secrets.decryptError && !secrets.adminToken) {
-    return { ok: false, configured: false, fetchedAt, config: pub, error: secrets.decryptError };
+    return { ok: false, configured: false, fetchedAt, config: pub, canSwitchDispatchMode: false, error: secrets.decryptError };
   }
   if (!secrets.adminToken) {
-    return { ok: false, configured: false, fetchedAt, config: pub, error: '尚未配置管理员令牌' };
+    return { ok: false, configured: false, fetchedAt, config: pub, canSwitchDispatchMode: false, error: '尚未配置管理员令牌' };
   }
 
-  const [healthRes, tasksRes, usageRes] = await Promise.all([
+  const [healthRes, tasksRes, usageRes, alertsRes, modeRes] = await Promise.all([
     httpGetJson(secrets.serverUrl, '/healthz', secrets.adminToken, timeoutMs),
     httpGetJson(secrets.serverUrl, '/api/tasks?limit=100', secrets.adminToken, timeoutMs),
-    httpGetJson(secrets.serverUrl, '/api/usage', secrets.adminToken, timeoutMs)
+    httpGetJson(secrets.serverUrl, '/api/usage', secrets.adminToken, timeoutMs),
+    httpGetJson(secrets.serverUrl, '/api/alerts?status=open', secrets.adminToken, timeoutMs),
+    httpGetJson(secrets.serverUrl, '/api/dispatch-mode', secrets.adminToken, timeoutMs)
   ]);
 
   const scrub = s => scrubSecrets(s, [secrets.adminToken, secrets.executorToken]);
@@ -330,6 +351,11 @@ async function fetchCloudStatus(userDataDir, safeStorage, opts) {
     statusCode: healthRes.statusCode,
     status: String(healthRes.data.status || 'ok'),
     uptimeSec: Number(healthRes.data.uptimeSec) || 0,
+    memberId: String(healthRes.data.memberId || ''),
+    accessRole: String(healthRes.data.accessRole || ''),
+    workspace: String(healthRes.data.workspace || ''),
+    dispatchMode: String(healthRes.data.dispatchMode || ''),
+    openAlerts: Number(healthRes.data.openAlerts) || 0,
     queue: healthRes.data.queue || null,
     error: ''
   } : {
@@ -337,6 +363,11 @@ async function fetchCloudStatus(userDataDir, safeStorage, opts) {
     statusCode: healthRes.statusCode,
     status: 'offline',
     uptimeSec: 0,
+    memberId: '',
+    accessRole: '',
+    workspace: '',
+    dispatchMode: '',
+    openAlerts: 0,
     queue: null,
     error: scrub(healthRes.error)
   };
@@ -346,15 +377,28 @@ async function fetchCloudStatus(userDataDir, safeStorage, opts) {
     ok: true,
     statusCode: tasksRes.statusCode,
     total: Number.isFinite(Number(tasksRes.data.total)) ? Number(tasksRes.data.total) : rawItems.length,
-    items: rawItems.map(t => ({
-      id: String((t && t.id) || ''),
-      title: String((t && t.title) || ''),
-      workspace: String((t && t.workspace) || 'shared'),
-      status: String((t && t.status) || ''),
-      owner: String((t && t.owner) || ''),
-      modelTier: String((t && (t.modelTier || t.tier)) || ''),
-      createdAt: (t && t.createdAt) || null
-    })),
+    items: rawItems.map(t => {
+      const rt = (t && t.routing && typeof t.routing === 'object') ? t.routing : null;
+      return {
+        id: String((t && t.id) || ''),
+        title: String((t && t.title) || ''),
+        workspace: String((t && t.workspace) || 'shared'),
+        status: String((t && t.status) || ''),
+        owner: String((t && t.owner) || ''),
+        createdBy: String((t && t.createdBy) || ''),
+        priority: Number((t && t.priority) || 5),
+        modelTier: String((t && (t.modelTier || t.tier)) || ''),
+        createdAt: (t && t.createdAt) || null,
+        routing: rt ? {
+          status: String(rt.status || ''),
+          blockReason: String(rt.blockReason || ''),
+          actionable: rt.actionable !== false,
+          allowlisted: rt.allowlisted === true,
+          targetExecutor: String(rt.targetExecutor || ''),
+          priority: Number(rt.priority || 5)
+        } : null
+      };
+    }),
     error: ''
   } : {
     ok: false,
@@ -386,17 +430,132 @@ async function fetchCloudStatus(userDataDir, safeStorage, opts) {
     error: scrub(usageRes.error)
   };
 
-  const anyOk = health.ok || tasks.ok || usage.ok;
+  const rawAlerts = alertsRes.ok && Array.isArray(alertsRes.data.alerts) ? alertsRes.data.alerts : [];
+  const alerts = alertsRes.ok ? {
+    ok: true,
+    statusCode: alertsRes.statusCode,
+    openCount: Number.isFinite(Number(alertsRes.data.openCount)) ? Number(alertsRes.data.openCount) : rawAlerts.length,
+    items: rawAlerts.map(a => ({
+      id: String((a && a.id) || ''),
+      kind: String((a && a.kind) || ''),
+      severity: String((a && a.severity) || 'high'),
+      status: String((a && a.status) || 'open'),
+      taskId: String((a && a.taskId) || ''),
+      workspace: String((a && a.workspace) || 'shared'),
+      workerId: String((a && a.workerId) || ''),
+      autoRerunBlocked: Boolean(a && a.autoRerunBlocked),
+      reason: String((a && a.reason) || ''),
+      message: String((a && a.message) || ''),
+      createdAt: (a && a.createdAt) || null
+    })),
+    error: ''
+  } : {
+    ok: false,
+    statusCode: alertsRes.statusCode,
+    openCount: 0,
+    items: [],
+    error: scrub(alertsRes.error)
+  };
+
+  const dispatchMode = modeRes.ok ? {
+    ok: true,
+    statusCode: modeRes.statusCode,
+    mode: String(modeRes.data.mode || health.dispatchMode || ''),
+    allowlisted: modeRes.data.allowlisted === true,
+    allowlistCount: Number(modeRes.data.allowlistCount) || 0,
+    error: ''
+  } : {
+    ok: false,
+    statusCode: modeRes.statusCode,
+    mode: health.dispatchMode || '',
+    allowlisted: false,
+    allowlistCount: 0,
+    error: scrub(modeRes.error)
+  };
+
+  const canSwitchDispatchMode = Boolean(pub.adminTokenConfigured && health.ok && health.accessRole === 'admin');
+  const anyOk = health.ok || tasks.ok || usage.ok || alerts.ok || dispatchMode.ok;
   return {
     ok: anyOk,
     configured: true,
     fetchedAt,
     serverUrl: secrets.serverUrl,
     config: pub,
+    canSwitchDispatchMode,
     health,
     tasks,
     usage,
+    alerts,
+    dispatchMode,
     error: anyOk ? '' : (health.error || tasks.error || usage.error || '无法连接云端队列服务')
+  };
+}
+
+async function ackCloudAlert(userDataDir, safeStorage, params, opts) {
+  const auth = resolveAdminAuth(userDataDir, safeStorage);
+  if (!auth.ok) return { ok: false, error: auth.error };
+  const p = params || {};
+  const alertId = String(p.alertId || '').trim();
+  if (!alertId) return { ok: false, error: '缺少 alertId' };
+  const note = String(p.note || '').trim().slice(0, 300);
+  const res = await httpJsonRequest(
+    'POST', auth.secrets.serverUrl, `/api/alerts/${encodeURIComponent(alertId)}/ack`,
+    auth.secrets.adminToken, { note }, opts && opts.timeoutMs
+  );
+  if (!res.ok) return { ok: false, statusCode: res.statusCode, error: scrubSecrets(res.error, [auth.secrets.adminToken, auth.secrets.executorToken]) };
+  return { ok: true, alert: res.data.alert || null };
+}
+
+async function approveCloudTask(userDataDir, safeStorage, params, opts) {
+  const auth = resolveAdminAuth(userDataDir, safeStorage);
+  if (!auth.ok) return { ok: false, error: auth.error };
+  const p = params || {};
+  const taskId = String(p.taskId || '').trim();
+  if (!taskId) return { ok: false, error: '缺少 taskId' };
+  const body = p.forceActionable === true ? { forceActionable: true } : {};
+  const res = await httpJsonRequest(
+    'POST', auth.secrets.serverUrl, `/api/tasks/${encodeURIComponent(taskId)}/approve`,
+    auth.secrets.adminToken, body, opts && opts.timeoutMs
+  );
+  if (!res.ok) return { ok: false, statusCode: res.statusCode, error: scrubSecrets(res.error, [auth.secrets.adminToken, auth.secrets.executorToken]) };
+  const t = res.data.task || null;
+  return { ok: true, task: t ? { id: t.id, status: t.status, routing: t.routing || null } : null };
+}
+
+async function rejectCloudTask(userDataDir, safeStorage, params, opts) {
+  const auth = resolveAdminAuth(userDataDir, safeStorage);
+  if (!auth.ok) return { ok: false, error: auth.error };
+  const p = params || {};
+  const taskId = String(p.taskId || '').trim();
+  if (!taskId) return { ok: false, error: '缺少 taskId' };
+  const reason = String(p.reason || 'rejected_by_admin').trim().slice(0, 200) || 'rejected_by_admin';
+  const res = await httpJsonRequest(
+    'POST', auth.secrets.serverUrl, `/api/tasks/${encodeURIComponent(taskId)}/cancel`,
+    auth.secrets.adminToken, { reason }, opts && opts.timeoutMs
+  );
+  if (!res.ok) return { ok: false, statusCode: res.statusCode, error: scrubSecrets(res.error, [auth.secrets.adminToken, auth.secrets.executorToken]) };
+  const t = res.data.task || null;
+  return { ok: true, task: t ? { id: t.id, status: t.status } : null };
+}
+
+async function setCloudDispatchMode(userDataDir, safeStorage, params, opts) {
+  const auth = resolveAdminAuth(userDataDir, safeStorage);
+  if (!auth.ok) return { ok: false, error: auth.error };
+  const p = params || {};
+  const mode = String(p.mode || '').trim().toLowerCase();
+  if (mode !== 'observe' && mode !== 'auto') {
+    return { ok: false, error: '调度模式仅允许 observe 或 auto' };
+  }
+  const body = { mode, releaseObserved: p.releaseObserved === true };
+  const res = await httpJsonRequest(
+    'POST', auth.secrets.serverUrl, '/api/dispatch-mode',
+    auth.secrets.adminToken, body, opts && opts.timeoutMs
+  );
+  if (!res.ok) return { ok: false, statusCode: res.statusCode, error: scrubSecrets(res.error, [auth.secrets.adminToken, auth.secrets.executorToken]) };
+  return {
+    ok: true,
+    mode: String(res.data.mode || mode),
+    releasedTaskIds: Array.isArray(res.data.releasedTaskIds) ? res.data.releasedTaskIds : []
   };
 }
 
@@ -413,5 +572,9 @@ module.exports = {
   getPublicConfig,
   getDecryptedSecrets,
   saveConfig,
-  fetchCloudStatus
+  fetchCloudStatus,
+  ackCloudAlert,
+  approveCloudTask,
+  rejectCloudTask,
+  setCloudDispatchMode
 };

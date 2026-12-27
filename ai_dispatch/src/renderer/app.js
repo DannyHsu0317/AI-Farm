@@ -435,6 +435,120 @@ function bindCloud() {
       toast('执行器已停止');
       if (page === 'cloud') render();
     });
+
+    const announceCloud = msg => {
+      const lr = $('cloudLiveRegion');
+      if (lr) lr.textContent = String(msg || '');
+    };
+    const dialog = $('cloudConfirmDialog');
+    let pendingDialogAction = null;
+    if (dialog) {
+      dialog.addEventListener('close', async () => {
+        const verdict = dialog.returnValue;
+        dialog.returnValue = ''; // Modern Web Guidance: reset returnValue to avoid stale state
+        const action = pendingDialogAction;
+        pendingDialogAction = null;
+        if (verdict !== 'confirm' || !action) {
+          if (action && action.type === 'dispatchMode') {
+            const sw = $('cloudDispatchSwitch');
+            if (sw) sw.checked = action.prevChecked;
+          }
+          return;
+        }
+        if (action.type === 'dispatchMode') {
+          const relCb = $('cloudConfirmRelease');
+          const r = await window.api.cloudSetDispatchMode({
+            mode: action.targetMode,
+            releaseObserved: action.targetMode === 'auto' && !!(relCb && relCb.checked)
+          });
+          const msg = r && r.ok ? `已切换为 ${r.mode} 模式` : ((r && r.error) || '切换调度模式失败');
+          toast(msg);
+          announceCloud(msg);
+          await refreshCloudStatus(true);
+        } else if (action.type === 'rejectTask') {
+          const reasonEl = $('cloudConfirmReason');
+          const r = await window.api.cloudTaskReject({
+            taskId: action.taskId,
+            reason: reasonEl ? reasonEl.value.trim() : ''
+          });
+          const msg = r && r.ok ? `已拒绝任务 ${action.taskId}` : ((r && r.error) || '拒绝任务失败');
+          toast(msg);
+          announceCloud(msg);
+          await refreshCloudStatus(true);
+        }
+      });
+    }
+
+    const openCloudDialog = ({ title, desc, showRelease, showReason, okLabel, action }) => {
+      if (!dialog || typeof dialog.showModal !== 'function') return;
+      $('cloudConfirmTitle').textContent = title;
+      $('cloudConfirmDesc').textContent = desc;
+      $('cloudConfirmReleaseWrap').style.display = showRelease ? 'block' : 'none';
+      $('cloudConfirmReasonWrap').style.display = showReason ? 'block' : 'none';
+      if (showReason && $('cloudConfirmReason')) $('cloudConfirmReason').value = '';
+      if ($('cloudConfirmOk')) $('cloudConfirmOk').textContent = okLabel || '确认';
+      pendingDialogAction = action;
+      dialog.showModal();
+    };
+
+    const swMode = $('cloudDispatchSwitch');
+    if (swMode) {
+      swMode.addEventListener('change', () => {
+        const wantAuto = swMode.checked;
+        const targetMode = wantAuto ? 'auto' : 'observe';
+        openCloudDialog({
+          title: wantAuto ? '切换为自动派发（auto）' : '切回观察模式（observe）',
+          desc: wantAuto
+            ? '切换后，白名单成员创建的可执行任务将直接生成工单并允许执行器领取。'
+            : '切回后，新任务只记录路由判定，不再自动派发给执行器。',
+          showRelease: wantAuto,
+          showReason: false,
+          okLabel: wantAuto ? '确认切换 auto' : '确认切回 observe',
+          action: { type: 'dispatchMode', targetMode, prevChecked: !wantAuto }
+        });
+      });
+    }
+
+    document.querySelectorAll('[data-alert-ack]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const alertId = btn.dataset.alertAck;
+        if (!alertId) return;
+        btn.disabled = true;
+        const r = await window.api.cloudAlertAck({ alertId });
+        const msg = r && r.ok ? `已确认告警 ${alertId}` : ((r && r.error) || '确认告警失败');
+        toast(msg);
+        announceCloud(msg);
+        await refreshCloudStatus(true);
+      });
+    });
+
+    document.querySelectorAll('[data-approve-task]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const taskId = btn.dataset.approveTask;
+        if (!taskId) return;
+        btn.disabled = true;
+        const r = await window.api.cloudTaskApprove({ taskId });
+        const msg = r && r.ok ? `已批准任务 ${taskId} 派发` : ((r && r.error) || '批准任务失败');
+        toast(msg);
+        announceCloud(msg);
+        await refreshCloudStatus(true);
+      });
+    });
+
+    document.querySelectorAll('[data-reject-task]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const taskId = btn.dataset.rejectTask;
+        if (!taskId) return;
+        openCloudDialog({
+          title: `拒绝任务 ${taskId}`,
+          desc: '拒绝后将取消该云端任务，不会派发给执行器。',
+          showRelease: false,
+          showReason: true,
+          okLabel: '确认拒绝',
+          action: { type: 'rejectTask', taskId }
+        });
+      });
+    });
   } else {
     stopCloudAutoRefresh();
   }
