@@ -409,11 +409,14 @@ dialog.screen-lightbox::backdrop{background:rgba(0,0,0,.62);overflow:hidden;over
   transition:transform .22s ease,opacity .22s ease;
 }
 .mascot-figure-btn:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
-.naiwa-mascot[data-size="sm"] .mascot-svg{width:72px;height:72px}
-.naiwa-mascot[data-size="md"] .mascot-svg{width:96px;height:96px}
-.naiwa-mascot[data-size="lg"] .mascot-svg{width:120px;height:120px}
-.mascot-svg{
+.naiwa-mascot[data-size="sm"] .mascot-img{width:72px;height:72px}
+.naiwa-mascot[data-size="md"] .mascot-img{width:96px;height:96px}
+.naiwa-mascot[data-size="lg"] .mascot-img{width:120px;height:120px}
+.mascot-img{
   display:block;
+  object-fit:contain;
+  user-select:none;
+  pointer-events:none;
   filter:drop-shadow(0 6px 14px rgba(0,0,0,.16));
   transform-origin:50% 80%;
 }
@@ -457,47 +460,25 @@ dialog.screen-lightbox::backdrop{background:rgba(0,0,0,.62);overflow:hidden;over
   padding:1px 5px;
   opacity:.9;
 }
-.naiwa-mascot.mascot-state-nap .mascot-svg{
+.naiwa-mascot.mascot-state-nap .mascot-img{
   transform:translateY(4px) rotate(-6deg);
   opacity:.86;
 }
 @media (prefers-reduced-motion: no-preference){
-  .naiwa-mascot:not(.mascot-state-nap) .mascot-svg{
-    animation:mascotBreath 6s ease-in-out infinite;
-  }
-  .naiwa-mascot.mascot-turning .mascot-svg{
+  .naiwa-mascot.mascot-turning .mascot-img{
     animation:mascotTurn 420ms ease-in-out 1;
   }
-  .naiwa-mascot.mascot-act-glance .mascot-svg{
-    animation:mascotGlance 650ms ease-out 1;
-  }
-  .naiwa-mascot.mascot-act-celebrate .mascot-svg{
+  .naiwa-mascot.mascot-act-celebrate .mascot-img{
     animation:mascotCelebrate 850ms ease-out 1;
   }
-  .naiwa-mascot.mascot-act-alert .mascot-svg{
+  .naiwa-mascot.mascot-act-alert .mascot-img{
     animation:mascotAlert 750ms ease-out 1;
   }
-  .naiwa-mascot.mascot-act-alert .mascot-megaphone{
-    transform-origin:92px 68px;
-    animation:mascotShake 550ms ease-in-out 1;
-  }
-  .naiwa-mascot:not(.mascot-state-nap) .mascot-eyes{
-    transform-origin:60px 39px;
-    animation:mascotBlink 7s ease-in-out infinite;
-  }
-}
-@keyframes mascotBreath{
-  0%,100%{transform:scaleY(1)}
-  50%{transform:scaleY(1.018)}
 }
 @keyframes mascotTurn{
   0%{transform:scaleX(1)}
   50%{transform:scaleX(.08);opacity:.72}
   100%{transform:scaleX(1);opacity:1}
-}
-@keyframes mascotGlance{
-  0%,100%{transform:translateY(0) rotate(0)}
-  35%{transform:translateY(-4px) rotate(-3deg)}
 }
 @keyframes mascotCelebrate{
   0%,100%{transform:translateY(0) scale(1)}
@@ -507,15 +488,5 @@ dialog.screen-lightbox::backdrop{background:rgba(0,0,0,.62);overflow:hidden;over
   0%,100%{transform:rotate(0)}
   25%{transform:rotate(4deg) translateY(-3px)}
   60%{transform:rotate(-2deg) translateY(-2px)}
-}
-@keyframes mascotShake{
-  0%,100%{transform:rotate(0)}
-  25%{transform:rotate(-12deg)}
-  55%{transform:rotate(10deg)}
-  80%{transform:rotate(-6deg)}
-}
-@keyframes mascotBlink{
-  0%,95%,100%{transform:scaleY(1)}
-  97%{transform:scaleY(.12)}
 }
 body.folded .naiwa-mascot{display:none}

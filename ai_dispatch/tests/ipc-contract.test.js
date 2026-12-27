@@ -205,6 +205,18 @@ async function main() {
     }
     ok('build.files 覆盖 index.html 引用的全部 src/ 资源', htmlMissing.length === 0, htmlMissing);
 
+    const mascotOutfits = ['home', 'cloud', 'screen', 'alerts', 'settings', 'celebrate', 'night'];
+    const mascotInvalid = [];
+    for (const outfit of mascotOutfits) {
+      const p = path.join(appRoot, 'assets', 'naiwa', 'mascot', outfit + '.png');
+      if (!fs.existsSync(p)) { mascotInvalid.push(outfit + ':missing'); continue; }
+      const head = fs.readFileSync(p).subarray(0, 8);
+      const isPng = head.length === 8 && head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4E && head[3] === 0x47;
+      if (!isPng) mascotInvalid.push(outfit + ':not-png');
+    }
+    ok('build.files 纳入 assets/naiwa/mascot/*.png 且 7 套服装均为有效 PNG',
+      buildFiles.has('assets/naiwa/mascot/*.png') && mascotInvalid.length === 0, mascotInvalid);
+
     console.log('\n--- 7. 安全纵深防御静态与运行时断言 ---');
     const mainSrc = fs.readFileSync(path.join(appRoot, 'src/main.js'), 'utf8');
     ok('main.js 显式开启 sandbox/webSecurity 并禁用 webviewTag',

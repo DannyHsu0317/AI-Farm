@@ -120,6 +120,7 @@
       "assets/naiwa/*.png",
       "assets/naiwa/members/*.png",
       "assets/naiwa/status/*.png",
+      "assets/naiwa/mascot/*.png",
       "src/monitor/config.js",
       "src/monitor/ws.js",
       "src/monitor/store.js",

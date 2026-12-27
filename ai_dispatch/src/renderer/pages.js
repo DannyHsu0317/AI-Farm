@@ -420,7 +420,7 @@ function renderSettings() {
   </div>
 
   <div class="card" id="mascotSettingsCard"><div class="sec-title"><img src="${A}dashboard.png" alt=""><h2>奶蛙吉祥物设置</h2></div>
-    <div class="hint" style="margin-bottom:8px">右下角常驻原创分层 SVG 小伙伴：平时安静，触发才动；关闭后彻底移除节点与计时器，零资源占用。</div>
+    <div class="hint" style="margin-bottom:8px">右下角常驻 3D 透明底奶蛙小伙伴（7 套服装）：平时静止，切换换装，告警/完成才动；关闭后彻底移除节点、计时器与缓存，零资源占用。</div>
     <div class="row wrap" style="align-items:center;gap:16px">
       <label class="cloud-switch-label" for="mascotEnabled">
         <input id="mascotEnabled" type="checkbox" ${(!window.NaiwaMascot || window.NaiwaMascot.getPrefs().enabled) ? 'checked' : ''}>

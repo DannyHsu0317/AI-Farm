@@ -367,8 +367,15 @@ docs/18 存在一处与实际配置不符的描述）。
   - `node ios/tools/check_swift.js` **30 个 Swift 文件 / 132 个类型 / 0 错误 / 0 警告**；
   - 桌面渲染层 + `DESIGN.md` 较 `origin/main` 净增 `+61,066 B`（`+59.63 KB`），新增 iOS Swift 文件 `11,983 B`（`11.70 KB`）；隐私扫描 0 命中。
 
-## v1.12.0 版本发布（2026-12-27，`chore/release-1.12.0`，基于 `14a44ad`）
+## v1.12.0 版本发布（2026-12-27，`chore/release-1.12.0`，`8f2cf31` 合并）
 
 - 同步版本号 `1.11.0` → `1.12.0`（`ai_dispatch/package.json`、`package-lock.json`、`README.md`、`CHANGELOG.md`、`HANDOVER.md`、`DEVELOPMENT_LOG.md`），涵盖已合并的 PR #29–#30。
 - 打包产物不入仓库；本地先备份 `%APPDATA%\AI 调度台` 与 `%APPDATA%\AI 调度台-开发`（核对文件数一致）后静默覆盖安装并核验启动、新 UI 5 入口、奶蛙 7 套服装与圆肚子锚点、浅色/深色主题切换、成员/项目/任务数据条数一致。
 - 测试基线：单元 14 套 **801** 通过 / 0 失败；CDP regression **125** / responsive **17**；`check_swift.js` **30 个 Swift 文件 / 132 个类型 / 0 错误 / 0 警告**。
+
+## feat/mascot-redo（2026-12-27，基于 `8f2cf31`，待 PR 复核，未合并）
+
+- **7 套 3D 透明底 PNG 素材**：`ai_dispatch/assets/naiwa/mascot/{home,cloud,screen,alerts,settings,celebrate,night}.png`（512×512 RGBA，合计 `1,256,050 B` / `1.20 MB`），按基准形象（黄色梨形、奶白大肚子不遮挡、绿圆眼、小嘴、短手短脚、3D 质感）生成并清理 `cloud.png` / `settings.png` 底部脚间浅影残留。
+- **渲染替换与静止待机**：`src/renderer/mascot.js` 与 `styles.css` 以 `<img class="mascot-img">` 替换原 SVG 分层绘制；移除 `mascotBreath` / `mascotBlink` / `mascotGlance` / `mascotShake` 常驻或多余动画，平时完全静止，仅在换装（420ms）、告警（750ms）、完成（850ms，西装定格 2s）时播放单次合成层动画；保留 10 分钟打盹态、灵动岛胶囊与关闭零 DOM/定时器/监听/缓存。
+- **打包与测试**：`package.json` `build.files` 加入 `"assets/naiwa/mascot/*.png"`；`tests/ipc-contract.test.js` 新增白名单与 PNG 魔数校验（`71→72`）；`tests/regression.test.js` §32 更新为校验 `.mascot-img`、平时静止与 7 套换装加载。
+- **验证**：`npm test` 14 套 **802** 通过 / 0 失败；CDP regression **125** 通过 / 0 失败；CDP responsive **17** 通过 / 0 失败；`check_swift.js` **30 个 Swift 文件 / 132 个类型 / 0 错误 / 0 警告**。

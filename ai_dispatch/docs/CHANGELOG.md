@@ -7,6 +7,17 @@
 
 ---
 
+## [Unreleased · feat/mascot-redo] · 2026-12-27
+
+**主题：桌面吉祥物重做为 7 套 3D 透明底 PNG，平时完全静止、切换换装、告警/完成才动**
+
+- **资源**：新增 `ai_dispatch/assets/naiwa/mascot/{home,cloud,screen,alerts,settings,celebrate,night}.png`（512×512 RGBA 透明底，合计 `1,256,050 B` / `1.20 MB`），严格按基准三视图/正面造型（黄色梨形、奶白大肚子不遮挡、绿圆眼、小嘴、短手短脚、3D 质感）生成并清理 `cloud.png` / `settings.png` 底部脚间残留浅影。
+- **渲染与动效**：`src/renderer/mascot.js` 与 `styles.css` 以 `<img class="mascot-img">` 替换原内联 SVG 分层绘图；移除常驻呼吸（`mascotBreath`）、眨眼（`mascotBlink`）与空闲晃动动画，平时完全静止，仅在页面/主题换装（`mascotTurn` 420ms）、告警触发（`mascotAlert` 750ms）与任务完成（`mascotCelebrate` 850ms，西装定格 2s）时播放单次合成层动画；保留 10 分钟打盹态、灵动岛状态胶囊与关闭零 DOM/定时器/监听/预加载缓存。
+- **打包与测试**：`package.json` 的 `build.files` 新增 `"assets/naiwa/mascot/*.png"`；`tests/ipc-contract.test.js` 新增 1 项校验白名单与 7 套 PNG 魔数（`71→72`）；`tests/regression.test.js` §32 同步验证 `.mascot-img`、平时 `animationName === 'none'`、7 套换装加载及告警/完成/关闭行为。
+- **验证**：`npm test` 14 套 **802** 通过 / 0 失败；CDP `regression.test.js` **125** 通过 / 0 失败；CDP `responsive.test.js` **17** 通过 / 0 失败；`check_swift.js` **30 个 Swift 文件 / 132 个类型 / 0 错误 / 0 警告**。
+
+---
+
 ## v1.12.0 · 2026-12-27（`chore/release-1.12.0`，基于 `main` @ `14a44ad`）
 
 **主题：桌面端 1.12.0 版本发布（同步 PR #29–#30）**

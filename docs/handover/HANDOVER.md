@@ -18,7 +18,7 @@
 
 - 发行目录：`AI-Farm`（独立于原始开发目录，原始项目与原始 Git 历史完整保留未改动）
 - 已合并：PR #1–#16、#18–#25、#27–#30 全部合并（含 PR #19 任务流转层与可选 GUI 后端、PR #20 MCP 桥与 OAuth 2.1 及隐私示例清理、PR #21 桌面端告警与审批 UI、PR #22 `agent-desktop` Windows 评估文档、PR #23 `agent-desktop 1.4.1` 适配修复、PR #24 iOS 云端遥控台 v1、PR #25 `v1.11.0` 版本发布、PR #27 画面监测规格文档、PR #28 画面监测服务端/执行器/桌面端 UI、PR #29 iOS 画面监测与本地轮询通知占位、PR #30 桌面端 UI 改版、奶蛙吉祥物系统与 iOS 灵动岛）；PR #17 已 revert；`v1.9.0` 标签仍为 `3a15c8c` 未动，`v1.11.0` / `v1.12.0` 标签待确认。
-- 当前分支状态：`chore/release-1.12.0`（基于 `origin/main` @ `14a44ad`，版本号 `1.12.0`，待 PR 复核合并）。实测基线：单元 14 套 **801** 通过 / 0 失败（`screen-monitor.test.js` 16、`ipc-contract.test.js` 71、`superagent-gui` 39、`mcp` 17）/ CDP regression **125** / responsive **17** / `check_swift.js` 30 个文件 / 132 个类型 **0 错误 0 警告**。
+- 当前分支状态：`feat/mascot-redo`（基于 `origin/main` @ `8f2cf31`，待 PR 复核合并；7 套 3D 透明底 PNG 奶蛙替换原 SVG，平时完全静止，切换换装、告警/完成才动）。实测基线：单元 14 套 **802** 通过 / 0 失败（`ipc-contract.test.js` 72、`screen-monitor.test.js` 16、`superagent-gui` 39、`mcp` 17）/ CDP regression **125** / responsive **17** / `check_swift.js` 30 个文件 / 132 个类型 **0 错误 0 警告**。
 
 > **⚠️ 升级必读（已有云端部署）**：合入并升级前，已有部署**必须先**在 env 文件（如 `/etc/ai-farm/ai-farm.env`）中设置 `AI_FARM_DISPATCH_MODE=auto` 并配置 `AI_FARM_AUTO_DISPATCH_ALLOWLIST`（允许自动派发的创建者 `memberId` 白名单）；否则升级后默认进入 `observe` 模式，任务只记录路由判定而不派发，会导致**队列停摆**。**新部署默认保持 `observe` 不变**。
 - 远程：`https://github.com/DannyHsu0317/AI-Farm.git`（公开仓库；协作走分支 + PR 复核合并，不直推 main）
