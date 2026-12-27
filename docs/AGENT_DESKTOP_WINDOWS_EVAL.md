@@ -37,4 +37,4 @@
 ## 4. 结论
 
 - **Windows 只读可用性**：**可用**（原生 x64 二进制免运行库、无 SmartScreen 拦截、UIA 权限默认 `granted`、只读 `snapshot` 实测 ~1.7s）。
-- **暂未接入交互点击**：保持第一版边界——探针与审批后单步策略不变，上述 3 项 CLI/Schema 适配留待复核拍板后单开分支完成。
+- **暂未接入交互点击**：保持第一版边界——探针与审批后单步策略不变，上述 3 项 CLI/Schema 适配已在分支 `feat/gui-adapter-fix` 完成修复（兼容 1.4.1 嵌套结构与旧版扁平结构，移除 `--json`，Windows `.cmd` shim 自动解析同级原生 `.exe` 并继续保持 `shell: false`）。

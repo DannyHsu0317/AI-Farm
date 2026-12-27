@@ -53,34 +53,71 @@ function normalizeGuiMode(raw) {
     : GUI_MODES.OBSERVE;
 }
 
-function isExecutableFile(filePath) {
+function isExecutableFile(filePath, statFn) {
   if (!filePath) return false;
   try {
-    const st = fs.statSync(filePath);
-    return st.isFile();
+    const st = (statFn || fs.statSync)(filePath);
+    return !!(st && st.isFile());
   } catch (e) {
     return false;
   }
 }
 
-/** 在显式路径或 PATH 中查找 agent-desktop 可执行文件（不使用 shell） */
-function findAgentDesktopBinary(explicitBin) {
-  const explicit = String(explicitBin || process.env.AI_FARM_AGENT_DESKTOP_BIN || '').trim();
-  if (explicit) {
-    return isExecutableFile(explicit) ? path.resolve(explicit) : '';
+/**
+ * Windows 下把 npm 生成的 agent-desktop.cmd/.bat/.ps1 shim 解析为同目录 node_modules 里的原生 .exe，
+ * 以便始终保持 spawn(..., { shell: false })。
+ */
+function resolveWindowsNativeBin(candidatePath, opts) {
+  const o = opts || {};
+  const platform = o.platform || process.platform;
+  const raw = String(candidatePath || '').trim();
+  if (!raw || platform !== 'win32') return raw;
+  const lower = raw.toLowerCase();
+  if (!lower.endsWith('.cmd') && !lower.endsWith('.bat') && !lower.endsWith('.ps1')) {
+    return raw;
   }
-  const pathEnv = process.env.PATH || process.env.Path || '';
+  const arch = String(o.arch || process.arch).toLowerCase();
+  const primary = arch === 'arm64' ? 'agent-desktop-win32-arm64.exe' : 'agent-desktop-win32-x64.exe';
+  const fallback = arch === 'arm64' ? 'agent-desktop-win32-x64.exe' : 'agent-desktop-win32-arm64.exe';
+  const dir = path.dirname(raw);
+  const candidates = [
+    path.join(dir, 'node_modules', 'agent-desktop', 'bin', primary),
+    path.join(dir, 'node_modules', 'agent-desktop', 'bin', fallback),
+    path.join(dir, primary),
+    path.join(dir, fallback)
+  ];
+  for (const exe of candidates) {
+    if (isExecutableFile(exe, o.statSync)) return path.resolve(exe);
+  }
+  return raw;
+}
+
+/** 在显式路径或 PATH 中查找 agent-desktop 可执行文件（不使用 shell） */
+function findAgentDesktopBinary(explicitBin, opts) {
+  const o = opts || {};
+  const env = o.env || process.env;
+  const platform = o.platform || process.platform;
+  const statFn = o.statSync;
+  const explicit = String(explicitBin !== undefined ? explicitBin : (env.AI_FARM_AGENT_DESKTOP_BIN || '')).trim();
+  if (explicit) {
+    if (!isExecutableFile(explicit, statFn)) return '';
+    return resolveWindowsNativeBin(path.resolve(explicit), { platform, arch: o.arch, statSync: statFn });
+  }
+  const pathEnv = env.PATH || env.Path || '';
   if (!pathEnv) return '';
-  const isWin = process.platform === 'win32';
+  const isWin = platform === 'win32';
+  const sep = isWin ? ';' : ':';
   const candidates = isWin
-    ? ['agent-desktop.exe', 'agent-desktop.cmd', 'agent-desktop.bat', 'agent-desktop']
+    ? ['agent-desktop.exe', 'agent-desktop.cmd', 'agent-desktop.bat', 'agent-desktop.ps1', 'agent-desktop']
     : ['agent-desktop'];
-  for (const rawDir of pathEnv.split(path.delimiter)) {
+  for (const rawDir of pathEnv.split(sep)) {
     const dir = rawDir.trim().replace(/^"|"$/g, '');
     if (!dir) continue;
     for (const name of candidates) {
       const full = path.join(dir, name);
-      if (isExecutableFile(full)) return full;
+      if (isExecutableFile(full, statFn)) {
+        return resolveWindowsNativeBin(full, { platform, arch: o.arch, statSync: statFn });
+      }
     }
   }
   return '';
@@ -270,18 +307,161 @@ function parseJsonSafe(raw) {
   try { return JSON.parse(String(raw || '')); } catch (e) { return null; }
 }
 
+function extractErrorInfo(parsed, fallbackMsg) {
+  const errObj = parsed && parsed.error && typeof parsed.error === 'object' ? parsed.error : null;
+  const code = errObj && errObj.code
+    ? String(errObj.code).trim()
+    : (parsed && parsed.errorCode ? String(parsed.errorCode).trim() : '');
+  const message = errObj && errObj.message
+    ? String(errObj.message).trim()
+    : (parsed && typeof parsed.error === 'string' ? parsed.error.trim() : String(fallbackMsg || '').trim());
+  return { code, message: message.slice(0, 200) };
+}
+
 function isStaleRefError(resOrErr) {
   if (!resOrErr) return false;
-  const code = String(resOrErr.errorCode || resOrErr.code || '').trim().toUpperCase();
+  const info = extractErrorInfo(resOrErr, '');
+  const code = String(resOrErr.errorCode || resOrErr.code || info.code || '').trim().toUpperCase();
   if (STALE_REF_CODES.includes(code)) return true;
-  const msg = String(resOrErr.error || resOrErr.message || resOrErr.stderr || '');
+  const msg = String(info.message || resOrErr.message || resOrErr.stderr || '');
   return STALE_REF_RE.test(msg);
+}
+
+/**
+ * 解析 agent-desktop permissions 响应（兼容 1.4.1 嵌套结构与旧版扁平结构）。
+ *   - 1.4.1：{ ok: true, data: { accessibility: { state }, automation: { state }, screen_recording: { state } } }
+ *   - 旧版：{ status: 'granted'|'denied'|'unknown', detail?: '' }
+ */
+function parsePermissionsResponse(parsed) {
+  const p = parseJsonSafe(parsed);
+  if (!p || typeof p !== 'object') {
+    return { status: 'unknown', detail: '' };
+  }
+  const nested = (p.data && typeof p.data === 'object' && p.data.accessibility && typeof p.data.accessibility === 'object')
+    ? p.data
+    : (p.accessibility && typeof p.accessibility === 'object' ? p : null);
+  if (nested) {
+    const a11y = String((nested.accessibility && nested.accessibility.state) || 'unknown').trim().toLowerCase();
+    const parts = [`accessibility=${a11y}`];
+    if (nested.automation && nested.automation.state) {
+      parts.push(`automation=${String(nested.automation.state).trim().toLowerCase()}`);
+    }
+    if (nested.screen_recording && nested.screen_recording.state) {
+      parts.push(`screen_recording=${String(nested.screen_recording.state).trim().toLowerCase()}`);
+    }
+    return { status: a11y || 'unknown', detail: parts.join(', ').slice(0, 200) };
+  }
+  if (p.permissions && typeof p.permissions === 'object' && p.permissions.status) {
+    return {
+      status: String(p.permissions.status).trim().toLowerCase(),
+      detail: String(p.permissions.detail || '').slice(0, 200)
+    };
+  }
+  if (p.status) {
+    return {
+      status: String(p.status).trim().toLowerCase(),
+      detail: String(p.detail || '').slice(0, 200)
+    };
+  }
+  return { status: 'unknown', detail: '' };
+}
+
+/** 仅在内存中 DFS 展开 snapshot tree 节点（防环与节点数上限），不对外输出全文 */
+function flattenSnapshotTree(tree, maxNodes) {
+  const cap = Math.max(1, Number(maxNodes) || 50000);
+  const out = [];
+  if (!tree) return out;
+  const visited = new WeakSet();
+  const stack = Array.isArray(tree) ? tree.slice().reverse() : [tree];
+  while (stack.length > 0 && out.length < cap) {
+    const node = stack.pop();
+    if (!node || typeof node !== 'object') continue;
+    if (visited.has(node)) continue;
+    visited.add(node);
+    out.push({
+      ref: node.ref !== undefined ? node.ref : (node.ref_id !== undefined ? node.ref_id : ''),
+      role: node.role !== undefined ? node.role : '',
+      name: node.name !== undefined ? node.name : (node.label !== undefined ? node.label : ''),
+      id: node.id !== undefined ? node.id : (node.identifier !== undefined ? node.identifier : '')
+    });
+    const children = Array.isArray(node.children) ? node.children : null;
+    if (children) {
+      for (let i = children.length - 1; i >= 0; i--) {
+        if (children[i] && typeof children[i] === 'object') stack.push(children[i]);
+      }
+    }
+  }
+  return out;
+}
+
+/** 归一化 1.4.1 嵌套 snapshot 与旧版扁平 snapshot */
+function normalizeSnapshot(rawSnapshot) {
+  const raw = rawSnapshot && typeof rawSnapshot === 'object' ? rawSnapshot : {};
+  const data = (raw.data && typeof raw.data === 'object' &&
+    ('snapshot_id' in raw.data || 'ref_count' in raw.data || 'tree' in raw.data || 'elements' in raw.data))
+    ? raw.data
+    : raw;
+
+  const isTreeShape = data.tree !== undefined && data.tree !== null;
+  const flatElements = Array.isArray(data.elements)
+    ? data.elements
+    : (isTreeShape ? flattenSnapshotTree(data.tree) : []);
+  const refElements = flatElements.filter(el => el && typeof el === 'object' && el.ref);
+  const refCountRaw = data.ref_count !== undefined ? data.ref_count : data.elementCount;
+  const elementCount = Number.isFinite(Number(refCountRaw))
+    ? Number(refCountRaw)
+    : (isTreeShape ? refElements.length : flatElements.length);
+
+  return {
+    snapshotId: String(data.snapshot_id || data.snapshotId || data.id || '').slice(0, 64),
+    elements: flatElements,
+    elementCount,
+    complete: typeof data.complete === 'boolean' ? data.complete : undefined,
+    capturedAt: Number.isFinite(Number(data.capturedAt))
+      ? Number(data.capturedAt)
+      : (Number.isFinite(Number(raw.capturedAt)) ? Number(raw.capturedAt) : Date.now())
+  };
+}
+
+/** 按 agent-desktop 1.4.1 CLI 规范构建参数（默认输出 JSON，不传 --json） */
+function buildCliActionArgs(op, params) {
+  if (op === 'snapshot') return ['snapshot'];
+  const p = params && typeof params === 'object' ? params : {};
+  const act = String(p.action || op || '').trim().toLowerCase();
+  const ref = String(p.ref || '').trim();
+  const hasVal = p.value !== undefined && p.value !== null;
+  switch (act) {
+    case 'click':
+      return ['click', ref];
+    case 'double_click':
+    case 'double-click':
+      return ['double-click', ref];
+    case 'right_click':
+    case 'right-click':
+      return ['right-click', ref];
+    case 'focus':
+      return ['focus', ref];
+    case 'scroll':
+      return hasVal ? ['scroll', ref, String(p.value)] : ['scroll', ref];
+    case 'type':
+    case 'fill':
+      return ['type', ref, hasVal ? String(p.value) : ''];
+    case 'press':
+    case 'key':
+      return hasVal ? ['press', ref, String(p.value)] : ['press', ref];
+    case 'select':
+      return ['select', ref, hasVal ? String(p.value) : ''];
+    case 'drag':
+      return ['drag', ref, hasVal ? String(p.value) : ''];
+    default:
+      return [act.replace(/_/g, '-'), ref];
+  }
 }
 
 /** 从快照元素中解析目标 ref（不泄漏文本内容到外部结果） */
 function resolveElementRef(snapshot, guiAction) {
-  const snap = snapshot && typeof snapshot === 'object' ? snapshot : {};
-  const elements = Array.isArray(snap.elements) ? snap.elements : [];
+  const snap = normalizeSnapshot(snapshot);
+  const elements = snap.elements;
   const matcher = guiAction && guiAction.target && typeof guiAction.target === 'object'
     ? guiAction.target
     : null;
@@ -310,19 +490,22 @@ function resolveElementRef(snapshot, guiAction) {
 }
 
 /**
- * 脱敏快照摘要：严格剥离元素文本、窗口标题、输入框值与原始元素树。
+ * 脱敏快照摘要：严格剥离元素文本、窗口标题、应用名、输入框值与原始元素树。
  */
 function summarizeSnapshot(rawSnapshot, guiAction) {
-  const snap = rawSnapshot && typeof rawSnapshot === 'object' ? rawSnapshot : {};
-  const elements = Array.isArray(snap.elements) ? snap.elements : [];
+  const snap = normalizeSnapshot(rawSnapshot);
   const targetRef = guiAction ? resolveElementRef(snap, guiAction) : '';
-  return {
-    snapshotId: String(snap.snapshotId || snap.id || '').slice(0, 64),
-    elementCount: Number.isFinite(Number(snap.elementCount)) ? Number(snap.elementCount) : elements.length,
+  const summary = {
+    snapshotId: snap.snapshotId,
+    elementCount: snap.elementCount,
     hasTargetMatch: Boolean(targetRef),
     targetRefFound: Boolean(targetRef),
-    capturedAt: Number.isFinite(Number(snap.capturedAt)) ? Number(snap.capturedAt) : Date.now()
+    capturedAt: snap.capturedAt
   };
+  if (typeof snap.complete === 'boolean') {
+    summary.complete = snap.complete;
+  }
+  return summary;
 }
 
 /**
@@ -440,7 +623,8 @@ async function probeAgentDesktop(options) {
       if (!raw || raw.installed === false) {
         return defaultNotInstalledResult(raw && raw.error);
       }
-      const permStatus = String((raw.permissions && raw.permissions.status) || 'unknown').toLowerCase();
+      const parsedPerms = parsePermissionsResponse(raw);
+      const permStatus = parsedPerms.status || 'unknown';
       if (permStatus === 'denied') {
         return {
           ok: false,
@@ -449,7 +633,7 @@ async function probeAgentDesktop(options) {
           version: raw.version ? String(raw.version) : null,
           permissions: {
             status: 'denied',
-            detail: String((raw.permissions && raw.permissions.detail) || '系统辅助功能权限未授权')
+            detail: parsedPerms.detail || '系统辅助功能权限未授权'
           },
           errorCode: 'GUI_PERMISSION_DENIED',
           error: 'agent-desktop 已安装，但系统辅助功能/桌面控制权限未授权'
@@ -462,7 +646,7 @@ async function probeAgentDesktop(options) {
         version: raw.version ? String(raw.version) : 'unknown',
         permissions: {
           status: permStatus || 'unknown',
-          detail: String((raw.permissions && raw.permissions.detail) || '')
+          detail: parsedPerms.detail || ''
         },
         errorCode: '',
         error: ''
@@ -488,14 +672,15 @@ async function probeAgentDesktop(options) {
     if (transport === 'mcp-stdio') {
       const res = await runMcpStdioCall(binPath, 'permissions', {}, { timeoutMs: o.timeoutMs, signal: o.signal });
       const parsed = parseJsonSafe(res);
-      const permStatus = String((parsed && parsed.status) || 'unknown').toLowerCase();
-      if (permStatus === 'denied') {
+      const permissions = parsePermissionsResponse(parsed);
+      const version = (parsed && parsed.version) || (parsed && parsed.data && parsed.data.version) || 'unknown';
+      if (permissions.status === 'denied') {
         return {
           ok: false,
           installed: true,
           transport,
-          version: (parsed && parsed.version) || 'unknown',
-          permissions: { status: 'denied', detail: String((parsed && parsed.detail) || '未授权') },
+          version: String(version),
+          permissions,
           errorCode: 'GUI_PERMISSION_DENIED',
           error: 'agent-desktop 已安装，但系统权限未授权'
         };
@@ -504,8 +689,8 @@ async function probeAgentDesktop(options) {
         ok: true,
         installed: true,
         transport,
-        version: (parsed && parsed.version) || 'unknown',
-        permissions: { status: permStatus, detail: String((parsed && parsed.detail) || '') },
+        version: String(version),
+        permissions,
         errorCode: '',
         error: ''
       };
@@ -526,10 +711,11 @@ async function probeAgentDesktop(options) {
     const version = String(verRes.stdout || '').trim().split(/\r?\n/)[0].slice(0, 64) || 'unknown';
     let permissions = { status: 'unknown', detail: '' };
     try {
-      const pRes = await runCliCommand(binPath, ['permissions', '--json'], { timeoutMs: o.timeoutMs, signal: o.signal });
+      const pRes = await runCliCommand(binPath, ['permissions'], { timeoutMs: o.timeoutMs, signal: o.signal });
       const parsed = parseJsonSafe(pRes.stdout);
-      if (parsed && parsed.status) {
-        permissions = { status: String(parsed.status).toLowerCase(), detail: String(parsed.detail || '').slice(0, 200) };
+      const parsedPerms = parsePermissionsResponse(parsed);
+      if (parsedPerms.status !== 'unknown' || parsedPerms.detail) {
+        permissions = parsedPerms;
       } else if (pRes.code !== 0) {
         permissions = { status: 'unknown', detail: '无法读取权限状态' };
       }
@@ -578,17 +764,13 @@ async function invokeBackend(op, params, options) {
     const res = await runMcpStdioCall(binPath, op, params, { timeoutMs: o.timeoutMs, signal: o.signal });
     return parseJsonSafe(res) || res;
   }
-  const args = op === 'snapshot'
-    ? ['snapshot', '--json']
-    : ['action', String(params.action || op), '--ref', String(params.ref || ''), '--json'];
-  if (op !== 'snapshot' && params.value !== undefined) {
-    args.push('--value', String(params.value));
-  }
+  const args = buildCliActionArgs(op, params);
   const r = await runCliCommand(binPath, args, { timeoutMs: o.timeoutMs, signal: o.signal });
   const parsed = parseJsonSafe(r.stdout);
-  if (r.code !== 0) {
-    const err = new Error((parsed && parsed.error) || String(r.stderr || '').trim().slice(0, 200) || `GUI 操作失败（code=${r.code}）`);
-    err.code = (parsed && parsed.errorCode) || (STALE_REF_RE.test(err.message) ? 'STALE_REF' : 'GUI_ACTION_FAILED');
+  if (r.code !== 0 || (parsed && parsed.ok === false)) {
+    const info = extractErrorInfo(parsed, String(r.stderr || '').trim() || `GUI 操作失败（code=${r.code}）`);
+    const err = new Error(info.message || `GUI 操作失败（code=${r.code}）`);
+    err.code = info.code || (STALE_REF_RE.test(err.message) ? 'STALE_REF' : 'GUI_ACTION_FAILED');
     throw err;
   }
   return parsed || { ok: true };
@@ -687,8 +869,9 @@ async function executeGuiTask(task, options) {
         if (isStaleRefError(actRes)) {
           staleHit = true;
         } else {
-          actionErrCode = String(actRes.errorCode || 'GUI_ACTION_FAILED');
-          actionErrMsg = String(actRes.error || 'GUI 操作失败').slice(0, 200);
+          const info = extractErrorInfo(actRes, 'GUI 操作失败');
+          actionErrCode = info.code || 'GUI_ACTION_FAILED';
+          actionErrMsg = info.message || 'GUI 操作失败';
         }
       } else {
         actionOk = true;
@@ -836,7 +1019,11 @@ module.exports = {
   INTERACTIVE_ACTIONS,
   STALE_REF_CODES,
   normalizeGuiMode,
+  resolveWindowsNativeBin,
   findAgentDesktopBinary,
+  parsePermissionsResponse,
+  normalizeSnapshot,
+  buildCliActionArgs,
   runCliCommand,
   runMcpStdioCall,
   probeAgentDesktop,
