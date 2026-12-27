@@ -7,6 +7,19 @@
 
 ---
 
+## [Unreleased · feat/screen-monitor] · 2026-12-27（基于 `main` @ `d3901ba`，待 PR 复核）
+
+**主题：云端画面监测、卡死与等待确认告警、Windows 执行器可选截图与桌面端监测 UI**
+
+- `src/server/watchdog.js`：新增 `SCREEN_STALLED`（`screen_stalled`）与 `SCREEN_WAITING_CONFIRM`（`screen_waiting_confirm`）两类 Watchdog 告警类型。
+- `src/server/screen-monitor.js`：纯 Node 实现截图存储与检测（仅接受 ≤500KB 合法 JPEG，按 `executorId` mode `0600` 原子写，保留最近 20 张自动清理）；卡死检测（连续 3 次哈希相同 + `running` 超 10 分钟，10 分钟去重）；弹窗/等待人工确认检测（可配置词表 + 本地 `tesseract` CLI / Windows WinRT `OcrEngine`，无可用引擎诚实降级为 `degraded_hash_only`，10 分钟去重）；截图与 OCR 原文不写日志、不落盘、不进任务结果。
+- `src/server/{server,index}.js`：新增 `readBinaryBody` 与 `POST /api/screenshots`（仅 `executor`）、`GET /api/screenshots`、`GET /api/screenshots/:executorId/latest`、`GET /api/screenshots/:executorId/:id`（仅 `member`/`admin`，工作区隔离、`executor` 互不可见），`/healthz` 暴露 `screenMonitor` 状态。
+- `src/executor/{config,client,screen-capture,executor,index}.js`：新增默认关闭的 Windows 截图采集模块（PowerShell + `.NET System.Drawing` + Win32，`shell: false`，环境变量传参），截不到跳过、故障完全隔离不影响主任务循环，本机状态原子写入 `executor-screen-state.json`。
+- `src/core/cloud.js`、`src/ipc.js`、`src/preload.js`、`src/renderer/{pages,app,styles}.*`：新增 `cloud:screenshots`、`cloud:screenshotImage`、`cloud:localScreenState`（渲染层不接触令牌）；云端面板新增「画面监测」卡片（缩略图、更新时间、原生 `<dialog closedby="any">` 大图灯箱、刷新、最近 20 张历史时间轴）与告警中心图标/标签区分（`screen_stalled` / `screen_waiting_confirm`）。
+- `package.json` & `tests/`：`build.files` 纳入 2 个新模块；新增 `tests/screen-monitor.test.js` 并入 `npm test`（14 套），扩展 `ipc-contract.test.js` 与 `regression.test.js`。
+
+---
+
 ## [Unreleased · feat/mcp-bridge] · 2026-12-27（已 rebase 到 `main` @ `44e6c6c`，待 PR 复核）
 
 **主题：MCP Streamable HTTP 桥与 OAuth 2.1 最小授权集（PKCE S256）**

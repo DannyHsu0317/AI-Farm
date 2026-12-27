@@ -117,6 +117,63 @@ class QueueClient {
       reason: reason || 'executor_shutdown'
     });
   }
+
+  uploadScreenshot(jpegBuffer, meta) {
+    if (!Buffer.isBuffer(jpegBuffer) || jpegBuffer.length === 0) {
+      return Promise.reject(new QueueClientError('截图内容为空', 400));
+    }
+    if (jpegBuffer.length > 512000) {
+      return Promise.reject(new QueueClientError('截图超过 500KB 上限', 413));
+    }
+    const m = meta || {};
+    return new Promise((resolve, reject) => {
+      const u = new URL(this.serverUrl + '/api/screenshots');
+      const lib = u.protocol === 'https:' ? https : http;
+      const headers = {
+        Authorization: 'Bearer ' + this.token,
+        Accept: 'application/json',
+        'Content-Type': 'image/jpeg',
+        'Content-Length': jpegBuffer.length
+      };
+      if (m.taskId) headers['X-Task-Id'] = String(m.taskId).replace(/[\r\n\t]/g, ' ').slice(0, 64);
+      if (m.captureTarget) headers['X-Capture-Target'] = String(m.captureTarget).replace(/[\r\n\t]/g, ' ').slice(0, 80);
+      if (m.capturedAt) headers['X-Captured-At'] = String(Math.floor(Number(m.capturedAt)));
+
+      const req = lib.request({
+        hostname: u.hostname,
+        port: u.port || (u.protocol === 'https:' ? 443 : 80),
+        path: u.pathname + u.search,
+        method: 'POST',
+        headers,
+        timeout: this.timeoutMs
+      }, res => {
+        const chunks = [];
+        res.on('data', c => chunks.push(c));
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          let json = null;
+          try { json = JSON.parse(text); } catch (e) { /* keep null */ }
+          if (res.statusCode >= 200 && res.statusCode < 300) {
+            resolve(json || {});
+          } else {
+            const msg = (json && json.error) ? json.error : `HTTP ${res.statusCode}`;
+            reject(new QueueClientError(msg, res.statusCode, json));
+          }
+        });
+      });
+
+      req.on('timeout', () => {
+        req.destroy(new QueueClientError('截图上传超时', 0));
+      });
+      req.on('error', err => {
+        if (err instanceof QueueClientError) return reject(err);
+        reject(new QueueClientError(err.message || '网络错误', 0));
+      });
+
+      req.write(jpegBuffer);
+      req.end();
+    });
+  }
 }
 
 module.exports = { QueueClient, QueueClientError };

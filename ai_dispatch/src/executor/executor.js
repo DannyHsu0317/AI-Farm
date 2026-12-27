@@ -5,6 +5,7 @@ const os = require('os');
 const path = require('path');
 const taskWorkdir = require('../core/task-workdir');
 const { QueueClient } = require('./client');
+const { ScreenCaptureAgent } = require('./screen-capture');
 
 function sleep(ms) {
   // 注意：轮询等待的定时器不能 unref。空闲时它可能是事件循环里唯一的句柄，
@@ -48,6 +49,23 @@ class TaskExecutor {
     this.lastErrorKey = '';
     this.lastErrorAt = 0;
     this.stats = { claimed: 0, done: 0, failed: 0, released: 0, authErrors: 0, networkErrors: 0 };
+    this.screenAgent = o.screenAgent === false
+      ? null
+      : (o.screenAgent || (this.config.screenMonitorEnabled
+        ? new ScreenCaptureAgent({
+          enabled: true,
+          client: this.client,
+          executorId: this.config.workerId || '',
+          stateFile: this.config.screenStateFile || '',
+          intervalMs: this.config.screenIntervalMs,
+          windowTitle: this.config.screenWindowTitle,
+          mode: this.config.screenMode,
+          fallbackFullscreen: this.config.screenFallbackFullscreen,
+          jpegQuality: this.config.screenJpegQuality,
+          getCurrentTaskId: () => (this.current && this.current.taskId) || '',
+          logger: this.logger
+        })
+        : null));
   }
 
   _logErrorDedup(key, msg) {
@@ -207,6 +225,9 @@ class TaskExecutor {
     if (this.running) return;
     this.running = true;
     this.stopping = false;
+    if (this.screenAgent && typeof this.screenAgent.start === 'function') {
+      try { this.screenAgent.start(); } catch (e) { /* 画面监测异常不影响主循环 */ }
+    }
     this.logger.info(`执行器已启动（workerId=${this.config.workerId}, server=${this.config.serverUrl}, pollMs=${this.config.pollMs}）`);
 
     while (!this.stopping) {
@@ -231,12 +252,18 @@ class TaskExecutor {
     }
 
     this.running = false;
+    if (this.screenAgent && typeof this.screenAgent.stop === 'function') {
+      try { await this.screenAgent.stop(1500); } catch (e) { /* ignore */ }
+    }
     this.logger.info('执行器已停止');
   }
 
   /** 优雅退出：停止领取新任务；若正在执行任务则触发中断信号并释放租约 */
   async stop(waitMs) {
     this.stopping = true;
+    if (this.screenAgent && typeof this.screenAgent.stop === 'function') {
+      try { await this.screenAgent.stop(1500); } catch (e) { /* ignore */ }
+    }
     if (this.current && !this.current.finished) {
       try { this.current.abortCtrl.abort(); } catch (e) { /* ignore */ }
     }

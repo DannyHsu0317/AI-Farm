@@ -421,19 +421,21 @@ async function main() {
     const cloudPreload = [
       'cloudConfigGet', 'cloudConfigSave', 'cloudStatus',
       'cloudAlertAck', 'cloudTaskApprove', 'cloudTaskReject', 'cloudSetDispatchMode',
+      'cloudScreenshots', 'cloudScreenshotImage', 'cloudLocalScreenState',
       'cloudExecutorStatus', 'cloudExecutorStart', 'cloudExecutorStop', 'onExecutorStatus'
     ];
-    ok('preload 暴露全部 11 个云端面板与执行器 API',
+    ok('preload 暴露全部 14 个云端面板、画面监测与执行器 API',
       cloudPreload.every(k => !!exposedApi && typeof exposedApi[k] === 'function'),
       cloudPreload.filter(k => !exposedApi || typeof exposedApi[k] !== 'function'));
 
     const cloudChannels = [
       'cloud:configGet', 'cloud:configSave', 'cloud:status',
       'cloud:alertAck', 'cloud:taskApprove', 'cloud:taskReject', 'cloud:setDispatchMode',
+      'cloud:screenshots', 'cloud:screenshotImage', 'cloud:localScreenState',
       'cloud:executorStatus', 'cloud:executorStart', 'cloud:executorStop'
     ];
     const untrustedCloud = await Promise.all(cloudChannels.map(ch => handlers.get(ch)(null, {})));
-    ok('全部 10 个 cloud:* IPC 通道拒绝未授权来源',
+    ok('全部 13 个 cloud:* IPC 通道拒绝未授权来源',
       untrustedCloud.every(r => r && r.ok === false && /未授权/.test(r.error)));
 
     const crypto = require('crypto');
@@ -641,6 +643,21 @@ async function main() {
           !modeDenied.ok && modeDenied.statusCode === 403 &&
           !JSON.stringify([stMember, modeDenied]).includes(memPanelTok),
           { canSwitch: stMember.canSwitchDispatchMode, denied: modeDenied });
+
+        // 画面监测 IPC：admin 读取元数据、图片 dataUrl 与本机状态，且绝不泄漏令牌
+        const sampleJpg = Buffer.concat([Buffer.from([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10]), Buffer.from('ipc-screen-frame'), Buffer.from([0xFF, 0xD9])]);
+        await st3Srv.screenMonitor.ingest({ executorId: 'win-eng-ipc', workspace: 'engineering', jpegBuffer: sampleJpg, taskId: pendingApp.id });
+        fs.writeFileSync(path.join(tmpDir, 'executor-screen-state.json'), JSON.stringify({ enabled: true, executorId: 'win-eng-ipc', lastStatus: 'ok', lastHash: 'a'.repeat(64) }));
+        await handlers.get('cloud:configSave')(trustedEvent, { adminToken: cloudAdmTok });
+        const scMetaIpc = await handlers.get('cloud:screenshots')(trustedEvent, {});
+        const scImgIpc = await handlers.get('cloud:screenshotImage')(trustedEvent, { executorId: 'win-eng-ipc', imageId: 'latest' });
+        const scLocIpc = await handlers.get('cloud:localScreenState')(trustedEvent);
+        ok('cloud:screenshots / screenshotImage / localScreenState 正常返回且不含令牌',
+          scMetaIpc.ok && scMetaIpc.executors.length === 1 &&
+          scImgIpc.ok && scImgIpc.dataUrl.startsWith('data:image/jpeg;base64,') &&
+          scLocIpc.ok && scLocIpc.available === true &&
+          !JSON.stringify([scMetaIpc, scImgIpc, scLocIpc]).includes(cloudAdmTok),
+          { metaOk: scMetaIpc.ok, imgOk: scImgIpc.ok, localOk: scLocIpc.available });
       } finally {
         await st3Srv.close();
         try { fs.rmSync(st3SrvDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }

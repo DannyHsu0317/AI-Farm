@@ -9,6 +9,8 @@ const bridge = require('../core/bridge');
 const { loadExecutorConfig } = require('./config');
 const { createDefaultHandler, createEchoHandler } = require('./handlers');
 const { probeAgentDesktop, createGuiHandler } = require('./gui-agent-desktop');
+const { QueueClient } = require('./client');
+const { ScreenCaptureAgent } = require('./screen-capture');
 const { TaskExecutor } = require('./executor');
 
 async function main() {
@@ -40,7 +42,25 @@ async function main() {
     handler = createDefaultHandler({ dataDir, appDir });
   }
 
-  const executor = new TaskExecutor({ config, handler, workdirBase });
+  const client = new QueueClient({
+    serverUrl: config.serverUrl,
+    token: config.token,
+    timeoutMs: config.timeoutMs
+  });
+  const screenStateFile = config.screenStateFile || path.join(dataDir, 'executor-screen-state.json');
+  const screenAgent = new ScreenCaptureAgent({
+    enabled: config.screenMonitorEnabled,
+    client,
+    executorId: config.workerId || '',
+    stateFile: screenStateFile,
+    intervalMs: config.screenIntervalMs,
+    windowTitle: config.screenWindowTitle,
+    mode: config.screenMode,
+    fallbackFullscreen: config.screenFallbackFullscreen,
+    jpegQuality: config.screenJpegQuality,
+    getCurrentTaskId: () => (executor && executor.current && executor.current.taskId) || ''
+  });
+  const executor = new TaskExecutor({ config, handler, client, screenAgent, workdirBase });
 
   let shuttingDown = false;
   const shutdown = async sig => {

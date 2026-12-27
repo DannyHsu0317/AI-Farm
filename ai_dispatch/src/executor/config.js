@@ -13,6 +13,13 @@
 //   AI_FARM_GUI_TRANSPORT   可选，GUI 通信通道：cli / mcp-stdio（默认 cli）
 //   AI_FARM_AGENT_DESKTOP_BIN 可选，agent-desktop 可执行文件路径
 //   AI_FARM_WORKDIR_BASE    可选，执行器隔离工作目录根路径
+//   AI_FARM_SCREEN_MONITOR_ENABLED 可选，画面监测开关（默认关闭，设 1/true 开启）
+//   AI_FARM_SCREEN_INTERVAL_MS     可选，截图间隔 ms（默认 60000）
+//   AI_FARM_SCREEN_WINDOW_TITLE    可选，目标窗口标题关键词（默认 Antigravity）
+//   AI_FARM_SCREEN_MODE            可选，截图模式：window / fullscreen（默认 window）
+//   AI_FARM_SCREEN_FALLBACK_FULLSCREEN 可选，未找到窗口时是否回退全屏（默认关闭）
+//   AI_FARM_SCREEN_JPEG_QUALITY    可选，JPEG 初始质量 20-95（默认 70）
+//   AI_FARM_SCREEN_STATE_FILE      可选，本机画面监测状态文件路径
 'use strict';
 
 const os = require('os');
@@ -91,6 +98,39 @@ function loadExecutorConfig(envOrOpts) {
   const timeoutMs = clampNum(src.timeoutMs !== undefined ? src.timeoutMs : src.AI_FARM_REQUEST_TIMEOUT_MS, 500, 120000, 15000);
   const workspace = String(src.workspace !== undefined ? src.workspace : (src.AI_FARM_WORKSPACE || '')).trim().toLowerCase();
 
+  const rawScreenEnabled = src.screenMonitorEnabled !== undefined
+    ? src.screenMonitorEnabled
+    : src.AI_FARM_SCREEN_MONITOR_ENABLED;
+  const screenMonitorEnabled = rawScreenEnabled === true ||
+    /^(1|true|yes|on)$/i.test(String(rawScreenEnabled == null ? '' : rawScreenEnabled).trim());
+  const screenIntervalMs = clampNum(
+    src.screenIntervalMs !== undefined ? src.screenIntervalMs : src.AI_FARM_SCREEN_INTERVAL_MS,
+    5000,
+    3600000,
+    60000
+  );
+  const screenWindowTitle = String(
+    src.screenWindowTitle !== undefined ? src.screenWindowTitle : (src.AI_FARM_SCREEN_WINDOW_TITLE || 'Antigravity')
+  ).trim().slice(0, 120) || 'Antigravity';
+  const rawScreenMode = String(
+    src.screenMode !== undefined ? src.screenMode : (src.AI_FARM_SCREEN_MODE || 'window')
+  ).trim().toLowerCase();
+  const screenMode = rawScreenMode === 'fullscreen' ? 'fullscreen' : 'window';
+  const rawFallbackFs = src.screenFallbackFullscreen !== undefined
+    ? src.screenFallbackFullscreen
+    : src.AI_FARM_SCREEN_FALLBACK_FULLSCREEN;
+  const screenFallbackFullscreen = rawFallbackFs === true ||
+    /^(1|true|yes|on)$/i.test(String(rawFallbackFs == null ? '' : rawFallbackFs).trim());
+  const screenJpegQuality = clampNum(
+    src.screenJpegQuality !== undefined ? src.screenJpegQuality : src.AI_FARM_SCREEN_JPEG_QUALITY,
+    20,
+    95,
+    70
+  );
+  const screenStateFile = String(
+    src.screenStateFile !== undefined ? src.screenStateFile : (src.AI_FARM_SCREEN_STATE_FILE || '')
+  ).trim();
+
   return Object.freeze({
     serverUrl,
     token,
@@ -105,7 +145,14 @@ function loadExecutorConfig(envOrOpts) {
     guiBin,
     workdirBase,
     timeoutMs,
-    workspace
+    workspace,
+    screenMonitorEnabled,
+    screenIntervalMs,
+    screenWindowTitle,
+    screenMode,
+    screenFallbackFullscreen,
+    screenJpegQuality,
+    screenStateFile
   });
 }
 

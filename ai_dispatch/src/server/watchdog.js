@@ -16,7 +16,9 @@ const ALERT_KIND = Object.freeze({
   HEARTBEAT_TIMEOUT: 'heartbeat_timeout',
   LEASE_EXPIRED: 'lease_expired',
   WORKER_ABNORMAL_EXIT: 'worker_abnormal_exit',
-  MAX_ATTEMPTS_EXCEEDED: 'max_attempts_exceeded'
+  MAX_ATTEMPTS_EXCEEDED: 'max_attempts_exceeded',
+  SCREEN_STALLED: 'screen_stalled',
+  SCREEN_WAITING_CONFIRM: 'screen_waiting_confirm'
 });
 
 const ALERT_STATUS = Object.freeze({
