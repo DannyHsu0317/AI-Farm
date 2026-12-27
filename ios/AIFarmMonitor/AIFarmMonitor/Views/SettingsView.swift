@@ -287,6 +287,42 @@ struct SettingsForm: View {
             }
             .card()
 
+            // MARK: 告警通知（本地轮询占位）
+            VStack(alignment: .leading, spacing: 10) {
+                SectionHeader(title: "告警通知（本地轮询占位）", subtitle: "发现新的开放 Watchdog 告警时发送系统本地通知")
+                KeyValueRow(key: "系统通知权限", value: store.localAlertAuthState.displayLabel,
+                            valueColor: store.localAlertAuthState.canDeliver ? Theme.ok : Theme.warn)
+                Toggle(isOn: Binding(
+                    get: { store.localAlertNotificationsEnabled },
+                    set: { store.setLocalAlertNotificationsEnabled($0) }
+                )) {
+                    Text("开启前台轮询本地告警通知")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(Theme.text)
+                }
+                .tint(Theme.brandDeep)
+                Button {
+                    Task { await store.requestLocalAlertNotificationPermission() }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "bell.badge.fill")
+                        Text("请求系统通知权限")
+                            .fontWeight(.semibold)
+                    }
+                    .font(.system(size: 14))
+                    .foregroundStyle(Theme.info)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.info.opacity(0.10)))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.info.opacity(0.3), lineWidth: 1))
+                }
+                Text("说明：当前仅支持前台本地轮询通知；后台远程推送需要 Apple Developer APNs 证书与服务端推送通道，暂未接入。")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.faint)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .card()
+
             // MARK: 关于
             VStack(alignment: .leading, spacing: 8) {
                 SectionHeader(title: "关于")

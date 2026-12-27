@@ -111,8 +111,15 @@ struct ConsoleView: View {
                 }
                 .accessibilityLabel("设置")
             }
-            ToolbarItem(placement: .navigationBarTrailing) {
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
                 if store.isCloudConfigured {
+                    NavigationLink {
+                        ScreenMonitorView()
+                    } label: {
+                        Image(systemName: "photo.on.rectangle.angled")
+                            .foregroundStyle(Theme.info)
+                    }
+                    .accessibilityLabel("画面监测")
                     Button {
                         showCreateSheet = true
                     } label: {
@@ -303,13 +310,51 @@ struct ConsoleView: View {
 
     // MARK: Watchdog 告警
 
+    private func alertVisualMeta(for kind: String?) -> (label: String, icon: String, color: Color) {
+        switch kind ?? "" {
+        case "screen_stalled":
+            return ("画面疑似卡死", "exclamationmark.octagon.fill", Theme.bad)
+        case "screen_waiting_confirm":
+            return ("疑似等待人工确认", "hand.raised.fill", Theme.warn)
+        case "heartbeat_timeout":
+            return ("心跳超时", "heart.slash.fill", Theme.bad)
+        case "lease_expired":
+            return ("租约过期", "clock.badge.exclamationmark.fill", Theme.bad)
+        case "worker_abnormal_exit":
+            return ("执行器异常退出", "xmark.octagon.fill", Theme.bad)
+        case "max_attempts_exceeded":
+            return ("重试耗尽", "arrow.triangle.2.circlepath.circle.fill", Theme.bad)
+        default:
+            return (kind ?? "alert", "bell.badge.fill", Theme.bad)
+        }
+    }
+
     private var alertsSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SectionHeader(title: "Watchdog 开放告警", subtitle: "心跳超时、租约过期或异常退出告警，非幂等任务不会自动重跑")
+        return VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "Watchdog 开放告警", subtitle: "含画面卡死、等待确认与租约异常；远程推送需 APNs 证书，当前为前台本地轮询通知")
+            HStack(spacing: 8) {
+                Image(systemName: store.localAlertAuthState.canDeliver ? "bell.badge.fill" : "bell.slash")
+                    .font(.system(size: 12))
+                    .foregroundStyle(store.localAlertAuthState.canDeliver ? Theme.ok : Theme.subtext)
+                Text("本地通知：\(store.localAlertAuthState.displayLabel)")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.subtext)
+                Spacer(minLength: 0)
+                if !store.localAlertAuthState.canDeliver {
+                    Button {
+                        Task { await store.requestLocalAlertNotificationPermission() }
+                    } label: {
+                        Text("请求权限")
+                            .font(.system(size: 11.5, weight: .bold))
+                            .foregroundStyle(Theme.info)
+                    }
+                }
+            }
             ForEach(visibleAlerts) { alert in
+                let meta = alertVisualMeta(for: alert.kind)
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
-                        Pill(text: alert.kind ?? "alert", color: Theme.bad, icon: "bell.badge.fill")
+                        Pill(text: meta.label, color: meta.color, icon: meta.icon)
                         if let ws = alert.workspace, !ws.isEmpty {
                             Pill(text: ws, color: Theme.purple)
                         }
@@ -346,8 +391,8 @@ struct ConsoleView: View {
                         .foregroundStyle(Theme.faint)
                 }
                 .padding(10)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.bad.opacity(0.07)))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Theme.bad.opacity(0.3), lineWidth: 1))
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(meta.color.opacity(0.08)))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(meta.color.opacity(0.32), lineWidth: 1))
             }
         }
         .card()

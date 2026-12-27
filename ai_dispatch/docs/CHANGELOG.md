@@ -7,7 +7,18 @@
 
 ---
 
-## v1.11.0 · 2026-12-27（`chore/release-1.11.0`，已 rebase 到 `main` @ `94e26da`）
+## [Unreleased · feat/ios-screen-monitor] · 2026-12-27（已 rebase 到 `main` @ `1fd87a4`，待 PR 复核）
+
+**主题：iOS 控制台「画面」入口、历史滑动查看、告警图标区分与本地轮询通知占位**
+
+- 新增 `Models/ScreenMonitorModels.swift`、`Services/LocalAlertNotifier.swift`、`Views/ScreenMonitorView.swift`，扩展 `Services/CloudConsoleClient.swift`、`App/FarmStore.swift`、`Views/CloudTaskDetailView.swift`、`Views/ConsoleView.swift`、`Views/SettingsView.swift`。
+- 任务详情页新增「画面」入口：最新截图、更新时间、下拉刷新、最近 20 张历史左右滑动与时间轴跳转、点击大图预览（强制 HTTPS + Bearer + `no-store` + JPEG 魔数校验）。
+- 告警列表区分 `screen_stalled`（「画面疑似卡死」）与 `screen_waiting_confirm`（「疑似等待人工确认」）图标与颜色；新增 `UNUserNotificationCenter` 权限请求与前台 30s 轮询本地通知占位（明确标注远程推送需 APNs 证书，暂未接入）。
+- `gen-xcodeproj.js` 同步注册 **27** 个 Swift 文件；`check_swift.js` **0 错误 / 0 警告**（127 个类型声明）；`npm test` 14 套共 **801** 通过 / 0 失败。Windows 无 Xcode，未做 macOS 编译/真机验证。
+
+---
+
+## v1.11.0 · 2026-12-27（已合入 `main` · PR #25 @ `1fd87a4`）
 
 **主题：桌面端 1.11.0 版本发布（同步 PR #19–#24、#27–#28）**
 

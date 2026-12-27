@@ -340,7 +340,13 @@ docs/18 存在一处与实际配置不符的描述）。
   - 同步运行 `node ios/tools/gen-xcodeproj.js`（24 个 Swift 文件）与 `node ios/tools/check_swift.js`（0 错误 0 警告，121 个类型声明）；`npm test` 14 套 **801** 通过 / 0 失败。
   - 如实标注：Windows 本机无 Xcode，未执行 macOS 编译与真机签名验证。
 
-## v1.11.0 版本发布（2026-12-27，`chore/release-1.11.0`，已 rebase 到 `94e26da`）
+## PR #25 v1.11.0 版本发布（2026-12-27，`1fd87a4` 合并）
 
 - 同步版本号 `1.10.0` → `1.11.0`（`ai_dispatch/package.json`、`package-lock.json`、`README.md`、`CHANGELOG.md`、`HANDOVER.md`、`DEVELOPMENT_LOG.md`），涵盖已合并的 PR #19–#24、#27–#28。
 - 打包产物不入仓库；本地先备份 `%APPDATA%\AI 调度台` 与 `%APPDATA%\AI 调度台-开发` 后静默覆盖安装并核验启动、云面板、告警/审批卡渲染与数据条数不变。
+
+## feat/ios-screen-monitor（2026-12-27，已 rebase 到 `1fd87a4`，待 PR 复核，未合并）
+
+- 新增 `Models/ScreenMonitorModels.swift`、`Services/LocalAlertNotifier.swift`、`Views/ScreenMonitorView.swift`，扩展 `Services/CloudConsoleClient.swift`、`App/FarmStore.swift`、`Views/CloudTaskDetailView.swift`、`Views/ConsoleView.swift`、`Views/SettingsView.swift`。
+- 实现任务详情「画面」入口（最新截图、更新时间、下拉刷新、最近 20 张历史左右滑动与时间轴跳转、点击大图预览，强制 HTTPS + Bearer + `no-store` + JPEG 魔数校验）、告警列表区分 `screen_stalled` / `screen_waiting_confirm` 图标，以及 `UNUserNotificationCenter` 前台 30s 轮询本地通知占位（明确标注远程推送需 APNs 证书）。
+- 同步运行 `node ios/tools/gen-xcodeproj.js`（27 个 Swift 文件）与 `node ios/tools/check_swift.js`（0 错误 0 警告，127 个类型声明）；`npm test` 14 套 **801** 通过 / 0 失败。Windows 本机无 Xcode，未执行 macOS 编译与真机签名验证。

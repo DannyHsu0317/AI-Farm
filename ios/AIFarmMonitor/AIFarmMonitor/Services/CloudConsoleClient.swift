@@ -164,4 +164,66 @@ actor CloudConsoleClient {
         let data = try JSONEncoder().encode(["note": note])
         return try await send(method: "POST", path: "/api/alerts/\(seg)/ack", bodyData: data, as: CloudAlertAckResponse.self)
     }
+
+    // MARK: 画面监测接口（HTTPS + Bearer，不缓存）
+
+    func listScreenshots(executorId: String? = nil) async throws -> CloudScreensListResponse {
+        var query: [String: String?] = [:]
+        if let ex = executorId, !ex.isEmpty { query["executorId"] = ex }
+        return try await send(method: "GET", path: "/api/screenshots", query: query, as: CloudScreensListResponse.self)
+    }
+
+    func fetchScreenshotData(executorId: String, imageId: String? = nil) async throws -> Data {
+        let execSeg = encodeSegment(executorId)
+        let imgSeg = encodeSegment((imageId?.isEmpty == false ? imageId : "latest") ?? "latest")
+        guard let url = makeURL(path: "/api/screenshots/\(execSeg)/\(imgSeg)") else {
+            throw APIError.tls("云端画面监测仅允许 HTTPS 地址")
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.timeoutInterval = 20
+        req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        req.setValue("image/jpeg", forHTTPHeaderField: "Accept")
+        req.setValue("AIFarmConsole-iOS", forHTTPHeaderField: "User-Agent")
+        req.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+
+        let data: Data
+        let response: URLResponse
+        do {
+            let (d, r) = try await session.data(for: req)
+            data = d
+            response = r
+        } catch let error as URLError {
+            throw APIClient.mapURLError(error)
+        } catch {
+            throw APIError.network(error.localizedDescription)
+        }
+
+        guard let http = response as? HTTPURLResponse else {
+            throw APIError.network("未收到有效的 HTTP 响应")
+        }
+        switch http.statusCode {
+        case 200...299:
+            guard data.count >= 4, data.count <= 550_000 else {
+                throw APIError.decoding("截图数据大小异常")
+            }
+            let bytes = [UInt8](data.prefix(3))
+            guard bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF else {
+                throw APIError.decoding("返回内容不是有效的 JPEG 图片")
+            }
+            return data
+        case 400:
+            throw APIError.server(400, decodeErrorBody(data) ?? "请求参数不正确")
+        case 401:
+            throw APIError.unauthorized(decodeErrorBody(data) ?? "云端访问令牌无效或已失效")
+        case 403:
+            throw APIError.forbidden(decodeErrorBody(data) ?? "当前令牌无权查看该执行器画面")
+        case 404:
+            throw APIError.notFound(decodeErrorBody(data) ?? "画面截图不存在或已过期清理")
+        case 429:
+            throw APIError.rateLimited(decodeErrorBody(data) ?? "请求过于频繁")
+        default:
+            throw APIError.server(http.statusCode, decodeErrorBody(data) ?? "未知错误")
+        }
+    }
 }

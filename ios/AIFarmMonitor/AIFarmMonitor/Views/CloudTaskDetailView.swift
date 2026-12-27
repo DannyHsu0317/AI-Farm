@@ -26,6 +26,7 @@ struct CloudTaskDetailView: View {
                         ErrorBanner(text: err, onRetry: { Task { await reload() } })
                     }
                     summaryCard
+                    screenEntryCard
                     if current.isPendingApproval {
                         approvalBar
                     }
@@ -55,7 +56,14 @@ struct CloudTaskDetailView: View {
         .navigationTitle("任务 \(current.id)")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
+                NavigationLink {
+                    ScreenMonitorView(initialExecutorId: current.workerId ?? current.routing?.targetExecutor)
+                } label: {
+                    Image(systemName: "photo.on.rectangle.angled")
+                        .foregroundStyle(Theme.info)
+                }
+                .accessibilityLabel("画面监测")
                 Button {
                     Task { await reload() }
                 } label: {
@@ -107,6 +115,34 @@ struct CloudTaskDetailView: View {
             }
         }
         .card()
+    }
+
+    private var screenEntryCard: some View {
+        return NavigationLink {
+            ScreenMonitorView(initialExecutorId: current.workerId ?? current.routing?.targetExecutor)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "photo.on.rectangle.angled")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(Theme.info)
+                    .frame(width: 34, height: 34)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.info.opacity(0.12)))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("画面")
+                        .font(.system(size: 14.5, weight: .bold))
+                        .foregroundStyle(Theme.text)
+                    Text("查看执行器最新截图、更新时间与最近 20 张历史")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.subtext)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.faint)
+            }
+            .card(padding: 12)
+        }
+        .buttonStyle(.plain)
     }
 
     private var approvalBar: some View {
