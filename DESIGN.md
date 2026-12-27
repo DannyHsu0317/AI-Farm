@@ -93,19 +93,19 @@
 
 ## 5. 奶蛙吉祥物系统规范
 
-- **Blender 4.2 3D 建模 + Cycles 透明底渲染**（`ai_dispatch/assets/naiwa/3d/build_naiwa_3d.py`、`naiwa_mascot.blend`、`assets/naiwa/mascot/*.png`）：
+- **Blender 4.2 3D 建模 + Cycles 透明底 WebP**（`ai_dispatch/assets/naiwa/3d/build_naiwa_3d.py`、`render_expressions_and_anims.py`、`naiwa_mascot.blend`、`assets/naiwa/mascot/*.webp`）：
   - 全程序化建模：黄色梨形哑光身体、**奶白大肚子（身份锚点，任何服装不遮挡）**、绿圆眼（含高光）、小嘴、短手短脚；带完整 `Naiwa_Rig` 骨骼绑定（`Root / Pelvis / Belly / Spine / Head / Shoulder.L|R / Arm.L|R / Hand.L|R / Leg.L|R / Foot.L|R`）。
-  - 7 套敞开式 3D 服装各渲染正面 + 侧面透明底 512×512 RGBA PNG（共 14 张），并同步重渲染 12 张侧栏/标题/页面透明 3D 图标替换旧白底方块图标。
-  - 深色模式统一柔光描边令牌 `--icon-filter` / `--mascot-filter`（深浅底均清晰无白边）。
-- **板块换装**（0.42s 水平转身切换，中段闪切真实 3D 侧面渲染图 `_side.png`）：
+  - 7 套敞开式 3D 服装正面 + 侧面（14 张 WebP）+ **6 种 3D 表情**（`derp` 呆萌 / `blink` 眨眼 / `happy` 开心 / `sleepy` 困 / `surprised` 惊讶 / `smug` 得意）+ **3 段 3D 骨骼透明 WebP 动图**（`wave` / `jump` / `blink`），**23 个文件总体积仅 ~0.31 MB（远低于 2 MB 预算）**。
+  - 同步重渲染 12 张侧栏/标题/页面透明 3D 图标替换旧白底方块图标；深色模式统一柔光描边令牌 `--icon-filter` / `--mascot-filter`（深浅底均清晰无白边）。
+- **板块换装**（0.42s 水平转身切换，中段闪切真实 3D 侧面渲染图 `_side.webp`）：
   - `home`（任务）：工装背带裤 + 安全帽 + 清单
   - `cloud`（云端）：宇航服 + 悬浮迷你服务器
   - `screen`（画面监测）：侦探风衣 + 猎鹿帽 + 放大镜 + 平板屏幕
   - `alerts`（告警）：消防服 + 消防头盔 + 小喇叭
   - `settings`（设置）：睡衣 + 拖鞋 + 抱枕头
-  - `celebrate`（任务完成瞬间）：西装 + 墨镜 + 金链子（定格 2 秒后回原装）
-  - `night`（夜间模式/深色或 22:00–06:00）：星星睡袍 + 坐云端垂腿
-- **动作约束**：平时**完全静止**（无常驻呼吸、眨眼或晃动动画）；仅在换装（420ms）、告警（750ms）与完成（850ms）时播放单次合成层动画（`transform`/`opacity` + `prefers-reduced-motion`）；10 分钟无操作进入打盹（低头 + `zZ`）。
+  - `celebrate`（任务完成瞬间）：西装 + 墨镜 + 金链子（定格 2 秒，搭配 `smug` 得意表情）
+  - `night`（夜间模式/深色或 22:00–06:00）：星星睡袍 + 坐云端垂腿（搭配 `sleepy` 困表情）
+- **动作与表情约束**：平时默认 **`derp`（呆萌）** 且**完全静止**；仅在事件触发（换装 420ms、告警 720ms + 惊讶、完成 850ms + 得意、点击/挥手 820ms、跳跃 760ms、呼吸 3.8s）时播放 **60fps GPU 合成层动画**（`transform`/`opacity` + `cubic-bezier` 缓动 + `prefers-reduced-motion`）；10 分钟无操作进入打盹（`sleepy` + `zZ`）。
 - **状态胶囊（灵动岛逻辑）**：平时紧凑小胶囊，状态变化时展开 2 秒再收起；点击跳转对应视图。
 - **可关闭零占用**：关闭后完全移除 DOM、停止所有计时器、解绑全部监听器并释放图片预加载缓存。
 

@@ -474,27 +474,61 @@ dialog.screen-lightbox::backdrop{background:rgba(0,0,0,.62);overflow:hidden;over
 }
 @media (prefers-reduced-motion: no-preference){
   .naiwa-mascot.mascot-turning .mascot-img{
-    animation:mascotTurn 420ms ease-in-out 1;
+    animation:mascotTurn 420ms cubic-bezier(.45,0,.55,1) 1;
+    will-change:transform,opacity;
   }
   .naiwa-mascot.mascot-act-celebrate .mascot-img{
-    animation:mascotCelebrate 850ms ease-out 1;
+    animation:mascotCelebrate 850ms cubic-bezier(.22,1,.36,1) 1;
+    will-change:transform,opacity;
   }
   .naiwa-mascot.mascot-act-alert .mascot-img{
-    animation:mascotAlert 750ms ease-out 1;
+    animation:mascotAlert 720ms cubic-bezier(.22,1,.36,1) 1;
+    will-change:transform,opacity;
+  }
+  .naiwa-mascot.mascot-act-wave .mascot-img{
+    animation:mascotWave 820ms cubic-bezier(.37,0,.63,1) 1;
+    will-change:transform,opacity;
+  }
+  .naiwa-mascot.mascot-act-jump .mascot-img{
+    animation:mascotJump 760ms cubic-bezier(.22,1,.36,1) 1;
+    will-change:transform,opacity;
+  }
+  .naiwa-mascot.mascot-act-breath .mascot-img{
+    animation:mascotBreath 3.8s cubic-bezier(.45,0,.55,1) 1;
+    will-change:transform,opacity;
   }
 }
 @keyframes mascotTurn{
-  0%{transform:scaleX(1)}
-  50%{transform:scaleX(.08);opacity:.72}
+  0%{transform:scaleX(1);opacity:1}
+  45%{transform:scaleX(.08);opacity:.72}
   100%{transform:scaleX(1);opacity:1}
 }
 @keyframes mascotCelebrate{
   0%,100%{transform:translateY(0) scale(1)}
-  35%{transform:translateY(-6px) scale(1.03)}
+  28%{transform:translateY(-10px) scale(1.05)}
+  58%{transform:translateY(-3px) scale(1.01)}
 }
 @keyframes mascotAlert{
+  0%,100%{transform:rotate(0) translateY(0)}
+  22%{transform:rotate(5deg) translateY(-5px)}
+  52%{transform:rotate(-4deg) translateY(-2px)}
+  78%{transform:rotate(2deg) translateY(0)}
+}
+@keyframes mascotWave{
   0%,100%{transform:rotate(0)}
-  25%{transform:rotate(4deg) translateY(-3px)}
-  60%{transform:rotate(-2deg) translateY(-2px)}
+  25%{transform:rotate(-4deg) translateY(-2px)}
+  55%{transform:rotate(4deg) translateY(-3px)}
+  80%{transform:rotate(-2deg)}
+}
+@keyframes mascotJump{
+  0%{transform:translateY(0) scaleY(1) scaleX(1)}
+  15%{transform:translateY(2px) scaleY(.91) scaleX(1.06)}
+  48%{transform:translateY(-16px) scaleY(1.05) scaleX(.97)}
+  78%{transform:translateY(1px) scaleY(.95) scaleX(1.03)}
+  100%{transform:translateY(0) scaleY(1) scaleX(1)}
+}
+@keyframes mascotBreath{
+  0%,100%{transform:translateY(0) scaleY(1)}
+  50%{transform:translateY(-2px) scaleY(1.03)}
 }
 body.folded .naiwa-mascot{display:none}

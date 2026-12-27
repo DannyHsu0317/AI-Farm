@@ -496,6 +496,12 @@ function bindCloud() {
     if (mEn) mEn.addEventListener('change', () => window.NaiwaMascot.setPrefs({ enabled: mEn.checked }));
     if (mSz) mSz.addEventListener('change', () => window.NaiwaMascot.setPrefs({ size: mSz.value }));
     if (mNt) mNt.addEventListener('change', () => window.NaiwaMascot.setPrefs({ autoNightRobe: mNt.checked }));
+    document.querySelectorAll('[data-mascot-expr]').forEach(btn => {
+      btn.addEventListener('click', () => window.NaiwaMascot.setExpression(btn.dataset.mascotExpr, 2200));
+    });
+    document.querySelectorAll('[data-mascot-anim]').forEach(btn => {
+      btn.addEventListener('click', () => window.NaiwaMascot.playAnim(btn.dataset.mascotAnim));
+    });
   }
 
   if (isCloudLikePage(page)) {

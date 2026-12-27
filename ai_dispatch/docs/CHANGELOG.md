@@ -9,13 +9,13 @@
 
 ## [Unreleased · feat/mascot-3d] · 2026-12-27
 
-**主题：Blender 4.2 3D 奶蛙建模/绑定/渲染（7 套正侧面透明 PNG）、透明 3D UI 图标与深色模式柔光描边**
+**主题：Blender 4.2 3D 奶蛙建模/绑定/渲染（7 套正侧面 + 6 表情 + 3 动画 WebP，0.32 MB `< 2 MB`）、透明 3D UI 图标与深色模式柔光描边**
 
-- **Blender 3D 工程（`ai_dispatch/assets/naiwa/3d/`）**：新增纯 Python 程序化建模/绑定/渲染脚本 `build_naiwa_3d.py` 与生成的 `naiwa_mascot.blend`（Blender 4.2.9 LTS），完成黄梨形哑光身体、奶白大肚子、绿圆眼（含高光）、小嘴、短手短脚与 `Naiwa_Rig` 15 骨骼绑定（`Root / Pelvis / Belly / Spine / Head / Shoulder.L|R / Arm.L|R / Hand.L|R / Leg.L|R / Foot.L|R`）。
-- **7 套敞开式服装正/侧面渲染（`assets/naiwa/mascot/*.png`）**：工装、宇航服（含悬浮迷你服务器）、侦探（放大镜 + 平板）、消防（反光带 + 小喇叭）、睡衣（抱枕 + 拖鞋）、庆功西装（墨镜 + 金链子）、夜间星星睡袍（坐云端垂腿），Cycles CPU 透明底共 14 张 512×512 RGBA PNG（肚子 100% 不遮挡）。
+- **Blender 3D 工程（`ai_dispatch/assets/naiwa/3d/`）**：新增纯 Python 程序化建模/绑定/渲染脚本 `build_naiwa_3d.py`、表情与动画脚本 `render_expressions_and_anims.py` 及 `naiwa_mascot.blend`（Blender 4.2.9 LTS，`5,285,944 B`），完成黄梨形哑光身体、奶白大肚子、绿圆眼（含高光）、小嘴、短手短脚、`Naiwa_Rig` 15 骨骼绑定与 6 种 3D 面部表情叠加层。
+- **23 个透明 WebP 资源（`assets/naiwa/mascot/*.webp`，合计 `330,898 B` / `0.32 MB`，远低于 2 MB 上限）**：7 套敞开式服装正/侧面 14 张（肚子 100% 不遮挡）、6 种表情（`derp` 呆萌 / `blink` 眨眼 / `happy` 开心 / `sleepy` 困 / `surprised` 惊讶 / `smug` 得意）与 3 段骨骼透明 WebP 动图（`anim_wave` / `anim_jump` / `anim_blink`）；移除旧重复 PNG 文件。
 - **透明 3D UI 图标与去白底**：重渲染 12 张根级 `assets/naiwa/*.png`（`app_icon / compact / hero / dashboard / dispatch / running / review / settings / members / history / mcp / library`），并清理 `status/*.png`（9 张）与 `members/*.png`（5 张）外框白底方块；`styles.css` 统一透明图标尺寸，深色模式追加 `--icon-filter` / `--mascot-filter` 暖色柔光描边，深浅底均清晰。
-- **渲染替换与静止待机**：`mascot.js` 与 `styles.css` 替换原内联 SVG 为 3D PNG `<img class="mascot-img">`；移除常驻呼吸/眨眼/晃动动画，平时完全静止，仅在换装（420ms，中段闪切真实 `_side.png`）、告警（750ms）与完成（850ms，西装定格 2s）时播放单次合成层动画；关闭零 DOM/定时器/监听/缓存。
-- **打包与验证**：`package.json` `build.files` 加入 `"assets/naiwa/mascot/*.png"`（`.blend` 与渲染脚本不入安装包）；`ipc-contract.test.js` 新增 2 项校验（14 张 PNG + `.blend` 与 12 张根图标，`71→73`）；`regression.test.js` §32 同步校验 `.mascot-img`、静止待机、正侧面换装与深色柔光滤镜。
+- **60fps 表情动画与静止待机**：`mascot.js` 与 `styles.css` 替换原内联 SVG 为 3D WebP `<img class="mascot-img">`；平时默认 `derp`（呆萌）完全静止，事件触发（换装 420ms 闪切 `_side.webp`、告警 720ms + 惊讶、完成 850ms + 得意定格 2s、挥手 820ms、跳跃 760ms、呼吸 3.8s）播放 60fps `transform`/`opacity` + `cubic-bezier` 动画；设置页新增 6 表情 + 4 动作一键预览按钮；关闭零 DOM/定时器/监听/缓存。
+- **打包与验证**：`package.json` `build.files` 纳入 `"assets/naiwa/mascot/*.webp"`（`.blend` 与构建脚本不入安装包）；`ipc-contract.test.js` 校验 23 个 WebP 魔数与总量 `< 2MB` 及 12 张根图标（`71→73`）；`regression.test.js` §32 校验 `.mascot-img`、呆萌静止、14 服装 + 6 表情 + 动画与深色柔光滤镜。
 
 ---
 

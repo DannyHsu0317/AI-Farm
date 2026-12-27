@@ -206,21 +206,30 @@ async function main() {
     ok('build.files 覆盖 index.html 引用的全部 src/ 资源', htmlMissing.length === 0, htmlMissing);
 
     const mascotOutfits = ['home', 'cloud', 'screen', 'alerts', 'settings', 'celebrate', 'night'];
+    const mascotExprs = ['derp', 'blink', 'happy', 'sleepy', 'surprised', 'smug'];
+    const mascotAnims = ['wave', 'jump', 'blink'];
+    const mascotDir = path.join(appRoot, 'assets', 'naiwa', 'mascot');
+    const mascotExpected = [];
+    for (const o of mascotOutfits) { mascotExpected.push(o + '.webp', o + '_side.webp'); }
+    for (const e of mascotExprs) { mascotExpected.push('expr_' + e + '.webp'); }
+    for (const a of mascotAnims) { mascotExpected.push('anim_' + a + '.webp'); }
     const mascotInvalid = [];
-    for (const outfit of mascotOutfits) {
-      for (const suffix of ['', '_side']) {
-        const p = path.join(appRoot, 'assets', 'naiwa', 'mascot', outfit + suffix + '.png');
-        if (!fs.existsSync(p)) { mascotInvalid.push(outfit + suffix + ':missing'); continue; }
-        const head = fs.readFileSync(p).subarray(0, 8);
-        const isPng = head.length === 8 && head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4E && head[3] === 0x47;
-        if (!isPng) mascotInvalid.push(outfit + suffix + ':not-png');
-      }
+    let mascotTotalBytes = 0;
+    for (const fn of mascotExpected) {
+      const p = path.join(mascotDir, fn);
+      if (!fs.existsSync(p)) { mascotInvalid.push(fn + ':missing'); continue; }
+      const buf = fs.readFileSync(p);
+      mascotTotalBytes += buf.length;
+      const isWebp = buf.length >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP';
+      if (!isWebp) mascotInvalid.push(fn + ':not-webp');
     }
-    ok('build.files 纳入 assets/naiwa/mascot/*.png 且 14 张正/侧面 3D 渲染图为有效 PNG',
-      buildFiles.has('assets/naiwa/mascot/*.png') && mascotInvalid.length === 0, mascotInvalid);
+    ok('build.files 纳入 assets/naiwa/mascot/*.webp 且 23 个 3D 服装/表情/动画 WebP 有效且总量 < 2MB',
+      buildFiles.has('assets/naiwa/mascot/*.webp') && mascotInvalid.length === 0 && mascotTotalBytes < 2 * 1024 * 1024,
+      { invalid: mascotInvalid, totalBytes: mascotTotalBytes });
 
     const blendPath = path.join(appRoot, 'assets', 'naiwa', '3d', 'naiwa_mascot.blend');
     const scriptPath = path.join(appRoot, 'assets', 'naiwa', '3d', 'build_naiwa_3d.py');
+    const exprScriptPath = path.join(appRoot, 'assets', 'naiwa', '3d', 'render_expressions_and_anims.py');
     const rootIcons = ['app_icon','compact','hero','dashboard','dispatch','running','review','settings','members','history','mcp','library'];
     const iconInvalid = rootIcons.filter(name => {
       const p = path.join(appRoot, 'assets', 'naiwa', name + '.png');
@@ -228,9 +237,9 @@ async function main() {
       const head = fs.readFileSync(p).subarray(0, 8);
       return !(head.length === 8 && head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4E && head[3] === 0x47);
     });
-    ok('Blender 3D 工程文件与 12 张透明 3D UI 图标完整有效',
-      fs.existsSync(blendPath) && fs.existsSync(scriptPath) && iconInvalid.length === 0,
-      { blend: fs.existsSync(blendPath), script: fs.existsSync(scriptPath), iconInvalid });
+    ok('Blender 3D 工程/脚本文件与 12 张透明 3D UI 图标完整有效',
+      fs.existsSync(blendPath) && fs.existsSync(scriptPath) && fs.existsSync(exprScriptPath) && iconInvalid.length === 0,
+      { blend: fs.existsSync(blendPath), script: fs.existsSync(scriptPath), exprScript: fs.existsSync(exprScriptPath), iconInvalid });
 
     console.log('\n--- 7. 安全纵深防御静态与运行时断言 ---');
     const mainSrc = fs.readFileSync(path.join(appRoot, 'src/main.js'), 'utf8');

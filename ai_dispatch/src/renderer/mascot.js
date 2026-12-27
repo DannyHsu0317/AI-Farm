@@ -1,23 +1,27 @@
-// 奶蛙吉祥物系统 · Blender 4.2 3D 建模透明底 PNG（正面 + 侧面，7 套服装）
+// 奶蛙吉祥物系统 · Blender 4.2 3D 透明底 WebP（7 套正侧面服装 + 6 种表情 + 3 段骨骼动画，总量 < 0.4 MB）
 //
 // 设计原则：
-//   1. 7 套服装正/侧面均由 Blender 4.2 Python 脚本建模并 Cycles 透明底渲染（assets/naiwa/mascot/*.png）；
+//   1. 全部正/侧面服装、表情与骨骼动画均由 Blender 4.2 Python 脚本建模并 Cycles 透明底渲染（assets/naiwa/mascot/*.webp）；
 //   2. 奶白大肚子为身份锚点，所有服装均为敞开式/侧围设计，绝不遮挡肚子；
-//   3. 平时完全静止（无常驻呼吸/眨眼/晃动），仅在切换换装、告警触发或任务完成时播放单次 <= 1s 动画；
-//   4. 切换换装时在中段闪切真实 3D 侧面渲染图（_side.png），强化立体转身质感；
+//   3. 平时默认「呆萌（derp）」表情且身体完全静止，仅在事件触发（换装 / 挥手 / 跳 / 眨眼 / 告警 / 完成 / 休眠）时切换表情或播放 60fps 合成层动画；
+//   4. 动画仅使用 CSS transform / opacity（GPU 合成层），自然 cubic-bezier 缓动，尊重 prefers-reduced-motion；
 //   5. 关闭开关后彻底销毁 DOM、清除全部计时器、解绑监听并释放预加载缓存，零资源占用。
 'use strict';
 
 (function (global) {
   const PREFS_KEY = 'aifarm-mascot-prefs';
-  const IDLE_NAP_MS = 10 * 60 * 1000; // 10 分钟无操作进入打盹
-  const TURN_SIDE_MS = 120; // 转身前段切真实 3D 侧面图
-  const TURN_FRONT_MS = 240; // 转身中段切新服装正面图
-  const TURN_TOTAL_MS = 420; // 转身换装总时长 420ms（<= 0.5s）
+  const IDLE_NAP_MS = 10 * 60 * 1000; // 10 分钟无操作进入打盹（sleepy）
+  const TURN_SIDE_MS = 120;           // 转身前段闪切真实 3D 侧面图
+  const TURN_FRONT_MS = 240;          // 转身中段切新服装正面图
+  const TURN_TOTAL_MS = 420;          // 转身换装总时长 420ms（<= 0.5s）
   const CELEBRATE_HOLD_MS = 2000;
   const CAPSULE_EXPAND_MS = 2000;
-  const ALERT_ACTION_MS = 750;
+  const ALERT_ACTION_MS = 720;
   const CELEBRATE_ACTION_MS = 850;
+  const WAVE_ACTION_MS = 820;
+  const JUMP_ACTION_MS = 760;
+  const BLINK_ACTION_MS = 540;
+  const BREATH_ACTION_MS = 3800;
 
   const DEFAULT_PREFS = Object.freeze({
     enabled: true,
@@ -37,24 +41,48 @@
     night: '星袍·夜间'
   });
 
+  const EXPR_LABELS = Object.freeze({
+    derp: '呆萌',
+    blink: '眨眼',
+    happy: '开心',
+    sleepy: '困',
+    surprised: '惊讶',
+    smug: '得意'
+  });
+
   const OUTFIT_ASSETS = Object.freeze({
-    home: 'assets/naiwa/mascot/home.png',
-    cloud: 'assets/naiwa/mascot/cloud.png',
-    screen: 'assets/naiwa/mascot/screen.png',
-    alerts: 'assets/naiwa/mascot/alerts.png',
-    settings: 'assets/naiwa/mascot/settings.png',
-    celebrate: 'assets/naiwa/mascot/celebrate.png',
-    night: 'assets/naiwa/mascot/night.png'
+    home: 'assets/naiwa/mascot/home.webp',
+    cloud: 'assets/naiwa/mascot/cloud.webp',
+    screen: 'assets/naiwa/mascot/screen.webp',
+    alerts: 'assets/naiwa/mascot/alerts.webp',
+    settings: 'assets/naiwa/mascot/settings.webp',
+    celebrate: 'assets/naiwa/mascot/celebrate.webp',
+    night: 'assets/naiwa/mascot/night.webp'
   });
 
   const OUTFIT_SIDE_ASSETS = Object.freeze({
-    home: 'assets/naiwa/mascot/home_side.png',
-    cloud: 'assets/naiwa/mascot/cloud_side.png',
-    screen: 'assets/naiwa/mascot/screen_side.png',
-    alerts: 'assets/naiwa/mascot/alerts_side.png',
-    settings: 'assets/naiwa/mascot/settings_side.png',
-    celebrate: 'assets/naiwa/mascot/celebrate_side.png',
-    night: 'assets/naiwa/mascot/night_side.png'
+    home: 'assets/naiwa/mascot/home_side.webp',
+    cloud: 'assets/naiwa/mascot/cloud_side.webp',
+    screen: 'assets/naiwa/mascot/screen_side.webp',
+    alerts: 'assets/naiwa/mascot/alerts_side.webp',
+    settings: 'assets/naiwa/mascot/settings_side.webp',
+    celebrate: 'assets/naiwa/mascot/celebrate_side.webp',
+    night: 'assets/naiwa/mascot/night_side.webp'
+  });
+
+  const EXPR_ASSETS = Object.freeze({
+    derp: 'assets/naiwa/mascot/expr_derp.webp',
+    blink: 'assets/naiwa/mascot/expr_blink.webp',
+    happy: 'assets/naiwa/mascot/expr_happy.webp',
+    sleepy: 'assets/naiwa/mascot/expr_sleepy.webp',
+    surprised: 'assets/naiwa/mascot/expr_surprised.webp',
+    smug: 'assets/naiwa/mascot/expr_smug.webp'
+  });
+
+  const ANIM_ASSETS = Object.freeze({
+    wave: 'assets/naiwa/mascot/anim_wave.webp',
+    jump: 'assets/naiwa/mascot/anim_jump.webp',
+    blink: 'assets/naiwa/mascot/anim_blink.webp'
   });
 
   function mapPageToOutfit(page) {
@@ -116,6 +144,8 @@
     page: 'home',
     activeOutfit: 'home',
     activeView: 'front', // front | side
+    expression: 'derp',  // derp | blink | happy | sleepy | surprised | smug
+    activeAnim: '',      // '' | wave | jump | blink | breath
     status: { tone: 'idle', label: '待机', count: 0, page: 'home' },
     lastStatusKey: '',
     celebrating: false,
@@ -133,6 +163,7 @@
   let turnEndTimer = null;
   let celebrateTimer = null;
   let actionTimer = null;
+  let exprTimer = null;
   let capsuleTimer = null;
   let idleTimer = null;
   let boundActivity = false;
@@ -144,7 +175,10 @@
 
   function preloadAssets() {
     if (preloadCache.length > 0) return;
-    const urls = Object.values(OUTFIT_ASSETS).concat(Object.values(OUTFIT_SIDE_ASSETS));
+    const urls = Object.values(OUTFIT_ASSETS)
+      .concat(Object.values(OUTFIT_SIDE_ASSETS))
+      .concat(Object.values(EXPR_ASSETS))
+      .concat(Object.values(ANIM_ASSETS));
     preloadCache = urls.map(src => {
       const img = new Image();
       img.decoding = 'async';
@@ -159,21 +193,32 @@
     return mapPageToOutfit(state.page);
   }
 
+  function syncAriaLabel() {
+    if (!rootEl) return;
+    const oLabel = OUTFIT_LABELS[state.activeOutfit] || state.activeOutfit;
+    const eLabel = EXPR_LABELS[state.expression] || state.expression;
+    rootEl.setAttribute('aria-label', `奶蛙小伙伴 · ${oLabel} · ${eLabel}`);
+  }
+
+  function applySrc(src, datasetPatch) {
+    if (imgEl) {
+      imgEl.src = src;
+      if (datasetPatch) {
+        Object.keys(datasetPatch).forEach(k => { imgEl.dataset[k] = datasetPatch[k]; });
+      }
+    }
+    if (rootEl && datasetPatch) {
+      Object.keys(datasetPatch).forEach(k => { rootEl.dataset[k] = datasetPatch[k]; });
+    }
+  }
+
   function applyOutfitInstant(outfit, view) {
     const key = OUTFIT_ASSETS[outfit] ? outfit : 'home';
     const v = view === 'side' ? 'side' : 'front';
     state.activeOutfit = key;
     state.activeView = v;
-    if (imgEl) {
-      imgEl.src = assetFor(key, v);
-      imgEl.dataset.outfit = key;
-      imgEl.dataset.view = v;
-    }
-    if (rootEl) {
-      rootEl.dataset.outfit = key;
-      rootEl.dataset.view = v;
-      rootEl.setAttribute('aria-label', `奶蛙小伙伴 · ${OUTFIT_LABELS[key] || key}`);
-    }
+    applySrc(assetFor(key, v), { outfit: key, view: v, expr: state.expression });
+    syncAriaLabel();
   }
 
   function setView(view) {
@@ -186,11 +231,24 @@
     turnSideTimer = turnFrontTimer = turnEndTimer = null;
   }
 
+  function clearActionClasses() {
+    if (!rootEl) return;
+    rootEl.classList.remove(
+      'mascot-act-celebrate',
+      'mascot-act-alert',
+      'mascot-act-wave',
+      'mascot-act-jump',
+      'mascot-act-breath'
+    );
+  }
+
   function swapOutfitWithTurn(nextOutfit) {
     if (!rootEl || !imgEl) return;
     const key = OUTFIT_ASSETS[nextOutfit] ? nextOutfit : 'home';
-    if (state.activeOutfit === key && state.activeView === 'front') return;
+    if (state.activeOutfit === key && state.activeView === 'front' && !state.activeAnim) return;
     clearTurnTimers();
+    if (exprTimer) { clearTimeout(exprTimer); exprTimer = null; }
+    state.activeAnim = '';
     rootEl.classList.remove('mascot-turning');
     void rootEl.offsetWidth;
     rootEl.classList.add('mascot-turning');
@@ -208,16 +266,81 @@
     }, TURN_TOTAL_MS);
   }
 
-  function triggerOneShot(cls, durationMs) {
+  function triggerOneShot(cls, durationMs, animName) {
     if (!rootEl) return;
     if (actionTimer) clearTimeout(actionTimer);
-    rootEl.classList.remove('mascot-act-celebrate', 'mascot-act-alert');
+    clearActionClasses();
     void rootEl.offsetWidth;
     rootEl.classList.add(cls);
+    state.activeAnim = animName || cls;
     actionTimer = setTimeout(() => {
       actionTimer = null;
+      state.activeAnim = '';
       if (rootEl) rootEl.classList.remove(cls);
-    }, Math.min(1000, Number(durationMs) || ALERT_ACTION_MS));
+    }, Math.min(4000, Number(durationMs) || ALERT_ACTION_MS));
+  }
+
+  function setExpression(expr, holdMs) {
+    const key = EXPR_ASSETS[expr] ? expr : 'derp';
+    if (!state.prefs.enabled) return key;
+    if (!state.mounted) mount();
+    if (exprTimer) { clearTimeout(exprTimer); exprTimer = null; }
+    state.expression = key;
+    applySrc(EXPR_ASSETS[key], { expr: key, outfit: state.activeOutfit, view: 'front' });
+    syncAriaLabel();
+    const dur = Number(holdMs) || 0;
+    if (dur > 0 && key !== 'derp') {
+      exprTimer = setTimeout(() => {
+        exprTimer = null;
+        state.expression = 'derp';
+        applyOutfitInstant(resolveDesiredOutfit(), 'front');
+      }, dur);
+    }
+    return key;
+  }
+
+  function playAnim(kind, durationMs) {
+    if (!state.prefs.enabled) return false;
+    if (!state.mounted) mount();
+    onUserActivity();
+    if (exprTimer) { clearTimeout(exprTimer); exprTimer = null; }
+    if (kind === 'wave') {
+      state.expression = 'happy';
+      applySrc(ANIM_ASSETS.wave, { expr: 'happy', anim: 'wave' });
+      triggerOneShot('mascot-act-wave', durationMs || WAVE_ACTION_MS, 'wave');
+      exprTimer = setTimeout(() => {
+        exprTimer = null;
+        state.expression = 'derp';
+        applyOutfitInstant(resolveDesiredOutfit(), 'front');
+      }, durationMs || WAVE_ACTION_MS);
+      return true;
+    }
+    if (kind === 'jump') {
+      state.expression = 'happy';
+      applySrc(ANIM_ASSETS.jump, { expr: 'happy', anim: 'jump' });
+      triggerOneShot('mascot-act-jump', durationMs || JUMP_ACTION_MS, 'jump');
+      exprTimer = setTimeout(() => {
+        exprTimer = null;
+        state.expression = 'derp';
+        applyOutfitInstant(resolveDesiredOutfit(), 'front');
+      }, durationMs || JUMP_ACTION_MS);
+      return true;
+    }
+    if (kind === 'blink') {
+      state.expression = 'blink';
+      applySrc(ANIM_ASSETS.blink, { expr: 'blink', anim: 'blink' });
+      exprTimer = setTimeout(() => {
+        exprTimer = null;
+        state.expression = 'derp';
+        applyOutfitInstant(resolveDesiredOutfit(), 'front');
+      }, durationMs || BLINK_ACTION_MS);
+      return true;
+    }
+    if (kind === 'breath') {
+      triggerOneShot('mascot-act-breath', durationMs || BREATH_ACTION_MS, 'breath');
+      return true;
+    }
+    return false;
   }
 
   function renderCapsule(expanded) {
@@ -246,18 +369,20 @@
 
   function clearAllTimers() {
     clearTurnTimers();
-    [celebrateTimer, actionTimer, capsuleTimer, idleTimer].forEach(t => {
+    [celebrateTimer, actionTimer, exprTimer, capsuleTimer, idleTimer].forEach(t => {
       if (t) clearTimeout(t);
     });
-    celebrateTimer = actionTimer = capsuleTimer = idleTimer = null;
+    celebrateTimer = actionTimer = exprTimer = capsuleTimer = idleTimer = null;
   }
 
   function onUserActivity() {
     if (!state.prefs.enabled) return;
     if (state.napping) {
       state.napping = false;
+      state.expression = 'derp';
       if (rootEl) rootEl.classList.remove('mascot-state-nap');
       if (napBadgeEl) napBadgeEl.style.display = 'none';
+      applyOutfitInstant(resolveDesiredOutfit(), 'front');
     }
     if (idleTimer) clearTimeout(idleTimer);
     idleTimer = setTimeout(() => {
@@ -319,6 +444,7 @@
     btn.addEventListener('click', () => {
       onUserActivity();
       expandCapsuleBriefly();
+      playAnim('wave', WAVE_ACTION_MS);
     });
 
     const img = document.createElement('img');
@@ -338,6 +464,7 @@
     capsuleEl = cap;
     napBadgeEl = nap;
     state.mounted = true;
+    state.expression = 'derp';
 
     applyOutfitInstant(resolveDesiredOutfit(), 'front');
     renderCapsule(false);
@@ -359,6 +486,7 @@
     state.mounted = false;
     state.celebrating = false;
     state.napping = false;
+    state.activeAnim = '';
   }
 
   function setPage(pageName) {
@@ -366,12 +494,14 @@
     if (!state.prefs.enabled) return;
     if (!state.mounted) mount();
     const desired = resolveDesiredOutfit();
+    state.expression = desired === 'night' ? 'sleepy' : 'derp';
     swapOutfitWithTurn(desired);
   }
 
   function syncThemeOutfit() {
     if (!state.prefs.enabled || !state.mounted) return;
     const desired = resolveDesiredOutfit();
+    state.expression = desired === 'night' ? 'sleepy' : 'derp';
     swapOutfitWithTurn(desired);
   }
 
@@ -391,7 +521,8 @@
     if (changed) {
       expandCapsuleBriefly();
       if (next.tone === 'alert') {
-        triggerOneShot('mascot-act-alert', ALERT_ACTION_MS);
+        setExpression('surprised', 1500);
+        triggerOneShot('mascot-act-alert', ALERT_ACTION_MS, 'alert');
       }
     } else {
       renderCapsule(false);
@@ -403,14 +534,16 @@
     if (!state.mounted) mount();
     onUserActivity();
     state.celebrating = true;
+    state.expression = 'smug';
     swapOutfitWithTurn('celebrate');
-    triggerOneShot('mascot-act-celebrate', CELEBRATE_ACTION_MS);
+    triggerOneShot('mascot-act-celebrate', CELEBRATE_ACTION_MS, 'celebrate');
     state.status = { tone: 'done', label: '任务完成', count: 0, page: 'home' };
     expandCapsuleBriefly();
     if (celebrateTimer) clearTimeout(celebrateTimer);
     celebrateTimer = setTimeout(() => {
       celebrateTimer = null;
       state.celebrating = false;
+      state.expression = 'derp';
       swapOutfitWithTurn(resolveDesiredOutfit());
     }, CELEBRATE_HOLD_MS);
   }
@@ -420,15 +553,19 @@
     if (!state.mounted) mount();
     onUserActivity();
     state.status = { tone: 'alert', label: String(label || '新告警').slice(0, 16), count: Math.max(1, state.status.count || 1), page: 'alerts' };
-    triggerOneShot('mascot-act-alert', ALERT_ACTION_MS);
+    setExpression('surprised', 1600);
+    triggerOneShot('mascot-act-alert', ALERT_ACTION_MS, 'alert');
     expandCapsuleBriefly();
   }
 
   function triggerIdle() {
     if (!state.prefs.enabled || !state.mounted) return;
     state.napping = true;
+    state.expression = 'sleepy';
+    applySrc(EXPR_ASSETS.sleepy, { expr: 'sleepy', outfit: state.activeOutfit, view: 'front' });
     if (rootEl) rootEl.classList.add('mascot-state-nap');
     if (napBadgeEl) napBadgeEl.style.display = 'inline-block';
+    syncAriaLabel();
   }
 
   function setPrefs(patch) {
@@ -460,6 +597,8 @@
       autoNightRobe: state.prefs.autoNightRobe,
       outfit: state.activeOutfit,
       view: state.activeView,
+      expression: state.expression,
+      activeAnim: state.activeAnim,
       celebrating: state.celebrating,
       napping: state.napping,
       status: Object.assign({}, state.status)
@@ -473,14 +612,19 @@
 
   global.NaiwaMascot = {
     OUTFIT_LABELS,
+    EXPR_LABELS,
     OUTFIT_ASSETS,
     OUTFIT_SIDE_ASSETS,
+    EXPR_ASSETS,
+    ANIM_ASSETS,
     SIZE_PX,
     init,
     mount,
     unmount,
     setPage,
     setView,
+    setExpression,
+    playAnim,
     syncThemeOutfit,
     updateStatus,
     celebrate,

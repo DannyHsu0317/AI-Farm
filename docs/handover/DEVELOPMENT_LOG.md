@@ -375,7 +375,7 @@ docs/18 存在一处与实际配置不符的描述）。
 
 ## feat/mascot-3d（2026-12-27，基于 `8f2cf31`，待 PR 复核，未合并）
 
-- **Blender 4.2.9 LTS 建模与绑定**：`ai_dispatch/assets/naiwa/3d/build_naiwa_3d.py`（纯 Python 程序化构建，无手拉模型）与 `naiwa_mascot.blend`，含黄梨形哑光身体、奶白大肚子、绿圆眼、小嘴、短手短脚与 `Naiwa_Rig` 15 骨骼绑定。
-- **7 套敞开式服装正/侧面 + 12 张透明 3D 图标 + 去白底**：Cycles CPU 透明底渲染 14 张 512×512 PNG（`assets/naiwa/mascot/*.png`）与 12 张根级 `assets/naiwa/*.png`；清理 `status/*.png`（9 张）与 `members/*.png`（5 张）外框白底方块；`styles.css` 统一图标尺寸并为深色模式添加 `--icon-filter` / `--mascot-filter` 柔光描边。
-- **前端替换与静止待机**：`mascot.js` 以 3D PNG `<img class="mascot-img">` 替换原内联 SVG，移除常驻动画，仅在换装（420ms，中段闪切 `_side.png`）、告警（750ms）与完成（850ms，定格 2s）时动；关闭零 DOM/定时器/监听/缓存。
+- **Blender 4.2.9 LTS 建模、绑定、表情与动画**：`build_naiwa_3d.py` + `render_expressions_and_anims.py` + `naiwa_mascot.blend`，含黄梨形哑光身体、奶白大肚子、绿圆眼、小嘴、短手短脚、`Naiwa_Rig` 15 骨骼绑定与 6 种 3D 表情。
+- **23 个透明 WebP（合计 ~0.31 MB，`< 2 MB`）+ 12 张透明 3D 图标 + 去白底**：7 套服装正/侧面 14 张 + 6 表情 + 3 段骨骼透明 WebP 动图（挥手/跳/眨眼）；重渲染 12 张根级 `assets/naiwa/*.png` 并清理 `status/*.png` / `members/*.png` 外框白底；`styles.css` 深色模式添加 `--icon-filter` / `--mascot-filter` 柔光描边。
+- **60fps 表情动画与静止待机**：`mascot.js` 以 3D WebP `<img class="mascot-img">` 替换原 SVG；平时默认 `derp`（呆萌）完全静止，事件触发播放 `cubic-bezier` 合成层动画（换装/告警/完成/挥手/跳/呼吸）；设置页新增 6 表情与 4 动作预览按钮；关闭零 DOM/定时器/监听/缓存。
 - **验证**：`npm test` 14 套 **803** 通过 / 0 失败（`ipc-contract` 71→73）；CDP regression **125** / responsive **17**；`check_swift.js` 30 文件 / 132 类型 **0 错误 0 警告**。

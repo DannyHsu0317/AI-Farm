@@ -420,14 +420,14 @@ function renderSettings() {
   </div>
 
   <div class="card" id="mascotSettingsCard"><div class="sec-title"><img src="${A}dashboard.png" alt=""><h2>奶蛙吉祥物设置</h2></div>
-    <div class="hint" style="margin-bottom:8px">右下角常驻 Blender 3D 透明底奶蛙小伙伴（7 套服装，正面 + 侧面转身）：平时静止，切换换装，告警/完成才动；关闭后彻底移除节点、计时器与缓存，零资源占用。</div>
+    <div class="hint" style="margin-bottom:8px">右下角常驻 Blender 3D 透明底奶蛙小伙伴（7 套服装正侧面 + 6 种表情 + 3 段动画 WebP，&lt; 0.4 MB）：平时呆萌静止，事件触发才动；关闭后彻底移除节点、计时器与缓存，零资源占用。</div>
     <div class="row wrap" style="align-items:center;gap:16px">
       <label class="cloud-switch-label" for="mascotEnabled">
         <input id="mascotEnabled" type="checkbox" ${(!window.NaiwaMascot || window.NaiwaMascot.getPrefs().enabled) ? 'checked' : ''}>
         <span>启用奶蛙吉祥物</span>
       </label>
-      <div style="min-width:140px"><label class="field" for="mascotSize" style="margin-top:0">大小三档</label>
-        <select id="mascotSize">
+      <div style="display:flex;align-items:center;gap:8px"><label class="hint" for="mascotSize" style="white-space:nowrap">大小三档</label>
+        <select id="mascotSize" style="width:auto;min-width:128px">
           <option value="sm" ${window.NaiwaMascot && window.NaiwaMascot.getPrefs().size === 'sm' ? 'selected' : ''}>小（72px）</option>
           <option value="md" ${(!window.NaiwaMascot || window.NaiwaMascot.getPrefs().size === 'md') ? 'selected' : ''}>中（96px）</option>
           <option value="lg" ${window.NaiwaMascot && window.NaiwaMascot.getPrefs().size === 'lg' ? 'selected' : ''}>大（120px）</option>
@@ -437,6 +437,20 @@ function renderSettings() {
         <input id="mascotAutoNight" type="checkbox" ${(!window.NaiwaMascot || window.NaiwaMascot.getPrefs().autoNightRobe) ? 'checked' : ''}>
         <span>夜间/深色自动换星星睡袍</span>
       </label>
+    </div>
+    <div class="row wrap" style="align-items:center;gap:6px;margin-top:12px">
+      <span class="hint">表情预览：</span>
+      <button type="button" class="btn sm" data-mascot-expr="derp">呆萌</button>
+      <button type="button" class="btn sm" data-mascot-expr="blink">眨眼</button>
+      <button type="button" class="btn sm" data-mascot-expr="happy">开心</button>
+      <button type="button" class="btn sm" data-mascot-expr="sleepy">困</button>
+      <button type="button" class="btn sm" data-mascot-expr="surprised">惊讶</button>
+      <button type="button" class="btn sm" data-mascot-expr="smug">得意</button>
+      <span class="hint" style="margin-left:8px">动作：</span>
+      <button type="button" class="btn sm" data-mascot-anim="wave">挥手</button>
+      <button type="button" class="btn sm" data-mascot-anim="jump">跳</button>
+      <button type="button" class="btn sm" data-mascot-anim="blink">眨眼动图</button>
+      <button type="button" class="btn sm" data-mascot-anim="breath">呼吸</button>
     </div>
   </div>
 
