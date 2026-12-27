@@ -49,10 +49,30 @@ final class FarmStore: ObservableObject {
     @Published var lastRefreshAt: Date?
     @Published var now: Date = Date()
 
+    // MARK: 云端遥控台配置与状态（HTTPS + Keychain）
+    @Published var cloudURLString: String = ""
+    @Published var cloudDefaultWorkspace: String = "engineering"
+    @Published var cloudToken: String = ""
+    @Published private(set) var isCloudConfigured: Bool = false
+    @Published var cloudTokenMissingNotice: String?
+    @Published var cloudConnected: Bool = false
+    @Published var cloudLoading: Bool = false
+    @Published var cloudError: String?
+    @Published var cloudHealth: CloudHealthResponse?
+    @Published var cloudDispatchMode: String = ""
+    @Published var cloudTasks: [CloudTaskItem] = []
+    @Published var cloudAlerts: [CloudAlertItem] = []
+    @Published var cloudOpenAlertCount: Int = 0
+    @Published var cloudWorkspaceFilter: String = ""
+    @Published var cloudLastRefreshAt: Date?
+    @Published var cloudActionMessage: String?
+
     private(set) var api: APIClient?
+    private(set) var cloudClient: CloudConsoleClient?
     private var ws: WebSocketClient?
     private var tickTimer: Timer?
     private var refreshTask: Task<Void, Never>?
+    private var cloudRefreshTask: Task<Void, Never>?
     private var started = false
     private var foreground = true
 
@@ -60,9 +80,13 @@ final class FarmStore: ObservableObject {
 
     init() {
         loadStoredConfig()
+        loadStoredCloudConfig()
         startTicker()
         if isConfigured {
             connect()
+        }
+        if isCloudConfigured {
+            refreshCloudConsole(silent: true)
         }
     }
 
@@ -87,6 +111,200 @@ final class FarmStore: ObservableObject {
             }
             isConfigured = false
         }
+    }
+
+    private func loadStoredCloudConfig() {
+        if let cfg = ConfigStore.loadCloudConfig() {
+            cloudURLString = cfg.baseURLString
+            cloudDefaultWorkspace = cfg.defaultWorkspace.isEmpty ? "engineering" : cfg.defaultWorkspace
+        }
+        cloudToken = ConfigStore.loadCloudToken() ?? ""
+        let trimmed = cloudToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let url = ConfigStore.normalizeCloudURL(cloudURLString), !trimmed.isEmpty {
+            cloudClient = CloudConsoleClient(baseURL: url, token: trimmed)
+            cloudTokenMissingNotice = nil
+            isCloudConfigured = true
+        } else {
+            if !cloudURLString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && trimmed.isEmpty {
+                cloudTokenMissingNotice = "已读取云端遥控台地址，但未在 Keychain 中找到云端访问令牌，请重新填写并保存。"
+            } else {
+                cloudTokenMissingNotice = nil
+            }
+            cloudClient = nil
+            isCloudConfigured = false
+        }
+    }
+
+    func saveCloudConfiguration(rawURL: String, rawToken: String, defaultWorkspace: String) -> String? {
+        if let msg = ConfigStore.validateCloudURLMessage(rawURL) { return msg }
+        guard let url = ConfigStore.normalizeCloudURL(rawURL) else {
+            return "云端地址格式不正确，必须使用 HTTPS"
+        }
+        let tk = rawToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        if tk.isEmpty { return "请输入云端访问令牌（member 或 admin 令牌）" }
+        if tk.count < 16 { return "云端访问令牌长度过短（需 >= 16 位）" }
+        if tk.contains(where: { $0.isWhitespace }) { return "云端访问令牌不能包含空格或换行" }
+        let wsVal = ["engineering", "accounting", "shared"].contains(defaultWorkspace) ? defaultWorkspace : "engineering"
+        let cfg = CloudServerConfig(baseURLString: url.absoluteString, defaultWorkspace: wsVal, lastConnectedAt: nil)
+        ConfigStore.saveCloudConfig(cfg)
+        ConfigStore.saveCloudToken(tk)
+        cloudURLString = url.absoluteString
+        cloudDefaultWorkspace = wsVal
+        cloudToken = tk
+        cloudClient = CloudConsoleClient(baseURL: url, token: tk)
+        isCloudConfigured = true
+        cloudTokenMissingNotice = nil
+        cloudError = nil
+        cloudActionMessage = nil
+        clearCloudData()
+        refreshCloudConsole(silent: false)
+        return nil
+    }
+
+    func clearCloudConfiguration() {
+        cloudRefreshTask?.cancel()
+        ConfigStore.clearCloud()
+        cloudURLString = ""
+        cloudDefaultWorkspace = "engineering"
+        cloudToken = ""
+        cloudClient = nil
+        isCloudConfigured = false
+        cloudTokenMissingNotice = nil
+        clearCloudData()
+    }
+
+    private func clearCloudData() {
+        cloudConnected = false
+        cloudHealth = nil
+        cloudDispatchMode = ""
+        cloudTasks = []
+        cloudAlerts = []
+        cloudOpenAlertCount = 0
+        cloudError = nil
+        cloudLastRefreshAt = nil
+        cloudActionMessage = nil
+    }
+
+    func refreshCloudConsole(silent: Bool = false) {
+        guard let client = cloudClient else { return }
+        if cloudLoading && silent { return }
+        cloudLoading = true
+        cloudRefreshTask?.cancel()
+        cloudRefreshTask = Task { [weak self] in
+            guard let self = self else { return }
+            do {
+                let health = try await client.healthz()
+                let tasksResp = try await client.listTasks(workspace: nil, status: nil, limit: 100)
+                let alertsResp = try await client.listAlerts(status: "open")
+                if Task.isCancelled { return }
+                self.cloudHealth = health
+                self.cloudDispatchMode = health.dispatchMode ?? ""
+                self.cloudTasks = tasksResp.tasks
+                self.cloudAlerts = alertsResp.alerts
+                self.cloudOpenAlertCount = alertsResp.openCount ?? alertsResp.alerts.count
+                self.cloudConnected = true
+                self.cloudError = nil
+                self.cloudLastRefreshAt = Date()
+                self.cloudLoading = false
+                if var cfg = ConfigStore.loadCloudConfig() {
+                    cfg.lastConnectedAt = Date().timeIntervalSince1970 * 1000
+                    ConfigStore.saveCloudConfig(cfg)
+                }
+            } catch {
+                if Task.isCancelled { return }
+                self.cloudLoading = false
+                self.cloudConnected = false
+                if !silent || self.cloudTasks.isEmpty {
+                    self.cloudError = (error as? APIError)?.localizedDescription ?? error.localizedDescription
+                }
+            }
+        }
+    }
+
+    func createCloudTask(title: String, description: String, workspace: String, priority: Int) async -> String? {
+        guard let client = cloudClient else { return "尚未配置云端遥控台（HTTPS）" }
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleanTitle.isEmpty { return "请输入任务标题" }
+        do {
+            let resp = try await client.createTask(
+                title: cleanTitle,
+                description: description.trimmingCharacters(in: .whitespacesAndNewlines),
+                workspace: workspace,
+                priority: priority
+            )
+            if let t = resp.task {
+                cloudTasks.insert(t, at: 0)
+                cloudActionMessage = "已提交任务 \(t.id)"
+            } else {
+                cloudActionMessage = "任务已提交"
+            }
+            cloudError = nil
+            refreshCloudConsole(silent: true)
+            return nil
+        } catch {
+            let msg = (error as? APIError)?.localizedDescription ?? error.localizedDescription
+            cloudError = msg
+            return msg
+        }
+    }
+
+    func approveCloudTask(id: String) async -> String? {
+        guard let client = cloudClient else { return "尚未配置云端遥控台" }
+        do {
+            let resp = try await client.approveTask(id: id)
+            if let updated = resp.task, let idx = cloudTasks.firstIndex(where: { $0.id == id }) {
+                cloudTasks[idx] = updated
+            }
+            cloudActionMessage = "已批准任务 \(id) 派发"
+            cloudError = nil
+            refreshCloudConsole(silent: true)
+            return nil
+        } catch {
+            let msg = (error as? APIError)?.localizedDescription ?? error.localizedDescription
+            cloudError = msg
+            return msg
+        }
+    }
+
+    func rejectCloudTask(id: String, reason: String = "rejected_from_ios_console") async -> String? {
+        guard let client = cloudClient else { return "尚未配置云端遥控台" }
+        do {
+            let resp = try await client.rejectTask(id: id, reason: reason)
+            if let updated = resp.task, let idx = cloudTasks.firstIndex(where: { $0.id == id }) {
+                cloudTasks[idx] = updated
+            }
+            cloudActionMessage = "已拒绝并取消任务 \(id)"
+            cloudError = nil
+            refreshCloudConsole(silent: true)
+            return nil
+        } catch {
+            let msg = (error as? APIError)?.localizedDescription ?? error.localizedDescription
+            cloudError = msg
+            return msg
+        }
+    }
+
+    func ackCloudAlert(id: String, note: String = "") async -> String? {
+        guard let client = cloudClient else { return "尚未配置云端遥控台" }
+        do {
+            _ = try await client.ackAlert(id: id, note: note)
+            cloudAlerts.removeAll { $0.id == id }
+            cloudOpenAlertCount = max(0, cloudOpenAlertCount - 1)
+            cloudActionMessage = "已确认告警 \(id)"
+            cloudError = nil
+            refreshCloudConsole(silent: true)
+            return nil
+        } catch {
+            let msg = (error as? APIError)?.localizedDescription ?? error.localizedDescription
+            cloudError = msg
+            return msg
+        }
+    }
+
+    func fetchCloudTaskDetail(id: String) async throws -> CloudTaskItem {
+        guard let client = cloudClient else { throw APIError.empty("尚未配置云端遥控台") }
+        let resp = try await client.getTask(id: id)
+        return resp.task
     }
 
     private func startTicker() {
@@ -221,9 +439,13 @@ final class FarmStore: ObservableObject {
 
     func appWillEnterForeground() {
         foreground = true
-        guard isConfigured else { return }
-        if ws == nil { connect() } else { ws?.reconnectNow() }
-        refreshAll()
+        if isConfigured {
+            if ws == nil { connect() } else { ws?.reconnectNow() }
+            refreshAll()
+        }
+        if isCloudConfigured {
+            refreshCloudConsole(silent: true)
+        }
     }
 
     private func handleWSState(_ state: WebSocketClient.ConnectionState) {
@@ -455,6 +677,67 @@ final class FarmStore: ObservableObject {
     }
 
     // MARK: 页面辅助
+
+    var hasAnyConfiguration: Bool {
+        return isConfigured || isCloudConfigured
+    }
+
+    var pendingApprovalTasks: [CloudTaskItem] {
+        return cloudTasks.filter { $0.isPendingApproval }
+    }
+
+    var openCloudAlerts: [CloudAlertItem] {
+        return cloudAlerts.filter { ($0.status ?? "open") == "open" }
+    }
+
+    var consoleBadgeCount: Int {
+        return pendingApprovalTasks.count + openCloudAlerts.count
+    }
+
+    /// 合并云端运行中/已领取执行器与监控端 Agent 状态，如实展示在线、忙碌与当前任务
+    var cloudExecutors: [CloudExecutorSummary] {
+        var out: [CloudExecutorSummary] = []
+        var activeByWorker: [String: CloudTaskItem] = [:]
+        for t in cloudTasks {
+            if let wid = t.workerId, !wid.isEmpty, (t.status == "running" || t.status == "claimed") {
+                if activeByWorker[wid] == nil {
+                    activeByWorker[wid] = t
+                }
+            }
+        }
+        for wid in activeByWorker.keys.sorted() {
+            if let task = activeByWorker[wid] {
+                let busy = task.status == "running"
+                out.append(CloudExecutorSummary(
+                    id: "cloud:\(wid)",
+                    name: wid,
+                    source: "云端执行器",
+                    stateLabel: busy ? "忙碌（执行中）" : "已领取待启动",
+                    isOnline: true,
+                    isBusy: true,
+                    currentTaskId: task.id,
+                    currentTaskTitle: task.title,
+                    workspace: task.workspace
+                ))
+            }
+        }
+        for a in sortedAgents {
+            let busy = a.agentState == "执行中"
+            let online = a.agentState == "在线" || busy || a.agentState == "等待授权"
+            out.append(CloudExecutorSummary(
+                id: "monitor:\(a.agentId ?? a.name)",
+                name: a.name,
+                source: "桌面监控",
+                stateLabel: a.displayState,
+                isOnline: online,
+                isBusy: busy,
+                currentTaskId: a.currentTask?.id,
+                currentTaskTitle: a.currentTask?.title,
+                workspace: nil
+            ))
+        }
+        return out
+    }
 
     var isLive: Bool { wsState.isOnline }
 

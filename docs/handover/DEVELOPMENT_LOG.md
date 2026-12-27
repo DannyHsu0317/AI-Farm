@@ -319,15 +319,23 @@ docs/18 存在一处与实际配置不符的描述）。
   3. Windows 支持 `AI_FARM_AGENT_DESKTOP_BIN` 直指原生 `.exe`（缺失 fail-closed）以及 `.cmd`/`.bat`/`.ps1` shim 自动解析同级原生 `.exe`，保持 `shell: false`。
 - 测试与实测：`tests/superagent-gui.test.js` 34→39，全量 `npm test` 12 套 **767** 通过 / 0 失败，`check_swift.js` 0 错误 0 警告；真实 `agent-desktop 1.4.1` 二进制仅执行只读 `probe`（`granted`）、脱敏 `snapshot` 元数据（`elementCount=112, complete=true`）与 `observe` 拦截验证（未留存快照原文、未执行点击）。
 
-## feat/mcp-bridge（2026-12-27，已 rebase 到 `44e6c6c`，待 PR 复核，未合并）
+## PR #20 MCP Streamable HTTP 桥、OAuth 2.1 与隐私示例清理（2026-12-27，`d3901ba` 合并）
 
 - **MCP Streamable HTTP 桥（`src/server/mcp.js`）**：纯 Node 实现（无新依赖），支持 `POST /mcp`（`GET` 405、`DELETE` 204）、JSON-RPC 2.0（`initialize` 版本协商、`notifications/initialized`、`ping`、`tools/list`、`tools/call`、标准错误码）；5 个英文工具（`farm_health`、`farm_create_task`、`farm_list_tasks`、`farm_get_task`、`farm_cancel_task`）复用既有工作区隔离与护栏（提取 `createEnforcedTask`），`farm_cancel_task` 严格仅限创建者本人，审计日志不含 token 与任务全文。
 - **OAuth 2.1 最小授权服务器（`src/server/oauth.js`）**：RFC 9728 / 8414 元数据、RFC 7591 动态客户端注册（仅 `https` 或回环 `http` 回调，禁 fragment/userinfo）、授权码 + PKCE（仅 `S256`）、一次性 CSRF 与授权码防重放、授权页复用现有 `member`/`admin` 令牌验身份（`executor` 拒绝 403）、短期可撤销 Bearer access token（SHA-256 存储，默认 3600s）、禁用 URL query 传 token（400）。
-- **验证**：新增 `tests/mcp.test.js`（17 项）并纳入 `npm test` 与 `build.files`；`npm test` 13 套 **784** 通过 / 0 失败；`node ios/tools/check_swift.js` 0 错误 0 警告；清理示例域名与硬编码 IP 占位符。
+- **验证与清理**：新增 `tests/mcp.test.js`（17 项）并纳入 `npm test` 与 `build.files`；`npm test` 13 套 **784** 通过 / 0 失败；`node ios/tools/check_swift.js` 0 错误 0 警告；清理示例域名与硬编码公网 IP。
 
-## feat/screen-monitor（2026-12-27，基于 `d3901ba`，待 PR 复核，未合并）
+## PR #28 画面监测（2026-12-27，`3ab7b14` 合并）
 
 - **服务端（`src/server/screen-monitor.js`、`watchdog.js`、`server.js`、`index.js`）**：新增 `POST /api/screenshots`（仅 `executor`，JPEG 魔数与 ≤500KB 校验，mode `0600` 原子写，按 `executorId` 保留最近 20 张自动清理）、`GET /api/screenshots` 与 `GET /api/screenshots/:executorId/{latest,:id}`（仅 `member`/`admin`，工作区隔离，`executor` 互不可见）；新增 `screen_stalled`（连续 3 次同哈希 + `running` 超 10 分钟）与 `screen_waiting_confirm`（可配置词表 + 本地 OCR，`tesseract` CLI / Windows WinRT `OcrEngine`，无引擎诚实降级 `degraded_hash_only`），均按 10 分钟去重；截图与 OCR 原文不写日志、不落盘、不进任务结果。
 - **执行器（`src/executor/{config,client,screen-capture,executor,index}.js`）**：新增默认关闭的 Windows 采集模块（PowerShell + `.NET System.Drawing` + Win32，`shell: false`，环境变量传参），默认每 60 秒按窗口关键词 `Antigravity` 或全屏采集 JPEG ≤500KB 上报，截不到跳过，异常完全隔离不影响主任务循环；状态写入 `executor-screen-state.json`。
 - **桌面端（`src/core/cloud.js`、`src/ipc.js`、`src/preload.js`、`src/renderer/{pages,app,styles}.*`）**：新增 `cloud:screenshots`、`cloud:screenshotImage`、`cloud:localScreenState`（渲染层不接触令牌）；云端面板新增「画面监测」区（缩略图、更新时间、原生 `<dialog closedby="any">` 大图灯箱、手动刷新、最近 20 张历史时间轴）与告警图标区分。
 - **验证**：新增 `tests/screen-monitor.test.js`（16 项）并纳入 `npm test` 与 `build.files`；`npm test` 14 套 **801** 通过 / 0 失败（`ipc-contract` 70→71）；CDP `regression.test.js` **124** 通过 / 0 失败；`responsive.test.js` **17** 通过 / 0 失败；`node ios/tools/check_swift.js` 0 错误 0 警告。
+
+## feat/ios-console（2026-12-27，已 rebase 到 `3ab7b14`，待 PR 复核，未合并）
+
+- 升级 `ios/AIFarmMonitor/` 为云端遥控台 v1（保留原有只读监控视图与 `Models.swift` 向后兼容）：
+  - 新增 `Models/CloudConsoleModels.swift`、`Services/CloudConsoleClient.swift`、`Views/ConsoleView.swift`、`Views/CreateTaskSheet.swift`、`Views/CloudTaskDetailView.swift`。
+  - 扩展 `Services/ServerConfig.swift`（`CloudServerConfig`、Keychain `cloud-console-token`、HTTPS 强制校验 `normalizeCloudURL`）、`App/FarmStore.swift`、`App/RootView.swift`（新增「遥控」Tab 与角标）、`Views/SettingsView.swift`（「云端遥控台（HTTPS）」设置卡片）。
+  - 同步运行 `node ios/tools/gen-xcodeproj.js`（24 个 Swift 文件）与 `node ios/tools/check_swift.js`（0 错误 0 警告，121 个类型声明）；`npm test` 14 套 **801** 通过 / 0 失败。
+  - 如实标注：Windows 本机无 Xcode，未执行 macOS 编译与真机签名验证。
