@@ -2,15 +2,18 @@
    统一变量集中在 :root，改主题只需改这里 */
 
 :root{
+  color-scheme:light dark;
   --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI","PingFang SC","Microsoft YaHei UI",sans-serif;
+  --sp-1:4px; --sp-2:8px; --sp-3:16px; --sp-4:24px; --sp-5:32px;
   --accent:#0A84FF; --accent-hover:#0070E0; --accent-soft:rgba(10,132,255,.12);
   --green:#34C759; --orange:#FF9F0A; --purple:#AF52DE; --red:#FF3B30; --gray:#8E8E93;
+  --st-running:#0A84FF; --st-pending:#FF9F0A; --st-done:#34C759; --st-failed:#FF3B30;
   /* 奶娃主题：奶油白 / 浅灰 / 奶娃金黄 / 低饱和橄榄绿 */
   --cream:#FDFBF6; --cream-2:#F7F4EC; --side:#F1EFE8; --side-2:#E8E5DC;
   --gold:#E8B33C; --gold-soft:rgba(232,179,60,.16); --olive:#7A8450; --olive-soft:rgba(122,132,80,.14);
   --sidebar-bg:rgba(241,239,232,.94); --content-bg:#FDFBF6; --card-bg:#FFFFFF;
-  --title:#2B2A26; --text:#3D3B35; --sub:#8A867B; --line:rgba(90,84,66,.10);
-  --hover:rgba(122,132,80,.09); --shadow:0 1px 3px rgba(80,74,58,.06),0 8px 24px rgba(80,74,58,.05);
+  --title:#2B2A26; --text:#3D3B35; --sub:#6E6A60; --line:rgba(90,84,66,.12);
+  --hover:rgba(122,132,80,.09); --shadow:0 1px 2px rgba(80,74,58,.05),0 6px 18px rgba(80,74,58,.05);
   --r:12px; --r-sm:8px;
   /* 字号层级（较上一版整体上调） */
   --fs-page:24px; --fs-sec:17px; --fs-name:15px; --fs-body:14px; --fs-sm:12.5px; --fs-xs:11.5px;
@@ -37,7 +40,7 @@ html[data-force="dark"]{
 html[data-force="light"]{color-scheme:light}
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%;overflow:hidden}
-body{font-family:var(--font);font-size:var(--fs-body);color:var(--text);background:var(--content-bg);-webkit-font-smoothing:antialiased;user-select:none}
+body{font-family:var(--font);font-size:var(--fs-body);line-height:1.5;color:var(--text);background:var(--content-bg);-webkit-font-smoothing:antialiased;user-select:none}
 button{font-family:inherit;cursor:pointer;border:none;background:none;color:inherit}
 input,textarea,select{font-family:inherit;font-size:var(--fs-body);color:var(--text)}
 
@@ -313,3 +316,206 @@ dialog.screen-lightbox:modal{overscroll-behavior:contain}
 dialog.screen-lightbox::backdrop{background:rgba(0,0,0,.62);overflow:hidden;overscroll-behavior:contain}
 .screen-lightbox-fig{margin:0;text-align:center}
 .screen-lightbox-fig img{max-width:100%;max-height:68vh;object-fit:contain;border-radius:8px;background:#111;display:block;margin:0 auto}
+
+/* ---- 产品化改版：全局状态栏、导航徽标、队列卡片 ---- */
+.nav-item .badge.alert{margin-left:auto;background:var(--red);color:#fff;font-weight:700}
+.nav-item .badge.alert + .badge{margin-left:4px}
+.nav-item .badge-dot{margin-left:auto;width:8px;height:8px;border-radius:50%;background:var(--green);flex-shrink:0}
+.nav-item .badge-dot.offline{background:var(--gray)}
+.nav-item .badge-dot.alert{background:var(--red)}
+.nav-item .badge-dot.pending{background:var(--orange)}
+
+.global-status-bar{
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:var(--sp-2);
+  padding:var(--sp-2) 22px;
+  border-bottom:1px solid var(--line);
+  background:var(--content-bg);
+  flex-shrink:0;
+}
+.status-pill{
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  padding:4px 10px;
+  border-radius:999px;
+  border:1px solid var(--line);
+  background:var(--card-bg);
+  font-size:var(--fs-xs);
+  color:var(--text);
+  font-variant-numeric:tabular-nums;
+  transition:background .15s,border-color .15s;
+}
+.status-pill:hover{background:var(--hover);border-color:var(--olive)}
+.status-pill:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.status-pill.gs-alert{max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.status-pill.gs-alert span:last-child{overflow:hidden;text-overflow:ellipsis}
+.status-dot{width:7px;height:7px;border-radius:50%;flex-shrink:0;display:inline-block}
+.status-dot.green{background:var(--green)}
+.status-dot.amber{background:var(--orange)}
+.status-dot.red{background:var(--red)}
+.status-dot.blue{background:var(--accent)}
+.status-dot.gray{background:var(--gray)}
+
+.task-queue-grid{
+  display:grid;
+  grid-template-columns:repeat(auto-fill,minmax(240px,1fr));
+  gap:var(--sp-2);
+}
+.task-qcard{
+  background:var(--content-bg);
+  border:1px solid var(--line);
+  border-left:3px solid var(--gray);
+  border-radius:var(--r-sm);
+  padding:12px 14px;
+  display:flex;
+  flex-direction:column;
+  gap:6px;
+  transition:background .15s;
+}
+.task-qcard:hover{background:var(--hover)}
+.task-qcard.st-running{border-left-color:var(--st-running)}
+.task-qcard.st-pending{border-left-color:var(--st-pending)}
+.task-qcard.st-done{border-left-color:var(--st-done)}
+.task-qcard.st-failed{border-left-color:var(--st-failed)}
+.tq-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.tq-title{font-size:var(--fs-body);font-weight:600;color:var(--title);line-height:1.4;word-break:break-word}
+.tq-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:var(--fs-xs);color:var(--sub)}
+
+/* ---- 奶蛙吉祥物系统（合成层 transform / opacity + reduced-motion 友好） ---- */
+.naiwa-mascot{
+  position:fixed;
+  right:18px;
+  bottom:16px;
+  z-index:40;
+  display:flex;
+  flex-direction:column;
+  align-items:flex-end;
+  gap:6px;
+  pointer-events:none;
+}
+.naiwa-mascot > button{pointer-events:auto}
+.mascot-figure-btn{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  padding:0;
+  background:transparent;
+  border:none;
+  border-radius:16px;
+  cursor:pointer;
+  transition:transform .22s ease,opacity .22s ease;
+}
+.mascot-figure-btn:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+.naiwa-mascot[data-size="sm"] .mascot-svg{width:72px;height:72px}
+.naiwa-mascot[data-size="md"] .mascot-svg{width:96px;height:96px}
+.naiwa-mascot[data-size="lg"] .mascot-svg{width:120px;height:120px}
+.mascot-svg{
+  display:block;
+  filter:drop-shadow(0 6px 14px rgba(0,0,0,.16));
+  transform-origin:50% 80%;
+}
+.mascot-capsule{
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  padding:4px 10px;
+  border-radius:999px;
+  border:1px solid var(--line);
+  background:var(--card-bg);
+  color:var(--title);
+  font-size:var(--fs-xs);
+  font-weight:500;
+  box-shadow:var(--shadow);
+  cursor:pointer;
+  opacity:.82;
+  transform:scale(.92);
+  transform-origin:right center;
+  transition:transform .22s ease,opacity .22s ease,border-color .22s ease;
+}
+.mascot-capsule.expanded{
+  opacity:1;
+  transform:scale(1.04);
+  border-color:var(--accent);
+}
+.mascot-capsule[data-tone="alert"].expanded{border-color:var(--red)}
+.mascot-capsule[data-tone="pending"].expanded{border-color:var(--orange)}
+.mascot-capsule[data-tone="done"].expanded{border-color:var(--green)}
+.mascot-capsule .mc-dot{width:7px;height:7px;border-radius:50%;flex-shrink:0}
+.mascot-nap-badge{
+  position:absolute;
+  top:26px;
+  right:6px;
+  font-size:11px;
+  font-weight:700;
+  color:var(--sub);
+  background:var(--card-bg);
+  border:1px solid var(--line);
+  border-radius:8px;
+  padding:1px 5px;
+  opacity:.9;
+}
+.naiwa-mascot.mascot-state-nap .mascot-svg{
+  transform:translateY(4px) rotate(-6deg);
+  opacity:.86;
+}
+@media (prefers-reduced-motion: no-preference){
+  .naiwa-mascot:not(.mascot-state-nap) .mascot-svg{
+    animation:mascotBreath 6s ease-in-out infinite;
+  }
+  .naiwa-mascot.mascot-turning .mascot-svg{
+    animation:mascotTurn 420ms ease-in-out 1;
+  }
+  .naiwa-mascot.mascot-act-glance .mascot-svg{
+    animation:mascotGlance 650ms ease-out 1;
+  }
+  .naiwa-mascot.mascot-act-celebrate .mascot-svg{
+    animation:mascotCelebrate 850ms ease-out 1;
+  }
+  .naiwa-mascot.mascot-act-alert .mascot-svg{
+    animation:mascotAlert 750ms ease-out 1;
+  }
+  .naiwa-mascot.mascot-act-alert .mascot-megaphone{
+    transform-origin:92px 68px;
+    animation:mascotShake 550ms ease-in-out 1;
+  }
+  .naiwa-mascot:not(.mascot-state-nap) .mascot-eyes{
+    transform-origin:60px 39px;
+    animation:mascotBlink 7s ease-in-out infinite;
+  }
+}
+@keyframes mascotBreath{
+  0%,100%{transform:scaleY(1)}
+  50%{transform:scaleY(1.018)}
+}
+@keyframes mascotTurn{
+  0%{transform:scaleX(1)}
+  50%{transform:scaleX(.08);opacity:.72}
+  100%{transform:scaleX(1);opacity:1}
+}
+@keyframes mascotGlance{
+  0%,100%{transform:translateY(0) rotate(0)}
+  35%{transform:translateY(-4px) rotate(-3deg)}
+}
+@keyframes mascotCelebrate{
+  0%,100%{transform:translateY(0) scale(1)}
+  35%{transform:translateY(-6px) scale(1.03)}
+}
+@keyframes mascotAlert{
+  0%,100%{transform:rotate(0)}
+  25%{transform:rotate(4deg) translateY(-3px)}
+  60%{transform:rotate(-2deg) translateY(-2px)}
+}
+@keyframes mascotShake{
+  0%,100%{transform:rotate(0)}
+  25%{transform:rotate(-12deg)}
+  55%{transform:rotate(10deg)}
+  80%{transform:rotate(-6deg)}
+}
+@keyframes mascotBlink{
+  0%,95%,100%{transform:scaleY(1)}
+  97%{transform:scaleY(.12)}
+}
+body.folded .naiwa-mascot{display:none}

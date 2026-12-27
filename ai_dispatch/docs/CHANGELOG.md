@@ -7,7 +7,28 @@
 
 ---
 
-## [Unreleased · feat/ios-screen-monitor] · 2026-12-27（已 rebase 到 `main` @ `1fd87a4`，待 PR 复核）
+## [Unreleased · feat/desktop-ui-mascot] · 2026-12-27（已 rebase 到 `main` @ `e31033a`）
+
+**主题：桌面端 UI 改版、分层奶蛙吉祥物系统与 iOS 灵动岛实时活动（功能/API/IPC 零变更）**
+
+- **桌面端 UI 改版与 `DESIGN.md`**：
+  - 新增根目录 [DESIGN.md](../../DESIGN.md)：基于 `ui-ux-pro-max`（AI-Native UI，密度 8/10、动效 3/10）与 Linear / Apple HIG 原则整理三层设计令牌（色彩/字体/间距/圆角/动效/无障碍），保留品牌浅色温暖基调、深色可选且经 `localStorage` 记忆选择；`index.html` 与 `styles.css` 声明 `color-scheme: light dark` 与系统字体栈（`line-height: 1.5`）。
+  - 固定左侧导航 5 大核心入口（`任务 / 云端 / 画面监测 / 告警 / 设置`，带待确认与告警红点/数量徽标，保留全部既有二级页入口）；新增顶部 `#globalStatusBar` 状态栏（执行器在线、运行中、待确认、最新告警红黄绿状态点，仅读取现有 `DATA` / `DATA.cloudStatus` / `DATA.cloudExecutor`）。
+  - 任务页队列卡片状态色左边框（运行蓝/待确认橙/完成绿/失败红）；云端页三栏摘要卡片；新增独立 `screen`「画面监测」页（复用 PR #28 画面监测组件）与 `alerts`「告警」页（开放/已忽略/历史页签、本地忽略与恢复、区分卡死/等待确认/普通图标）；设置页新增 `#mascotSettingsCard`（令牌始终不明文展示）。
+- **奶蛙吉祥物系统（`src/renderer/mascot.js`）**：
+  - 纯原创自绘分层 SVG（`24,038 B`，**0 张新增外部位图资源**），黄梨形身体 `#F4C84A`、奶油圆肚子 `#FFF5DC`（身份锚点，任何服装不遮挡）、绿眼 `#4E9F50` 与独立图层（`back/feet/body/belly/outfit/eyes/hands/prop`）。
+  - 7 套服装：`home`（工装背带裤+安全帽+清单）、`cloud`（宇航服+小服务器）、`screen`（侦探风衣+放大镜+小屏幕）、`alerts`（消防服+小喇叭）、`settings`（睡衣+拖鞋+枕头）、`celebrate`（西装+墨镜+金链子，完成定格 2 秒）、`night`（星星睡袍坐云端垂腿）。
+  - 0.42s 转身换装动画（≤0.5s）、灵动岛胶囊状态气泡（变化展开 2s）、低频慢呼吸与按事件触发动作；仅使用 `transform`/`opacity` 合成器属性并包裹于 `@media (prefers-reduced-motion: no-preference)`；关闭时零 DOM、零定时器、零事件监听；`package.json` 的 `build.files` 已纳入 `src/renderer/mascot.js`。
+- **iOS 灵动岛 / Live Activity（`ios/AIFarmMonitor/`）**：
+  - 新增 `Models/FarmLiveActivityAttributes.swift`、`Services/LiveActivityManager.swift`、`Views/FarmLiveActivityWidget.swift`，更新 `Info.plist`（`NSSupportsLiveActivities=true` 与 `aifarm://` URL Scheme）、`AIFarmMonitorApp.swift`、`RootView.swift`、`FarmStore.swift`、`ConsoleView.swift`、`SettingsView.swift` 并重跑 `gen-xcodeproj.js`。
+  - 实时活动展示运行中/待确认/告警计数、当前任务标题与状态摘要；点击深链 `aifarm://console/confirm` 跳转至遥控台待确认视图（Apple 不允许在灵动岛直接执行确认操作）；无 APNs 证书下采用前台 30s 轮询占位；`FarmLiveActivityWidget` 受 `#if canImport(WidgetKit) && canImport(ActivityKit)` 保护，需在 macOS Xcode 中添加 Widget Extension Target 并真机编译签名。
+- **验证与体积变化**：
+  - `npm test` 14 套 **801** 通过 / 0 失败；CDP `regression.test.js` **125** 通过 / 0 失败（新增 §32）；CDP `responsive.test.js` **17** 通过 / 0 失败；`node ios/tools/check_swift.js` **30 个 Swift 文件 / 132 个类型 / 0 错误 / 0 警告**。
+  - 桌面渲染层与 `DESIGN.md` 较 `origin/main`（`e31033a`）净增 `+61,066 B`（`+59.63 KB`；其中 `mascot.js` 为 `24,038 B` 内联 SVG，零外部图片增量）；新增 iOS Swift 文件 `11,983 B`（`11.70 KB`）。
+
+---
+
+## [已合入 main · PR #29] · 2026-12-27（`e31033a` 合并）
 
 **主题：iOS 控制台「画面」入口、历史滑动查看、告警图标区分与本地轮询通知占位**
 

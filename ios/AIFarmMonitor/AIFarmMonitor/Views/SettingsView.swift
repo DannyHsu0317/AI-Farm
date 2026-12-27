@@ -323,6 +323,9 @@ struct SettingsForm: View {
             }
             .card()
 
+            // MARK: 灵动岛状态（Live Activity）
+            LiveActivityStatusCard()
+
             // MARK: 关于
             VStack(alignment: .leading, spacing: 8) {
                 SectionHeader(title: "关于")

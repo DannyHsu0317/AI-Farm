@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="light dark">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none';">
 <title>AI 调度台</title>
 <link rel="stylesheet" href="src/renderer/styles.css">
@@ -30,22 +31,22 @@
       </div>
       <div id="projectDropdown" style="display:none;position:absolute;left:0;right:-24px;top:calc(100% + 4px);z-index:200;background:var(--card,#fff);border:1px solid var(--line,#e2e5ea);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,0.12);padding:8px;max-height:360px;overflow:auto"></div>
     </div>
-    <div class="nav-label"><img src="assets/naiwa/dashboard.png" alt="">工作台</div>
-    <div class="nav-item active" data-page="home"><img class="navic" src="assets/naiwa/dashboard.png" alt="">首页任务清单<span class="badge" id="navTaskCount">0</span></div>
+    <div class="nav-label"><img src="assets/naiwa/dashboard.png" alt="">核心视图</div>
+    <div class="nav-item active" data-page="home"><img class="navic" src="assets/naiwa/dashboard.png" alt="">任务<span class="badge alert" id="navPendingBadge" style="display:none">0</span><span class="badge" id="navTaskCount">0</span></div>
+    <div class="nav-item" data-page="cloud"><img class="navic" src="assets/naiwa/dispatch.png" alt="">云端<span class="badge-dot" id="navCloudDot" style="display:none" aria-label="云端状态"></span></div>
+    <div class="nav-item" data-page="screen"><img class="navic" src="assets/naiwa/running.png" alt="">画面监测<span class="badge-dot alert" id="navScreenDot" style="display:none" aria-label="画面异常"></span></div>
+    <div class="nav-item" data-page="alerts"><img class="navic" src="assets/naiwa/review.png" alt="">告警<span class="badge alert" id="navAlertBadge" style="display:none">0</span></div>
+    <div class="nav-item" data-page="settings"><img class="navic" src="assets/naiwa/settings.png" alt="">设置</div>
+    <div class="nav-label"><img src="assets/naiwa/members.png" alt="">协作与资源</div>
     <div class="nav-item" data-page="dispatch"><img class="navic" src="assets/naiwa/dispatch.png" alt="">派发区</div>
     <div class="nav-item" data-page="running"><img class="navic" src="assets/naiwa/running.png" alt="">运行区</div>
-    <div class="nav-item" data-page="cloud"><img class="navic" src="assets/naiwa/dispatch.png" alt="">云端队列</div>
-    <div class="nav-label"><img src="assets/naiwa/members.png" alt="">Agent 协作</div>
     <div class="nav-item" data-page="members"><img class="navic" src="assets/naiwa/members.png" alt="">成员管理<span class="badge" id="navMemberCount">0</span></div>
     <div class="nav-item" data-page="workbench"><img class="navic" src="assets/naiwa/review.png" alt="">成员工作台</div>
     <div class="nav-item" data-page="review"><img class="navic" src="assets/naiwa/review.png" alt="">审核区</div>
     <div class="nav-item" data-page="history"><img class="navic" src="assets/naiwa/history.png" alt="">历史记录</div>
-    <div class="nav-label"><img src="assets/naiwa/library.png" alt="">资源</div>
     <div class="nav-item" data-page="mcp"><img class="navic" src="assets/naiwa/mcp.png" alt="">MCP 工具</div>
     <div class="nav-item" data-page="models"><img class="navic" src="assets/naiwa/mcp.png" alt="">模型服务</div>
     <div class="nav-item" data-page="library"><img class="navic" src="assets/naiwa/library.png" alt="">项目资料库</div>
-    <div class="nav-label"><img src="assets/naiwa/settings.png" alt="">系统</div>
-    <div class="nav-item" data-page="settings"><img class="navic" src="assets/naiwa/settings.png" alt="">设置</div>
     <div class="foot"><span class="dotst" style="background:var(--olive)"></span><span id="sideStatus">就绪 · 本地运行</span></div>
   </aside>
 
@@ -55,6 +56,12 @@
       <div class="spacer"></div>
       <button class="btn ghost sm" id="btnProbe">重新探测接入</button>
       <button class="btn primary sm" id="btnNewTask">新建任务</button>
+    </div>
+    <div class="global-status-bar" id="globalStatusBar" role="status" aria-label="全局运行状态摘要">
+      <button type="button" class="status-pill" id="gsExecutor" data-jump="cloud"><span class="status-dot gray" aria-hidden="true"></span><span>执行器：未启动</span></button>
+      <button type="button" class="status-pill" id="gsRunning" data-jump="home"><span class="status-dot blue" aria-hidden="true"></span><span>运行中：0</span></button>
+      <button type="button" class="status-pill" id="gsPending" data-jump="home"><span class="status-dot amber" aria-hidden="true"></span><span>待确认：0</span></button>
+      <button type="button" class="status-pill gs-alert" id="gsAlert" data-jump="alerts"><span class="status-dot green" aria-hidden="true"></span><span>告警：无未确认告警</span></button>
     </div>
     <div class="content" id="content"></div>
   </div>
@@ -77,6 +84,7 @@
 
 <script src="src/renderer/components.js"></script>
 <script src="src/renderer/pages.js"></script>
+<script src="src/renderer/mascot.js"></script>
 <script src="src/renderer/app.js"></script>
 </body>
 </html>

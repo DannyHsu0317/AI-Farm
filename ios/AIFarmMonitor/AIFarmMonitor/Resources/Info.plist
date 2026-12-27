@@ -65,5 +65,18 @@
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>用于在同一局域网内连接办公室 Windows 主机上的 AI 调度台只读监控服务。</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.wellshin.ai-dispatch.monitor</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>aifarm</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

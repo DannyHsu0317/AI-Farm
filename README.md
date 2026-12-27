@@ -255,7 +255,7 @@ npm run start:executor
   - **可选 `agent-desktop` GUI 后端**：支持 CLI 与 stdio MCP 调用方式，先探针检测安装/版本/权限（未安装明确报错）；默认 `observe` 只 `snapshot` 不点击，交互动作须通过人工审批卡单步执行；`snapshot` 原文视作敏感数据不写公开日志、不回传云端全文；`STALE_REF` 强制重新 `snapshot` 后再解析新 `ref`，硬编码重试上限 `MAX_GUI_RETRIES = 2`。
 - **明确不做的边界**：不安装/不依赖 DeepSeek Harness；不引入 `danger-full-access` 全盘/无人值守权限；不为 agent 创建独立 GitHub 账号；不监听外部平台消息自动开工；不做无人值守多步点击。
 
-### 6.2 iOS 云端遥控台 v1（`feat/ios-console`，待 PR 复核）
+### 6.2 iOS 云端遥控台 v1（`feat/ios-console`，已合入 main）
 
 - 现有 `ios/AIFarmMonitor/` 保留桌面端只读监控能力，并新增「遥控」标签页连接云端队列 API：
   - **执行器 / Agent 状态**：合并云端活跃执行器（`running` / `claimed` 及当前任务）与监控端 Agent 状态，按事实展示。
@@ -263,9 +263,9 @@ npm run start:executor
   - **手机派任务**：标题 + 描述 + 工作区 + 优先级（`1–5`），走 `POST /api/tasks`。
   - **审批卡与告警**：`pending_approval` 任务批准（`POST /api/tasks/:id/approve`）/ 拒绝取消（`POST /api/tasks/:id/cancel`）；Watchdog 开放告警列表与确认（`POST /api/alerts/:id/ack`）。
 - **安全边界**：云端令牌仅存系统 Keychain（不落 `UserDefaults` 明文），默认并强制 `https://`（拒绝任何明文 `http://` 地址、userinfo 与 fragment），保留 `Info.plist` ATS 加固与后台隐私遮罩。
-- **验证说明**：Windows 本机无 Xcode，仅通过 `node ios/tools/check_swift.js`（**24 个 Swift 文件，121 个类型声明，0 错误 0 警告**）及工程文件再生（`gen-xcodeproj.js`）；**尚未在 macOS Xcode 或真机编译签名验证**。
+- **验证说明**：Windows 本机无 Xcode，仅通过 `node ios/tools/check_swift.js` 与工程文件再生（`gen-xcodeproj.js`）；**尚未在 macOS Xcode 或真机编译签名验证**。
 
-### 6.3 iOS 画面监测与本地轮询告警通知（`feat/ios-screen-monitor`，待 PR 复核）
+### 6.3 iOS 画面监测与本地轮询告警通知（`feat/ios-screen-monitor`，已合入 main）
 
 - **画面入口与历史浏览（`Views/ScreenMonitorView.swift`、`Views/CloudTaskDetailView.swift`、`Models/ScreenMonitorModels.swift`、`Services/CloudConsoleClient.swift`）**：
   - 任务详情页新增「画面」入口卡片与工具栏按钮（遥控台顶栏亦提供快捷入口），按执行器查看最新截图、更新时间、关联任务、哈希与文件大小。
@@ -274,6 +274,13 @@ npm run start:executor
   - 告警列表使用不同图标与颜色区分 `screen_stalled`（「画面疑似卡死」）与 `screen_waiting_confirm`（「疑似等待人工确认」）及其他 Watchdog 告警。
   - 接入 `UNUserNotificationCenter` 请求通知权限并在前台 30 秒轮询发现新开放告警时发送系统本地通知。
   - **局限说明**：远程后台推送需要 Apple Developer APNs 证书与服务端推送中转，本版本仅实现前台本地轮询通知占位。
+
+### 6.4 桌面端 UI 改版、奶蛙吉祥物与 iOS 灵动岛（`feat/desktop-ui-mascot`，待 PR 复核）
+
+- **桌面端 UI 改版（功能/API/IPC 零变更）**：设计令牌与规范见 [DESIGN.md](DESIGN.md)（结合 `ui-ux-pro-max` 与 Linear / Apple HIG 原则，支持浅色默认 / 深色可选且记忆选择）。固定左侧导航（任务 / 云端 / 画面监测 / 告警 / 设置，带待确认/告警红点徽标并保留既有二级页入口），顶部全局状态栏（执行器在线、运行中、待确认、最新告警红黄绿状态点），任务队列卡片状态色左边框，云端三栏摘要卡片，独立「画面监测」与「告警」页面（告警支持开放/已忽略/历史页签与本地忽略/恢复，不改动服务端 API），设置页分组卡片（令牌永不明文展示）。
+- **奶蛙吉祥物系统（`ai_dispatch/src/renderer/mascot.js`）**：纯自绘分层矢量 SVG（0 张新增外部位图资源；黄梨形身体、奶油圆肚子身份锚点永不被服装遮挡、绿眼与独立手/脚/服装/道具图层），支持 7 套服装（任务/云端/画面监测/告警/设置/完成庆祝西装定格 2 秒/夜间星星睡袍）、≤0.5 秒转身换装、灵动岛胶囊状态气泡、慢呼吸眨眼与按事件触发动作，遵守 `prefers-reduced-motion` 且关闭时零 DOM/零定时器/零监听。设置页支持开关、三档大小与自动夜间模式切换。
+- **iOS 灵动岛 / Live Activity（`ios/AIFarmMonitor/`）**：基于 `ActivityKit` + `WidgetKit` 新增实时活动数据模型、管理器、视图组件与 `aifarm://console/confirm` 深链跳转；前台每 30 秒轮询刷新。
+  - **诚实限制说明**：① Apple 系统限制灵动岛上不支持直接审批/确认操作，点击灵动岛会深链打开 App 遥控台确认视图；② 后台推送更新需 Apple 开发者账号与 APNs 证书，当前仅做前台轮询占位；③ `FarmLiveActivityWidget` 以 `#if canImport(WidgetKit) && canImport(ActivityKit)` 保护，需在 macOS Xcode 中添加 Widget Extension Target 并真机签名后方可生效。
 
 ### 7. 本地端到端自测（E2E）
 

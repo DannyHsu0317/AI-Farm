@@ -22,6 +22,89 @@ function toast(msg) {
   toastTimer = setTimeout(() => { el.textContent = '就绪 · 本地运行'; }, 2800);
 }
 
+function isCloudLikePage(p) {
+  return p === 'cloud' || p === 'screen' || p === 'alerts';
+}
+
+let lastAlertCountForMascot = 0;
+
+function updateGlobalStatusBarAndBadges() {
+  const ts = tasks();
+  const localRunning = ts.filter(t => t.status === '运行中').length;
+  const localPending = ts.filter(t => t.status === '等待人工确认' || t.status === '等待交接').length;
+  const st = DATA.cloudStatus || null;
+  const ex = DATA.cloudExecutor || null;
+  const cloudTasks = (st && st.tasks && Array.isArray(st.tasks.items)) ? st.tasks.items : [];
+  const cloudApprovals = cloudTasks.filter(t => t && t.status === 'pending' && t.routing && t.routing.status === 'pending_approval').length;
+  const cloudRunning = cloudTasks.filter(t => t && t.status === 'running').length;
+  const totalRunning = localRunning + cloudRunning;
+  const totalPending = localPending + cloudApprovals;
+
+  const ignoredSet = typeof getAlertIgnoredSet === 'function' ? getAlertIgnoredSet() : new Set();
+  const openAlertsAll = (st && st.alerts && Array.isArray(st.alerts.items)) ? st.alerts.items : [];
+  const openAlerts = openAlertsAll.filter(a => a && !ignoredSet.has(a.id));
+  const alertCount = openAlerts.length;
+  const hasScreenAlert = openAlerts.some(a => a.kind === 'screen_stalled' || a.kind === 'screen_waiting_confirm');
+
+  const pendBadge = $('navPendingBadge');
+  if (pendBadge) {
+    pendBadge.textContent = String(totalPending);
+    pendBadge.style.display = totalPending > 0 ? 'inline-block' : 'none';
+  }
+  const alertBadge = $('navAlertBadge');
+  if (alertBadge) {
+    alertBadge.textContent = String(alertCount);
+    alertBadge.style.display = alertCount > 0 ? 'inline-block' : 'none';
+  }
+  const cloudDot = $('navCloudDot');
+  if (cloudDot) {
+    const online = Boolean(st && st.health && st.health.ok);
+    cloudDot.style.display = st ? 'inline-block' : 'none';
+    cloudDot.classList.toggle('offline', !online);
+  }
+  const screenDot = $('navScreenDot');
+  if (screenDot) {
+    screenDot.style.display = hasScreenAlert ? 'inline-block' : 'none';
+  }
+
+  const execOnline = Boolean((ex && ex.running) || (st && st.health && st.health.ok));
+  const gsExec = $('gsExecutor');
+  if (gsExec) {
+    const dotCls = ex && ex.state === 'crashed' ? 'red' : (execOnline ? 'green' : 'gray');
+    const lbl = ex && ex.state === 'crashed' ? '执行器：已崩溃' : (ex && ex.running ? '执行器：运行中' : (st && st.health && st.health.ok ? '执行器：云端在线' : '执行器：未启动'));
+    gsExec.innerHTML = `<span class="status-dot ${dotCls}" aria-hidden="true"></span><span>${esc(lbl)}</span>`;
+  }
+  const gsRun = $('gsRunning');
+  if (gsRun) {
+    gsRun.innerHTML = `<span class="status-dot ${totalRunning > 0 ? 'blue' : 'gray'}" aria-hidden="true"></span><span>运行中：${totalRunning}</span>`;
+  }
+  const gsPend = $('gsPending');
+  if (gsPend) {
+    gsPend.innerHTML = `<span class="status-dot ${totalPending > 0 ? 'amber' : 'gray'}" aria-hidden="true"></span><span>待确认：${totalPending}</span>`;
+  }
+  const gsAlert = $('gsAlert');
+  if (gsAlert) {
+    const latest = openAlerts[0] || null;
+    const msg = latest ? `${latest.kind === 'screen_stalled' ? '画面卡死' : (latest.kind === 'screen_waiting_confirm' ? '等待确认' : '告警')}：${String(latest.message || latest.id).slice(0, 28)}` : '无未确认告警';
+    gsAlert.innerHTML = `<span class="status-dot ${alertCount > 0 ? 'red' : 'green'}" aria-hidden="true"></span><span>告警：${esc(msg)}</span>`;
+  }
+
+  if (window.NaiwaMascot) {
+    if (alertCount > 0 && alertCount > lastAlertCountForMascot) {
+      window.NaiwaMascot.triggerAlert(openAlerts[0].kind === 'screen_stalled' ? '画面疑似卡死' : '新告警');
+    } else if (alertCount > 0) {
+      window.NaiwaMascot.updateStatus({ tone: 'alert', label: '告警', count: alertCount, page: 'alerts' });
+    } else if (totalPending > 0) {
+      window.NaiwaMascot.updateStatus({ tone: 'pending', label: '待确认', count: totalPending, page: 'home' });
+    } else if (totalRunning > 0) {
+      window.NaiwaMascot.updateStatus({ tone: 'running', label: '运行中', count: totalRunning, page: 'home' });
+    } else {
+      window.NaiwaMascot.updateStatus({ tone: 'idle', label: '待机', count: 0, page });
+    }
+  }
+  lastAlertCountForMascot = alertCount;
+}
+
 // ---------- 渲染 ----------
 function render() {
   document.querySelectorAll('.nav-item').forEach(el =>
@@ -38,6 +121,8 @@ function render() {
   renderProjectDropdown();
   bindPage();
   renderCompact();
+  updateGlobalStatusBarAndBadges();
+  if (window.NaiwaMascot) window.NaiwaMascot.setPage(page);
   // 设置页的外观分段按钮与实际主题保持一致
   document.querySelectorAll('[data-theme]').forEach(x =>
     x.classList.toggle('active', x.dataset.theme === themeOrder[themeIdx]));
@@ -136,7 +221,11 @@ function bindPage() {
     }
     (async () => {
       const r = await window.api.review(proj().id, b.dataset.review, b.dataset.v);
-      if (r.ok) { await reload(); toast('审核状态已更新：' + b.dataset.v); }
+      if (r.ok) {
+        if (b.dataset.v === '已确认' && window.NaiwaMascot) window.NaiwaMascot.celebrate();
+        await reload();
+        toast('审核状态已更新：' + b.dataset.v);
+      }
       else toast(r.error || '审核失败');
     })();
   }));
@@ -344,7 +433,7 @@ function syncCloudAutoRefresh() {
   if (page !== 'cloud' || !cfg.autoRefresh || !cfg.serverUrl || !cfg.adminTokenConfigured) return;
   const sec = Math.max(15, Math.min(300, Number(cfg.refreshIntervalSec) || 30));
   cloudAutoTimer = setInterval(() => {
-    if (page === 'cloud') refreshCloudStatus(true);
+    if (isCloudLikePage(page)) refreshCloudStatus(true);
     else stopCloudAutoRefresh();
   }, sec * 1000);
 }
@@ -361,7 +450,8 @@ async function refreshCloudStatus(silent) {
     DATA.cloudStatus = { ok: false, error: String((e && e.message) || e) };
     if (!silent) toast('云端查询失败');
   }
-  if (page === 'cloud') render();
+  updateGlobalStatusBarAndBadges();
+  if (isCloudLikePage(page)) render();
 }
 
 function bindCloud() {
@@ -398,7 +488,17 @@ function bindCloud() {
     }).catch(() => {});
   }
 
-  if (page === 'cloud') {
+  // 奶蛙吉祥物设置绑定
+  if (page === 'settings' && window.NaiwaMascot) {
+    const mEn = $('mascotEnabled');
+    const mSz = $('mascotSize');
+    const mNt = $('mascotAutoNight');
+    if (mEn) mEn.addEventListener('change', () => window.NaiwaMascot.setPrefs({ enabled: mEn.checked }));
+    if (mSz) mSz.addEventListener('change', () => window.NaiwaMascot.setPrefs({ size: mSz.value }));
+    if (mNt) mNt.addEventListener('change', () => window.NaiwaMascot.setPrefs({ autoNightRobe: mNt.checked }));
+  }
+
+  if (isCloudLikePage(page)) {
     if (!DATA.cloudLoaded && window.api && typeof window.api.cloudConfigGet === 'function') {
       DATA.cloudLoaded = true;
       Promise.all([
@@ -407,7 +507,7 @@ function bindCloud() {
       ]).then(([cg, es]) => {
         if (cg && cg.ok) DATA.cloudConfig = cg.config;
         if (es && es.ok) DATA.cloudExecutor = es.status;
-        if (page === 'cloud') {
+        if (isCloudLikePage(page)) {
           render();
           syncCloudAutoRefresh();
         }
@@ -452,7 +552,7 @@ function bindCloud() {
         sc.loadedFor = '';
         sc.imageError = String((e && e.message) || e);
       }
-      if (page === 'cloud') {
+      if (isCloudLikePage(page)) {
         render();
         if (openLightbox && sc.imageUrl) {
           const lb = $('cloudScreenLightbox');
@@ -485,7 +585,7 @@ function bindCloud() {
       } catch (e) {
         sc.imageError = String((e && e.message) || e);
       }
-      if (page === 'cloud') render();
+      if (isCloudLikePage(page)) render();
     };
 
     const btnScreenRef = $('btnCloudScreenRefresh');
@@ -537,14 +637,14 @@ function bindCloud() {
       const r = await window.api.cloudExecutorStart({ handlerMode: sel ? sel.value : undefined });
       if (r && r.status) DATA.cloudExecutor = r.status;
       toast(r && r.ok ? '执行器已启动' : ((r && r.error) || '启动失败'));
-      if (page === 'cloud') render();
+      if (isCloudLikePage(page)) render();
     });
     const btnStop = $('btnExecutorStop');
     if (btnStop) btnStop.addEventListener('click', async () => {
       const r = await window.api.cloudExecutorStop();
       if (r && r.status) DATA.cloudExecutor = r.status;
       toast('执行器已停止');
-      if (page === 'cloud') render();
+      if (isCloudLikePage(page)) render();
     });
 
     const announceCloud = msg => {
@@ -620,12 +720,50 @@ function bindCloud() {
       });
     }
 
+    document.querySelectorAll('[data-alert-tab]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        window.alertCenterTab = btn.dataset.alertTab || 'open';
+        render();
+      });
+    });
+
+    document.querySelectorAll('[data-alert-ignore]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.alertIgnore;
+        if (!id) return;
+        const set = getAlertIgnoredSet();
+        set.add(id);
+        try { localStorage.setItem('aifarm-ignored-alerts', JSON.stringify(Array.from(set))); } catch (e) { /* ignore */ }
+        toast(`已忽略告警 ${id}`);
+        render();
+      });
+    });
+
+    document.querySelectorAll('[data-alert-restore]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.alertRestore;
+        if (!id) return;
+        const set = getAlertIgnoredSet();
+        set.delete(id);
+        try { localStorage.setItem('aifarm-ignored-alerts', JSON.stringify(Array.from(set))); } catch (e) { /* ignore */ }
+        toast(`已恢复告警 ${id}`);
+        render();
+      });
+    });
+
     document.querySelectorAll('[data-alert-ack]').forEach(btn => {
       btn.addEventListener('click', async () => {
         const alertId = btn.dataset.alertAck;
         if (!alertId) return;
         btn.disabled = true;
+        const curList = (DATA.cloudStatus && DATA.cloudStatus.alerts && Array.isArray(DATA.cloudStatus.alerts.items)) ? DATA.cloudStatus.alerts.items : [];
+        const target = curList.find(a => a && a.id === alertId) || null;
         const r = await window.api.cloudAlertAck({ alertId });
+        if (r && r.ok && target) {
+          const hist = getAlertHistoryList();
+          hist.unshift(Object.assign({}, target, { status: 'acknowledged', acknowledgedAt: Date.now() }));
+          try { localStorage.setItem('aifarm-ack-history', JSON.stringify(hist.slice(0, 100))); } catch (e) { /* ignore */ }
+        }
         const msg = r && r.ok ? `已确认告警 ${alertId}` : ((r && r.error) || '确认告警失败');
         toast(msg);
         announceCloud(msg);
@@ -2010,6 +2148,7 @@ function setTheme(t) {
   $('themeBtn').textContent = '外观：' + themeName[t];
   document.querySelectorAll('[data-theme]').forEach(x =>
     x.classList.toggle('active', x.dataset.theme === t));
+  if (window.NaiwaMascot) window.NaiwaMascot.syncThemeOutfit();
 }
 $('themeBtn').onclick = () => {
   const t = themeOrder[(themeIdx + 1) % 3];
@@ -2122,8 +2261,10 @@ if (window.api.onExecutorStatus) {
     DATA.cloudExecutor = st;
     if (st && st.state === 'crashed' && prevState !== 'crashed') {
       toast('执行器进程异常退出（未自动重启）');
+      if (window.NaiwaMascot) window.NaiwaMascot.triggerAlert('执行器异常退出');
     }
-    if (page === 'cloud') {
+    updateGlobalStatusBarAndBadges();
+    if (isCloudLikePage(page)) {
       if (prevState !== (st && st.state)) render();
       else {
         const pre = $('cloudExecutorLogs');
@@ -2173,6 +2314,12 @@ async function reload() {
     page = el.dataset.page;
     render();
   }));
+  // 顶部全局状态栏点击跳转
+  document.querySelectorAll('.status-pill[data-jump]').forEach(btn => btn.addEventListener('click', () => {
+    const target = btn.dataset.jump;
+    if (target) { page = target; render(); }
+  }));
+  if (window.NaiwaMascot) window.NaiwaMascot.init();
   await reload();
   // 项目切换器点击展开/收起
   const sw = $('projectSwitcherWrap');

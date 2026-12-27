@@ -17,6 +17,9 @@ struct AIFarmMonitorApp: App {
                     PrivacyMaskView()
                 }
             }
+            .onOpenURL { url in
+                store.handleDeepLink(url)
+            }
         }
         .onChange(of: scenePhase) { phase in
             switch phase {
