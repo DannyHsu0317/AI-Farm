@@ -351,7 +351,7 @@ docs/18 存在一处与实际配置不符的描述）。
 - 实现任务详情「画面」入口（最新截图、更新时间、下拉刷新、最近 20 张历史左右滑动与时间轴跳转、点击大图预览，强制 HTTPS + Bearer + `no-store` + JPEG 魔数校验）、告警列表区分 `screen_stalled` / `screen_waiting_confirm` 图标，以及 `UNUserNotificationCenter` 前台 30s 轮询本地通知占位（明确标注远程推送需 APNs 证书）。
 - 同步运行 `node ios/tools/gen-xcodeproj.js`（27 个 Swift 文件）与 `node ios/tools/check_swift.js`（0 错误 0 警告，127 个类型声明）；`npm test` 14 套 **801** 通过 / 0 失败。Windows 本机无 Xcode，未执行 macOS 编译与真机签名验证。
 
-## feat/desktop-ui-mascot（2026-12-27，已 rebase 到 `e31033a`，待 PR 复核，未合并）
+## PR #30 桌面端 UI 改版、奶蛙吉祥物系统与 iOS 灵动岛（2026-12-27，`14a44ad` 合并）
 
 - **桌面端 UI 改版（功能/数据格式/API/IPC 契约零变更）**：
   - 新增根目录 `DESIGN.md`（基于 `ui-ux-pro-max` 生成令牌并融合 Linear / Apple HIG 原则，浅色默认/深色可选，系统字体栈与 `line-height: 1.5`）。
@@ -366,3 +366,9 @@ docs/18 存在一处与实际配置不符的描述）。
   - CDP `regression.test.js` **125** 通过 / 0 失败（含新增 §32）；CDP `responsive.test.js` **17** 通过 / 0 失败；
   - `node ios/tools/check_swift.js` **30 个 Swift 文件 / 132 个类型 / 0 错误 / 0 警告**；
   - 桌面渲染层 + `DESIGN.md` 较 `origin/main` 净增 `+61,066 B`（`+59.63 KB`），新增 iOS Swift 文件 `11,983 B`（`11.70 KB`）；隐私扫描 0 命中。
+
+## v1.12.0 版本发布（2026-12-27，`chore/release-1.12.0`，基于 `14a44ad`）
+
+- 同步版本号 `1.11.0` → `1.12.0`（`ai_dispatch/package.json`、`package-lock.json`、`README.md`、`CHANGELOG.md`、`HANDOVER.md`、`DEVELOPMENT_LOG.md`），涵盖已合并的 PR #29–#30。
+- 打包产物不入仓库；本地先备份 `%APPDATA%\AI 调度台` 与 `%APPDATA%\AI 调度台-开发`（核对文件数一致）后静默覆盖安装并核验启动、新 UI 5 入口、奶蛙 7 套服装与圆肚子锚点、浅色/深色主题切换、成员/项目/任务数据条数一致。
+- 测试基线：单元 14 套 **801** 通过 / 0 失败；CDP regression **125** / responsive **17**；`check_swift.js` **30 个 Swift 文件 / 132 个类型 / 0 错误 / 0 警告**。

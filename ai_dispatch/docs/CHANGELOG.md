@@ -7,7 +7,18 @@
 
 ---
 
-## [Unreleased · feat/desktop-ui-mascot] · 2026-12-27（已 rebase 到 `main` @ `e31033a`）
+## v1.12.0 · 2026-12-27（`chore/release-1.12.0`，基于 `main` @ `14a44ad`）
+
+**主题：桌面端 1.12.0 版本发布（同步 PR #29–#30）**
+
+- **合入功能**：
+  - **PR #29（iOS 画面监测与本地轮询通知占位）**：任务详情「画面」入口、最近 20 张历史左右滑动浏览与大图预览、告警列表区分 `screen_stalled` / `screen_waiting_confirm` 图标与前台 30s 轮询本地通知占位。
+  - **PR #30（桌面端 UI 改版、分层奶蛙吉祥物系统与 iOS 灵动岛）**：根目录 `DESIGN.md` 设计令牌、固定左导航 5 核心入口（任务 / 云端 / 画面监测 / 告警 / 设置 + 徽标）、顶部全局状态栏、独立 `screen` 与 `alerts` 页、浅色/深色主题切换与记忆、纯原创内联分层 SVG 奶蛙吉祥物系统（7 套服装、奶油圆肚子永不遮挡、灵动岛胶囊、关闭零 DOM）、iOS `ActivityKit` + `WidgetKit` 灵动岛实时活动与 `aifarm://console/confirm` 深链占位（功能 / 数据格式 / 云端 API / IPC 契约零变更）。
+- **版本号同步**：`ai_dispatch/package.json`、`package-lock.json`、`README.md`、`CHANGELOG.md`、`HANDOVER.md`、`DEVELOPMENT_LOG.md` 同步为 `1.12.0`；测试基线 14 套 **801** 通过 / 0 失败，CDP regression **125** / responsive **17**，`check_swift.js` **30 个 Swift 文件 / 132 个类型 / 0 错误 / 0 警告**。
+
+---
+
+## [已合入 main · PR #30] · 2026-12-27（`14a44ad` 合并）
 
 **主题：桌面端 UI 改版、分层奶蛙吉祥物系统与 iOS 灵动岛实时活动（功能/API/IPC 零变更）**
 

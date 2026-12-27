@@ -2,13 +2,13 @@
 
 开放式、可由任何用户自行安装与扩展的多 AI 协作平台：**云端队列 24 小时排队派发，Windows 桌面端与执行器负责执行，iPhone 只读监督**。支持动态 Agent、可插拔模型服务商、开放式平台适配器、多成员工作区隔离与三档模型路由；默认保留 6 个成员作为示例，成员数量不固定。
 
-> 当前版本：**v1.11.0**（2026-12-27，基于 `main` @ `fc598d6`；PR #1–#16、#18、#19、#21、#22 已全部合并，#17 已 revert）。仓库地址：`https://github.com/DannyHsu0317/AI-Farm`。开源与隐私事项见 [docs/OPEN_SOURCE_CHECKLIST.md](docs/OPEN_SOURCE_CHECKLIST.md)。
+> 当前版本：**v1.12.0**（2026-12-27，基于 `main` @ `14a44ad`；PR #1–#16、#18–#25、#27–#30 已全部合并，#17 已 revert）。仓库地址：`https://github.com/DannyHsu0317/AI-Farm`。开源与隐私事项见 [docs/OPEN_SOURCE_CHECKLIST.md](docs/OPEN_SOURCE_CHECKLIST.md)。
 
 ## 功能概览
 
 | 模块 | 状态 | 说明 |
 | --- | --- | --- |
-| Windows 桌面端（Electron） | 已实现（1.11.0 发布，含告警与审批 UI） | 12 个页面：首页、派发、运行、云端队列、成员管理、成员工作台、审核、历史、MCP、模型服务、资料库、设置；含云端队列面板与执行器启停管理（PR #9）、侧栏项目文件夹切换器（PR #10）、Watchdog 告警与 `pending_approval` 审批卡及调度模式切换（PR #21）。依赖：Electron 44.13.3 / electron-builder ^26.18.0（PR #14） |
+| Windows 桌面端（Electron） | 已实现（1.12.0 发布，含 UI 改版与奶蛙吉祥物） | 核心 5 导航（任务/云端/画面监测/告警/设置 + 红点徽标）与既有二级页、顶部全局状态栏、独立画面监测与告警页、浅色/深色主题切换、分层矢量奶蛙吉祥物系统（7 套服装，PR #30）、云端队列面板与执行器启停（PR #9）、侧栏项目切换器（PR #10）、Watchdog 告警与审批卡（PR #21）；设计令牌见 `DESIGN.md`。依赖：Electron 44.13.3 / electron-builder ^26.18.0（PR #14） |
 | 动态 Agent 管理 | 已实现 | 新增 / 编辑 / 删除 / 启用 / 停用；名称、头像、角色、专业领域、能力标签、任务类型、权限、接入方式、优先级、并发、Token 成本限制 |
 | 默认六成员示例 | 已实现 | GPT、WorkBuddy、Gemini、Antigravity、豆包、Meta Muse；可删除，不会被自动补回 |
 | 模型服务商（Model Provider） | 已实现 | 内置 GLM / DeepSeek / OpenAI / Gemini 四家 OpenAI 兼容配置；可新增 / 编辑 / 删除自定义 Provider；API Key 只存环境变量名，不落盘 |
@@ -275,7 +275,7 @@ npm run start:executor
   - 接入 `UNUserNotificationCenter` 请求通知权限并在前台 30 秒轮询发现新开放告警时发送系统本地通知。
   - **局限说明**：远程后台推送需要 Apple Developer APNs 证书与服务端推送中转，本版本仅实现前台本地轮询通知占位。
 
-### 6.4 桌面端 UI 改版、奶蛙吉祥物与 iOS 灵动岛（`feat/desktop-ui-mascot`，待 PR 复核）
+### 6.4 桌面端 UI 改版、奶蛙吉祥物与 iOS 灵动岛（`feat/desktop-ui-mascot`，已合入 main）
 
 - **桌面端 UI 改版（功能/API/IPC 零变更）**：设计令牌与规范见 [DESIGN.md](DESIGN.md)（结合 `ui-ux-pro-max` 与 Linear / Apple HIG 原则，支持浅色默认 / 深色可选且记忆选择）。固定左侧导航（任务 / 云端 / 画面监测 / 告警 / 设置，带待确认/告警红点徽标并保留既有二级页入口），顶部全局状态栏（执行器在线、运行中、待确认、最新告警红黄绿状态点），任务队列卡片状态色左边框，云端三栏摘要卡片，独立「画面监测」与「告警」页面（告警支持开放/已忽略/历史页签与本地忽略/恢复，不改动服务端 API），设置页分组卡片（令牌永不明文展示）。
 - **奶蛙吉祥物系统（`ai_dispatch/src/renderer/mascot.js`）**：纯自绘分层矢量 SVG（0 张新增外部位图资源；黄梨形身体、奶油圆肚子身份锚点永不被服装遮挡、绿眼与独立手/脚/服装/道具图层），支持 7 套服装（任务/云端/画面监测/告警/设置/完成庆祝西装定格 2 秒/夜间星星睡袍）、≤0.5 秒转身换装、灵动岛胶囊状态气泡、慢呼吸眨眼与按事件触发动作，遵守 `prefers-reduced-motion` 且关闭时零 DOM/零定时器/零监听。设置页支持开关、三档大小与自动夜间模式切换。
