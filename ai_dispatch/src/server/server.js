@@ -20,6 +20,7 @@ const { TaskQueue, parseWorkspaceStrict } = require('./queue');
 const { isCreatorAllowlisted } = require('./router');
 const { OAuthServer } = require('./oauth');
 const { createMcpHandler } = require('./mcp');
+const { ScreenMonitorStore, MAX_SCREENSHOT_BYTES } = require('./screen-monitor');
 
 const MAX_BODY_BYTES = 1024 * 1024; // 1 MB
 const DEFAULT_MAX_CONCURRENT_BODIES = 20;
@@ -210,6 +211,28 @@ async function createCloudServer(options) {
     warnFn(`队列文件曾损坏，已备份为 ${queue.state.corruptBackupName} 并按 AI_FARM_ALLOW_QUEUE_RESET=1 重建空队列。`);
   }
 
+  const screenMonitor = new ScreenMonitorStore({
+    dir: o.screenshotsDir || path.join(dataDir, 'screenshots'),
+    indexFile: o.screenIndexFile || path.join(dataDir, 'screen-monitor.json'),
+    watchdog: queue.watchdog,
+    getRunningTaskForExecutor: execId => {
+      const running = queue.list({ status: 'running' }).filter(t => t && t.workerId === execId);
+      running.sort((a, b) => Number(a.startedAt || a.createdAt || 0) - Number(b.startedAt || b.createdAt || 0));
+      return running[0] || null;
+    },
+    maxPerExecutor: o.screenMaxPerExecutor,
+    stallRepeatCount: o.screenStallRepeatCount,
+    stallTaskMs: o.screenStallTaskMs,
+    alertCooldownMs: o.screenAlertCooldownMs,
+    waitKeywords: o.screenWaitKeywords,
+    ocrEngine: o.screenOcrEngine,
+    ocrBin: o.screenOcrBin,
+    ocrLang: o.screenOcrLang,
+    ocrFn: o.screenOcrFn,
+    now: o.now,
+    onWarn: warnFn
+  });
+
   const rlCfg = o.rateLimit || {};
   const generalLimiter = new TokenBucketLimiter(
     rlCfg.generalCapacity || 180,
@@ -221,7 +244,7 @@ async function createCloudServer(options) {
   );
   let activeBodyReads = 0;
 
-  function readRawBody(req, limitBytes) {
+  function readBinaryBody(req, limitBytes) {
     const cap = Number.isFinite(limitBytes) ? limitBytes : MAX_BODY_BYTES;
     if (activeBodyReads >= maxConcurrentBodies) {
       req.resume();
@@ -260,7 +283,7 @@ async function createCloudServer(options) {
       req.on('end', () => {
         release();
         if (aborted) return;
-        resolve(Buffer.concat(chunks).toString('utf8'));
+        resolve(Buffer.concat(chunks));
       });
       req.on('error', () => {
         release();
@@ -270,6 +293,11 @@ async function createCloudServer(options) {
         release();
       });
     });
+  }
+
+  async function readRawBody(req, limitBytes) {
+    const buf = await readBinaryBody(req, limitBytes);
+    return buf.toString('utf8');
   }
 
   async function readJsonBody(req) {
@@ -440,8 +468,92 @@ async function createCloudServer(options) {
           workspace: principal.workspace,
           dispatchMode: queue.dispatchMode,
           openAlerts: queue.watchdog.countOpen(a => canViewTask(principal, { workspace: a.workspace })),
+          screenMonitor: screenMonitor.getStatus(),
           queue: queue.stats(visiblePredicate)
         });
+      }
+
+      // 画面监测：截图上报（仅 executor）、列表与单图读取（仅 member/admin，按工作区隔离）
+      if (pathname === '/api/screenshots') {
+        if (method === 'POST') {
+          if (!isExecutor) {
+            return sendJson(res, 403, { ok: false, error: 'Forbidden: 仅 executor 角色可上报画面截图' });
+          }
+          const hdrExec = req.headers && req.headers['x-executor-id']
+            ? String(req.headers['x-executor-id']).trim()
+            : '';
+          if (hdrExec && hdrExec !== principal.memberId) {
+            return sendJson(res, 403, { ok: false, error: 'Forbidden: X-Executor-Id 与令牌身份不一致' });
+          }
+          const contentType = String((req.headers && req.headers['content-type']) || '').split(';')[0].trim().toLowerCase();
+          if (contentType && contentType !== 'image/jpeg' && contentType !== 'image/jpg' && contentType !== 'application/octet-stream') {
+            return sendJson(res, 400, { ok: false, error: 'Content-Type 必须为 image/jpeg' });
+          }
+          const buf = await readBinaryBody(req, screenMonitor.maxBytes);
+          const ingested = await screenMonitor.ingest({
+            executorId: principal.memberId,
+            workspace: principal.workspace,
+            jpegBuffer: buf,
+            taskId: req.headers && req.headers['x-task-id'],
+            captureTarget: req.headers && req.headers['x-capture-target'],
+            capturedAt: req.headers && req.headers['x-captured-at']
+          });
+          if (!ingested.ok) {
+            return sendJson(res, ingested.code || 400, { ok: false, error: ingested.error });
+          }
+          return sendJson(res, 201, ingested);
+        }
+        if (method === 'GET') {
+          if (isExecutor) {
+            return sendJson(res, 403, { ok: false, error: 'Forbidden: executor 令牌无权读取画面监测列表' });
+          }
+          const q = url.searchParams;
+          const idCheck = checkQueryIdentity(principal, q);
+          if (!idCheck.ok) return sendJson(res, idCheck.status || 403, { ok: false, error: idCheck.error });
+          const reqWs = q.get('workspace') ? parseWorkspaceStrict(q.get('workspace')) : '';
+          const executorsList = screenMonitor.listExecutors({
+            executorId: q.get('executorId') || '',
+            predicate: rec => {
+              if (!canViewTask(principal, { workspace: rec.workspace })) return false;
+              if (reqWs && rec.workspace !== reqWs) return false;
+              return true;
+            }
+          });
+          return sendJson(res, 200, Object.assign({ ok: true }, screenMonitor.getStatus(), { executors: executorsList }));
+        }
+        return sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });
+      }
+
+      const screenMatch = /^\/api\/screenshots\/([^/]+)\/([^/]+)$/.exec(pathname);
+      if (screenMatch) {
+        if (method !== 'GET') return sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });
+        if (isExecutor) {
+          return sendJson(res, 403, { ok: false, error: 'Forbidden: executor 令牌无权查看画面截图' });
+        }
+        const execId = decodeSegment(screenMatch[1]);
+        const imgId = decodeSegment(screenMatch[2]);
+        const imgRes = screenMonitor.getImage({
+          executorId: execId,
+          imageId: imgId,
+          predicate: rec => canViewTask(principal, { workspace: rec.workspace })
+        });
+        if (!imgRes.ok) {
+          return sendJson(res, imgRes.code || 404, { ok: false, error: imgRes.error });
+        }
+        res.writeHead(200, {
+          'Content-Type': 'image/jpeg',
+          'Content-Length': imgRes.buffer.length,
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+          'Referrer-Policy': 'no-referrer',
+          'X-Screenshot-Id': imgRes.meta.id,
+          'X-Screenshot-Sha256': imgRes.meta.sha256,
+          'X-Screenshot-Uploaded-At': String(imgRes.meta.uploadedAt),
+          'X-Executor-Id': imgRes.meta.executorId,
+          'X-Workspace': imgRes.meta.workspace
+        });
+        res.end(imgRes.buffer);
+        return;
       }
 
       // 调度模式开关（observe / auto）
@@ -770,6 +882,7 @@ async function createCloudServer(options) {
   return {
     server,
     queue,
+    screenMonitor,
     oauth,
     host,
     port: actualPort,

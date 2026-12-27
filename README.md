@@ -195,6 +195,10 @@ curl -H "Authorization: Bearer ${TOKEN}" https://<YOUR_DOMAIN>/healthz
 | `POST /api/alerts/:id/ack` | 确认 Watchdog 告警（按工作区校验，`executor` 禁止） |
 | `GET /api/tasks/:id/logs` | 独立读取任务执行日志（算存分离，`executor` 禁止） |
 | `POST /api/logs/prune` | 独立清理/裁剪执行日志，不影响 `queue.json` 任务状态（仅 `admin`） |
+| `POST /api/screenshots` | 上报执行器画面 JPEG（仅 `executor`，上限 500KB，按 `executorId` 保留最近 20 张；不写日志、不进任务结果） |
+| `GET /api/screenshots` | 画面监测列表与 OCR 能力状态（仅 `member`/`admin`，按工作区隔离，`executor` 禁止互看） |
+| `GET /api/screenshots/:executorId/latest` | 读取指定执行器最新画面 JPEG（仅 `member`/`admin`，按工作区隔离，`no-store`） |
+| `GET /api/screenshots/:executorId/:id` | 读取指定执行器历史画面 JPEG（仅 `member`/`admin`，按工作区隔离，防路径穿越） |
 | `POST /mcp` | MCP Streamable HTTP 端点（需 OAuth 2.1 Bearer access token，`executor` 禁止；`GET` 返回 `405`，`DELETE` 结束会话） |
 | `GET /.well-known/oauth-authorization-server` | OAuth 2.1 授权服务器元数据（RFC 8414，仅支持 `S256` PKCE） |
 | `GET /.well-known/oauth-protected-resource` | OAuth 2.1 受保护资源元数据（RFC 9728） |
@@ -213,6 +217,14 @@ curl -H "Authorization: Bearer ${TOKEN}" https://<YOUR_DOMAIN>/healthz
   - `farm_cancel_task`：严格仅限当前认证成员**自己创建**的任务。
 - **鉴权与安全边界**：严禁裸链接或 URL query 塞 token（带 `?token=` / `?access_token=` 一律 `400`）；必须通过 OAuth 2.1 授权码 + PKCE（`S256`）换取短期可撤销 Bearer access token（环境变量 `AI_FARM_MCP_TOKEN_TTL_SEC`，默认 `3600` 秒，范围 `60..86400`）；公网反向代理下建议配置 `AI_FARM_PUBLIC_URL=https://<YOUR_DOMAIN>`，Caddy 将 `/.well-known/*`、`/oauth/*`、`/mcp` 一并反代至本机端口；审计日志只记录方法/工具名/身份/工作区/结果码，绝不记录 token 或任务全文。
 - **Gemini 自定义应用（Custom Apps）资格限制说明**：若需在 Gemini 网页端接入自定义 MCP 应用，请留意其官方资格门槛（以官方最新政策为准）：**美国地区（US）、个人 Google 账号、开启 Gemini Apps Activity（History）记录、以及英文工具描述/Schema 与交互提示**。若不满足上述条件，可使用其他支持 OAuth 2.1 + Streamable HTTP 的 MCP 客户端接入。
+
+### 5.2 画面监测与异常检测（`feat/screen-monitor`，待 PR 复核）
+
+- **服务端接口与保留策略（`src/server/screen-monitor.js`）**：`POST /api/screenshots` 仅接受 `executor` 角色上报的合法 JPEG（魔数 `FF D8 FF`，单图上限 500 KB），按 `executorId` 独立存盘（mode `0600` 原子写）并自动清理保留最近 20 张；读取接口仅限 `member`/`admin` 且按工作区隔离，`executor` 互相不可见。截图内容与 OCR 原文绝不写入日志或任务结果。
+- **卡死与等待人工确认检测**：连续 3 张哈希相同且存在运行超过 10 分钟的 `running` 任务 → 生成 Watchdog 告警 `screen_stalled`（「画面疑似卡死」）；本地 OCR 命中确认词表 → 生成告警 `screen_waiting_confirm`（「疑似等待人工确认」）。两类告警均按 `(executorId, kind)` 执行 10 分钟去重。
+- **本地轻量 OCR 与诚实降级**：`AI_FARM_OCR_ENGINE=auto` 下优先调用本机 `tesseract` CLI（`shell: false`，Linux 可按需安装 `tesseract-ocr`），Windows 下可回退内置 WinRT `Windows.Media.Ocr.OcrEngine`；若无可用 OCR 引擎（如最小化 VPS 未装 `tesseract`），自动降级为 `degraded_hash_only`（仅哈希卡死检测）并在 `/healthz` 与 UI 如实展示。
+- **Windows 执行器采集（`src/executor/screen-capture.js`）**：默认关闭（`AI_FARM_SCREEN_MONITOR_ENABLED=0`）；开启后默认每 60 秒按窗口标题关键词（默认 `Antigravity`）或全屏采集 JPEG 并压缩至 ≤500 KB 上报；截不到跳过、任何失败完全隔离不影响任务主循环；本机状态写入 `executor-screen-state.json`（无图片字节/无令牌）。
+- **环境变量**：服务端 `AI_FARM_OCR_ENGINE`、`AI_FARM_OCR_BIN`、`AI_FARM_OCR_LANG`、`AI_FARM_SCREEN_WAIT_KEYWORDS`；执行器 `AI_FARM_SCREEN_MONITOR_ENABLED`、`AI_FARM_SCREEN_INTERVAL_MS`、`AI_FARM_SCREEN_WINDOW_TITLE`、`AI_FARM_SCREEN_MODE`、`AI_FARM_SCREEN_FALLBACK_FULLSCREEN`、`AI_FARM_SCREEN_JPEG_QUALITY`。
 
 ### 6. 启动 Windows 执行器客户端
 

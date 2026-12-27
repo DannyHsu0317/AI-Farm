@@ -2671,6 +2671,21 @@ ipc.handle('cloud:setDispatchMode', async (e, payload) => {
   return r;
 });
 
+ipc.handle('cloud:screenshots', async (e, payload) => {
+  const ctx = paths.context();
+  return cloudMod.fetchCloudScreenshots(ctx.userDataDir, safeStorage, payload || {});
+});
+
+ipc.handle('cloud:screenshotImage', async (e, payload) => {
+  const ctx = paths.context();
+  return cloudMod.fetchCloudScreenshotImage(ctx.userDataDir, safeStorage, payload || {});
+});
+
+ipc.handle('cloud:localScreenState', () => {
+  const ctx = paths.context();
+  return cloudMod.readLocalScreenState(ctx.userDataDir);
+});
+
 ipc.handle('cloud:executorStatus', () => {
   return { ok: true, status: executorManager.getStatus() };
 });

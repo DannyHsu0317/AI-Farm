@@ -15,6 +15,9 @@ const crypto = require('crypto');
 const netGuard = require('./net-guard');
 
 const CONFIG_FILE = 'cloud-panel.json';
+const LOCAL_SCREEN_STATE_FILE = 'executor-screen-state.json';
+const MAX_SCREENSHOT_BYTES = 512000;
+const SAFE_SCREEN_ID_RE = /^[A-Za-z0-9._-]{1,80}$/;
 const DEFAULT_TIMEOUT_MS = 10000;
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const MIN_REFRESH_SEC = 15;
@@ -310,6 +313,198 @@ function httpGetJson(baseUrl, apiPath, token, timeoutMs) {
   return httpJsonRequest('GET', baseUrl, apiPath, token, undefined, timeoutMs);
 }
 
+function httpGetBinary(baseUrl, apiPath, token, timeoutMs, maxBytes) {
+  const cap = Number.isFinite(Number(maxBytes)) ? Math.max(1024, Number(maxBytes)) : MAX_SCREENSHOT_BYTES;
+  return new Promise(resolve => {
+    let u;
+    try {
+      u = new URL(baseUrl + apiPath);
+    } catch (e) {
+      return resolve({ ok: false, statusCode: 0, error: 'URL 解析失败' });
+    }
+    const lib = u.protocol === 'https:' ? https : http;
+    const req = lib.request({
+      hostname: u.hostname,
+      port: u.port || (u.protocol === 'https:' ? 443 : 80),
+      path: u.pathname + u.search,
+      method: 'GET',
+      headers: {
+        Authorization: 'Bearer ' + token,
+        Accept: 'image/jpeg',
+        'Cache-Control': 'no-store'
+      },
+      timeout: timeoutMs || DEFAULT_TIMEOUT_MS
+    }, res => {
+      const chunks = [];
+      let total = 0;
+      let overflow = false;
+      res.on('data', chunk => {
+        total += chunk.length;
+        if (total > cap) {
+          overflow = true;
+          req.destroy();
+          return;
+        }
+        chunks.push(chunk);
+      });
+      res.on('end', () => {
+        if (overflow) return resolve({ ok: false, statusCode: res.statusCode || 0, error: '截图超出 500KB 大小上限' });
+        const buf = Buffer.concat(chunks);
+        if (res.statusCode >= 200 && res.statusCode < 300) {
+          const ct = String((res.headers && res.headers['content-type']) || '').toLowerCase();
+          if (ct && !ct.startsWith('image/jpeg') && !ct.startsWith('image/jpg')) {
+            return resolve({ ok: false, statusCode: res.statusCode, error: '响应类型不是 image/jpeg' });
+          }
+          if (buf.length < 4 || buf[0] !== 0xFF || buf[1] !== 0xD8 || buf[2] !== 0xFF) {
+            return resolve({ ok: false, statusCode: res.statusCode, error: '返回内容不是有效的 JPEG 图片' });
+          }
+          return resolve({
+            ok: true,
+            statusCode: res.statusCode,
+            buffer: buf,
+            meta: {
+              id: String((res.headers && res.headers['x-screenshot-id']) || ''),
+              sha256: String((res.headers && res.headers['x-screenshot-sha256']) || ''),
+              uploadedAt: Number((res.headers && res.headers['x-screenshot-uploaded-at']) || 0) || null,
+              executorId: String((res.headers && res.headers['x-executor-id']) || ''),
+              workspace: String((res.headers && res.headers['x-workspace']) || '')
+            }
+          });
+        }
+        let msg = `HTTP ${res.statusCode}`;
+        try {
+          const j = JSON.parse(buf.toString('utf8'));
+          if (j && j.error) msg = String(j.error);
+        } catch (e) { /* ignore */ }
+        resolve({ ok: false, statusCode: res.statusCode || 0, error: scrubSecrets(msg, [token]) });
+      });
+    });
+
+    req.on('timeout', () => {
+      req.destroy();
+      resolve({ ok: false, statusCode: 0, error: '请求超时' });
+    });
+    req.on('error', err => {
+      resolve({ ok: false, statusCode: 0, error: scrubSecrets((err && err.message) || '网络错误', [token]) });
+    });
+    req.end();
+  });
+}
+
+function readLocalScreenState(userDataDir) {
+  const file = path.join(String(userDataDir || ''), LOCAL_SCREEN_STATE_FILE);
+  if (!userDataDir || !fs.existsSync(file)) {
+    return { ok: true, available: false, state: null };
+  }
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return { ok: true, available: false, state: null };
+    }
+    return {
+      ok: true,
+      available: true,
+      state: {
+        enabled: raw.enabled === true,
+        executorId: String(raw.executorId || ''),
+        mode: String(raw.mode || 'window'),
+        windowTitle: String(raw.windowTitle || ''),
+        intervalMs: Number(raw.intervalMs) || 60000,
+        lastCapturedAt: raw.lastCapturedAt || null,
+        lastUploadedAt: raw.lastUploadedAt || null,
+        lastHash: String(raw.lastHash || ''),
+        consecutiveSameHash: Number(raw.consecutiveSameHash) || 0,
+        lastSizeBytes: Number(raw.lastSizeBytes) || 0,
+        captureTarget: String(raw.captureTarget || ''),
+        lastStatus: String(raw.lastStatus || 'idle'),
+        lastError: scrubSecrets(String(raw.lastError || '')).slice(0, 160),
+        uploadCount: Number(raw.uploadCount) || 0,
+        skipCount: Number(raw.skipCount) || 0,
+        failCount: Number(raw.failCount) || 0,
+        updatedAt: raw.updatedAt || null
+      }
+    };
+  } catch (e) {
+    return { ok: true, available: false, state: null };
+  }
+}
+
+function normalizeScreenshotsPayload(res, scrub) {
+  if (!res || !res.ok) {
+    return {
+      ok: false,
+      statusCode: (res && res.statusCode) || 0,
+      ocrMode: '',
+      ocrAvailable: false,
+      executors: [],
+      error: res ? scrub(res.error) : '画面监测查询失败'
+    };
+  }
+  const d = res.data || {};
+  const list = Array.isArray(d.executors) ? d.executors : [];
+  return {
+    ok: true,
+    statusCode: res.statusCode,
+    ocrMode: String(d.ocrMode || ''),
+    ocrAvailable: d.ocrAvailable === true,
+    maxPerExecutor: Number(d.maxPerExecutor) || 20,
+    executors: list.map(ex => ({
+      executorId: String((ex && ex.executorId) || ''),
+      workspace: String((ex && ex.workspace) || 'shared'),
+      consecutiveSameHash: Number(ex && ex.consecutiveSameHash) || 0,
+      count: Number(ex && ex.count) || 0,
+      latest: ex && ex.latest ? ex.latest : null,
+      history: Array.isArray(ex && ex.history) ? ex.history.slice(0, 20) : []
+    })),
+    error: ''
+  };
+}
+
+async function fetchCloudScreenshots(userDataDir, safeStorage, params, opts) {
+  const localState = readLocalScreenState(userDataDir);
+  const auth = resolveAdminAuth(userDataDir, safeStorage);
+  if (!auth.ok) {
+    return { ok: false, ocrMode: '', ocrAvailable: false, executors: [], localState, fetchedAt: Date.now(), error: auth.error };
+  }
+  const p = params || {};
+  const execFilter = p.executorId ? String(p.executorId).trim() : '';
+  if (execFilter && (!SAFE_SCREEN_ID_RE.test(execFilter) || execFilter.includes('..'))) {
+    return { ok: false, ocrMode: '', ocrAvailable: false, executors: [], localState, fetchedAt: Date.now(), error: 'executorId 无效' };
+  }
+  const qs = execFilter ? `?executorId=${encodeURIComponent(execFilter)}` : '';
+  const res = await httpGetJson(auth.secrets.serverUrl, '/api/screenshots' + qs, auth.secrets.adminToken, (opts && opts.timeoutMs) || DEFAULT_TIMEOUT_MS);
+  const scrub = s => scrubSecrets(s, [auth.secrets.adminToken, auth.secrets.executorToken]);
+  return Object.assign(normalizeScreenshotsPayload(res, scrub), { localState, fetchedAt: Date.now() });
+}
+
+async function fetchCloudScreenshotImage(userDataDir, safeStorage, params, opts) {
+  const auth = resolveAdminAuth(userDataDir, safeStorage);
+  if (!auth.ok) return { ok: false, error: auth.error };
+  const p = params || {};
+  const executorId = String(p.executorId || '').trim();
+  const imageId = String(p.imageId || 'latest').trim() || 'latest';
+  if (!SAFE_SCREEN_ID_RE.test(executorId) || executorId.includes('..')) {
+    return { ok: false, error: 'executorId 无效' };
+  }
+  if (imageId !== 'latest' && (!SAFE_SCREEN_ID_RE.test(imageId) || imageId.includes('..'))) {
+    return { ok: false, error: 'imageId 无效' };
+  }
+  const apiPath = `/api/screenshots/${encodeURIComponent(executorId)}/${encodeURIComponent(imageId)}`;
+  const res = await httpGetBinary(auth.secrets.serverUrl, apiPath, auth.secrets.adminToken, (opts && opts.timeoutMs) || DEFAULT_TIMEOUT_MS, MAX_SCREENSHOT_BYTES);
+  const scrub = s => scrubSecrets(s, [auth.secrets.adminToken, auth.secrets.executorToken]);
+  if (!res.ok) {
+    return { ok: false, statusCode: res.statusCode, error: scrub(res.error) };
+  }
+  return {
+    ok: true,
+    executorId,
+    imageId: (res.meta && res.meta.id) || imageId,
+    dataUrl: 'data:image/jpeg;base64,' + res.buffer.toString('base64'),
+    sizeBytes: res.buffer.length,
+    meta: res.meta
+  };
+}
+
 function resolveAdminAuth(userDataDir, safeStorage) {
   const secrets = getDecryptedSecrets(userDataDir, safeStorage);
   if (!secrets.serverUrl) return { ok: false, error: '尚未配置云端服务器 URL' };
@@ -336,15 +531,20 @@ async function fetchCloudStatus(userDataDir, safeStorage, opts) {
     return { ok: false, configured: false, fetchedAt, config: pub, canSwitchDispatchMode: false, error: '尚未配置管理员令牌' };
   }
 
-  const [healthRes, tasksRes, usageRes, alertsRes, modeRes] = await Promise.all([
+  const [healthRes, tasksRes, usageRes, alertsRes, modeRes, screensRes] = await Promise.all([
     httpGetJson(secrets.serverUrl, '/healthz', secrets.adminToken, timeoutMs),
     httpGetJson(secrets.serverUrl, '/api/tasks?limit=100', secrets.adminToken, timeoutMs),
     httpGetJson(secrets.serverUrl, '/api/usage', secrets.adminToken, timeoutMs),
     httpGetJson(secrets.serverUrl, '/api/alerts?status=open', secrets.adminToken, timeoutMs),
-    httpGetJson(secrets.serverUrl, '/api/dispatch-mode', secrets.adminToken, timeoutMs)
+    httpGetJson(secrets.serverUrl, '/api/dispatch-mode', secrets.adminToken, timeoutMs),
+    httpGetJson(secrets.serverUrl, '/api/screenshots', secrets.adminToken, timeoutMs)
   ]);
 
   const scrub = s => scrubSecrets(s, [secrets.adminToken, secrets.executorToken]);
+  const localScreenState = readLocalScreenState(userDataDir);
+  const screenshots = screensRes && screensRes.statusCode === 404
+    ? { ok: false, statusCode: 404, ocrMode: '', ocrAvailable: false, executors: [], error: '当前云端服务版本尚未支持画面监测接口' }
+    : normalizeScreenshotsPayload(screensRes, scrub);
 
   const health = healthRes.ok ? {
     ok: true,
@@ -487,6 +687,8 @@ async function fetchCloudStatus(userDataDir, safeStorage, opts) {
     usage,
     alerts,
     dispatchMode,
+    screenshots,
+    localScreenState,
     error: anyOk ? '' : (health.error || tasks.error || usage.error || '无法连接云端队列服务')
   };
 }
@@ -561,6 +763,8 @@ async function setCloudDispatchMode(userDataDir, safeStorage, params, opts) {
 
 module.exports = {
   CONFIG_FILE,
+  LOCAL_SCREEN_STATE_FILE,
+  MAX_SCREENSHOT_BYTES,
   MIN_REFRESH_SEC,
   MAX_REFRESH_SEC,
   DEFAULT_REFRESH_SEC,
@@ -572,6 +776,9 @@ module.exports = {
   getPublicConfig,
   getDecryptedSecrets,
   saveConfig,
+  readLocalScreenState,
+  fetchCloudScreenshots,
+  fetchCloudScreenshotImage,
   fetchCloudStatus,
   ackCloudAlert,
   approveCloudTask,

@@ -775,6 +775,32 @@ function cloudExecTag(state) {
   return `<span class="tag ${pair[0]}">${esc(pair[1])}</span>`;
 }
 
+function renderAlertKindBadge(kind, severity) {
+  const k = String(kind || 'alert');
+  if (k === 'screen_stalled') {
+    return `<span class="tag red alert-kind-badge" data-alert-kind="screen_stalled"><svg aria-hidden="true" viewBox="0 0 16 16" width="13" height="13"><path fill="currentColor" d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zm-.75 3.5h1.5v5h-1.5v-5zm0 6h1.5v1.5h-1.5v-1.5z"/></svg>画面疑似卡死</span>`;
+  }
+  if (k === 'screen_waiting_confirm') {
+    return `<span class="tag orange alert-kind-badge" data-alert-kind="screen_waiting_confirm"><svg aria-hidden="true" viewBox="0 0 16 16" width="13" height="13"><path fill="currentColor" d="M8.5 1.5a1 1 0 0 1 1 1v4.2l.4-.2a1 1 0 0 1 1.4.4l.1.2c.2-.1.5-.1.7 0 .6.2.9.8.9 1.5V11a4 4 0 0 1-4 4H7.2a3.5 3.5 0 0 1-2.8-1.4L2.1 10.4a.9.9 0 0 1 1.3-1.2l1.6 1.3V4.5a1 1 0 0 1 2 0v2h.5v-4a1 1 0 0 1 1-1z"/></svg>疑似等待人工确认</span>`;
+  }
+  const labels = {
+    heartbeat_timeout: '心跳超时',
+    lease_expired: '租约过期',
+    worker_abnormal_exit: '执行器异常退出',
+    max_attempts_exceeded: '重试耗尽'
+  };
+  const cls = severity === 'warning' ? 'orange' : 'red';
+  return `<span class="tag ${cls} alert-kind-badge" data-alert-kind="${esc(k)}">${esc(labels[k] || k)}</span>`;
+}
+
+function renderOcrModeBadge(ocrMode) {
+  if (ocrMode === 'tesseract') return '<span class="tag green">OCR: tesseract</span>';
+  if (ocrMode === 'winrt') return '<span class="tag green">OCR: WinRT</span>';
+  if (ocrMode === 'custom') return '<span class="tag blue">OCR: custom</span>';
+  if (ocrMode === 'degraded_hash_only') return '<span class="tag orange">仅哈希降级（无本地 OCR）</span>';
+  return '<span class="tag gray">OCR: 未知</span>';
+}
+
 function renderCloud() {
   const cfg = DATA.cloudConfig || {};
   const st = DATA.cloudStatus || null;
@@ -784,6 +810,26 @@ function renderCloud() {
   const usageData = (st && st.usage) || null;
   const alertsData = (st && st.alerts) || null;
   const modeData = (st && st.dispatchMode) || null;
+  const screenMeta = (DATA.cloudScreen && DATA.cloudScreen.meta) || (st && st.screenshots) || null;
+  const localScreen = (DATA.cloudScreen && DATA.cloudScreen.localState) || (st && st.localScreenState) || null;
+  const screenExecs = (screenMeta && Array.isArray(screenMeta.executors)) ? screenMeta.executors : [];
+  const chosenExecId = (DATA.cloudScreen && DATA.cloudScreen.executorId) || (screenExecs[0] && screenExecs[0].executorId) || '';
+  const activeExec = screenExecs.find(x => x.executorId === chosenExecId) || screenExecs[0] || null;
+  const activeHistory = (activeExec && Array.isArray(activeExec.history)) ? activeExec.history : [];
+  const chosenImgId = (DATA.cloudScreen && DATA.cloudScreen.imageId) || (activeExec && activeExec.latest && activeExec.latest.id) || '';
+  const activeShot = activeHistory.find(x => x.id === chosenImgId) || (activeExec && activeExec.latest) || null;
+  const screenImgUrl = (DATA.cloudScreen && DATA.cloudScreen.imageUrl && DATA.cloudScreen.loadedFor === `${activeExec ? activeExec.executorId : ''}:${activeShot ? activeShot.id : ''}`)
+    ? DATA.cloudScreen.imageUrl : '';
+  const screenErr = (DATA.cloudScreen && DATA.cloudScreen.imageError) || (screenMeta && !screenMeta.ok ? screenMeta.error : '') || '';
+  const execOpts = screenExecs.map(x => `<option value="${esc(x.executorId)}" ${activeExec && x.executorId === activeExec.executorId ? 'selected' : ''}>${esc(x.executorId)} (${esc(x.workspace)})</option>`).join('');
+  const timelineHtml = activeHistory.map(item => {
+    const isSel = activeShot && item.id === activeShot.id;
+    return `<li><button type="button" class="screen-hist-item${isSel ? ' active' : ''}" data-screen-exec="${esc(item.executorId)}" data-screen-id="${esc(item.id)}" aria-pressed="${isSel ? 'true' : 'false'}">
+      <span class="mono">${esc(fmtTime(item.uploadedAt || item.capturedAt))}</span>
+      <span class="hint">${esc(String(item.sha256 || '').slice(0, 8))} · ${esc(Math.max(1, Math.round((Number(item.sizeBytes) || 0) / 1024)))}KB${item.taskId ? ' · ' + esc(item.taskId) : ''}</span>
+    </button></li>`;
+  }).join('');
+  const localSt = (localScreen && localScreen.available && localScreen.state) ? localScreen.state : null;
   const currentMode = (modeData && modeData.mode) || (h && h.dispatchMode) || '';
   const isAuto = currentMode === 'auto';
   const canSwitchMode = Boolean(st && st.canSwitchDispatchMode);
@@ -810,7 +856,7 @@ function renderCloud() {
   </tr>`).join('');
   const alertRows = openAlerts.map(a => `<tr>
     <td class="mono">${esc(a.id)}</td>
-    <td><span class="tag ${a.severity === 'high' ? 'red' : 'orange'}">${esc(a.kind || 'alert')}</span></td>
+    <td>${renderAlertKindBadge(a.kind, a.severity)}</td>
     <td class="mono">${esc(a.taskId || '—')}</td>
     <td>${esc(a.workspace || 'shared')}</td>
     <td class="wrap">${esc(a.message || a.reason || '—')}${a.autoRerunBlocked ? ' <span class="tag gray">已阻止自动重跑</span>' : ''}</td>
@@ -883,6 +929,50 @@ function renderCloud() {
         <tbody>${approvalRows}</tbody></table></div>`
       : '<div class="hint">暂无待审批任务</div>'}
   </div>
+
+  <div class="card" id="cloudScreenCard">
+    <div class="sec-title"><img src="${A}running.png" alt=""><h2>画面监测</h2>
+      <span style="margin-left:6px">${renderOcrModeBadge(screenMeta && screenMeta.ocrMode)}</span>
+      <div class="spacer"></div>
+      ${screenExecs.length ? `<select id="cloudScreenExecSel" aria-label="选择执行器" style="width:auto;min-width:160px">${execOpts}</select>` : ''}
+      <button type="button" class="btn sm primary" id="btnCloudScreenRefresh">刷新画面</button>
+    </div>
+    ${screenErr ? `<div class="note" style="margin-bottom:8px">${esc(screenErr)}</div>` : ''}
+    <div class="screen-monitor-grid">
+      <div class="screen-preview-col">
+        ${screenImgUrl
+          ? `<button type="button" id="btnCloudScreenZoom" class="screen-thumb-btn" aria-label="点击查看大图">
+              <img id="cloudScreenThumb" src="${esc(screenImgUrl)}" alt="执行器 ${esc(activeExec ? activeExec.executorId : '')} 最新画面缩略图">
+              <span class="screen-zoom-hint">点击查看大图</span>
+            </button>`
+          : `<div class="screen-empty-box">${activeExec ? '点击「刷新画面」加载最新截图' : '暂无执行器上报的画面截图（执行器默认关闭截图，可通过环境变量开启）'}</div>`}
+      </div>
+      <div class="screen-meta-col">
+        <div class="kv">
+          <span class="k">当前执行器</span><span class="v mono">${esc(activeExec ? `${activeExec.executorId}（${activeExec.workspace}）` : '—')}</span>
+          <span class="k">更新时间</span><span class="v">${activeShot ? fmtTime(activeShot.uploadedAt || activeShot.capturedAt) : '—'}</span>
+          <span class="k">关联任务</span><span class="v mono">${esc((activeShot && activeShot.taskId) || '—')}</span>
+          <span class="k">画面哈希 / 连续相同</span><span class="v mono">${activeShot ? `${esc(String(activeShot.sha256 || '').slice(0, 12))}… / ${esc(activeExec ? activeExec.consecutiveSameHash : 0)} 次` : '—'}</span>
+          <span class="k">文件大小 / 历史数量</span><span class="v">${activeShot ? `${esc(Math.max(1, Math.round((Number(activeShot.sizeBytes) || 0) / 1024)))} KB / ${esc(activeExec ? activeExec.count : 0)} 张` : '—'}</span>
+          <span class="k">本机截图状态</span><span class="v">${localSt ? `${localSt.enabled ? '<span class="tag green">已开启</span>' : '<span class="tag gray">已关闭</span>'} ${esc(localSt.lastStatus || 'idle')}${localSt.lastCapturedAt ? ' · ' + fmtTime(localSt.lastCapturedAt) : ''}` : '<span class="tag gray">暂无本机记录</span>'}</span>
+        </div>
+      </div>
+    </div>
+    ${timelineHtml ? `<div class="hint" style="margin:10px 0 6px">历史时间轴（最近 20 张，点击切换查看）</div><ul id="cloudScreenTimeline" class="screen-timeline">${timelineHtml}</ul>` : ''}
+  </div>
+
+  <dialog id="cloudScreenLightbox" class="cloud-dialog screen-lightbox" closedby="any" aria-labelledby="cloudScreenLightboxTitle">
+    <h1 id="cloudScreenLightboxTitle">画面大图预览</h1>
+    <figure class="screen-lightbox-fig">
+      <img id="cloudScreenLightboxImg" src="${screenImgUrl ? esc(screenImgUrl) : ''}" alt="执行器画面大图">
+      <figcaption id="cloudScreenLightboxMeta" class="hint" style="margin-top:8px">${activeShot ? esc(`${activeShot.executorId} · ${fmtTime(activeShot.uploadedAt || activeShot.capturedAt)} · ${String(activeShot.sha256 || '').slice(0, 12)}`) : ''}</figcaption>
+    </figure>
+    <form method="dialog">
+      <div class="actions">
+        <button type="submit" class="btn sm primary" value="close" autofocus>关闭</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="cloudConfirmDialog" class="cloud-dialog" closedby="any" aria-labelledby="cloudConfirmTitle">
     <h1 id="cloudConfirmTitle">确认操作</h1>

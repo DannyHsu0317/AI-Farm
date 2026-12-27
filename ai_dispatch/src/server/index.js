@@ -15,6 +15,7 @@ async function main() {
     `  队列文件：${srv.queueFile}`,
     `  执行日志：${srv.logFile}`,
     `  告警存储：${srv.alertsFile}`,
+    `  画面监测：OCR=${srv.screenMonitor.ocrMode}（单图上限 ${Math.round(srv.screenMonitor.maxBytes / 1024)}KB，每执行器保留 ${srv.screenMonitor.maxPerExecutor} 张）`,
     `  调度模式：${srv.dispatchMode}（默认 observe，仅记录不真派发）`,
     `  已加载令牌身份数：${srv.principalCount}`,
     '  鉴权方式：Authorization: Bearer <token>（按 AI_FARM_MEMBER_TOKENS / AI_FARM_TOKEN 识别身份，不打印令牌）',

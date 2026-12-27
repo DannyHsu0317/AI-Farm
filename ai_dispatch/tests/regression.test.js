@@ -622,6 +622,65 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
     cloudUi.switchRole === 'switch' && cloudUi.switchDisabled === true &&
     cloudUi.hasDialog && cloudUi.hasLiveRegion, cloudUi);
 
+  console.log('--- 31. 画面监测区与新告警类型图标 UI ---');
+  const screenUi = JSON.parse(await evalJS(`(function(){
+    var prevStatus = DATA.cloudStatus;
+    var prevScreen = DATA.cloudScreen;
+    DATA.cloudStatus = Object.assign({}, prevStatus || {}, {
+      ok: true,
+      alerts: {
+        ok: true, openCount: 2,
+        items: [
+          { id: 'ALT-9001', kind: 'screen_stalled', severity: 'high', taskId: 'Q-001', workspace: 'engineering', message: '画面疑似卡死', createdAt: Date.now() },
+          { id: 'ALT-9002', kind: 'screen_waiting_confirm', severity: 'warning', taskId: 'Q-002', workspace: 'engineering', message: '疑似等待人工确认', createdAt: Date.now() }
+        ]
+      }
+    });
+    DATA.cloudScreen = {
+      meta: {
+        ok: true, ocrMode: 'winrt', ocrAvailable: true,
+        executors: [{
+          executorId: 'exec-mock', workspace: 'engineering', consecutiveSameHash: 3, count: 2,
+          latest: { id: 'SCR-2', executorId: 'exec-mock', workspace: 'engineering', sha256: 'bbbbbbbbbbbbbbbb', sizeBytes: 2048, taskId: 'Q-001', uploadedAt: Date.now() },
+          history: [
+            { id: 'SCR-2', executorId: 'exec-mock', workspace: 'engineering', sha256: 'bbbbbbbbbbbbbbbb', sizeBytes: 2048, taskId: 'Q-001', uploadedAt: Date.now() },
+            { id: 'SCR-1', executorId: 'exec-mock', workspace: 'engineering', sha256: 'aaaaaaaaaaaaaaaa', sizeBytes: 1024, taskId: 'Q-001', uploadedAt: Date.now() - 60000 }
+          ]
+        }]
+      },
+      localState: { ok: true, available: true, state: { enabled: true, lastStatus: 'ok', lastCapturedAt: Date.now() } },
+      executorId: 'exec-mock',
+      imageId: 'SCR-2',
+      imageUrl: 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect width="80" height="40" fill="%23333"/></svg>',
+      loadedFor: 'exec-mock:SCR-2',
+      imageError: ''
+    };
+    render();
+    var res = {
+      hasCard: !!document.getElementById('cloudScreenCard'),
+      hasRefresh: !!document.getElementById('btnCloudScreenRefresh'),
+      hasThumb: !!document.getElementById('cloudScreenThumb'),
+      hasZoomBtn: !!document.getElementById('btnCloudScreenZoom'),
+      hasLightbox: !!(document.getElementById('cloudScreenLightbox') && document.getElementById('cloudScreenLightbox').tagName === 'DIALOG'),
+      lightboxClosedBy: (document.getElementById('cloudScreenLightbox')||{}).getAttribute ? document.getElementById('cloudScreenLightbox').getAttribute('closedby') : '',
+      timelineItems: document.querySelectorAll('#cloudScreenTimeline .screen-hist-item').length,
+      hasStalledBadge: !!document.querySelector('[data-alert-kind="screen_stalled"]'),
+      hasWaitingBadge: !!document.querySelector('[data-alert-kind="screen_waiting_confirm"]')
+    };
+    var stalledSvg = document.querySelector('[data-alert-kind="screen_stalled"] svg');
+    var waitingSvg = document.querySelector('[data-alert-kind="screen_waiting_confirm"] svg');
+    res.distinctIcons = !!(stalledSvg && waitingSvg && stalledSvg.innerHTML !== waitingSvg.innerHTML);
+    DATA.cloudStatus = prevStatus;
+    DATA.cloudScreen = prevScreen;
+    render();
+    return JSON.stringify(res);
+  })()`));
+  ok('画面监测区渲染缩略图/时间轴/原生灯箱，且告警中心区分卡死与等待确认图标',
+    screenUi.hasCard && screenUi.hasRefresh && screenUi.hasThumb && screenUi.hasZoomBtn &&
+    screenUi.hasLightbox && screenUi.lightboxClosedBy === 'any' &&
+    screenUi.timelineItems === 2 && screenUi.hasStalledBadge &&
+    screenUi.hasWaitingBadge && screenUi.distinctIcons, screenUi);
+
   console.log('');
   console.log('回归结果: '+pass+' 通过, '+fail+' 失败');
   process.exit(fail?1:0);

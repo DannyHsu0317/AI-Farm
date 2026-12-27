@@ -3,7 +3,7 @@
 
 let DATA = {
   members: [], adapters: [], models: null, modelsLoaded: false,
-  cloudConfig: null, cloudStatus: null, cloudExecutor: null, cloudLoaded: false,
+  cloudConfig: null, cloudStatus: null, cloudScreen: null, cloudExecutor: null, cloudLoaded: false,
   projects: { projects: [] }, history: [], agents: {}, workflow: [],
   mcp: { capabilities: [] }, currentProjectId: null
 };
@@ -420,6 +420,117 @@ function bindCloud() {
     if (btnRef) btnRef.addEventListener('click', () => refreshCloudStatus(false));
     const btnGo = $('btnCloudGoSettings');
     if (btnGo) btnGo.addEventListener('click', () => { stopCloudAutoRefresh(); page = 'settings'; render(); });
+
+    const ensureScreenState = () => {
+      if (!DATA.cloudScreen) {
+        DATA.cloudScreen = { meta: null, localState: null, executorId: '', imageId: '', imageUrl: '', loadedFor: '', imageError: '' };
+      }
+      return DATA.cloudScreen;
+    };
+
+    const loadScreenFrame = async (executorId, imageId, openLightbox) => {
+      if (!window.api || typeof window.api.cloudScreenshotImage !== 'function' || !executorId) return;
+      const sc = ensureScreenState();
+      sc.executorId = executorId;
+      sc.imageId = imageId || 'latest';
+      sc.imageError = '';
+      try {
+        const r = await window.api.cloudScreenshotImage({ executorId: sc.executorId, imageId: sc.imageId });
+        if (!r || !r.ok) {
+          sc.imageUrl = '';
+          sc.loadedFor = '';
+          sc.imageError = (r && r.error) || '加载画面失败';
+          toast(sc.imageError);
+        } else {
+          sc.imageUrl = r.dataUrl;
+          sc.imageId = r.imageId || sc.imageId;
+          sc.loadedFor = `${sc.executorId}:${sc.imageId}`;
+          sc.imageError = '';
+        }
+      } catch (e) {
+        sc.imageUrl = '';
+        sc.loadedFor = '';
+        sc.imageError = String((e && e.message) || e);
+      }
+      if (page === 'cloud') {
+        render();
+        if (openLightbox && sc.imageUrl) {
+          const lb = $('cloudScreenLightbox');
+          if (lb && typeof lb.showModal === 'function') lb.showModal();
+        }
+      }
+    };
+
+    const refreshScreenList = async (silent) => {
+      if (!window.api || typeof window.api.cloudScreenshots !== 'function') return;
+      const sc = ensureScreenState();
+      if (!silent) toast('正在刷新画面监测…');
+      try {
+        const r = await window.api.cloudScreenshots({});
+        sc.meta = r;
+        if (r && r.localState) sc.localState = r.localState;
+        const execs = (r && Array.isArray(r.executors)) ? r.executors : [];
+        if (execs.length && !execs.some(x => x.executorId === sc.executorId)) {
+          sc.executorId = execs[0].executorId;
+          sc.imageId = execs[0].latest ? execs[0].latest.id : 'latest';
+        }
+        const cur = execs.find(x => x.executorId === sc.executorId) || execs[0];
+        if (cur && cur.latest) {
+          await loadScreenFrame(cur.executorId, sc.imageId && cur.history.some(h => h.id === sc.imageId) ? sc.imageId : cur.latest.id, false);
+          return;
+        }
+        sc.imageUrl = '';
+        sc.loadedFor = '';
+        sc.imageError = r && !r.ok ? (r.error || '查询画面失败') : '';
+      } catch (e) {
+        sc.imageError = String((e && e.message) || e);
+      }
+      if (page === 'cloud') render();
+    };
+
+    const btnScreenRef = $('btnCloudScreenRefresh');
+    if (btnScreenRef) btnScreenRef.addEventListener('click', () => refreshScreenList(false));
+
+    const selScreenExec = $('cloudScreenExecSel');
+    if (selScreenExec) {
+      selScreenExec.addEventListener('change', () => {
+        const execId = selScreenExec.value;
+        const sc = ensureScreenState();
+        const execs = (sc.meta && Array.isArray(sc.meta.executors)) ? sc.meta.executors
+          : ((DATA.cloudStatus && DATA.cloudStatus.screenshots && Array.isArray(DATA.cloudStatus.screenshots.executors)) ? DATA.cloudStatus.screenshots.executors : []);
+        const target = execs.find(x => x.executorId === execId);
+        loadScreenFrame(execId, target && target.latest ? target.latest.id : 'latest', false);
+      });
+    }
+
+    document.querySelectorAll('[data-screen-id]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        loadScreenFrame(btn.dataset.screenExec, btn.dataset.screenId, false);
+      });
+    });
+
+    const btnScreenZoom = $('btnCloudScreenZoom');
+    const screenLightbox = $('cloudScreenLightbox');
+    if (btnScreenZoom && screenLightbox) {
+      btnScreenZoom.addEventListener('click', () => {
+        if (typeof screenLightbox.showModal === 'function') screenLightbox.showModal();
+      });
+    }
+    if (screenLightbox) {
+      screenLightbox.addEventListener('close', () => {
+        screenLightbox.returnValue = '';
+      });
+      if (!('closedBy' in HTMLDialogElement.prototype)) {
+        screenLightbox.addEventListener('click', event => {
+          if (event.target !== screenLightbox) return;
+          const rect = screenLightbox.getBoundingClientRect();
+          const inside = rect.top <= event.clientY && event.clientY <= rect.top + rect.height &&
+            rect.left <= event.clientX && event.clientX <= rect.left + rect.width;
+          if (!inside) screenLightbox.close();
+        });
+      }
+    }
+
     const btnStart = $('btnExecutorStart');
     if (btnStart) btnStart.addEventListener('click', async () => {
       const sel = $('cloudExecHandlerSel');
