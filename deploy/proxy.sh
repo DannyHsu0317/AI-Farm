@@ -137,6 +137,9 @@ if command -v ufw >/dev/null; then
   ufw status | grep -E "$PORT|Status" || true
 fi
 
+IP="${SERVER_IP:-$(curl -fsS4 --max-time 10 https://api.ipify.org || hostname -I | awk '{print $1}' || true)}"
+SERVER_ADDR="${IP:-<YOUR_VPS_IP>}"
+
 # 生成可直接导入 Clash Verge 的本地配置文件（root-only，含凭据）
 cat > "$CONF_DIR/clash.yaml" <<EOF2
 mixed-port: 7897
@@ -153,7 +156,7 @@ geox-url:
 proxies:
   - name: RackNerd-LA
     type: vless
-    server: 192.129.151.73
+    server: $SERVER_ADDR
     port: $PORT
     uuid: $UUID
     network: tcp
@@ -167,7 +170,7 @@ proxies:
       short-id: $SID
   - name: RackNerd-Hy2
     type: hysteria2
-    server: 192.129.151.73
+    server: $SERVER_ADDR
     port: $PORT
     password: $HY2_PASS
     sni: $SNI
@@ -190,7 +193,6 @@ rules:
 EOF2
 chmod 600 "$CONF_DIR/clash.yaml"
 
-IP="$(curl -fsS4 --max-time 10 https://api.ipify.org || hostname -I | awk '{print $1}')"
 if [ "$NEW" = "1" ]; then
   cat <<EOF
 

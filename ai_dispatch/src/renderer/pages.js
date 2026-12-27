@@ -405,7 +405,7 @@ function renderSettings() {
     <div class="hint" style="margin-bottom:8px">管理员令牌（只读查询云端状态）与执行器令牌（轮询领取任务）分开加密保存，经系统 safeStorage 加密落盘，绝不回传渲染层或写入日志。留空表示保持原有已保存令牌。</div>
     ${cc.encryptionAvailable === false ? '<div class="note" style="margin-bottom:8px">当前环境 safeStorage 不可用，无法保存新令牌（禁止明文落盘）。</div>' : ''}
     <div class="row wrap" style="align-items:flex-end;gap:12px">
-      <div style="min-width:260px;flex:1"><label class="field">云端服务器 URL</label><input type="text" id="cloudServerUrl" class="mono" placeholder="https://farm.dannyhsu.top" value="${esc(cc.serverUrl || '')}"></div>
+      <div style="min-width:260px;flex:1"><label class="field">云端服务器 URL</label><input type="text" id="cloudServerUrl" class="mono" placeholder="https://farm.example.com" value="${esc(cc.serverUrl || '')}"></div>
       <div><label class="field">默认执行器 handler</label><select id="cloudHandlerMode"><option value="default" ${cc.handlerMode !== 'echo' ? 'selected' : ''}>default（模型路由）</option><option value="echo" ${cc.handlerMode === 'echo' ? 'selected' : ''}>echo（联调回显）</option></select></div>
       <div><label class="field">自动刷新云端状态</label><select id="cloudAutoRefresh"><option value="0" ${cc.autoRefresh ? '' : 'selected'}>关闭（推荐）</option><option value="1" ${cc.autoRefresh ? 'selected' : ''}>开启</option></select></div>
       <div><label class="field">刷新间隔（秒，≥15）</label><input type="number" id="cloudRefreshSec" min="15" max="300" value="${esc(cc.refreshIntervalSec || 30)}" style="width:110px"></div>

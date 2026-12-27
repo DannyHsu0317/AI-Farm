@@ -311,10 +311,16 @@ docs/18 存在一处与实际配置不符的描述）。
 - **保留待确认**：`api_contract_check.js` 44 项本轮未重跑；iOS 云构建未首跑/真机未验证；GitHub Actions 实际运行记录待核对；`v1.10.0` 标签待确认；LICENSE、奶蛙素材授权、署名/`appId`、Git 历史处理待所有者决定。
 - **验证**：`npm test` 11 套 725 通过 / 0 失败；`node ios/tools/check_swift.js` 0 错误 0 警告；CDP regression 122 / responsive 17 按 2026-12-25 实测记录同步；`git diff --name-only` 仅 `.md` 文件；未改动代码、依赖或版本号。
 
-## feat/gui-adapter-fix（2026-12-27，基于 `fc598d6`，待 PR 复核，未合并）
+## PR #23 `agent-desktop` 1.4.1 Windows 适配修复（2026-12-27，`44e6c6c` 合并）
 
 - 修复 `ai_dispatch/src/executor/gui-agent-desktop.js` 对 `agent-desktop 1.4.1` Windows 的 3 项适配差异：
   1. 移除 CLI `--json` 参数并按 1.4.1 子命令/位置参数构造（`permissions`、`snapshot`、`click`/`double-click`/`right-click`/`type` 等），支持嵌套对象错误信封（`{ ok: false, error: { code, message } }`）。
   2. `parsePermissionsResponse` 与 `normalizeSnapshot` 同时兼容 1.4.1 嵌套结构（`data.accessibility.state`、`data.{snapshot_id,ref_count,tree,complete}`）和旧版扁平结构；内存 DFS 防环展平，摘要继续严格脱敏不泄漏 `tree`/`elements`/文本。
   3. Windows 支持 `AI_FARM_AGENT_DESKTOP_BIN` 直指原生 `.exe`（缺失 fail-closed）以及 `.cmd`/`.bat`/`.ps1` shim 自动解析同级原生 `.exe`，保持 `shell: false`。
 - 测试与实测：`tests/superagent-gui.test.js` 34→39，全量 `npm test` 12 套 **767** 通过 / 0 失败，`check_swift.js` 0 错误 0 警告；真实 `agent-desktop 1.4.1` 二进制仅执行只读 `probe`（`granted`）、脱敏 `snapshot` 元数据（`elementCount=112, complete=true`）与 `observe` 拦截验证（未留存快照原文、未执行点击）。
+
+## feat/mcp-bridge（2026-12-27，已 rebase 到 `44e6c6c`，待 PR 复核，未合并）
+
+- **MCP Streamable HTTP 桥（`src/server/mcp.js`）**：纯 Node 实现（无新依赖），支持 `POST /mcp`（`GET` 405、`DELETE` 204）、JSON-RPC 2.0（`initialize` 版本协商、`notifications/initialized`、`ping`、`tools/list`、`tools/call`、标准错误码）；5 个英文工具（`farm_health`、`farm_create_task`、`farm_list_tasks`、`farm_get_task`、`farm_cancel_task`）复用既有工作区隔离与护栏（提取 `createEnforcedTask`），`farm_cancel_task` 严格仅限创建者本人，审计日志不含 token 与任务全文。
+- **OAuth 2.1 最小授权服务器（`src/server/oauth.js`）**：RFC 9728 / 8414 元数据、RFC 7591 动态客户端注册（仅 `https` 或回环 `http` 回调，禁 fragment/userinfo）、授权码 + PKCE（仅 `S256`）、一次性 CSRF 与授权码防重放、授权页复用现有 `member`/`admin` 令牌验身份（`executor` 拒绝 403）、短期可撤销 Bearer access token（SHA-256 存储，默认 3600s）、禁用 URL query 传 token（400）。
+- **验证**：新增 `tests/mcp.test.js`（17 项）并纳入 `npm test` 与 `build.files`；`npm test` 13 套 **784** 通过 / 0 失败；`node ios/tools/check_swift.js` 0 错误 0 警告；清理示例域名与硬编码 IP 占位符。
