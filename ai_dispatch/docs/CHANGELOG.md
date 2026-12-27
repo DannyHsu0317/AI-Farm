@@ -9,13 +9,12 @@
 
 ## [Unreleased · feat/mascot-3d] · 2026-12-27
 
-**主题：导入 `docs/mascot/` 原材料包，作废旧模型与表情系统，按三视图重建 Blender 3D 基础模型（第一阶段：正/侧面预览）**
+**主题：停用 Blender 建模，改用 `docs/mascot/` 生成图抠透明底（`base` + 7 套服装 + `melancholic` 忧郁云端 + `base_side`），无表情系统，CSS `transform`/`opacity` 事件动画**
 
-- **原材料归档（`docs/mascot/`）**：导入奶蛙渲染原材料包（13 个文件：`README.md`、`base-front.webp`、`three-view.webp`、`outfits.webp`、`eng-astronaut.webp`、`eng-headphones.webp`、`melancholic-cloud.webp`、`idle.mp4` 及 `douyin-covers/`）。
-- **作废旧模型与移除表情系统**：删除 `render_expressions_and_anims.py` 及旧版 23 个 `assets/naiwa/mascot/*.webp` 文件；`mascot.js`、`pages.js`、`app.js`、`styles.css` 完全移除表情系统（无 `EXPR_ASSETS` / `setExpression` / `ANIM_ASSETS` 与设置页表情/动作按钮）。
-- **基础 3D 模型重建（`ai_dispatch/assets/naiwa/3d/build_naiwa_3d.py` & `naiwa_mascot.blend`）**：Blender 4.2.9 LTS 纯 Python 脚本重建头身一体无颈梨形基础模型，校准奶黄 `#F5C518`、奶白肚子 `#FFF3D6`、深绿圆眼 `#2E7D32` 与小扁嘴、橄榄绿手脚 `#7A7A3A`（短手托肚子 4 指分离、极短腿扁脚 3 趾），无 T 字张臂/长腿/吐舌头；精确 13 根骨骼 `Naiwa_Rig`（`Root/Pelvis/Belly/Spine/Head/Arm.LR/Hand.LR/Leg.LR/Foot.LR`）。
-- **第一阶段预览产物**：仅输出透明底 `assets/naiwa/mascot/base_front.webp`（17,512 B）与 `base_side.webp`（14,048 B），合计 31,560 B；待确认基础模型后再进入第二阶段（7 套服装与眨眼/呼吸动画）。
-- **测试同步**：`ipc-contract.test.js` 校验 `docs/mascot/` 原材料、`base_front`/`base_side` WebP 有效且无表情文件/脚本；`regression.test.js` §32 校验基础正侧面 WebP、静止待机、无表情系统、深色柔光与关闭零 DOM。
+- **移除旧 Blender 建模与表情系统**：删除 `ai_dispatch/assets/naiwa/3d/`（`build_naiwa_3d.py`、`naiwa_mascot.blend`）及旧版 `base_front.webp`；确认无任何表情系统（`EXPR_ASSETS` / `setExpression` / `ANIM_ASSETS`）。
+- **新增自动抠图脚本（`ai_dispatch/scripts/extract-mascot-assets.py`）**：基于 Pillow + NumPy 从 `docs/mascot/` 生成图抠出 10 张 512×512 透明底 RGBA WebP（合计 `205,898 B` / `201.1 KB`，远低于 2 MB 上限）：`base`（待机托肚子）、`base_side`（转身侧面）、`home`（工装）、`cloud`（宇航服，紧白边防破洞）、`screen`（侦探）、`alerts`（消防）、`settings`（睡衣）、`celebrate`（西装）、`night`（星星睡袍）、`melancholic`（忧郁云端戴耳机坐木板）；同步做边缘去白边与对称外臂补全，并刷新 12 张透明根级 UI PNG 图标。
+- **渲染层更新（`mascot.js` / `styles.css` / `pages.js`）**：平时静止托肚子（`animationName === 'none'`）；事件触发才播放 CSS `transform`/`opacity` 动画（换装 420ms 转身闪切侧面、点击参考 `idle.mp4` 轻呼吸 3.2s、告警轻颤、完成西装庆祝 2s、10 分钟空闲切 `melancholic`）；深色模式沿用 `--icon-filter` / `--mascot-filter` 暖色柔光描边；关闭零 DOM/定时器/监听/缓存。
+- **测试同步**：`ipc-contract.test.js` 校验 `docs/mascot/` 6 份原材料、`assets/naiwa/3d/` 已移除、10 张 WebP 有效且无表情文件、`extract-mascot-assets.py` 与 12 张根图标有效；`regression.test.js` §32 校验 7 服装切换、`base_side`、`celebrate`、`melancholic`、无表情系统、静止待机、深色柔光与关闭零 DOM。
 
 ---
 

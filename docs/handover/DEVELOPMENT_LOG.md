@@ -373,10 +373,8 @@ docs/18 存在一处与实际配置不符的描述）。
 - 打包产物不入仓库；本地先备份 `%APPDATA%\AI 调度台` 与 `%APPDATA%\AI 调度台-开发`（核对文件数一致）后静默覆盖安装并核验启动、新 UI 5 入口、奶蛙 7 套服装与圆肚子锚点、浅色/深色主题切换、成员/项目/任务数据条数一致。
 - 测试基线：单元 14 套 **801** 通过 / 0 失败；CDP regression **125** / responsive **17**；`check_swift.js` **30 个 Swift 文件 / 132 个类型 / 0 错误 / 0 警告**。
 
-## feat/mascot-3d（2026-12-27，基于 `8f2cf31`，PR #33 第一阶段待确认，未合并）
+## feat/mascot-3d（2026-12-27，基于 `8f2cf31`，PR #33 待复核，未合并）
 
-- **原材料包导入**：解压至 `docs/mascot/`（13 个文件：`README.md`、`base-front.webp`、`three-view.webp`、`outfits.webp`、`eng-astronaut.webp`、`eng-headphones.webp`、`melancholic-cloud.webp`、`idle.mp4` 及 `douyin-covers/`）。
-- **作废旧模型与移除表情系统**：删除 `render_expressions_and_anims.py` 及旧版 23 个 `assets/naiwa/mascot/*.webp`；`mascot.js`、`pages.js`、`app.js`、`styles.css` 完全移除表情系统与表情/动作预览按钮。
-- **基础 3D 模型重建**：`build_naiwa_3d.py` + `naiwa_mascot.blend`（Blender 4.2.9 LTS），按三视图与 `README.md` 重建无颈梨形基础模型（`#F5C518` 奶黄 / `#FFF3D6` 奶白肚 / `#2E7D32` 绿圆眼 / `#7A7A3A` 橄榄绿手脚，短手托肚 4 指分离、极短腿扁脚 3 趾），精确 13 根骨骼 `Naiwa_Rig`（`Root/Pelvis/Belly/Spine/Head/Arm.LR/Hand.LR/Leg.LR/Foot.LR`）。
-- **第一阶段预览产物**：透明底 `base_front.webp`（17,512 B）+ `base_side.webp`（14,048 B），共 31,560 B；待确认后再进入第二阶段（7 套服装与眨眼/呼吸动画）。
-- **测试同步**：`ipc-contract.test.js` 校验原材料与基础正侧面 WebP 且无表情文件/脚本；`regression.test.js` §32 校验基础正侧面 WebP、静止待机、无表情系统、深色柔光与关闭零 DOM。
+- **停用 Blender 建模并切换生成图抠图**：删除 `ai_dispatch/assets/naiwa/3d/`（代码拼球体无法还原圆润感）与旧 `base_front.webp`；新增纯 Pillow + NumPy 抠图脚本 `ai_dispatch/scripts/extract-mascot-assets.py`，从 `docs/mascot/` 抠出 10 张 512×512 透明底 WebP（`base`、`base_side`、`home`、`cloud`、`screen`、`alerts`、`settings`、`celebrate`、`night`、`melancholic`，共 `205,898 B` / `201.1 KB` `< 2 MB`），对称补全被相邻合影遮挡的外臂并做边缘去白边，同步刷新 12 张透明 UI PNG 图标。
+- **无表情系统 + 事件驱动 CSS 动画**：`mascot.js` / `styles.css` / `pages.js` 移除全部表情代码；平时静止托肚子（`animationName === 'none'`），仅在事件触发播放 `transform`/`opacity` 动画（换装 420ms 转身闪切侧面、点击参考 `idle.mp4` 轻呼吸 3.2s、告警轻颤、完成西装庆祝 2s、10 分钟空闲切换 `melancholic`）；深色模式配暖色柔光描边；关闭零 DOM/定时器/监听/缓存。
+- **测试同步**：`ipc-contract.test.js` 校验 `docs/mascot/` 原材料、旧 3D 目录已删、10 张 WebP 有效且无表情文件；`regression.test.js` §32 校验 7 套服装切换、`base_side`、`celebrate`、`melancholic`、无表情系统、静止待机、深色柔光与关闭零 DOM。

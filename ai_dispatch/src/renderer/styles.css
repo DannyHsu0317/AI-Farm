@@ -486,9 +486,17 @@ dialog.screen-lightbox::backdrop{background:rgba(0,0,0,.62);overflow:hidden;over
     will-change:transform,opacity;
   }
   .naiwa-mascot.mascot-act-breath .mascot-img{
-    animation:mascotBreath 3.8s cubic-bezier(.45,0,.55,1) 1;
+    animation:mascotBreath 3.2s cubic-bezier(.45,0,.55,1) 1;
     will-change:transform,opacity;
   }
+  .naiwa-mascot.mascot-state-nap .mascot-img{
+    animation:mascotIdleEnter 520ms cubic-bezier(.22,1,.36,1) 1;
+    will-change:transform,opacity;
+  }
+}
+@keyframes mascotIdleEnter{
+  0%{opacity:.55;transform:translateY(4px) scale(.97)}
+  100%{opacity:1;transform:translateY(0) scale(1)}
 }
 @keyframes mascotTurn{
   0%{transform:scaleX(1);opacity:1}

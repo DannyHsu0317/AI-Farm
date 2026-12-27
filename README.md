@@ -278,7 +278,7 @@ npm run start:executor
 ### 6.4 桌面端 UI 改版、奶蛙吉祥物与 iOS 灵动岛（`feat/desktop-ui-mascot`，已合入 main）
 
 - **桌面端 UI 改版（功能/API/IPC 零变更）**：设计令牌与规范见 [DESIGN.md](DESIGN.md)（结合 `ui-ux-pro-max` 与 Linear / Apple HIG 原则，支持浅色默认 / 深色可选且记忆选择）。固定左侧导航（任务 / 云端 / 画面监测 / 告警 / 设置，带待确认/告警红点徽标并保留既有二级页入口），顶部全局状态栏（执行器在线、运行中、待确认、最新告警红黄绿状态点），任务队列卡片状态色左边框，云端三栏摘要卡片，独立「画面监测」与「告警」页面（告警支持开放/已忽略/历史页签与本地忽略/恢复，不改动服务端 API），设置页分组卡片（令牌永不明文展示）。
-- **奶蛙吉祥物系统与透明 3D 图标（`docs/mascot/`、`ai_dispatch/assets/naiwa/3d/`、`mascot.js`）**：原材料包解压存放于 `docs/mascot/`（含 `README.md`、`base-front.webp`、`three-view.webp`、`outfits.webp`、`idle.mp4` 等）。当前 `feat/mascot-3d` 第一阶段已作废旧模型并移除表情系统，按三视图与 `README.md` 用 Blender 4.2.9 LTS 纯 Python 脚本重建基础模型（`naiwa_mascot.blend`，13 根骨骼 `Root/Pelvis/Belly/Spine/Head/Arm.LR/Hand.LR/Leg.LR/Foot.LR`，奶黄 `#F5C518` / 奶白 `#FFF3D6` / 深绿眼 `#2E7D32` / 橄榄绿手脚 `#7A7A3A`），输出透明底 `base_front.webp` 与 `base_side.webp`（约 31 KB `< 2 MB`），待确认后再做 7 套敞开式服装与眨眼/呼吸动画；保留现有 12 张透明 3D UI 图标与深色柔光描边。
+- **奶蛙吉祥物系统与透明图标（`docs/mascot/`、`ai_dispatch/scripts/extract-mascot-assets.py`、`mascot.js`）**：已停用 Blender 代码建模并移除 `assets/naiwa/3d/` 与表情系统，改由 `docs/mascot/` 生成图自动抠出透明底 WebP（`base` 待机、`base_side` 侧面、7 套敞口服装、`melancholic` 忧郁云端场景，**10 张合计 201 KB `< 2 MB`**）并同步刷新 12 张透明 UI PNG 图标；参考 `idle.mp4` 采用纯 CSS `transform`/`opacity` 动画，平时静止托肚子、事件触发才动，深色模式配柔光描边，关闭后零资源占用。
 - **iOS 灵动岛 / Live Activity（`ios/AIFarmMonitor/`）**：基于 `ActivityKit` + `WidgetKit` 新增实时活动数据模型、管理器、视图组件与 `aifarm://console/confirm` 深链跳转；前台每 30 秒轮询刷新。
   - **诚实限制说明**：① Apple 系统限制灵动岛上不支持直接审批/确认操作，点击灵动岛会深链打开 App 遥控台确认视图；② 后台推送更新需 Apple 开发者账号与 APNs 证书，当前仅做前台轮询占位；③ `FarmLiveActivityWidget` 以 `#if canImport(WidgetKit) && canImport(ActivityKit)` 保护，需在 macOS Xcode 中添加 Widget Extension Target 并真机签名后方可生效。
 

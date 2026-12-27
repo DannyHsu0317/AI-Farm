@@ -1,23 +1,24 @@
-// 奶蛙吉祥物系统 · 第一阶段基础 3D 模型预览（无表情系统，待确认后再做 7 套服装与眨眼/呼吸动画）
+// 奶蛙吉祥物系统 · 原材料包透明底抠图素材（无表情系统，CSS transform/opacity 事件触发动画）
 //
 // 设计原则：
-//   1. 严格按 docs/mascot/README.md、base-front.webp、three-view.webp 由 Blender 4.2 Python 脚本重建；
-//   2. 奶白大肚子（#FFF3D6）为身份锚点，奶黄哑光身体（#F5C518），深绿圆眼（#2E7D32），橄榄绿手脚（#7A7A3A）；
-//   3. 平时正面双手托肚子、看镜头、完全静止；无表情系统、无 T 字张臂、无长腿、无吐舌头；
-//   4. 仅保留基础换面/告警/完成/打盹轻量反馈，动画仅使用 CSS transform / opacity 并尊重 prefers-reduced-motion；
+//   1. 直接采用 docs/mascot/ 生成图抠出透明底 WebP（base 待机 + 7 套敞口服装 + melancholic 忧郁云端 + base_side 侧面）；
+//   2. 平时默认静止托肚子（animationName === 'none'），无表情系统、无持续晃动；
+//   3. 动画仅使用 CSS transform / opacity（参考 idle.mp4 轻柔呼吸节奏），包裹于 prefers-reduced-motion；
+//   4. 事件触发才动：换装 420ms 转身、点击轻呼吸一次、告警轻颤、完成穿西装庆祝 2s、空闲切忧郁云端场景；
 //   5. 关闭开关后彻底销毁 DOM、清除全部计时器、解绑监听并释放预加载缓存，零资源占用。
 'use strict';
 
 (function (global) {
   const PREFS_KEY = 'aifarm-mascot-prefs';
-  const IDLE_NAP_MS = 10 * 60 * 1000; // 10 分钟无操作进入待机提示
-  const TURN_SIDE_MS = 120;           // 转身前段闪切真实 3D 侧面图
-  const TURN_FRONT_MS = 240;          // 转身中段切回正面图
+  const IDLE_NAP_MS = 10 * 60 * 1000; // 10 分钟无操作进入忧郁云端待机场景
+  const TURN_SIDE_MS = 120;           // 转身前段闪切真实侧面图
+  const TURN_FRONT_MS = 240;          // 转身中段切新服装正面图
   const TURN_TOTAL_MS = 420;          // 转身总时长 420ms（<= 0.5s）
   const CELEBRATE_HOLD_MS = 2000;
   const CAPSULE_EXPAND_MS = 2000;
   const ALERT_ACTION_MS = 720;
   const CELEBRATE_ACTION_MS = 850;
+  const BREATH_ACTION_MS = 3200;      // 参考 idle.mp4 轻柔单次呼吸
 
   const DEFAULT_PREFS = Object.freeze({
     enabled: true,
@@ -28,52 +29,67 @@
   const SIZE_PX = Object.freeze({ sm: 72, md: 96, lg: 120 });
 
   const BASE_ASSETS = Object.freeze({
-    front: 'assets/naiwa/mascot/base_front.webp',
-    side: 'assets/naiwa/mascot/base_side.webp'
+    idle: 'assets/naiwa/mascot/base.webp',
+    side: 'assets/naiwa/mascot/base_side.webp',
+    melancholic: 'assets/naiwa/mascot/melancholic.webp'
   });
 
   const OUTFIT_LABELS = Object.freeze({
-    home: '基础·任务',
-    cloud: '基础·云端',
-    screen: '基础·画面',
-    alerts: '基础·告警',
-    settings: '基础·设置',
-    celebrate: '基础·完成',
-    night: '基础·夜间'
+    base: '待机·托肚子',
+    home: '工装·任务',
+    cloud: '宇航·云端',
+    screen: '侦探·画面',
+    alerts: '消防·告警',
+    settings: '睡衣·设置',
+    celebrate: '西装·完成',
+    night: '星袍·夜间',
+    melancholic: '放空·云端'
   });
 
-  // 第一阶段统一使用确认前的基础 3D 模型正/侧面渲染图；第二阶段确认后再替换为 7 套服装
   const OUTFIT_ASSETS = Object.freeze({
-    home: BASE_ASSETS.front,
-    cloud: BASE_ASSETS.front,
-    screen: BASE_ASSETS.front,
-    alerts: BASE_ASSETS.front,
-    settings: BASE_ASSETS.front,
-    celebrate: BASE_ASSETS.front,
-    night: BASE_ASSETS.front
+    base: BASE_ASSETS.idle,
+    home: 'assets/naiwa/mascot/home.webp',
+    cloud: 'assets/naiwa/mascot/cloud.webp',
+    screen: 'assets/naiwa/mascot/screen.webp',
+    alerts: 'assets/naiwa/mascot/alerts.webp',
+    settings: 'assets/naiwa/mascot/settings.webp',
+    celebrate: 'assets/naiwa/mascot/celebrate.webp',
+    night: 'assets/naiwa/mascot/night.webp',
+    melancholic: BASE_ASSETS.melancholic
   });
 
   const OUTFIT_SIDE_ASSETS = Object.freeze({
+    base: BASE_ASSETS.side,
     home: BASE_ASSETS.side,
     cloud: BASE_ASSETS.side,
     screen: BASE_ASSETS.side,
     alerts: BASE_ASSETS.side,
     settings: BASE_ASSETS.side,
     celebrate: BASE_ASSETS.side,
-    night: BASE_ASSETS.side
+    night: BASE_ASSETS.side,
+    melancholic: BASE_ASSETS.side
   });
 
   function mapPageToOutfit(page) {
     switch (String(page || 'home')) {
+      case 'home':
+      case 'dispatch':
+      case 'running':
+      case 'review':
+        return 'home';
       case 'cloud': return 'cloud';
       case 'screen': return 'screen';
       case 'alerts': return 'alerts';
       case 'settings': return 'settings';
-      case 'home':
-      case 'dispatch':
-      case 'running':
+      case 'members':
+      case 'workbench':
+      case 'history':
+      case 'mcp':
+      case 'models':
+      case 'library':
+      case 'base':
       default:
-        return 'home';
+        return 'base';
     }
   }
 
@@ -144,13 +160,13 @@
   let boundActivity = false;
 
   function assetFor(outfit, view) {
-    const key = OUTFIT_ASSETS[outfit] ? outfit : 'home';
+    const key = OUTFIT_ASSETS[outfit] ? outfit : 'base';
     return view === 'side' ? OUTFIT_SIDE_ASSETS[key] : OUTFIT_ASSETS[key];
   }
 
   function preloadAssets() {
     if (preloadCache.length > 0) return;
-    const urls = [BASE_ASSETS.front, BASE_ASSETS.side];
+    const urls = Object.values(OUTFIT_ASSETS).concat([BASE_ASSETS.side]);
     preloadCache = urls.map(src => {
       const img = new Image();
       img.decoding = 'async';
@@ -161,6 +177,7 @@
 
   function resolveDesiredOutfit() {
     if (state.celebrating) return 'celebrate';
+    if (state.napping) return 'melancholic';
     if (state.prefs.autoNightRobe && (isEffectiveDark() || isNightClock())) return 'night';
     return mapPageToOutfit(state.page);
   }
@@ -184,7 +201,7 @@
   }
 
   function applyOutfitInstant(outfit, view) {
-    const key = OUTFIT_ASSETS[outfit] ? outfit : 'home';
+    const key = OUTFIT_ASSETS[outfit] ? outfit : 'base';
     const v = view === 'side' ? 'side' : 'front';
     state.activeOutfit = key;
     state.activeView = v;
@@ -213,7 +230,7 @@
 
   function swapOutfitWithTurn(nextOutfit) {
     if (!rootEl || !imgEl) return;
-    const key = OUTFIT_ASSETS[nextOutfit] ? nextOutfit : 'home';
+    const key = OUTFIT_ASSETS[nextOutfit] ? nextOutfit : 'base';
     if (state.activeOutfit === key && state.activeView === 'front') return;
     clearTurnTimers();
     rootEl.classList.remove('mascot-turning');
@@ -242,7 +259,7 @@
     actionTimer = setTimeout(() => {
       actionTimer = null;
       if (rootEl) rootEl.classList.remove(cls);
-    }, Math.min(4000, Number(durationMs) || ALERT_ACTION_MS));
+    }, Math.min(4500, Number(durationMs) || ALERT_ACTION_MS));
   }
 
   function renderCapsule(expanded) {
@@ -345,6 +362,7 @@
     btn.addEventListener('click', () => {
       onUserActivity();
       expandCapsuleBriefly();
+      triggerOneShot('mascot-act-breath', BREATH_ACTION_MS);
     });
 
     const img = document.createElement('img');
@@ -391,6 +409,11 @@
     state.page = String(pageName || 'home');
     if (!state.prefs.enabled) return;
     if (!state.mounted) mount();
+    if (state.napping) {
+      state.napping = false;
+      if (rootEl) rootEl.classList.remove('mascot-state-nap');
+      if (napBadgeEl) napBadgeEl.style.display = 'none';
+    }
     swapOutfitWithTurn(resolveDesiredOutfit());
   }
 
@@ -451,9 +474,9 @@
   function triggerIdle() {
     if (!state.prefs.enabled || !state.mounted) return;
     state.napping = true;
+    applyOutfitInstant('melancholic', 'front');
     if (rootEl) rootEl.classList.add('mascot-state-nap');
     if (napBadgeEl) napBadgeEl.style.display = 'inline-block';
-    syncAriaLabel();
   }
 
   function setPrefs(patch) {

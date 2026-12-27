@@ -420,7 +420,7 @@ function renderSettings() {
   </div>
 
   <div class="card" id="mascotSettingsCard"><div class="sec-title"><img src="${A}dashboard.png" alt=""><h2>奶蛙吉祥物设置</h2></div>
-    <div class="hint" style="margin-bottom:8px">右下角常驻 Blender 3D 透明底奶蛙基础模型（第一阶段：正面 + 侧面预览，无表情系统；待确认后再做 7 套服装与眨眼/呼吸动画）。关闭后彻底移除节点、计时器与缓存，零资源占用。</div>
+    <div class="hint" style="margin-bottom:8px">右下角常驻透明底奶蛙小伙伴（<code>docs/mascot/</code> 生成图抠图：待机托肚子 + 7 套敞口服装 + 忧郁云端待机场景，无表情系统）：平时静止，事件触发才动（CSS transform/opacity）；关闭后彻底移除节点、计时器与缓存，零资源占用。</div>
     <div class="row wrap" style="align-items:center;gap:16px">
       <label class="cloud-switch-label" for="mascotEnabled">
         <input id="mascotEnabled" type="checkbox" ${(!window.NaiwaMascot || window.NaiwaMascot.getPrefs().enabled) ? 'checked' : ''}>

@@ -207,10 +207,10 @@ async function main() {
 
     const repoRoot = path.resolve(appRoot, '..');
     const docsMascotDir = path.join(repoRoot, 'docs', 'mascot');
-    const refRequired = ['README.md', 'base-front.webp', 'three-view.webp'];
+    const refRequired = ['README.md', 'base-front.webp', 'outfits.webp', 'melancholic-cloud.webp', 'three-view.webp', 'idle.mp4'];
     const refMissing = refRequired.filter(fn => !fs.existsSync(path.join(docsMascotDir, fn)));
     const mascotDir = path.join(appRoot, 'assets', 'naiwa', 'mascot');
-    const mascotExpected = ['base_front.webp', 'base_side.webp'];
+    const mascotExpected = ['base.webp', 'base_side.webp', 'home.webp', 'cloud.webp', 'screen.webp', 'alerts.webp', 'settings.webp', 'celebrate.webp', 'night.webp', 'melancholic.webp'];
     const mascotInvalid = [];
     let mascotTotalBytes = 0;
     for (const fn of mascotExpected) {
@@ -224,14 +224,13 @@ async function main() {
     const leftoverExprFiles = fs.existsSync(mascotDir)
       ? fs.readdirSync(mascotDir).filter(fn => /^expr_/.test(fn))
       : [];
-    ok('docs/mascot 原材料齐全，build.files 纳入 assets/naiwa/mascot/*.webp，第一阶段 base_front/base_side WebP 有效且无表情文件（总量 < 2MB）',
+    ok('docs/mascot 原材料齐全，build.files 纳入 assets/naiwa/mascot/*.webp，10 个透明底抠图 WebP 有效且无表情文件（总量 < 2MB）',
       refMissing.length === 0 && buildFiles.has('assets/naiwa/mascot/*.webp') &&
       mascotInvalid.length === 0 && leftoverExprFiles.length === 0 && mascotTotalBytes < 2 * 1024 * 1024,
       { refMissing, invalid: mascotInvalid, leftoverExprFiles, totalBytes: mascotTotalBytes });
 
-    const blendPath = path.join(appRoot, 'assets', 'naiwa', '3d', 'naiwa_mascot.blend');
-    const scriptPath = path.join(appRoot, 'assets', 'naiwa', '3d', 'build_naiwa_3d.py');
-    const exprScriptPath = path.join(appRoot, 'assets', 'naiwa', '3d', 'render_expressions_and_anims.py');
+    const oldBlenderDir = path.join(appRoot, 'assets', 'naiwa', '3d');
+    const extractScriptPath = path.join(appRoot, 'scripts', 'extract-mascot-assets.py');
     const rootIcons = ['app_icon','compact','hero','dashboard','dispatch','running','review','settings','members','history','mcp','library'];
     const iconInvalid = rootIcons.filter(name => {
       const p = path.join(appRoot, 'assets', 'naiwa', name + '.png');
@@ -239,9 +238,9 @@ async function main() {
       const head = fs.readFileSync(p).subarray(0, 8);
       return !(head.length === 8 && head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4E && head[3] === 0x47);
     });
-    ok('Blender 3D 基础工程/脚本文件完整（无表情脚本）且 12 张透明 3D UI 图标有效',
-      fs.existsSync(blendPath) && fs.existsSync(scriptPath) && !fs.existsSync(exprScriptPath) && iconInvalid.length === 0,
-      { blend: fs.existsSync(blendPath), script: fs.existsSync(scriptPath), exprScriptExists: fs.existsSync(exprScriptPath), iconInvalid });
+    ok('旧 Blender 3D 目录已移除，抠图脚本与 12 张透明 UI 图标完整有效',
+      !fs.existsSync(oldBlenderDir) && fs.existsSync(extractScriptPath) && iconInvalid.length === 0,
+      { oldBlenderExists: fs.existsSync(oldBlenderDir), extractScript: fs.existsSync(extractScriptPath), iconInvalid });
 
     console.log('\n--- 7. 安全纵深防御静态与运行时断言 ---');
     const mainSrc = fs.readFileSync(path.join(appRoot, 'src/main.js'), 'utf8');
