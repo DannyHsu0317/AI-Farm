@@ -7,7 +7,20 @@
 
 ---
 
-## [Unreleased · feat/ios-console] · 2026-12-27（已 rebase 到 `main` @ `3ab7b14`，待 PR 复核）
+## v1.11.0 · 2026-12-27（`chore/release-1.11.0`，已 rebase 到 `main` @ `94e26da`）
+
+**主题：桌面端 1.11.0 版本发布（同步 PR #19–#24、#27–#28）**
+
+- **合入功能**：
+  - **PR #19（任务流转层与可选 `agent-desktop` GUI 后端）**：Router/Worker 两级路由（默认 `observe`）、白名单准入与人工批准、Watchdog 异常告警（非幂等绝不自动重跑）、算存分离（`queue.json` / `queue-logs.json` / `queue-alerts.json`）、可选 `agent-desktop` GUI 后端骨架。
+  - **PR #21（桌面端告警与审批 UI）**：云端队列页新增 `dispatchMode` 状态与切换（仅 admin）、`pending_approval` 审批卡（批准/拒绝）以及 Watchdog 开放告警列表与确认（Ack），走现有 IPC 契约且渲染层不接触令牌明文。
+  - **PR #22 / #23（`agent-desktop 1.4.1` 评估与适配修复）**：移除 `--json` 对齐子命令/位置参数、兼容嵌套与扁平返回结构、Windows 原生 `.exe` 解析（保持 `shell: false`）。
+  - **PR #20（MCP Streamable HTTP 桥与 OAuth 2.1）**、**PR #27 / #28（画面监测服务端/执行器/桌面端 UI）**、**PR #24（iOS 云端遥控台 v1）**：详情见下方各条目。
+- **版本号同步**：`ai_dispatch/package.json`、`package-lock.json`、`README.md`、`CHANGELOG.md`、`HANDOVER.md`、`DEVELOPMENT_LOG.md` 同步为 `1.11.0`；测试基线 14 套 **801** 通过 / 0 失败，CDP regression **124** / responsive **17**，`check_swift.js` 24 个文件 / 121 个类型 **0 错误 / 0 警告**。
+
+---
+
+## [已合入 main · PR #24] · 2026-12-27
 
 **主题：iOS 监控端升级为云端遥控台 v1（强制 HTTPS + Keychain）**
 

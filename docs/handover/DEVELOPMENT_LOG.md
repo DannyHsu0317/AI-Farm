@@ -332,10 +332,15 @@ docs/18 存在一处与实际配置不符的描述）。
 - **桌面端（`src/core/cloud.js`、`src/ipc.js`、`src/preload.js`、`src/renderer/{pages,app,styles}.*`）**：新增 `cloud:screenshots`、`cloud:screenshotImage`、`cloud:localScreenState`（渲染层不接触令牌）；云端面板新增「画面监测」区（缩略图、更新时间、原生 `<dialog closedby="any">` 大图灯箱、手动刷新、最近 20 张历史时间轴）与告警图标区分。
 - **验证**：新增 `tests/screen-monitor.test.js`（16 项）并纳入 `npm test` 与 `build.files`；`npm test` 14 套 **801** 通过 / 0 失败（`ipc-contract` 70→71）；CDP `regression.test.js` **124** 通过 / 0 失败；`responsive.test.js` **17** 通过 / 0 失败；`node ios/tools/check_swift.js` 0 错误 0 警告。
 
-## feat/ios-console（2026-12-27，已 rebase 到 `3ab7b14`，待 PR 复核，未合并）
+## PR #24 iOS 云端遥控台 v1（2026-12-27，`94e26da` 合并）
 
 - 升级 `ios/AIFarmMonitor/` 为云端遥控台 v1（保留原有只读监控视图与 `Models.swift` 向后兼容）：
   - 新增 `Models/CloudConsoleModels.swift`、`Services/CloudConsoleClient.swift`、`Views/ConsoleView.swift`、`Views/CreateTaskSheet.swift`、`Views/CloudTaskDetailView.swift`。
   - 扩展 `Services/ServerConfig.swift`（`CloudServerConfig`、Keychain `cloud-console-token`、HTTPS 强制校验 `normalizeCloudURL`）、`App/FarmStore.swift`、`App/RootView.swift`（新增「遥控」Tab 与角标）、`Views/SettingsView.swift`（「云端遥控台（HTTPS）」设置卡片）。
   - 同步运行 `node ios/tools/gen-xcodeproj.js`（24 个 Swift 文件）与 `node ios/tools/check_swift.js`（0 错误 0 警告，121 个类型声明）；`npm test` 14 套 **801** 通过 / 0 失败。
   - 如实标注：Windows 本机无 Xcode，未执行 macOS 编译与真机签名验证。
+
+## v1.11.0 版本发布（2026-12-27，`chore/release-1.11.0`，已 rebase 到 `94e26da`）
+
+- 同步版本号 `1.10.0` → `1.11.0`（`ai_dispatch/package.json`、`package-lock.json`、`README.md`、`CHANGELOG.md`、`HANDOVER.md`、`DEVELOPMENT_LOG.md`），涵盖已合并的 PR #19–#24、#27–#28。
+- 打包产物不入仓库；本地先备份 `%APPDATA%\AI 调度台` 与 `%APPDATA%\AI 调度台-开发` 后静默覆盖安装并核验启动、云面板、告警/审批卡渲染与数据条数不变。
