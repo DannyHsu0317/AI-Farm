@@ -8,7 +8,11 @@
 //   AI_FARM_MAX_BACKOFF_MS  可选，网络错误最大退避 ms（默认 30000）
 //   AI_FARM_LEASE_MS        可选，领取租约 ms（默认 300000）
 //   AI_FARM_HEARTBEAT_MS    可选，心跳续租间隔 ms（默认 leaseMs / 3，下限 1000 或测试值）
-//   AI_FARM_HANDLER         可选，处理器模式：default / echo（默认 default）
+//   AI_FARM_HANDLER         可选，处理器模式：default / echo / gui（默认 default）
+//   AI_FARM_GUI_MODE        可选，GUI 安全模式：observe / approved_step（默认 observe，仅 snapshot）
+//   AI_FARM_GUI_TRANSPORT   可选，GUI 通信通道：cli / mcp-stdio（默认 cli）
+//   AI_FARM_AGENT_DESKTOP_BIN 可选，agent-desktop 可执行文件路径
+//   AI_FARM_WORKDIR_BASE    可选，执行器隔离工作目录根路径
 'use strict';
 
 const os = require('os');
@@ -67,6 +71,23 @@ function loadExecutorConfig(envOrOpts) {
   const handlerMode = String(
     src.handlerMode !== undefined ? src.handlerMode : (src.AI_FARM_HANDLER || 'default')
   ).trim().toLowerCase();
+  const normalizedHandler = handlerMode === 'echo'
+    ? 'echo'
+    : (handlerMode === 'gui' ? 'gui' : 'default');
+  const rawGuiMode = String(
+    src.guiMode !== undefined ? src.guiMode : (src.AI_FARM_GUI_MODE || 'observe')
+  ).trim().toLowerCase();
+  const guiMode = rawGuiMode === 'approved_step' ? 'approved_step' : 'observe';
+  const rawGuiTransport = String(
+    src.guiTransport !== undefined ? src.guiTransport : (src.AI_FARM_GUI_TRANSPORT || 'cli')
+  ).trim().toLowerCase();
+  const guiTransport = rawGuiTransport === 'mcp-stdio' ? 'mcp-stdio' : 'cli';
+  const guiBin = String(
+    src.guiBin !== undefined ? src.guiBin : (src.AI_FARM_AGENT_DESKTOP_BIN || '')
+  ).trim();
+  const workdirBase = String(
+    src.workdirBase !== undefined ? src.workdirBase : (src.AI_FARM_WORKDIR_BASE || '')
+  ).trim();
   const timeoutMs = clampNum(src.timeoutMs !== undefined ? src.timeoutMs : src.AI_FARM_REQUEST_TIMEOUT_MS, 500, 120000, 15000);
   const workspace = String(src.workspace !== undefined ? src.workspace : (src.AI_FARM_WORKSPACE || '')).trim().toLowerCase();
 
@@ -78,7 +99,11 @@ function loadExecutorConfig(envOrOpts) {
     maxBackoffMs,
     leaseMs,
     heartbeatMs,
-    handlerMode: handlerMode === 'echo' ? 'echo' : 'default',
+    handlerMode: normalizedHandler,
+    guiMode,
+    guiTransport,
+    guiBin,
+    workdirBase,
     timeoutMs,
     workspace
   });

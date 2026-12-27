@@ -441,6 +441,8 @@ async function main() {
       dataDir: srvDir,
       host: '127.0.0.1',
       port: 0,
+      dispatchMode: 'auto',
+      autoDispatchAllowlist: '*',
       sweepMs: 5000
     });
     const ipcMod = require('../src/ipc');

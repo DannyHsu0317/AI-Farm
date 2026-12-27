@@ -15,8 +15,8 @@
 | 智能调度中心 | 已实现（规则推荐） | 按任务类型、专业领域、能力标签、适合任务、优先级、总调度官、负载与额度打分推荐；支持任务拆解（串行依赖 / 并行）、转交、失败重试、项目结果汇总 |
 | 平台适配器目录（Platform Adapter） | 已实现（配置级扩展） | 内置 `openai-compatible-api` / `workbuddy-cli` / `local-client` / `web-manual` / `manual`；支持用户级 `platforms.json`；未验证的连接一律如实标注"未验证 / 未接入" |
 | AI 自主安装引导 | 已实现（脚本级） | `scripts/ai-bootstrap.js`：`check` / `template` / `init`，根据问答生成成员、模型、调度配置与调度方案，不写任何密钥 |
-| 云端任务队列服务 | 已实现（可自托管部署） | 纯 Node HTTP 服务（`src/server/`），可按 `deploy/` 示例自行部署（systemd + Caddy），按成员 Bearer 令牌鉴权、多工作区隔离、租约领取与释放、用量聚合；部署地址与网络代理脚本不在文档中记录具体值 |
-| Windows 执行器 | 已实现 | 出站轮询领取云端任务（`src/executor/`），claim → start → heartbeat → result，API 模型通道可用；本地 GUI 客户端通道未接线，如实报错不伪造。打包版由 PR #16 将执行器运行时解压到 `resources/executor-runtime/`，子进程触发 `spawn` 事件后才报告运行中 |
+| 云端任务队列服务 | 已实现（可自托管部署；分支待复核增量） | 纯 Node HTTP 服务（`src/server/`），可按 `deploy/` 示例自行部署（systemd + Caddy），按成员 Bearer 令牌鉴权、多工作区隔离、租约领取与释放、用量聚合；待复核分支 `feat/superagent-gui-channel` 新增 Router/Worker 两级路由（默认 `observe`）、白名单准入、Watchdog 告警与算存分离日志存储；部署地址与网络代理脚本不在文档中记录具体值 |
+| Windows 执行器 | 已实现（含可选 GUI 通道骨架） | 出站轮询领取云端任务（`src/executor/`），claim → start → heartbeat → result，API 模型通道可用；打包版由 PR #16 将执行器运行时解压到 `resources/executor-runtime/`，子进程触发 `spawn` 事件后才报告运行中；待复核分支新增独立任务工作目录隔离与可选 `agent-desktop` GUI 后端（`AI_FARM_HANDLER=gui`，默认 `observe` 仅 `snapshot`，交互动作须人工审批，未安装显式报错）；未启用时如实报错不伪造 |
 | 三档模型路由 | 已实现 | cheap / main / review 分档与升级链、估算成本、月度通道用量（桌面端、监控与云端 `/api/usage`） |
 | 多成员工作区与模板 | 已实现 | admin / member 角色与多工作区隔离；内置可扩展的示例任务模板（资料清单跟踪、清单核对、月度任务包、审核清单）与模板护栏规则 |
 | 进阶协作 | 已实现（含桌面 UI，PR #11） | 单任务独立工作目录、双模型赛马并排对比（人工点选胜者，系统不自动选）、逐段批注打回修订（按段落同意/质疑/改写要求，保留最近 20 轮批注） |
@@ -93,6 +93,8 @@ cd ..; node ios/tools/check_swift.js   # Swift 静态检查
 
 适用于 1 核 / 1 GB 的 Debian VPS，仅使用 Node 内置模块（无 Electron、无新增第三方依赖），提供 24 小时任务队列 HTTP 服务，后续 Windows 执行器通过 Bearer 令牌主动领取任务。
 
+> **⚠️ 升级必读（已有云端部署）**：已有部署在升级前，**必须先**在环境文件（如 `/etc/ai-farm/ai-farm.env`）中显式设置 `AI_FARM_DISPATCH_MODE=auto` 并配置 `AI_FARM_AUTO_DISPATCH_ALLOWLIST`（允许自动派发的创建者 `memberId` 白名单）；否则升级重启后会默认进入 `observe` 模式，新任务只记录路由判定、不会派发给执行器，导致**队列停摆**。**新部署默认保持 `observe` 不变**（建议先观察路由判定确认无误后再切 `auto`）。
+
 ### 1. 准备运行环境与代码
 
 ```bash
@@ -131,7 +133,13 @@ sudo chmod 640 /etc/ai-farm/ai-farm.env
 | `AI_FARM_DATA_DIR` | 否 | `./data` | 数据目录，队列持久化为 `${AI_FARM_DATA_DIR}/queue.json` |
 | `AI_FARM_HOST` | 否 | `127.0.0.1` | 监听地址（建议仅监听回环，由 Caddy 终结 TLS） |
 | `AI_FARM_PORT` | 否 | `8787` | 监听端口 |
-| `AI_FARM_LEASE_MS` | 否 | `300000` | 领取租约超时（毫秒），超时任务自动回到 `pending` |
+| `AI_FARM_LEASE_MS` | 否 | `300000` | 领取租约超时（毫秒），超时任务按幂等性转 `pending` 或 `failed` 并触发 Watchdog 告警 |
+| `AI_FARM_DISPATCH_MODE` | 否 | `observe` | 调度模式：`observe`（默认，仅记录路由判定不真派发）或 `auto`（白名单可执行任务生成工单派发） |
+| `AI_FARM_AUTO_DISPATCH_ALLOWLIST` | 否 | 空（fail-closed） | 允许自动派发的创建者 `memberId` 白名单（逗号分隔 / JSON 数组 / `*`）；非白名单任务停留在 `pending_approval` |
+| `AI_FARM_HEARTBEAT_TIMEOUT_MS` | 否 | `0` | 可选：`running` 任务心跳超时阈值（毫秒，`0` 表示仅按 `leaseExpiresAt` 判定） |
+| `AI_FARM_GUI_MODE` | 否 | `observe` | 执行器可选 GUI 后端模式：`observe`（默认，仅 `snapshot`）或 `approved_step`（须人工审批卡后单步执行） |
+| `AI_FARM_GUI_TRANSPORT` | 否 | `cli` | GUI 后端调用方式：`cli` 或 `mcp-stdio` |
+| `AI_FARM_AGENT_DESKTOP_BIN` | 否 | 自动探测 PATH | 可选：`agent-desktop` 可执行文件路径（未安装时探针显式报错） |
 
 ### 3. 启动 systemd 服务
 
@@ -180,6 +188,13 @@ curl -H "Authorization: Bearer ${TOKEN}" https://<YOUR_DOMAIN>/healthz
 | `GET /api/usage` | 本月各通道与档位用量聚合（只读，按工作区过滤） |
 | `POST /api/tasks/:id/release` | 释放租约退回 `pending`（校验 `workerId` / `leaseToken`，保留 `attempts`） |
 | `POST /api/tasks/:id/cancel` | 取消任务（仅任务创建者或 `admin`） |
+| `GET /api/dispatch-mode` | 查询全局调度模式（`observe` / `auto`）与当前身份白名单状态 |
+| `POST /api/dispatch-mode` | 切换调度模式（仅 `admin`，可选 `releaseObserved=true` 放行已观察白名单任务） |
+| `POST /api/tasks/:id/approve` | 人工批准待确认任务并生成工单（仅 `admin`） |
+| `GET /api/alerts` | 查询 Watchdog 告警（按工作区过滤，`executor` 禁止） |
+| `POST /api/alerts/:id/ack` | 确认 Watchdog 告警（按工作区校验，`executor` 禁止） |
+| `GET /api/tasks/:id/logs` | 独立读取任务执行日志（算存分离，`executor` 禁止） |
+| `POST /api/logs/prune` | 独立清理/裁剪执行日志，不影响 `queue.json` 任务状态（仅 `admin`） |
 
 ### 6. 启动 Windows 执行器客户端
 
@@ -199,6 +214,16 @@ npm run start:executor
 
 - 默认处理器会在本地已配置并启用对应模型 API Key 时走三档路由真实调用；尚未接线本地桌面客户端 GUI 执行通道（如 WorkBuddy 窗口操作），无可用模型 Key 时会如实回报失败，不会伪造成功。
 - 收到 `SIGINT` / `SIGTERM` 时会停止领取新任务，并尝试将正在运行任务的租约以 `executor_shutdown` 释放回队列。
+
+### 6.1 任务流转与可选 GUI 通道安全边界（`feat/superagent-gui-channel`，待 PR 复核）
+
+- **借鉴的设计思路（仅借鉴架构，未复制外部代码、未引入第三方依赖）**：
+  - **Router / Worker 两级**：入队任务先经路由判定（是否可执行工作、目标执行器、优先级），放行后生成工单并在执行器侧分配独立工作目录（`task-workdirs/<workdirKey>`），结果回写原任务串；路由判定结果保存在任务 `routing` 字段中可查。
+  - **默认 `observe` 与白名单准入**：默认 `observe` 模式仅记录"本来会怎么派"，不真派发；仅白名单成员/令牌（`AI_FARM_AUTO_DISPATCH_ALLOWLIST` 或令牌 `allowAutoDispatch`）在 `auto` 模式下可自动派发，非白名单任务停留在 `pending_approval` 待人工批准。
+  - **Watchdog 告警**：心跳超时、租约过期、尝试耗尽或 worker 异常退出时自动标记并生成待处理告警（`/api/alerts`）；有副作用（非幂等）任务绝不自动重跑，只提醒人工。
+  - **算存分离**：任务精简状态存于 `queue.json`，执行日志拆至独立 `queue-logs.json`，告警存于独立 `queue-alerts.json`，均采用原子写（mode `0600`、`tmp + fsync + rename`）；清理或恢复损坏日志不影响任务状态。
+  - **可选 `agent-desktop` GUI 后端**：支持 CLI 与 stdio MCP 调用方式，先探针检测安装/版本/权限（未安装明确报错）；默认 `observe` 只 `snapshot` 不点击，交互动作须通过人工审批卡单步执行；`snapshot` 原文视作敏感数据不写公开日志、不回传云端全文；`STALE_REF` 强制重新 `snapshot` 后再解析新 `ref`，硬编码重试上限 `MAX_GUI_RETRIES = 2`。
+- **明确不做的边界**：不安装/不依赖 DeepSeek Harness；不引入 `danger-full-access` 全盘/无人值守权限；不为 agent 创建独立 GitHub 账号；不监听外部平台消息自动开工；不做无人值守多步点击。
 
 ### 7. 本地端到端自测（E2E）
 

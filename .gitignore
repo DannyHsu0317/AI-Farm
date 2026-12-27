@@ -35,6 +35,12 @@ certs/
 credentials*.json
 queue.json
 queue.json.quarantine
+queue-logs.json
+queue-logs.json.quarantine
+queue-alerts.json
+queue-alerts.json.quarantine
+watchdog-alerts.json
+watchdog-alerts.json.quarantine
 *.corrupt-*
 model-usage.json
 answers.json

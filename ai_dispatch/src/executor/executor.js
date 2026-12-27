@@ -1,6 +1,9 @@
-// AI Farm Windows 执行器 · 轮询主循环（租约心跳 / 退避 / 优雅退出）
+// AI Farm Windows 执行器 · 轮询主循环（租约心跳 / 隔离工作目录 / 退避 / 优雅退出）
 'use strict';
 
+const os = require('os');
+const path = require('path');
+const taskWorkdir = require('../core/task-workdir');
 const { QueueClient } = require('./client');
 
 function sleep(ms) {
@@ -26,6 +29,7 @@ class TaskExecutor {
 
     this.config = o.config;
     this.handler = o.handler;
+    this.workdirBase = o.workdirBase || o.config.workdirBase || path.join(os.tmpdir(), 'ai-farm-executor-workdirs');
     this.client = o.client || new QueueClient({
       serverUrl: o.config.serverUrl,
       token: o.config.token,
@@ -81,6 +85,12 @@ class TaskExecutor {
     const runCtx = { taskId: task.id, leaseToken, abortCtrl, finished: false, leaseLost: false };
     this.current = runCtx;
 
+    const ticket = (task.routing && task.routing.ticket) || task.ticket || null;
+    const workdirKey = (ticket && ticket.workdirKey) || task.id;
+    const ticketId = (ticket && ticket.ticketId) || '';
+    const sessionId = (ticket && ticket.sessionId) || '';
+    const workdir = taskWorkdir.ensureTaskWorkdir(this.workdirBase, workdirKey);
+
     let hbTimer = null;
     try {
       await this.client.start(task.id, {
@@ -114,7 +124,10 @@ class TaskExecutor {
       const out = await this.handler(task, {
         workerId: effectiveWorkerId,
         signal: runCtx.abortCtrl.signal,
-        logger: this.logger
+        logger: this.logger,
+        workdir,
+        ticketId,
+        sessionId
       });
 
       if (runCtx.leaseLost) {
@@ -136,7 +149,8 @@ class TaskExecutor {
             workerId: effectiveWorkerId || undefined,
             leaseToken,
             status: 'failed',
-            error: 'executor_shutdown'
+            error: 'executor_shutdown',
+            abnormalExit: true
           });
           this.stats.failed += 1;
         }
@@ -172,7 +186,8 @@ class TaskExecutor {
             workerId: effectiveWorkerId || undefined,
             leaseToken,
             status: 'failed',
-            error: reason
+            error: reason,
+            abnormalExit: true
           });
           this.stats.failed += 1;
         }

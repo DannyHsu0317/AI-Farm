@@ -274,6 +274,18 @@ docs/18 存在一处与实际配置不符的描述）。
 - `ai_dispatch/package.json` 与 `package-lock.json` 将 `electron` 升级至 `44.13.3`、`electron-builder` 升级至 `^26.18.0`（锁文件解析 electron-builder 26.18.0，electron 包 engines 要求 Node >= 22.12.0）。
 - 未改动业务代码与版本号（仍为 1.10.0）；升级后重新打包、覆盖安装与启动验证待确认。
 
+## feat/superagent-gui-channel（2026-12-26，基于 `d8d3b8e`，待 PR 复核，未合并）
+
+- **任务流转层（仅借鉴设计思路，未引入外部代码与新依赖）**：
+  - 新增 `src/server/log-store.js`（算存分离：执行日志独立落盘 `queue-logs.json`，原子写 mode `0600` + 损坏备份恢复，支持独立清理不影响 `queue.json`，兼容旧内嵌 `history` 迁移）。
+  - 新增 `src/server/watchdog.js`（Watchdog 告警独立存储 `queue-alerts.json`：心跳超时、租约过期、尝试次数耗尽、worker 异常退出自动标记与告警，非幂等任务绝不自动重跑）。
+  - 新增 `src/server/router.js`（Router/Worker 两级路由判定、全局 `observe`/`auto` 开关默认 `observe`、创建者白名单 `allowlist` 拦截非白名单至 `pending_approval`、生成工单 `ticket` 与 `workdirKey`）。
+  - 集成至 `src/server/{auth,queue,server,index}.js`：新增 `/api/dispatch-mode`、`/api/tasks/:id/approve`、`/api/alerts`、`/api/alerts/:id/ack`、`/api/tasks/:id/logs`、`/api/logs/prune`，`/healthz` 返回 `dispatchMode` 与 `openAlerts`；执行器在独立 `task-workdirs/<workdirKey>` 目录运行并回传 `abnormalExit`。
+- **可选 `agent-desktop` GUI 后端（`src/executor/gui-agent-desktop.js`）**：
+  - 支持 CLI / MCP stdio 通道与探针检测（未安装明确报 `GUI_BACKEND_NOT_INSTALLED`，不静默）；默认 `observe` 仅 `snapshot`，点击/输入须通过人工审批卡单步执行（拒多步）；快照全文脱敏不入日志不回传云端；`STALE_REF` 强制重新 `snapshot` 后再解析新 `ref`，硬编码重试上限 `MAX_GUI_RETRIES = 2`。
+  - 未引入 DeepSeek Harness、未引入 `danger-full-access` 全盘权限、无 agent 独立 GitHub 账号、无外部消息监听自动开工、无无人值守点击。
+- **验证**：新增 `tests/superagent-gui.test.js`（34 项）并纳入 `npm test` 与 `build.files`；`npm test` 12 套 **759** 通过 / 0 失败（core 231 / monitor 152 / server 109 / routing 20 / workspaces 40 / advanced 10 / executor 21 / ipc-contract 67 / e2e 8 / onboarding 27 / workflow 40 / superagent-gui 34）；`node ios/tools/check_swift.js` 0 错误 0 警告；`ai-bootstrap.js check` 通过；`build.files` 覆盖 33 个本地模块。
+
 ## docs/status-refresh-2026-12-25（2026-12-25，基于 `518c6bb`）
 
 - **文档状态同步（仅修改 `.md` 文档）**：按当前事实更新 PR #10（项目文件夹切换器/多项目隔离/归档只读/项目级成员停用）、PR #11（双模型赛马 UI 与人工选胜、段落批注与退回）、PR #12（iOS ATS 收紧、旧令牌迁移 Keychain、后台隐私遮罩、外部 URL 校验）、PR #14（Electron 44.13.3 / electron-builder ^26.18.0，重打包安装待确认）；PR 范围更新为 #1–#14；部署/代理描述改为通用说法，不记录服务器地址与凭据。

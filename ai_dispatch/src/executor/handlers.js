@@ -59,12 +59,17 @@ function createDefaultHandler(options) {
   const dataDir = o.dataDir || '';
   const appDir = o.appDir || '';
   const callFn = typeof o.callFn === 'function' ? o.callFn : undefined;
+  const guiHandler = typeof o.guiHandler === 'function' ? o.guiHandler : null;
 
   return async function defaultHandler(task, ctx) {
     if (ctx && ctx.signal && ctx.signal.aborted) {
       throw new Error('executor_shutdown');
     }
     const payload = (task && task.payload) || {};
+    if (payload.guiAction && typeof payload.guiAction === 'object') {
+      if (guiHandler) return guiHandler(task, ctx);
+      throw new Error('agent-desktop GUI 执行后端为可选模块且当前未启用（需设置 AI_FARM_HANDLER=gui、完成本机安装与系统授权，且交互动作须人工审批）');
+    }
     if (Array.isArray(payload.messages) && payload.messages.length > 0 && dataDir) {
       // 受控工作区护栏：必须携带合法工作区受控模板 ID 或由 admin 创建，才允许执行 payload.messages
       if (String(task.workspace || '').toLowerCase() === 'accounting') {

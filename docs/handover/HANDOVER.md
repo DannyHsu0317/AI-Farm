@@ -1,6 +1,6 @@
 # HANDOVER · 交接核心文件（最重要）
 
-> 更新：2026-12-25（`main` @ `ae7b9a5`，PR #1–#16 已全部合并；仓库已公开，云端队列已部署，桌面端 1.10.0 已在 Electron 44 升级后重新打包、覆盖安装并启动验证通过；打包版执行器启动问题由 PR #16 修复）· 所有信息已对仓库实际状态核实
+> 更新：2026-12-26（`main` @ `9cbd91d`，PR #1–#16、#18 已全部合并，#17 已 revert；仓库已公开，云端队列已部署，桌面端 1.10.0 已在 Electron 44 升级后重新打包、覆盖安装并启动验证通过；打包版执行器启动问题由 PR #16 修复；待复核分支 `feat/superagent-gui-channel` / PR #19 基于 `9cbd91d`，尚未合并）· 所有信息已对仓库实际状态核实
 > **新 AI 助理：请从本文件"接力入口"开始；统一入口另见仓库根 `AGENTS.md`。**
 
 ## 1. 当前项目版本
@@ -17,8 +17,11 @@
 ## 3. Git 状态（`main` @ `ae7b9a5`，2026-12-25）
 
 - 发行目录：`AI-Farm`（独立于原始开发目录，原始项目与原始 Git 历史完整保留未改动）
-- 已合并：PR #1–#16 全部合并（含 PR #4 安全加固、PR #5 安装访谈 profile、PR #6 协作闭环 workflow-loop、PR #7 执行器空闲退出修复、PR #8 backlog 修复、PR #9 桌面端云端队列面板与执行器启停管理、PR #10 项目文件夹切换器与多项目隔离、PR #11 双模型赛马与段落批注 UI、PR #12 iOS 监控安全与体验优化、PR #14 Electron 依赖升级、PR #15 文档状态同步、PR #16 打包版执行器运行时解压与 spawn 时机修复）；`v1.9.0` 标签仍为 `3a15c8c` 未动，`v1.10.0` 标签待确认。
-- 当前分支状态：`main` 为默认分支；主线测试基线为单元 11 套 725（`ipc-contract` 67）/ `check_swift.js` 0 错误 0 警告（2026-12-25 实测）；CDP 回归（regression）122 / 响应式（responsive）17（2026-12-25 实测通过）。
+- 已合并：PR #1–#16、#18 全部合并（含 PR #4 安全加固、PR #5 安装访谈 profile、PR #6 协作闭环 workflow-loop、PR #7 执行器空闲退出修复、PR #8 backlog 修复、PR #9 桌面端云端队列面板与执行器启停管理、PR #10 项目文件夹切换器与多项目隔离、PR #11 双模型赛马与段落批注 UI、PR #12 iOS 监控安全与体验优化、PR #14 Electron 依赖升级、PR #15 文档状态同步、PR #16 打包版执行器运行时解压与 spawn 时机修复、PR #18 状态文档修正）；PR #17 已 revert；`v1.9.0` 标签仍为 `3a15c8c` 未动，`v1.10.0` 标签待确认。
+- 当前分支状态：`main` 主线基线为单元 11 套 725（`ipc-contract` 67）/ `check_swift.js` 0 错误 0 警告 / CDP 回归（regression）122 / 响应式（responsive）17（2026-12-25 实测通过）。当前待复核分支 `feat/superagent-gui-channel`（PR #19，基于 `origin/main` @ `9cbd91d`，**尚未合并**）实测基线：单元 12 套 **759** 项通过（0 失败，含新增 `superagent-gui.test.js` 34 项、`ipc-contract.test.js` 67 项）/ `check_swift.js` 0 错误 0 警告 / `ai-bootstrap.js check` 通过。
+- 待复核分支新增（未合入 `main`）：Router/Worker 两级路由（默认 `observe`）、白名单准入与人工批准、Watchdog 异常告警（非幂等不自动重跑）、算存分离（`queue.json` / `queue-logs.json` / `queue-alerts.json`）、可选 `agent-desktop` GUI 后端（探针、默认 `observe`、审批后单步、脱敏摘要、`STALE_REF` 重快照上限 2 次）。
+
+> **⚠️ 升级必读（已有云端部署）**：合入并升级前，已有部署**必须先**在 env 文件（如 `/etc/ai-farm/ai-farm.env`）中设置 `AI_FARM_DISPATCH_MODE=auto` 并配置 `AI_FARM_AUTO_DISPATCH_ALLOWLIST`（允许自动派发的创建者 `memberId` 白名单）；否则升级后默认进入 `observe` 模式，任务只记录路由判定而不派发，会导致**队列停摆**。**新部署默认保持 `observe` 不变**。
 - 远程：`https://github.com/DannyHsu0317/AI-Farm.git`（公开仓库；协作走分支 + PR 复核合并，不直推 main）
 - `.gitignore` 排除依赖、构建产物、运行数据、密钥证书、日志、个人助手记忆、旧备份
 

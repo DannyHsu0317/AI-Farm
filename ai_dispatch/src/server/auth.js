@@ -93,6 +93,9 @@ function parseMemberTokens(rawMemberTokens, legacyAdminToken) {
         memberId,
         accessRole: rawRole,
         workspace: rawWs,
+        allowAutoDispatch: info && info.allowAutoDispatch === true
+          ? true
+          : (info && info.allowAutoDispatch === false ? false : null),
         legacy: info && info.legacy === true
       })
     });
