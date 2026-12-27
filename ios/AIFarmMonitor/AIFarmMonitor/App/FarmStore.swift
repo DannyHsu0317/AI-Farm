@@ -66,11 +66,18 @@ final class FarmStore: ObservableObject {
     @Published var cloudWorkspaceFilter: String = ""
     @Published var cloudLastRefreshAt: Date?
     @Published var cloudActionMessage: String?
+    @Published var cloudScreenExecutors: [CloudScreenExecutor] = []
+    @Published var cloudScreenOcrMode: String = ""
+    @Published var cloudScreenOcrAvailable: Bool = false
+    @Published var localAlertNotificationsEnabled: Bool = false
+    @Published var localAlertAuthState: LocalNotificationAuthState = .notDetermined
 
     private(set) var api: APIClient?
     private(set) var cloudClient: CloudConsoleClient?
+    private let alertNotifier = LocalAlertNotifier()
     private var ws: WebSocketClient?
     private var tickTimer: Timer?
+    private var cloudPollTimer: Timer?
     private var refreshTask: Task<Void, Never>?
     private var cloudRefreshTask: Task<Void, Never>?
     private var started = false
@@ -81,7 +88,12 @@ final class FarmStore: ObservableObject {
     init() {
         loadStoredConfig()
         loadStoredCloudConfig()
+        localAlertNotificationsEnabled = alertNotifier.isEnabled
         startTicker()
+        startCloudPollTimer()
+        Task { @MainActor in
+            await self.refreshLocalAlertAuthState()
+        }
         if isConfigured {
             connect()
         }
@@ -183,6 +195,10 @@ final class FarmStore: ObservableObject {
         cloudError = nil
         cloudLastRefreshAt = nil
         cloudActionMessage = nil
+        cloudScreenExecutors = []
+        cloudScreenOcrMode = ""
+        cloudScreenOcrAvailable = false
+        alertNotifier.resetSeed()
     }
 
     func refreshCloudConsole(silent: Bool = false) {
@@ -202,6 +218,7 @@ final class FarmStore: ObservableObject {
                 self.cloudTasks = tasksResp.tasks
                 self.cloudAlerts = alertsResp.alerts
                 self.cloudOpenAlertCount = alertsResp.openCount ?? alertsResp.alerts.count
+                self.alertNotifier.notifyIfNeeded(openAlerts: alertsResp.alerts, authState: self.localAlertAuthState)
                 self.cloudConnected = true
                 self.cloudError = nil
                 self.cloudLastRefreshAt = Date()
@@ -305,6 +322,53 @@ final class FarmStore: ObservableObject {
         guard let client = cloudClient else { throw APIError.empty("尚未配置云端遥控台") }
         let resp = try await client.getTask(id: id)
         return resp.task
+    }
+
+    // MARK: 画面监测与本地轮询通知占位
+
+    func refreshCloudScreens(executorId: String? = nil) async throws -> CloudScreensListResponse {
+        guard let client = cloudClient else { throw APIError.empty("尚未配置云端遥控台") }
+        let resp = try await client.listScreenshots(executorId: executorId)
+        cloudScreenExecutors = resp.executors ?? []
+        cloudScreenOcrMode = resp.ocrMode ?? ""
+        cloudScreenOcrAvailable = resp.ocrAvailable == true
+        return resp
+    }
+
+    func fetchCloudScreenshotData(executorId: String, imageId: String? = nil) async throws -> Data {
+        guard let client = cloudClient else { throw APIError.empty("尚未配置云端遥控台") }
+        return try await client.fetchScreenshotData(executorId: executorId, imageId: imageId)
+    }
+
+    func refreshLocalAlertAuthState() async {
+        localAlertAuthState = await alertNotifier.refreshAuthorizationStatus()
+    }
+
+    func requestLocalAlertNotificationPermission() async {
+        let status = await alertNotifier.requestPermission()
+        localAlertAuthState = status
+        if status.canDeliver {
+            alertNotifier.setEnabled(true)
+            localAlertNotificationsEnabled = true
+        }
+    }
+
+    func setLocalAlertNotificationsEnabled(_ enabled: Bool) {
+        alertNotifier.setEnabled(enabled)
+        localAlertNotificationsEnabled = enabled
+    }
+
+    private func startCloudPollTimer() {
+        let t = Timer(timeInterval: 30.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self = self else { return }
+                if self.foreground && self.isCloudConfigured {
+                    self.refreshCloudConsole(silent: true)
+                }
+            }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        cloudPollTimer = t
     }
 
     private func startTicker() {

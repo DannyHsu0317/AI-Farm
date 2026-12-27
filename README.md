@@ -265,6 +265,16 @@ npm run start:executor
 - **安全边界**：云端令牌仅存系统 Keychain（不落 `UserDefaults` 明文），默认并强制 `https://`（拒绝任何明文 `http://` 地址、userinfo 与 fragment），保留 `Info.plist` ATS 加固与后台隐私遮罩。
 - **验证说明**：Windows 本机无 Xcode，仅通过 `node ios/tools/check_swift.js`（**24 个 Swift 文件，121 个类型声明，0 错误 0 警告**）及工程文件再生（`gen-xcodeproj.js`）；**尚未在 macOS Xcode 或真机编译签名验证**。
 
+### 6.3 iOS 画面监测与本地轮询告警通知（`feat/ios-screen-monitor`，待 PR 复核）
+
+- **画面入口与历史浏览（`Views/ScreenMonitorView.swift`、`Views/CloudTaskDetailView.swift`、`Models/ScreenMonitorModels.swift`、`Services/CloudConsoleClient.swift`）**：
+  - 任务详情页新增「画面」入口卡片与工具栏按钮（遥控台顶栏亦提供快捷入口），按执行器查看最新截图、更新时间、关联任务、哈希与文件大小。
+  - 支持下拉刷新（`.refreshable`）、左右滑动浏览最近 20 张历史截图（`TabView(.page)` + 横向时间轴跳转）与点击大图预览；全部请求强制 HTTPS + Bearer 请求头、`Cache-Control: no-store`，严格校验 JPEG 魔数与大小上限。
+- **告警图标与本地通知占位（`Services/LocalAlertNotifier.swift`、`Views/ConsoleView.swift`、`Views/SettingsView.swift`）**：
+  - 告警列表使用不同图标与颜色区分 `screen_stalled`（「画面疑似卡死」）与 `screen_waiting_confirm`（「疑似等待人工确认」）及其他 Watchdog 告警。
+  - 接入 `UNUserNotificationCenter` 请求通知权限并在前台 30 秒轮询发现新开放告警时发送系统本地通知。
+  - **局限说明**：远程后台推送需要 Apple Developer APNs 证书与服务端推送中转，本版本仅实现前台本地轮询通知占位。
+
 ### 7. 本地端到端自测（E2E）
 
 无需远程服务器、无需真实令牌（测试自动在临时目录生成随机令牌）：
