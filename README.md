@@ -2,13 +2,13 @@
 
 开放式、可由任何用户自行安装与扩展的多 AI 协作平台：**云端队列 24 小时排队派发，Windows 桌面端与执行器负责执行，iPhone 只读监督**。支持动态 Agent、可插拔模型服务商、开放式平台适配器、多成员工作区隔离与三档模型路由；默认保留 6 个成员作为示例，成员数量不固定。
 
-> 当前版本：**v1.10.0**（2026-12-25，基于 `main` @ `ae7b9a5`；PR #1–#16 已全部合并）。仓库地址：`https://github.com/DannyHsu0317/AI-Farm`。开源与隐私事项见 [docs/OPEN_SOURCE_CHECKLIST.md](docs/OPEN_SOURCE_CHECKLIST.md)。
+> 当前版本：**v1.11.0**（2026-12-27，基于 `main` @ `fc598d6`；PR #1–#16、#18、#19、#21、#22 已全部合并，#17 已 revert）。仓库地址：`https://github.com/DannyHsu0317/AI-Farm`。开源与隐私事项见 [docs/OPEN_SOURCE_CHECKLIST.md](docs/OPEN_SOURCE_CHECKLIST.md)。
 
 ## 功能概览
 
 | 模块 | 状态 | 说明 |
 | --- | --- | --- |
-| Windows 桌面端（Electron） | 已实现（1.10.0 已打包安装；Electron 44 升级后已重新打包、覆盖安装并启动验证通过） | 12 个页面：首页、派发、运行、云端队列、成员管理、成员工作台、审核、历史、MCP、模型服务、资料库、设置；含只读云端队列面板与执行器启停管理（PR #9）、侧栏项目文件夹切换器（多项目数据隔离、项目级成员停用、归档项目只读，PR #10）。依赖已升级至 Electron 44.13.3 / electron-builder ^26.18.0（PR #14），已重新打包、覆盖安装并启动验证通过 |
+| Windows 桌面端（Electron） | 已实现（1.11.0 发布，含告警与审批 UI） | 12 个页面：首页、派发、运行、云端队列、成员管理、成员工作台、审核、历史、MCP、模型服务、资料库、设置；含云端队列面板与执行器启停管理（PR #9）、侧栏项目文件夹切换器（PR #10）、Watchdog 告警与 `pending_approval` 审批卡及调度模式切换（PR #21）。依赖：Electron 44.13.3 / electron-builder ^26.18.0（PR #14） |
 | 动态 Agent 管理 | 已实现 | 新增 / 编辑 / 删除 / 启用 / 停用；名称、头像、角色、专业领域、能力标签、任务类型、权限、接入方式、优先级、并发、Token 成本限制 |
 | 默认六成员示例 | 已实现 | GPT、WorkBuddy、Gemini、Antigravity、豆包、Meta Muse；可删除，不会被自动补回 |
 | 模型服务商（Model Provider） | 已实现 | 内置 GLM / DeepSeek / OpenAI / Gemini 四家 OpenAI 兼容配置；可新增 / 编辑 / 删除自定义 Provider；API Key 只存环境变量名，不落盘 |
