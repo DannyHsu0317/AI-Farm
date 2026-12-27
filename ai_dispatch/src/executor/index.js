@@ -1,7 +1,7 @@
 // AI Farm Windows 执行器 · CLI 启动入口
 //
 // 用法：
-//   AI_FARM_SERVER_URL=https://farm.dannyhsu.top AI_FARM_EXECUTOR_TOKEN=<token> node src/executor/index.js
+//   AI_FARM_SERVER_URL=https://farm.example.com AI_FARM_EXECUTOR_TOKEN=<token> node src/executor/index.js
 'use strict';
 
 const path = require('path');

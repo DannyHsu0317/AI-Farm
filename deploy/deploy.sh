@@ -4,7 +4,7 @@
 # 令牌只在首次生成时打印一次，请立即存入密码管理器，不要截图/不要发聊天。
 set -euo pipefail
 
-DOMAIN="${DOMAIN:-farm.dannyhsu.top}"
+DOMAIN="${DOMAIN:-farm.example.com}"
 REPO_URL="${REPO_URL:-https://github.com/DannyHsu0317/AI-Farm.git}"
 APP_DIR=/opt/ai-farm
 ENV_FILE=/etc/ai-farm/ai-farm.env

@@ -39,11 +39,11 @@ async function main() {
     ok('缺 AI_FARM_SERVER_URL 报错', missingErr);
 
     let missingTok = false;
-    try { loadExecutorConfig({ AI_FARM_SERVER_URL: 'https://farm.dannyhsu.top' }); } catch (e) { missingTok = /AI_FARM_EXECUTOR_TOKEN/.test(e.message); }
+    try { loadExecutorConfig({ AI_FARM_SERVER_URL: 'https://farm.example.com' }); } catch (e) { missingTok = /AI_FARM_EXECUTOR_TOKEN/.test(e.message); }
     ok('缺 AI_FARM_EXECUTOR_TOKEN 报错', missingTok);
 
     let noFallbackTok = false;
-    try { loadExecutorConfig({ AI_FARM_SERVER_URL: 'https://farm.dannyhsu.top', AI_FARM_TOKEN: 'legacy-should-not-work' }); } catch (e) { noFallbackTok = /AI_FARM_EXECUTOR_TOKEN/.test(e.message); }
+    try { loadExecutorConfig({ AI_FARM_SERVER_URL: 'https://farm.example.com', AI_FARM_TOKEN: 'legacy-should-not-work' }); } catch (e) { noFallbackTok = /AI_FARM_EXECUTOR_TOKEN/.test(e.message); }
     ok('禁止回退 AI_FARM_TOKEN', noFallbackTok);
 
     let badHttp = false;
