@@ -11,6 +11,7 @@ const path = require('path');
 
 const paths = require('./paths');
 const logger = require('./core/logger');
+const naiwaFloatCore = require('./core/naiwa-float');
 
 // 程序根目录：本文件在 src/ 下，根目录是它的上一级
 const ROOT = path.join(__dirname, '..');
@@ -126,6 +127,7 @@ function trayIcon() {
 
 // ---------- 窗口状态 ----------
 let win = null;
+let naiwaWin = null;
 let tray = null;
 let folded = false;
 let savedBounds = null;
@@ -133,6 +135,374 @@ let savedTopmost = false;
 let isPin = true;
 let isQuitting = false;
 let monitorBeat = null;
+
+// ---------- 奶蛙桌面悬浮窗 ----------
+let naiwaState = {
+  page: 'home',
+  tone: 'idle',
+  statusLabel: '待机',
+  bubbleText: '',
+  bubbleTone: 'idle',
+  bubbleHoldMs: 0,
+  dark: false,
+  celebrating: false,
+  idleNap: false,
+  action: '',
+  peeked: false
+};
+let naiwaPrefs = naiwaFloatCore.defaultFloatState();
+let naiwaRetractTimer = null;
+let naiwaCelebrateTimer = null;
+let naiwaDrag = null;
+let naiwaIdleTimer = null;
+
+function clearNaiwaTimers() {
+  if (naiwaRetractTimer) { clearTimeout(naiwaRetractTimer); naiwaRetractTimer = null; }
+  if (naiwaCelebrateTimer) { clearTimeout(naiwaCelebrateTimer); naiwaCelebrateTimer = null; }
+  if (naiwaIdleTimer) { clearTimeout(naiwaIdleTimer); naiwaIdleTimer = null; }
+}
+
+function resetNaiwaIdleTimer() {
+  if (naiwaIdleTimer) { clearTimeout(naiwaIdleTimer); naiwaIdleTimer = null; }
+  if (!naiwaPrefs.enabled) return;
+  naiwaIdleTimer = setTimeout(() => {
+    naiwaState.idleNap = true;
+    pushNaiwaState({ animateTurn: false });
+  }, naiwaFloatCore.IDLE_NAP_MS);
+  if (naiwaIdleTimer.unref) naiwaIdleTimer.unref();
+}
+
+function getNaiwaPayload(extra) {
+  const pose = naiwaFloatCore.resolveNaiwaPose({
+    page: naiwaState.page,
+    tone: naiwaState.tone,
+    dark: naiwaState.dark,
+    autoNightRobe: naiwaPrefs.autoNightRobe,
+    celebrating: naiwaState.celebrating,
+    idleNap: naiwaState.idleNap
+  });
+  const presentation = naiwaFloatCore.edgePresentation(
+    naiwaPrefs.edge,
+    naiwaState.peeked,
+    naiwaState.idleNap
+  );
+  return Object.assign({
+    enabled: naiwaPrefs.enabled,
+    size: naiwaPrefs.size,
+    autoNightRobe: naiwaPrefs.autoNightRobe,
+    edge: naiwaPrefs.edge,
+    peeked: naiwaState.peeked,
+    dark: naiwaState.dark,
+    page: naiwaState.page,
+    tone: naiwaState.tone,
+    statusLabel: naiwaState.statusLabel,
+    bubbleText: naiwaState.bubbleText,
+    bubbleTone: naiwaState.bubbleTone,
+    bubbleHoldMs: naiwaState.bubbleHoldMs,
+    pose: pose.pose,
+    poseLabel: pose.label,
+    src: pose.src,
+    presentation,
+    idleNap: naiwaState.idleNap,
+    celebrating: naiwaState.celebrating,
+    action: ''
+  }, extra || {});
+}
+
+function pushNaiwaState(extra) {
+  if (!naiwaWin || naiwaWin.isDestroyed()) return;
+  try {
+    naiwaWin.webContents.send('naiwa:state', getNaiwaPayload(extra));
+  } catch (e) { /* ignore */ }
+}
+
+function applyNaiwaDockPosition(peeked) {
+  if (!naiwaWin || naiwaWin.isDestroyed()) return;
+  naiwaState.peeked = peeked === true;
+  const dims = naiwaFloatCore.windowDimensionsForSize(naiwaPrefs.size);
+  const cur = naiwaWin.getBounds();
+  const displays = screen.getAllDisplays();
+  const clamped = naiwaFloatCore.clampBoundsToDisplays(
+    { x: cur.x, y: cur.y, width: dims.width, height: dims.height },
+    displays
+  );
+  const target = naiwaFloatCore.computeDockBounds(
+    naiwaPrefs.edge,
+    { x: clamped.x, y: clamped.y, width: dims.width, height: dims.height },
+    clamped.workArea,
+    naiwaState.peeked
+  );
+  naiwaWin.setBounds(target);
+  pushNaiwaState({ animateTurn: false });
+}
+
+function reclampNaiwaToDisplays() {
+  if (!naiwaWin || naiwaWin.isDestroyed()) return;
+  const dims = naiwaFloatCore.windowDimensionsForSize(naiwaPrefs.size);
+  const displays = screen.getAllDisplays();
+  const cur = naiwaWin.getBounds();
+  const clamped = naiwaFloatCore.clampBoundsToDisplays(
+    {
+      x: Number.isFinite(naiwaPrefs.x) ? naiwaPrefs.x : cur.x,
+      y: Number.isFinite(naiwaPrefs.y) ? naiwaPrefs.y : cur.y,
+      width: dims.width,
+      height: dims.height
+    },
+    displays
+  );
+  naiwaPrefs.x = clamped.x;
+  naiwaPrefs.y = clamped.y;
+  naiwaPrefs.displayId = clamped.displayId;
+  try { naiwaFloatCore.saveFloatState(USER_DIR, naiwaPrefs); } catch (e) { /* ignore */ }
+  applyNaiwaDockPosition(naiwaState.peeked);
+}
+
+function createNaiwaWindow() {
+  naiwaPrefs = naiwaFloatCore.loadFloatState(USER_DIR);
+  if (!naiwaPrefs.enabled) return null;
+  if (naiwaWin && !naiwaWin.isDestroyed()) {
+    naiwaWin.showInactive();
+    return naiwaWin;
+  }
+  const floatHtmlPath = path.join(ROOT, 'naiwa-float.html');
+  const floatFileUrl = pathToFileURL(floatHtmlPath).href.toLowerCase();
+  const dims = naiwaFloatCore.windowDimensionsForSize(naiwaPrefs.size);
+  const displays = screen.getAllDisplays();
+  const initial = naiwaFloatCore.clampBoundsToDisplays(
+    { x: naiwaPrefs.x, y: naiwaPrefs.y, width: dims.width, height: dims.height },
+    displays
+  );
+  const startBounds = naiwaFloatCore.computeDockBounds(
+    naiwaPrefs.edge,
+    { x: initial.x, y: initial.y, width: dims.width, height: dims.height },
+    initial.workArea,
+    false
+  );
+  naiwaWin = new BrowserWindow({
+    x: startBounds.x,
+    y: startBounds.y,
+    width: dims.width,
+    height: dims.height,
+    transparent: true,
+    frame: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: false,
+    hasShadow: false,
+    focusable: false,
+    backgroundColor: '#00000000',
+    title: '奶蛙悬浮窗',
+    webPreferences: {
+      preload: path.join(ROOT, 'src', 'preload-float.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+      webviewTag: false
+    }
+  });
+  naiwaWin.setAlwaysOnTop(true, 'screen-saver');
+  naiwaWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  naiwaWin.webContents.on('will-navigate', (e, url) => {
+    const norm = String(url || '').split('#')[0].split('?')[0].toLowerCase();
+    if (norm !== floatFileUrl) e.preventDefault();
+  });
+  naiwaWin.loadFile(floatHtmlPath);
+  naiwaWin.webContents.once('did-finish-load', () => {
+    pushNaiwaState({ animateTurn: false });
+  });
+  naiwaWin.on('closed', () => {
+    naiwaWin = null;
+    clearNaiwaTimers();
+  });
+  resetNaiwaIdleTimer();
+  return naiwaWin;
+}
+
+function destroyNaiwaWindow() {
+  clearNaiwaTimers();
+  naiwaDrag = null;
+  if (naiwaWin && !naiwaWin.isDestroyed()) {
+    try { naiwaWin.destroy(); } catch (e) { /* ignore */ }
+  }
+  naiwaWin = null;
+}
+
+function toggleMainWindowVisibility() {
+  if (!win || win.isDestroyed()) {
+    createWindow();
+    return { ok: true, visible: true };
+  }
+  if (win.isVisible() && !win.isMinimized()) {
+    win.hide();
+    return { ok: true, visible: false };
+  }
+  win.restore();
+  win.show();
+  win.focus();
+  return { ok: true, visible: true };
+}
+
+function handleNaiwaPointerDown(screenX, screenY) {
+  if (!naiwaWin || naiwaWin.isDestroyed()) return;
+  if (naiwaRetractTimer) { clearTimeout(naiwaRetractTimer); naiwaRetractTimer = null; }
+  const b = naiwaWin.getBounds();
+  naiwaDrag = {
+    startX: Number(screenX) || 0,
+    startY: Number(screenY) || 0,
+    winX: b.x,
+    winY: b.y,
+    moved: false
+  };
+}
+
+function handleNaiwaPointerMove(screenX, screenY) {
+  if (!naiwaDrag || !naiwaWin || naiwaWin.isDestroyed()) return;
+  const dx = (Number(screenX) || 0) - naiwaDrag.startX;
+  const dy = (Number(screenY) || 0) - naiwaDrag.startY;
+  if (!naiwaDrag.moved && Math.hypot(dx, dy) >= naiwaFloatCore.DRAG_THRESHOLD_PX) {
+    naiwaDrag.moved = true;
+    naiwaState.peeked = true;
+  }
+  if (naiwaDrag.moved) {
+    naiwaWin.setPosition(Math.round(naiwaDrag.winX + dx), Math.round(naiwaDrag.winY + dy));
+  }
+}
+
+function handleNaiwaPointerUp() {
+  if (!naiwaDrag) return;
+  const drag = naiwaDrag;
+  naiwaDrag = null;
+  if (!naiwaWin || naiwaWin.isDestroyed()) return;
+  if (!drag.moved) {
+    if (naiwaState.idleNap) {
+      naiwaState.idleNap = false;
+      pushNaiwaState({ animateTurn: false });
+    }
+    resetNaiwaIdleTimer();
+    toggleMainWindowVisibility();
+    return;
+  }
+  const cur = naiwaWin.getBounds();
+  const displays = screen.getAllDisplays();
+  const clamped = naiwaFloatCore.clampBoundsToDisplays(cur, displays);
+  const edge = naiwaFloatCore.detectDockEdge(clamped, clamped.workArea, naiwaFloatCore.EDGE_SNAP_MARGIN_PX);
+  naiwaPrefs.edge = edge;
+  naiwaPrefs.x = clamped.x;
+  naiwaPrefs.y = clamped.y;
+  naiwaPrefs.displayId = clamped.displayId;
+  try { naiwaFloatCore.saveFloatState(USER_DIR, naiwaPrefs); } catch (e) { /* ignore */ }
+  applyNaiwaDockPosition(false);
+}
+
+function handleNaiwaHover(entering) {
+  if (!naiwaWin || naiwaWin.isDestroyed()) return;
+  if (naiwaDrag && naiwaDrag.moved) return;
+  if (naiwaRetractTimer) { clearTimeout(naiwaRetractTimer); naiwaRetractTimer = null; }
+  if (entering) {
+    if (naiwaPrefs.edge !== 'none') applyNaiwaDockPosition(true);
+    return;
+  }
+  if (naiwaPrefs.edge !== 'none') {
+    naiwaRetractTimer = setTimeout(() => {
+      naiwaRetractTimer = null;
+      applyNaiwaDockPosition(false);
+    }, naiwaFloatCore.DOCK_RETRACT_MS);
+    if (naiwaRetractTimer.unref) naiwaRetractTimer.unref();
+  }
+}
+
+function setNaiwaDockEdge(edge, peeked) {
+  const norm = naiwaFloatCore.normalizeEdge(edge);
+  naiwaPrefs.edge = norm;
+  try { naiwaFloatCore.saveFloatState(USER_DIR, naiwaPrefs); } catch (e) { /* ignore */ }
+  applyNaiwaDockPosition(peeked === true);
+  return getNaiwaPayload();
+}
+
+function updateNaiwaPrefs(patch) {
+  const p = patch || {};
+  naiwaPrefs = naiwaFloatCore.saveFloatState(USER_DIR, p);
+  if (!naiwaPrefs.enabled) {
+    destroyNaiwaWindow();
+    return getNaiwaPayload();
+  }
+  if (!naiwaWin || naiwaWin.isDestroyed()) {
+    createNaiwaWindow();
+  } else {
+    const dims = naiwaFloatCore.windowDimensionsForSize(naiwaPrefs.size);
+    const cur = naiwaWin.getBounds();
+    naiwaWin.setBounds({ x: cur.x, y: cur.y, width: dims.width, height: dims.height });
+    applyNaiwaDockPosition(naiwaState.peeked);
+    pushNaiwaState({ animateTurn: false });
+  }
+  return getNaiwaPayload();
+}
+
+function syncNaiwaState(patch) {
+  const p = patch || {};
+  const prevPage = naiwaState.page;
+  if (p.page !== undefined) naiwaState.page = String(p.page || 'home');
+  if (p.tone !== undefined) naiwaState.tone = String(p.tone || 'idle');
+  if (p.statusLabel !== undefined) naiwaState.statusLabel = String(p.statusLabel || '');
+  if (p.bubbleText !== undefined) naiwaState.bubbleText = String(p.bubbleText || '');
+  if (p.bubbleTone !== undefined) naiwaState.bubbleTone = String(p.bubbleTone || naiwaState.tone);
+  if (p.bubbleHoldMs !== undefined) naiwaState.bubbleHoldMs = Number(p.bubbleHoldMs) || 0;
+  if (p.dark !== undefined) naiwaState.dark = p.dark === true;
+  if (p.idleNap !== undefined) naiwaState.idleNap = p.idleNap === true;
+  else if (p.page !== undefined) {
+    naiwaState.idleNap = false;
+    resetNaiwaIdleTimer();
+  }
+  let action = '';
+  if (p.action === 'alert' || p.action === 'celebrate') {
+    action = p.action;
+    if (p.action === 'celebrate') {
+      naiwaState.celebrating = true;
+      if (naiwaCelebrateTimer) clearTimeout(naiwaCelebrateTimer);
+      naiwaCelebrateTimer = setTimeout(() => {
+        naiwaState.celebrating = false;
+        naiwaCelebrateTimer = null;
+        pushNaiwaState({ animateTurn: false });
+      }, 2000);
+      if (naiwaCelebrateTimer.unref) naiwaCelebrateTimer.unref();
+    }
+  }
+  pushNaiwaState({ animateTurn: p.page !== undefined && p.page !== prevPage, action });
+  return getNaiwaPayload();
+}
+
+function showNaiwaContextMenu() {
+  if (!naiwaWin || naiwaWin.isDestroyed()) return;
+  const mainVisible = Boolean(win && !win.isDestroyed() && win.isVisible() && !win.isMinimized());
+  const menu = Menu.buildFromTemplate([
+    {
+      label: mainVisible ? '隐藏主界面' : '打开主界面',
+      click: () => toggleMainWindowVisibility()
+    },
+    { type: 'separator' },
+    {
+      label: '贴边停靠',
+      submenu: [
+        { label: '左侧贴边', type: 'radio', checked: naiwaPrefs.edge === 'left', click: () => setNaiwaDockEdge('left', false) },
+        { label: '右侧贴边', type: 'radio', checked: naiwaPrefs.edge === 'right', click: () => setNaiwaDockEdge('right', false) },
+        { label: '上边吊挂', type: 'radio', checked: naiwaPrefs.edge === 'top', click: () => setNaiwaDockEdge('top', false) },
+        { label: '下边趴边', type: 'radio', checked: naiwaPrefs.edge === 'bottom', click: () => setNaiwaDockEdge('bottom', false) },
+        { label: '取消贴边', type: 'radio', checked: naiwaPrefs.edge === 'none', click: () => setNaiwaDockEdge('none', true) }
+      ]
+    },
+    {
+      label: '隐藏奶蛙',
+      click: () => updateNaiwaPrefs({ enabled: false })
+    },
+    { type: 'separator' },
+    {
+      label: '退出 AI 调度台',
+      click: () => { isQuitting = true; app.quit(); }
+    }
+  ]);
+  menu.popup({ window: naiwaWin });
+}
 
 function createWindow() {
   const indexHtmlPath = path.join(ROOT, 'index.html');
@@ -174,6 +544,7 @@ function buildTray() {
   tray.setToolTip('AI 调度台');
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: '显示主窗口', click: () => restoreFromTray() },
+    { label: '显示/隐藏奶蛙悬浮窗', click: () => updateNaiwaPrefs({ enabled: !naiwaPrefs.enabled }) },
     { type: 'separator' },
     { label: '退出', click: () => { isQuitting = true; app.quit(); } }
   ]));
@@ -186,44 +557,20 @@ function restoreFromTray() {
   win.focus();
 }
 
-/** 折叠为桌面小框 */
+/** 原折叠小框已并入独立奶蛙悬浮窗 */
 function foldWindow() {
-  if (!win || folded) return null;
-  savedBounds = win.getBounds();
-  savedTopmost = win.isAlwaysOnTop();
-  win.setResizable(false);
-  win.webContents.send('view:folded', true);
-  const disp = screen.getDisplayMatching(savedBounds);
-  const x = disp.workArea.x + disp.workArea.width - 392 - 12;
-  const y = disp.workArea.y + 44;
-  // 折叠小框高度随成员数量自适应（默认 5 名成员为 212，每多一名 +34）
-  let memberCount = 5;
-  try {
-    const cfg = require('./core/config');
-    const raw = cfg.readJSON(paths.context().files.agents, {});
-    const defs = cfg.readJSON(path.join(ROOT, 'config', 'members.default.json'), {});
-    const cnt = list => Object.keys(list || {}).filter(k => k.charAt(0) !== '_').length;
-    memberCount = Math.max(cnt(raw), cnt(defs), 5);
-  } catch (e) { /* 读取失败时使用默认高度 */ }
-  const height = 212 + Math.max(0, memberCount - 5) * 34;
-  const bounds = { x, y, width: 380, height };
-  win.setBounds(bounds);
-  win.setAlwaysOnTop(true);
+  if (win && !win.isDestroyed()) win.hide();
+  if (!naiwaPrefs.enabled) updateNaiwaPrefs({ enabled: true });
+  else if (!naiwaWin || naiwaWin.isDestroyed()) createNaiwaWindow();
+  else naiwaWin.showInactive();
   folded = true;
-  isPin = true;
-  logger.record('折叠窗口', '主窗口已折叠为桌面小框', { level: logger.LEVEL.ACTION });
-  return bounds;
+  return { mode: 'naiwa-float' };
 }
 
-/** 展开回原窗口 */
+/** 从奶蛙悬浮窗恢复主窗口 */
 function expandWindow() {
-  if (!win || !folded) return;
-  win.webContents.send('view:folded', false);
-  win.setResizable(true);
-  if (savedBounds) win.setBounds(savedBounds);
-  win.setAlwaysOnTop(savedTopmost);
   folded = false;
-  logger.record('展开窗口', '主窗口已展开', { level: logger.LEVEL.ACTION });
+  restoreFromTray();
 }
 
 /** 切换置顶 */
@@ -276,6 +623,10 @@ app.whenReady().then(() => {
 
   createWindow();
   buildTray();
+  createNaiwaWindow();
+
+  screen.on('display-metrics-changed', () => reclampNaiwaToDisplays());
+  screen.on('display-removed', () => reclampNaiwaToDisplays());
 
   // 启动后异步探测接入通道，不阻塞界面
   require('./ipc').probeAll();
@@ -292,15 +643,21 @@ app.whenReady().then(() => {
 app.on('window-all-closed', e => { e.preventDefault(); });
 app.on('before-quit', () => {
   isQuitting = true;
+  destroyNaiwaWindow();
   if (monitorBeat) { try { monitorBeat.stop(); } catch (e) { /* 忽略 */ } monitorBeat = null; }
   try { require('./ipc').stopExecutor(); } catch (e) { /* 忽略 */ }
 });
 
 module.exports = {
   get win() { return win; },
+  get naiwaWin() { return naiwaWin; },
   get folded() { return folded; },
   get pinned() { return isPin; },
   FILES, BASE, USER_DIR, DATA_DIR, LOG_DIR, ROOT,
-  createWindow, buildTray, restoreFromTray, foldWindow, expandWindow, togglePin,
+  createWindow, createNaiwaWindow, destroyNaiwaWindow,
+  handleNaiwaPointerDown, handleNaiwaPointerMove, handleNaiwaPointerUp,
+  handleNaiwaHover, setNaiwaDockEdge, updateNaiwaPrefs, syncNaiwaState,
+  getNaiwaPayload, showNaiwaContextMenu, toggleMainWindowVisibility,
+  buildTray, restoreFromTray, foldWindow, expandWindow, togglePin,
   appIcon, trayIcon
 };

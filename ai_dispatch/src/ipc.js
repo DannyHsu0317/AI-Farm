@@ -39,15 +39,23 @@ const ai = require('./core/ai');
 const project = require('./project');
 const appMain = require('./main');
 
-/** 中央 IPC 包装：fail-closed，必须来自主窗口本地 index.html */
-function isTrustedIpcEvent(event) {
+/** 中央 IPC 包装：fail-closed，必须来自主窗口本地 index.html（或仅 naiwa:* 来自独立悬浮窗 naiwa-float.html） */
+function isTrustedIpcEvent(event, channel) {
   if (!event || !event.senderFrame || !event.senderFrame.url) return false;
+  const norm = String(event.senderFrame.url).split('#')[0].split('?')[0].toLowerCase();
+  const mainUrl = pathToFileURL(path.join(appMain.ROOT, 'index.html')).href.toLowerCase();
+  const floatUrl = pathToFileURL(path.join(appMain.ROOT, 'naiwa-float.html')).href.toLowerCase();
+  const allowFloat = String(channel || '').startsWith('naiwa:');
+  if (allowFloat && norm === floatUrl) {
+    if (appMain.naiwaWin && !appMain.naiwaWin.isDestroyed()) {
+      return event.sender === appMain.naiwaWin.webContents;
+    }
+    return true;
+  }
   if (appMain.win && !appMain.win.isDestroyed()) {
     if (!event.sender || event.sender !== appMain.win.webContents) return false;
   }
-  const norm = String(event.senderFrame.url).split('#')[0].split('?')[0].toLowerCase();
-  const expected = pathToFileURL(path.join(appMain.ROOT, 'index.html')).href.toLowerCase();
-  return norm === expected;
+  return norm === mainUrl;
 }
 
 /** 统一校验成员连接配置（member:create / member:update / members:save 共用） */
@@ -82,7 +90,7 @@ const rawIpcHandle = ipcMain.handle.bind(ipcMain);
 const ipc = {
   handle(channel, fn) {
     return rawIpcHandle(channel, (event, ...args) => {
-      if (!isTrustedIpcEvent(event)) {
+      if (!isTrustedIpcEvent(event, channel)) {
         return { ok: false, error: 'IPC 调用来源未授权' };
       }
       return fn(event, ...args);
@@ -2809,6 +2817,58 @@ ipc.handle('cloud:executorStop', async () => {
   logger.record('停止执行器', '已发送优雅退出信号', { level: logger.LEVEL.ACTION });
   return r;
 });
+
+// ============ 奶蛙桌面悬浮窗 IPC ============
+
+ipc.handle('naiwa:getState', () => {
+  return { ok: true, state: appMain.getNaiwaPayload ? appMain.getNaiwaPayload() : null };
+});
+
+ipc.handle('naiwa:sync', (e, patch) => {
+  const st = appMain.syncNaiwaState ? appMain.syncNaiwaState(patch || {}) : null;
+  return { ok: true, state: st };
+});
+
+ipc.handle('naiwa:setPrefs', (e, patch) => {
+  const st = appMain.updateNaiwaPrefs ? appMain.updateNaiwaPrefs(patch || {}) : null;
+  return { ok: true, state: st };
+});
+
+ipc.handle('naiwa:setDockEdge', (e, payload) => {
+  const p = payload || {};
+  const st = appMain.setNaiwaDockEdge ? appMain.setNaiwaDockEdge(p.edge, p.peeked) : null;
+  return { ok: true, state: st };
+});
+
+ipc.handle('naiwa:toggleMain', () => {
+  return appMain.toggleMainWindowVisibility ? appMain.toggleMainWindowVisibility() : { ok: false };
+});
+
+if (ipcMain && typeof ipcMain.on === 'function') {
+  ipcMain.on('naiwa:pointerDown', (e, payload) => {
+    if (!isTrustedIpcEvent(e, 'naiwa:pointerDown')) return;
+    const p = payload || {};
+    if (appMain.handleNaiwaPointerDown) appMain.handleNaiwaPointerDown(p.screenX, p.screenY);
+  });
+  ipcMain.on('naiwa:pointerMove', (e, payload) => {
+    if (!isTrustedIpcEvent(e, 'naiwa:pointerMove')) return;
+    const p = payload || {};
+    if (appMain.handleNaiwaPointerMove) appMain.handleNaiwaPointerMove(p.screenX, p.screenY);
+  });
+  ipcMain.on('naiwa:pointerUp', e => {
+    if (!isTrustedIpcEvent(e, 'naiwa:pointerUp')) return;
+    if (appMain.handleNaiwaPointerUp) appMain.handleNaiwaPointerUp();
+  });
+  ipcMain.on('naiwa:hover', (e, payload) => {
+    if (!isTrustedIpcEvent(e, 'naiwa:hover')) return;
+    const p = payload || {};
+    if (appMain.handleNaiwaHover) appMain.handleNaiwaHover(p.entering === true);
+  });
+  ipcMain.on('naiwa:contextMenu', e => {
+    if (!isTrustedIpcEvent(e, 'naiwa:contextMenu')) return;
+    if (appMain.showNaiwaContextMenu) appMain.showNaiwaContextMenu();
+  });
+}
 
 module.exports = {
   probeAll,

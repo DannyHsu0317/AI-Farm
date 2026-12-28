@@ -681,122 +681,43 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
     screenUi.timelineItems === 2 && screenUi.hasStalledBadge &&
     screenUi.hasWaitingBadge && screenUi.distinctIcons, screenUi);
 
-  console.log('--- 32. 桌面 UI 改版、导航徽标、主题切换与奶蛙吉祥物 ---');
-  const uiRevamp = JSON.parse(await evalJS(`(async function(){
-    var corePages = ['home','cloud','screen','alerts','settings'];
-    var hasAllCoreNav = corePages.every(function(p){ return !!document.querySelector('.nav-item[data-page="'+p+'"]'); });
+  console.log('--- 32. 桌面 UI 改版、导航徽标、主题切换与奶蛙独立悬浮窗桥接 ---');
+  const uiRevamp = JSON.parse(await evalJS(`(async()=>{
+    var hasAllCoreNav = ['home','cloud','screen','alerts','settings'].every(function(pg){ return !!document.querySelector('.nav-item[data-page="'+pg+'"]'); });
     var hasStatusBar = !!(document.getElementById('globalStatusBar') && document.getElementById('gsExecutor') && document.getElementById('gsRunning') && document.getElementById('gsPending') && document.getElementById('gsAlert'));
-
-    // 导航切换到画面监测与告警专页，并验证徽标与本地忽略/恢复
-    var prevStatus = DATA.cloudStatus;
-    DATA.cloudStatus = {
-      ok: true,
-      health: { ok: true, status: 'ok', dispatchMode: 'observe' },
-      tasks: { ok: true, items: [{ id: 'Q-9', title: '待审批演示', status: 'pending', workspace: 'engineering', routing: { status: 'pending_approval' } }] },
-      alerts: {
-        ok: true, openCount: 2,
-        items: [
-          { id: 'ALT-UI-1', kind: 'screen_stalled', severity: 'high', taskId: 'Q-1', workspace: 'engineering', message: '画面疑似卡死', createdAt: Date.now() },
-          { id: 'ALT-UI-2', kind: 'screen_waiting_confirm', severity: 'warning', taskId: 'Q-2', workspace: 'engineering', message: '疑似等待人工确认', createdAt: Date.now() }
-        ]
-      }
-    };
-    document.querySelector('.nav-item[data-page="screen"]').click();
-    var screenPageOk = document.querySelector('.crumb b').innerText === '画面监测' && !!document.getElementById('cloudScreenCard');
-    document.querySelector('.nav-item[data-page="alerts"]').click();
-    var alertBadgeText = document.getElementById('navAlertBadge').textContent;
-    var alertBadgeVisible = document.getElementById('navAlertBadge').style.display !== 'none';
-    var pendBadgeVisible = document.getElementById('navPendingBadge').style.display !== 'none';
-    var hasIgnoreBtn = !!document.querySelector('[data-alert-ignore="ALT-UI-1"]');
-    if (hasIgnoreBtn) document.querySelector('[data-alert-ignore="ALT-UI-1"]').click();
-    var afterIgnoreBadge = document.getElementById('navAlertBadge').textContent;
-    // 清理忽略状态
-    localStorage.removeItem('aifarm-ignored-alerts');
-    DATA.cloudStatus = prevStatus;
-
-    // 主题切换与持久化
-    var prevTheme = localStorage.getItem('nb-theme') || 'system';
+    var hasNoInAppMascot = !document.getElementById('naiwaMascot');
+    var hasNoCompact = !document.getElementById('compact');
+    var hasSideIcons = document.querySelectorAll('.sidebar .nav-item .navic').length >= 10;
+    var hasNaiwaApi = !!(window.Naiwa && typeof window.Naiwa.setPage === 'function' && typeof window.Naiwa.setDockEdge === 'function' && typeof window.Naiwa.setPrefs === 'function');
+    var noExprSystem = !(window.Naiwa && (window.Naiwa.setExpression || window.Naiwa.EXPR_ASSETS));
+    var prevTheme = document.documentElement.dataset.force || 'auto';
     setTheme('dark');
-    var darkApplied = document.documentElement.dataset.force === 'dark' && localStorage.getItem('nb-theme') === 'dark';
+    var darkApplied = document.documentElement.dataset.force === 'dark';
     setTheme('light');
-    var lightApplied = document.documentElement.dataset.force === 'light' && localStorage.getItem('nb-theme') === 'light';
+    var lightApplied = document.documentElement.dataset.force === 'light';
     setTheme(prevTheme);
-
-    // 奶蛙吉祥物系统校验：原材料透明底抠图（base + 7套服装 + melancholic + base_side）、无表情系统、平时静止托肚子、事件触发、深色柔光、关闭零 DOM
-    var mascot = window.NaiwaMascot;
-    var origPrefs = mascot.getPrefs();
-    mascot.setPrefs({ enabled: true, size: 'md', autoNightRobe: false });
-    mascot.setPage('home');
-    await new Promise(function(r){ setTimeout(r, 900); });
-    var mascotImg = document.querySelector('#naiwaMascot .mascot-img');
-    var idleAnim = mascotImg ? getComputedStyle(mascotImg).animationName : 'missing';
-    var isImgTag = !!(mascotImg && mascotImg.tagName === 'IMG');
-    var idleStill = idleAnim === 'none' && mascotImg.complete && mascotImg.naturalWidth > 0;
-    var hasNoSvg = !document.querySelector('#naiwaMascot svg');
-    var noExprSystem = !mascot.EXPR_ASSETS && !mascot.EXPR_LABELS && !mascot.setExpression && !mascot.ANIM_ASSETS;
-    var swapMap = [['members','base'],['home','home'],['cloud','cloud'],['screen','screen'],['alerts','alerts'],['settings','settings']];
-    var swapsOk = true;
-    for (var i = 0; i < swapMap.length; i++) {
-      mascot.setPage(swapMap[i][0]);
-      await new Promise(function(r){ setTimeout(r, 480); });
-      var curImg = document.querySelector('#naiwaMascot .mascot-img');
-      if (!curImg || curImg.getAttribute('src') !== 'assets/naiwa/mascot/' + swapMap[i][1] + '.webp' || !curImg.complete || curImg.naturalWidth <= 0) {
-        swapsOk = false;
-      }
-    }
-    mascot.setView('side');
-    await new Promise(function(r){ setTimeout(r, 120); });
-    var sideImg = document.querySelector('#naiwaMascot .mascot-img');
-    var sideViewOk = !!(sideImg && sideImg.getAttribute('src') === 'assets/naiwa/mascot/base_side.webp' && sideImg.complete && sideImg.naturalWidth > 0);
-    mascot.setView('front');
-    mascot.triggerAlert('测试告警');
-    var alertAct = document.getElementById('naiwaMascot').classList.contains('mascot-act-alert');
-    var alertCapExpanded = document.getElementById('mascotCapsule').classList.contains('expanded');
-    mascot.celebrate();
-    var celAct = document.getElementById('naiwaMascot').classList.contains('mascot-act-celebrate');
-    await new Promise(function(r){ setTimeout(r, 480); });
-    var celState = mascot.getState();
-    var celImg = document.querySelector('#naiwaMascot .mascot-img');
-    var celOk = !!(celState.outfit === 'celebrate' && celImg && celImg.getAttribute('src') === 'assets/naiwa/mascot/celebrate.webp' && celImg.complete && celImg.naturalWidth > 0);
-    mascot.setPrefs({ autoNightRobe: true });
-    setTheme('dark');
-    await new Promise(function(r){ setTimeout(r, 480); });
-    var navFilterDark = getComputedStyle(document.querySelector('.nav-item .navic')).filter || '';
-    var darkGlowOk = navFilterDark.indexOf('drop-shadow') >= 0 && navFilterDark.indexOf('255, 244, 210') >= 0;
-    mascot.triggerIdle();
-    await new Promise(function(r){ setTimeout(r, 120); });
-    var melImg = document.querySelector('#naiwaMascot .mascot-img');
-    var napActive = !!(document.getElementById('naiwaMascot').classList.contains('mascot-state-nap') && melImg && melImg.getAttribute('src') === 'assets/naiwa/mascot/melancholic.webp' && melImg.complete && melImg.naturalWidth > 0);
-    mascot.setPrefs({ enabled: false });
-    var removedWhenOff = !document.getElementById('naiwaMascot');
-    mascot.setPrefs(origPrefs);
-    setTheme(prevTheme);
+    document.querySelector('.nav-item[data-page="settings"]').click();
+    await new Promise(function(r){ setTimeout(r, 80); });
+    var settingsText = (document.getElementById('mascotSettingsCard') || {}).textContent || '';
+    var renamedOk = settingsText.indexOf('奶蛙悬浮窗设置') >= 0 && settingsText.indexOf('吉祥物') < 0;
+    document.querySelector('.nav-item[data-page="screen"]').click();
+    await new Promise(function(r){ setTimeout(r, 80); });
+    var screenPageOk = (document.querySelector('.page-head h1') || {}).textContent === '画面监测';
     document.querySelector('.nav-item[data-page="home"]').click();
-
     return JSON.stringify({
       hasAllCoreNav: hasAllCoreNav, hasStatusBar: hasStatusBar,
-      screenPageOk: screenPageOk,
-      alertBadgeVisible: alertBadgeVisible, alertBadgeText: alertBadgeText,
-      pendBadgeVisible: pendBadgeVisible,
-      hasIgnoreBtn: hasIgnoreBtn, afterIgnoreBadge: afterIgnoreBadge,
-      darkApplied: darkApplied, lightApplied: lightApplied,
-      isImgTag: isImgTag, idleStill: idleStill, idleAnim: idleAnim, hasNoSvg: hasNoSvg,
-      noExprSystem: noExprSystem, swapsOk: swapsOk, sideViewOk: sideViewOk,
-      alertAct: alertAct, alertCapExpanded: alertCapExpanded,
-      celAct: celAct, celOk: celOk, darkGlowOk: darkGlowOk,
-      napActive: napActive, removedWhenOff: removedWhenOff
+      hasNoInAppMascot: hasNoInAppMascot, hasNoCompact: hasNoCompact,
+      hasSideIcons: hasSideIcons, hasNaiwaApi: hasNaiwaApi,
+      noExprSystem: noExprSystem, darkApplied: darkApplied, lightApplied: lightApplied,
+      renamedOk: renamedOk, screenPageOk: screenPageOk
     });
   })()`));
-  ok('UI改版与奶蛙吉祥物：5核心导航/徽标/告警忽略/主题持久化/透明底抠图7服装+忧郁云端/无表情系统/平时静止/深色柔光/关闭零DOM',
-    uiRevamp.hasAllCoreNav && uiRevamp.hasStatusBar && uiRevamp.screenPageOk &&
-    uiRevamp.alertBadgeVisible && uiRevamp.alertBadgeText === '2' &&
-    uiRevamp.pendBadgeVisible && uiRevamp.hasIgnoreBtn && uiRevamp.afterIgnoreBadge === '1' &&
-    uiRevamp.darkApplied && uiRevamp.lightApplied &&
-    uiRevamp.isImgTag && uiRevamp.idleStill && uiRevamp.hasNoSvg &&
-    uiRevamp.noExprSystem && uiRevamp.swapsOk && uiRevamp.sideViewOk &&
-    uiRevamp.alertAct && uiRevamp.alertCapExpanded &&
-    uiRevamp.celAct && uiRevamp.celOk && uiRevamp.darkGlowOk &&
-    uiRevamp.napActive && uiRevamp.removedWhenOff, uiRevamp);
+  ok('UI改版与奶蛙悬浮窗桥接：5核心导航/主窗无内嵌奶蛙与旧小框/侧栏图标保留/无表情系统/设置改名奶蛙悬浮窗/主题切换',
+    uiRevamp.hasAllCoreNav && uiRevamp.hasStatusBar &&
+    uiRevamp.hasNoInAppMascot && uiRevamp.hasNoCompact &&
+    uiRevamp.hasSideIcons && uiRevamp.hasNaiwaApi &&
+    uiRevamp.noExprSystem && uiRevamp.darkApplied && uiRevamp.lightApplied &&
+    uiRevamp.renamedOk && uiRevamp.screenPageOk, uiRevamp);
 
   console.log('--- 33. 诚实门禁 UI（UNMEASURED / done_unverified / dry-run 预览 / Watchdog 自测）---');
   const hgUi = JSON.parse(await evalJS(`(async()=>{

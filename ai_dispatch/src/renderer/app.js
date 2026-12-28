@@ -124,7 +124,8 @@ function render() {
   $('sideProject').textContent = p ? p.name : '未选择项目';
   const metaEl = $('sideProjectMeta');
   if (metaEl) metaEl.textContent = p ? `${tasks().length} 项任务${p.archived ? ' · 已归档' : ''} ▾` : '点击新建/选择 ▾';
-  $('cTitle').textContent = p ? p.name : 'AI 调度台';
+  const ct = $('cTitle');
+  if (ct) ct.textContent = p ? p.name : 'AI 调度台';
   renderProjectDropdown();
   bindPage();
   renderCompact();
@@ -136,16 +137,11 @@ function render() {
   if (page === 'settings') loadSystemInfo();
 }
 
-/** 折叠小框：五个成员一行一个，状态与运行时长一眼可见 */
+/** 旧折叠小框已并入独立奶蛙悬浮窗（保留空函数兼容既有调用） */
 function renderCompact() {
-  $('cList').innerHTML = (DATA.members || []).map(m => {
-    return `<div class="crow">
-      <img src="${avatarOf(m)}" alt="">
-      <span class="nm">${esc(m.name)}</span>
-      <span class="st">${esc(m.status)}</span>
-      <span class="el" id="cel-${esc(m.name)}">${fmtDur(m.elapsed)}</span>
-    </div>`;
-  }).join('');
+  const el = $('cList');
+  if (!el) return;
+  el.innerHTML = '';
 }
 
 // ---------- 事件绑定 ----------
@@ -2208,8 +2204,8 @@ $('winClose').onclick = () => window.api.hide();
 $('winMin').onclick = () => window.api.fold();
 $('winMax').onclick = () => window.api.maximize();
 $('foldBtn').onclick = () => window.api.fold();
-$('cExpand').onclick = () => window.api.expand();
-$('cPin').onclick = async () => {
+if ($('cExpand')) $('cExpand').onclick = () => window.api.expand();
+if ($('cPin')) $('cPin').onclick = async () => {
   const r = await window.api.pin();
   $('cPin').textContent = (r && r.pinned) ? '置顶' : '取消置顶';
 };
