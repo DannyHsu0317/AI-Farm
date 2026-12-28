@@ -181,8 +181,8 @@ function wsConnect(port, urlPath, token) {
     socket.on('secureConnect', onConnect);
     const client = {
       state: state,
-      send: obj => socket.write(encodeFrame(0x1, JSON.stringify(obj))),
-      close: () => { try { socket.end(); } catch (e) { /* ignore */ } },
+      send: obj => socket.write(encodeFrame(0x1, JSON.stringify(obj), crypto.randomBytes(4))),
+      close: () => { try { socket.write(encodeFrame(0x8, Buffer.alloc(0), crypto.randomBytes(4))); socket.end(); } catch (e) { /* ignore */ } },
       waitFor: async (pred, timeoutMs) => {
         const deadline = Date.now() + (timeoutMs || 4000);
         while (Date.now() < deadline) {
@@ -209,7 +209,7 @@ function wsConnect(port, urlPath, token) {
         state.buf = r.rest;
         for (const f of r.frames) {
           if (f.opcode === 0x1) { try { state.messages.push(JSON.parse(f.payload.toString('utf8'))); } catch (e) { /* ignore */ } }
-          else if (f.opcode === 0x9) socket.write(encodeFrame(0xA, f.payload));
+          else if (f.opcode === 0x9) socket.write(encodeFrame(0xA, f.payload, crypto.randomBytes(4)));
         }
       } catch (e) { /* ignore */ }
     });
