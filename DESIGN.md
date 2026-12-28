@@ -91,21 +91,14 @@
 
 ---
 
-## 5. 奶蛙吉祥物系统规范
+## 5. 奶蛙吉祥物系统规范（原材料包透明底抠图）
 
-- **原创自绘分层 SVG**（`src/renderer/mascot.js`，零外部图片复制）：
-  - 独立图层：`back`（背景道具）→ `feet`（脚/拖鞋）→ `body`（黄梨形身体 `#F4C84A`）→ `belly`（**奶油色圆肚子 `#FFF5DC`，身份锚点，任何服装不遮挡**）→ `outfit`（7 套开襟/肩部装饰服装）→ `eyes`（绿色眼睛 `#4E9F50` + 高光 + 极轻眨眼）→ `hands`（手部动作）→ `prop`（页面专属道具）。
-- **板块换装**（0.42s 水平转身切换，≤ 0.5s）：
-  - `home`（任务）：工装背带裤 + 安全帽 + 清单
-  - `cloud`（云端）：宇航服 + 小服务器
-  - `screen`（画面监测）：侦探风衣 + 放大镜 + 小屏幕
-  - `alerts`（告警）：消防服 + 小喇叭
-  - `settings`（设置）：睡衣 + 拖鞋 + 抱枕头
-  - `celebrate`（任务完成瞬间）：西装 + 墨镜 + 金链子（定格 2 秒后回原装）
-  - `night`（夜间模式/深色或 22:00–06:00）：星星睡袍 + 坐云端垂腿
-- **动作约束**：待机静止或 6s 极慢呼吸；事件触发单动作 `≤ 1s`；10 分钟无操作进入打盹（低头 + `zZ`）；禁止循环蹦跳与全屏移动。
-- **状态胶囊（灵动岛逻辑）**：平时紧凑小胶囊，状态变化时展开 2 秒再收起；点击跳转对应视图。
-- **可关闭零占用**：关闭后完全移除 DOM、停止所有计时器、解绑全部监听器。
+- **原材料与提取脚本**：源文件存放在 `docs/mascot/`（`README.md`、`base-front.webp`、`three-view.webp`、`outfits.webp`、`melancholic-cloud.webp`、`idle.mp4` 等），由 `ai_dispatch/scripts/extract-mascot-assets.py`（纯 Pillow + NumPy）自动抠出透明底 WebP 与 12 张透明 UI PNG 图标。已停用并移除旧 Blender 3D 球体建模目录（`ai_dispatch/assets/naiwa/3d/`）与全部表情系统。
+- **资产清单（`assets/naiwa/mascot/*.webp`，10 张共 ~201 KB `< 2 MB`）**：
+  - `base.webp`（待机托肚子）、`base_side.webp`（转身侧面）
+  - 7 套敞口露肚服装：`home`（工装）、`cloud`（宇航服）、`screen`（侦探）、`alerts`（消防）、`settings`（睡衣）、`celebrate`（西装）、`night`（星星睡袍）
+  - `melancholic.webp`（忧郁云端戴耳机坐木板待机场景）
+- **交互与动效约束**：无表情系统；平时静止托肚子（`animationName === 'none'`）；仅在事件触发（换装 420ms 转身闪切侧面、点击轻呼吸一次 3.2s 参考 `idle.mp4`、告警轻颤、完成西装庆祝 2s、10 分钟空闲切换 `melancholic`）播放 CSS `transform`/`opacity` 动画（包裹于 `prefers-reduced-motion`）；深色模式沿用 `--icon-filter` / `--mascot-filter` 暖色柔光描边；关闭后零 DOM / 零定时器 / 零监听 / 零缓存。
 
 ---
 

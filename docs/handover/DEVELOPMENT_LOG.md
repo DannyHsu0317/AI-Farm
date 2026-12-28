@@ -367,8 +367,14 @@ docs/18 存在一处与实际配置不符的描述）。
   - `node ios/tools/check_swift.js` **30 个 Swift 文件 / 132 个类型 / 0 错误 / 0 警告**；
   - 桌面渲染层 + `DESIGN.md` 较 `origin/main` 净增 `+61,066 B`（`+59.63 KB`），新增 iOS Swift 文件 `11,983 B`（`11.70 KB`）；隐私扫描 0 命中。
 
-## v1.12.0 版本发布（2026-12-27，`chore/release-1.12.0`，基于 `14a44ad`）
+## v1.12.0 版本发布（2026-12-27，`chore/release-1.12.0`，`8f2cf31` 合并）
 
 - 同步版本号 `1.11.0` → `1.12.0`（`ai_dispatch/package.json`、`package-lock.json`、`README.md`、`CHANGELOG.md`、`HANDOVER.md`、`DEVELOPMENT_LOG.md`），涵盖已合并的 PR #29–#30。
 - 打包产物不入仓库；本地先备份 `%APPDATA%\AI 调度台` 与 `%APPDATA%\AI 调度台-开发`（核对文件数一致）后静默覆盖安装并核验启动、新 UI 5 入口、奶蛙 7 套服装与圆肚子锚点、浅色/深色主题切换、成员/项目/任务数据条数一致。
 - 测试基线：单元 14 套 **801** 通过 / 0 失败；CDP regression **125** / responsive **17**；`check_swift.js` **30 个 Swift 文件 / 132 个类型 / 0 错误 / 0 警告**。
+
+## feat/mascot-3d（2026-12-27，基于 `8f2cf31`，PR #33 待复核，未合并）
+
+- **停用 Blender 建模并切换生成图抠图**：删除 `ai_dispatch/assets/naiwa/3d/`（代码拼球体无法还原圆润感）与旧 `base_front.webp`；新增纯 Pillow + NumPy 抠图脚本 `ai_dispatch/scripts/extract-mascot-assets.py`，从 `docs/mascot/` 抠出 10 张 512×512 透明底 WebP（`base`、`base_side`、`home`、`cloud`、`screen`、`alerts`、`settings`、`celebrate`、`night`、`melancholic`，共 `205,898 B` / `201.1 KB` `< 2 MB`），对称补全被相邻合影遮挡的外臂并做边缘去白边，同步刷新 12 张透明 UI PNG 图标。
+- **无表情系统 + 事件驱动 CSS 动画**：`mascot.js` / `styles.css` / `pages.js` 移除全部表情代码；平时静止托肚子（`animationName === 'none'`），仅在事件触发播放 `transform`/`opacity` 动画（换装 420ms 转身闪切侧面、点击参考 `idle.mp4` 轻呼吸 3.2s、告警轻颤、完成西装庆祝 2s、10 分钟空闲切换 `melancholic`）；深色模式配暖色柔光描边；关闭零 DOM/定时器/监听/缓存。
+- **测试同步**：`ipc-contract.test.js` 校验 `docs/mascot/` 原材料、旧 3D 目录已删、10 张 WebP 有效且无表情文件；`regression.test.js` §32 校验 7 套服装切换、`base_side`、`celebrate`、`melancholic`、无表情系统、静止待机、深色柔光与关闭零 DOM。

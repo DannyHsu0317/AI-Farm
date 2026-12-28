@@ -682,7 +682,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
     screenUi.hasWaitingBadge && screenUi.distinctIcons, screenUi);
 
   console.log('--- 32. 桌面 UI 改版、导航徽标、主题切换与奶蛙吉祥物 ---');
-  const uiRevamp = JSON.parse(await evalJS(`(function(){
+  const uiRevamp = JSON.parse(await evalJS(`(async function(){
     var corePages = ['home','cloud','screen','alerts','settings'];
     var hasAllCoreNav = corePages.every(function(p){ return !!document.querySelector('.nav-item[data-page="'+p+'"]'); });
     var hasStatusBar = !!(document.getElementById('globalStatusBar') && document.getElementById('gsExecutor') && document.getElementById('gsRunning') && document.getElementById('gsPending') && document.getElementById('gsAlert'));
@@ -722,24 +722,51 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
     var lightApplied = document.documentElement.dataset.force === 'light' && localStorage.getItem('nb-theme') === 'light';
     setTheme(prevTheme);
 
-    // 奶蛙吉祥物系统校验：7套换装保留圆肚子锚点、胶囊展开、打盹态、关闭零 DOM
+    // 奶蛙吉祥物系统校验：原材料透明底抠图（base + 7套服装 + melancholic + base_side）、无表情系统、平时静止托肚子、事件触发、深色柔光、关闭零 DOM
     var mascot = window.NaiwaMascot;
     var origPrefs = mascot.getPrefs();
     mascot.setPrefs({ enabled: true, size: 'md', autoNightRobe: false });
-    var outfits = ['home','cloud','screen','alerts','settings'];
-    var bellyOk = outfits.every(function(p){
-      mascot.setPage(p);
-      return !!document.getElementById('mascotBelly');
-    });
+    mascot.setPage('home');
+    await new Promise(function(r){ setTimeout(r, 900); });
+    var mascotImg = document.querySelector('#naiwaMascot .mascot-img');
+    var idleAnim = mascotImg ? getComputedStyle(mascotImg).animationName : 'missing';
+    var isImgTag = !!(mascotImg && mascotImg.tagName === 'IMG');
+    var idleStill = idleAnim === 'none' && mascotImg.complete && mascotImg.naturalWidth > 0;
+    var hasNoSvg = !document.querySelector('#naiwaMascot svg');
+    var noExprSystem = !mascot.EXPR_ASSETS && !mascot.EXPR_LABELS && !mascot.setExpression && !mascot.ANIM_ASSETS;
+    var swapMap = [['members','base'],['home','home'],['cloud','cloud'],['screen','screen'],['alerts','alerts'],['settings','settings']];
+    var swapsOk = true;
+    for (var i = 0; i < swapMap.length; i++) {
+      mascot.setPage(swapMap[i][0]);
+      await new Promise(function(r){ setTimeout(r, 480); });
+      var curImg = document.querySelector('#naiwaMascot .mascot-img');
+      if (!curImg || curImg.getAttribute('src') !== 'assets/naiwa/mascot/' + swapMap[i][1] + '.webp' || !curImg.complete || curImg.naturalWidth <= 0) {
+        swapsOk = false;
+      }
+    }
+    mascot.setView('side');
+    await new Promise(function(r){ setTimeout(r, 120); });
+    var sideImg = document.querySelector('#naiwaMascot .mascot-img');
+    var sideViewOk = !!(sideImg && sideImg.getAttribute('src') === 'assets/naiwa/mascot/base_side.webp' && sideImg.complete && sideImg.naturalWidth > 0);
+    mascot.setView('front');
+    mascot.triggerAlert('测试告警');
+    var alertAct = document.getElementById('naiwaMascot').classList.contains('mascot-act-alert');
+    var alertCapExpanded = document.getElementById('mascotCapsule').classList.contains('expanded');
     mascot.celebrate();
+    var celAct = document.getElementById('naiwaMascot').classList.contains('mascot-act-celebrate');
+    await new Promise(function(r){ setTimeout(r, 480); });
     var celState = mascot.getState();
-    var celBelly = !!document.getElementById('mascotBelly');
-    var capExpanded = document.getElementById('mascotCapsule').classList.contains('expanded');
+    var celImg = document.querySelector('#naiwaMascot .mascot-img');
+    var celOk = !!(celState.outfit === 'celebrate' && celImg && celImg.getAttribute('src') === 'assets/naiwa/mascot/celebrate.webp' && celImg.complete && celImg.naturalWidth > 0);
     mascot.setPrefs({ autoNightRobe: true });
     setTheme('dark');
-    var nightState = mascot.getState();
+    await new Promise(function(r){ setTimeout(r, 480); });
+    var navFilterDark = getComputedStyle(document.querySelector('.nav-item .navic')).filter || '';
+    var darkGlowOk = navFilterDark.indexOf('drop-shadow') >= 0 && navFilterDark.indexOf('255, 244, 210') >= 0;
     mascot.triggerIdle();
-    var napActive = document.getElementById('naiwaMascot').classList.contains('mascot-state-nap');
+    await new Promise(function(r){ setTimeout(r, 120); });
+    var melImg = document.querySelector('#naiwaMascot .mascot-img');
+    var napActive = !!(document.getElementById('naiwaMascot').classList.contains('mascot-state-nap') && melImg && melImg.getAttribute('src') === 'assets/naiwa/mascot/melancholic.webp' && melImg.complete && melImg.naturalWidth > 0);
     mascot.setPrefs({ enabled: false });
     var removedWhenOff = !document.getElementById('naiwaMascot');
     mascot.setPrefs(origPrefs);
@@ -753,19 +780,23 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
       pendBadgeVisible: pendBadgeVisible,
       hasIgnoreBtn: hasIgnoreBtn, afterIgnoreBadge: afterIgnoreBadge,
       darkApplied: darkApplied, lightApplied: lightApplied,
-      bellyOk: bellyOk, celBelly: celBelly, celOutfit: celState.outfit,
-      capExpanded: capExpanded, napActive: napActive, removedWhenOff: removedWhenOff,
-      hasMascotSvg: !!document.querySelector('#naiwaMascot .mascot-svg')
+      isImgTag: isImgTag, idleStill: idleStill, idleAnim: idleAnim, hasNoSvg: hasNoSvg,
+      noExprSystem: noExprSystem, swapsOk: swapsOk, sideViewOk: sideViewOk,
+      alertAct: alertAct, alertCapExpanded: alertCapExpanded,
+      celAct: celAct, celOk: celOk, darkGlowOk: darkGlowOk,
+      napActive: napActive, removedWhenOff: removedWhenOff
     });
   })()`));
-  ok('UI改版与奶蛙吉祥物：5核心导航/徽标/告警忽略/主题持久化/7套换装保圆肚/胶囊展开/打盹/关闭零DOM',
+  ok('UI改版与奶蛙吉祥物：5核心导航/徽标/告警忽略/主题持久化/透明底抠图7服装+忧郁云端/无表情系统/平时静止/深色柔光/关闭零DOM',
     uiRevamp.hasAllCoreNav && uiRevamp.hasStatusBar && uiRevamp.screenPageOk &&
     uiRevamp.alertBadgeVisible && uiRevamp.alertBadgeText === '2' &&
     uiRevamp.pendBadgeVisible && uiRevamp.hasIgnoreBtn && uiRevamp.afterIgnoreBadge === '1' &&
     uiRevamp.darkApplied && uiRevamp.lightApplied &&
-    uiRevamp.bellyOk && uiRevamp.celBelly &&
-    uiRevamp.capExpanded && uiRevamp.napActive &&
-    uiRevamp.removedWhenOff && uiRevamp.hasMascotSvg, uiRevamp);
+    uiRevamp.isImgTag && uiRevamp.idleStill && uiRevamp.hasNoSvg &&
+    uiRevamp.noExprSystem && uiRevamp.swapsOk && uiRevamp.sideViewOk &&
+    uiRevamp.alertAct && uiRevamp.alertCapExpanded &&
+    uiRevamp.celAct && uiRevamp.celOk && uiRevamp.darkGlowOk &&
+    uiRevamp.napActive && uiRevamp.removedWhenOff, uiRevamp);
 
   console.log('');
   console.log('回归结果: '+pass+' 通过, '+fail+' 失败');

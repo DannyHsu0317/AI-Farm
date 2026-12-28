@@ -278,7 +278,7 @@ npm run start:executor
 ### 6.4 桌面端 UI 改版、奶蛙吉祥物与 iOS 灵动岛（`feat/desktop-ui-mascot`，已合入 main）
 
 - **桌面端 UI 改版（功能/API/IPC 零变更）**：设计令牌与规范见 [DESIGN.md](DESIGN.md)（结合 `ui-ux-pro-max` 与 Linear / Apple HIG 原则，支持浅色默认 / 深色可选且记忆选择）。固定左侧导航（任务 / 云端 / 画面监测 / 告警 / 设置，带待确认/告警红点徽标并保留既有二级页入口），顶部全局状态栏（执行器在线、运行中、待确认、最新告警红黄绿状态点），任务队列卡片状态色左边框，云端三栏摘要卡片，独立「画面监测」与「告警」页面（告警支持开放/已忽略/历史页签与本地忽略/恢复，不改动服务端 API），设置页分组卡片（令牌永不明文展示）。
-- **奶蛙吉祥物系统（`ai_dispatch/src/renderer/mascot.js`）**：纯自绘分层矢量 SVG（0 张新增外部位图资源；黄梨形身体、奶油圆肚子身份锚点永不被服装遮挡、绿眼与独立手/脚/服装/道具图层），支持 7 套服装（任务/云端/画面监测/告警/设置/完成庆祝西装定格 2 秒/夜间星星睡袍）、≤0.5 秒转身换装、灵动岛胶囊状态气泡、慢呼吸眨眼与按事件触发动作，遵守 `prefers-reduced-motion` 且关闭时零 DOM/零定时器/零监听。设置页支持开关、三档大小与自动夜间模式切换。
+- **奶蛙吉祥物系统与透明图标（`docs/mascot/`、`ai_dispatch/scripts/extract-mascot-assets.py`、`mascot.js`）**：已停用 Blender 代码建模并移除 `assets/naiwa/3d/` 与表情系统，改由 `docs/mascot/` 生成图自动抠出透明底 WebP（`base` 待机、`base_side` 侧面、7 套敞口服装、`melancholic` 忧郁云端场景，**10 张合计 201 KB `< 2 MB`**）并同步刷新 12 张透明 UI PNG 图标；参考 `idle.mp4` 采用纯 CSS `transform`/`opacity` 动画，平时静止托肚子、事件触发才动，深色模式配柔光描边，关闭后零资源占用。
 - **iOS 灵动岛 / Live Activity（`ios/AIFarmMonitor/`）**：基于 `ActivityKit` + `WidgetKit` 新增实时活动数据模型、管理器、视图组件与 `aifarm://console/confirm` 深链跳转；前台每 30 秒轮询刷新。
   - **诚实限制说明**：① Apple 系统限制灵动岛上不支持直接审批/确认操作，点击灵动岛会深链打开 App 遥控台确认视图；② 后台推送更新需 Apple 开发者账号与 APNs 证书，当前仅做前台轮询占位；③ `FarmLiveActivityWidget` 以 `#if canImport(WidgetKit) && canImport(ActivityKit)` 保护，需在 macOS Xcode 中添加 Widget Extension Target 并真机签名后方可生效。
 

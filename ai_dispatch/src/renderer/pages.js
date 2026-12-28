@@ -420,14 +420,14 @@ function renderSettings() {
   </div>
 
   <div class="card" id="mascotSettingsCard"><div class="sec-title"><img src="${A}dashboard.png" alt=""><h2>奶蛙吉祥物设置</h2></div>
-    <div class="hint" style="margin-bottom:8px">右下角常驻原创分层 SVG 小伙伴：平时安静，触发才动；关闭后彻底移除节点与计时器，零资源占用。</div>
+    <div class="hint" style="margin-bottom:8px">右下角常驻透明底奶蛙小伙伴（<code>docs/mascot/</code> 生成图抠图：待机托肚子 + 7 套敞口服装 + 忧郁云端待机场景，无表情系统）：平时静止，事件触发才动（CSS transform/opacity）；关闭后彻底移除节点、计时器与缓存，零资源占用。</div>
     <div class="row wrap" style="align-items:center;gap:16px">
       <label class="cloud-switch-label" for="mascotEnabled">
         <input id="mascotEnabled" type="checkbox" ${(!window.NaiwaMascot || window.NaiwaMascot.getPrefs().enabled) ? 'checked' : ''}>
         <span>启用奶蛙吉祥物</span>
       </label>
-      <div style="min-width:140px"><label class="field" for="mascotSize" style="margin-top:0">大小三档</label>
-        <select id="mascotSize">
+      <div style="display:flex;align-items:center;gap:8px"><label class="hint" for="mascotSize" style="white-space:nowrap">大小三档</label>
+        <select id="mascotSize" style="width:auto;min-width:128px">
           <option value="sm" ${window.NaiwaMascot && window.NaiwaMascot.getPrefs().size === 'sm' ? 'selected' : ''}>小（72px）</option>
           <option value="md" ${(!window.NaiwaMascot || window.NaiwaMascot.getPrefs().size === 'md') ? 'selected' : ''}>中（96px）</option>
           <option value="lg" ${window.NaiwaMascot && window.NaiwaMascot.getPrefs().size === 'lg' ? 'selected' : ''}>大（120px）</option>

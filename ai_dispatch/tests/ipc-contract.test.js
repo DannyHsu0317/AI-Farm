@@ -205,6 +205,43 @@ async function main() {
     }
     ok('build.files 覆盖 index.html 引用的全部 src/ 资源', htmlMissing.length === 0, htmlMissing);
 
+    const repoRoot = path.resolve(appRoot, '..');
+    const docsMascotDir = path.join(repoRoot, 'docs', 'mascot');
+    const refRequired = ['README.md', 'base-front.webp', 'outfits.webp', 'melancholic-cloud.webp', 'three-view.webp', 'idle.mp4'];
+    const refMissing = refRequired.filter(fn => !fs.existsSync(path.join(docsMascotDir, fn)));
+    const mascotDir = path.join(appRoot, 'assets', 'naiwa', 'mascot');
+    const mascotExpected = ['base.webp', 'base_side.webp', 'home.webp', 'cloud.webp', 'screen.webp', 'alerts.webp', 'settings.webp', 'celebrate.webp', 'night.webp', 'melancholic.webp'];
+    const mascotInvalid = [];
+    let mascotTotalBytes = 0;
+    for (const fn of mascotExpected) {
+      const p = path.join(mascotDir, fn);
+      if (!fs.existsSync(p)) { mascotInvalid.push(fn + ':missing'); continue; }
+      const buf = fs.readFileSync(p);
+      mascotTotalBytes += buf.length;
+      const isWebp = buf.length >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP';
+      if (!isWebp) mascotInvalid.push(fn + ':not-webp');
+    }
+    const leftoverExprFiles = fs.existsSync(mascotDir)
+      ? fs.readdirSync(mascotDir).filter(fn => /^expr_/.test(fn))
+      : [];
+    ok('docs/mascot 原材料齐全，build.files 纳入 assets/naiwa/mascot/*.webp，10 个透明底抠图 WebP 有效且无表情文件（总量 < 2MB）',
+      refMissing.length === 0 && buildFiles.has('assets/naiwa/mascot/*.webp') &&
+      mascotInvalid.length === 0 && leftoverExprFiles.length === 0 && mascotTotalBytes < 2 * 1024 * 1024,
+      { refMissing, invalid: mascotInvalid, leftoverExprFiles, totalBytes: mascotTotalBytes });
+
+    const oldBlenderDir = path.join(appRoot, 'assets', 'naiwa', '3d');
+    const extractScriptPath = path.join(appRoot, 'scripts', 'extract-mascot-assets.py');
+    const rootIcons = ['app_icon','compact','hero','dashboard','dispatch','running','review','settings','members','history','mcp','library'];
+    const iconInvalid = rootIcons.filter(name => {
+      const p = path.join(appRoot, 'assets', 'naiwa', name + '.png');
+      if (!fs.existsSync(p)) return true;
+      const head = fs.readFileSync(p).subarray(0, 8);
+      return !(head.length === 8 && head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4E && head[3] === 0x47);
+    });
+    ok('旧 Blender 3D 目录已移除，抠图脚本与 12 张透明 UI 图标完整有效',
+      !fs.existsSync(oldBlenderDir) && fs.existsSync(extractScriptPath) && iconInvalid.length === 0,
+      { oldBlenderExists: fs.existsSync(oldBlenderDir), extractScript: fs.existsSync(extractScriptPath), iconInvalid });
+
     console.log('\n--- 7. 安全纵深防御静态与运行时断言 ---');
     const mainSrc = fs.readFileSync(path.join(appRoot, 'src/main.js'), 'utf8');
     ok('main.js 显式开启 sandbox/webSecurity 并禁用 webviewTag',
