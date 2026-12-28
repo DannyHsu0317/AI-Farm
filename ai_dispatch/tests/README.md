@@ -1,6 +1,6 @@
 # 测试
 
-纯 Node 自动测试基线：**21 套 933 项**（2026-12-28，`npm test` 一键运行，无需启动 Electron；含单实例锁、Gemini 加密配置、实时模型供应商面板、分档路由与只读监看）。PR #45 新增 `agy-direct.test.js` 9 项后，当前 `main` @ `21d2ff8` 的 `package.json` 共 22 套，实测合计 940 项（其中 `executor.test.js` 在负载下偶发 4 项租约时序波动，需在空闲环境复跑确认）。
+纯 Node 自动测试基线：**22 套 944 项**（2026-12-28 v1.13.0 实测通过，0 失败；`npm test` 一键运行，无需启动 Electron；含单实例锁、Gemini 加密配置、实时模型供应商面板、分档路由、只读监看与 `agy` 只读直派）。
 
 | 套件 | 用例数 | 需要应用在运行 | 说明 |
 |---|---:|---|---|
@@ -31,8 +31,8 @@
 
 | 脚本 | 用例数 | 需要应用/服务在运行 | 说明 |
 |---|---:|---|---|
-| `regression.test.js` | 128（2026-12-28 基线） | 是（CDP 19230） | 走真实 IPC 与真实磁盘写入；含项目切换器、赛马/批注、奶蛙悬浮窗与诚实门禁 UI 回归 |
-| `responsive.test.js` | 17（2026-12-28 基线） | 是（CDP 19230） | 注入宽度与计算样式检查，40 张图 0 破图 |
+| `regression.test.js` | 128（2026-12-28 实测） | 是（CDP 19230） | 走真实 IPC 与真实磁盘写入；含项目切换器、赛马/批注、奶蛙悬浮窗、诚实门禁与设置页 About 回归 |
+| `responsive.test.js` | 17（2026-12-28 实测） | 是（CDP 19230） | 注入宽度与计算样式检查，34 张图 0 破图 |
 | `ios/tools/api_contract_check.js` | 44/44（2026-12-28 实测） | 需监控服务运行 | 逐字段校验 iOS Codable 模型；PR #38 修复客户端 RFC6455 帧掩码后全过（含 ping→pong、resync、周期 heartbeat） |
 | `ios/tools/check_swift.js` | 0 错误 0 警告（2026-12-28 实测） | 否 | 30 个 Swift 文件、132 个类型声明与资源/pbxproj 静态检查 |
 
@@ -43,8 +43,8 @@
 ```powershell
 cd ai_dispatch
 npm test
-npm run test:regression  # 128 项（2026-12-28 基线），需开发实例
-npm run test:responsive  # 17 项（2026-12-28 基线），需开发实例
+npm run test:regression  # 128 项（2026-12-28 实测），需开发实例
+npm run test:responsive  # 17 项（2026-12-28 实测），需开发实例
 npm run test:honest      # 诚实门禁专项
 npm run test:naiwa       # 奶蛙悬浮窗专项
 npm run test:readonly    # 同 Wi-Fi 只读监看专项

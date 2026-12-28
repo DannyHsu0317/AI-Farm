@@ -406,3 +406,20 @@ docs/18 存在一处与实际配置不符的描述）。
 - **PR #34（`docs/sync-final`，文档最后同步，待合并）**：rebase 到 `main` @ `21d2ff8`，仅改 `.md`，同步 README / AGENTS.md / HANDOVER / DEVELOPMENT_LOG / CHANGELOG / tests README 至 21 套 933、CDP 128、api_contract 44/44，版本号准备 1.13.0；强推更新 PR，不合并。
 - **验证基线（2026-12-28）**：单元 **21 套 933 项**（含 PR #45 `agy-direct.test.js` 后当前 22 套实测 940 项，其中 `executor.test.js` 在负载下偶发 4 项租约时序波动）；CDP `regression.test.js` **128** / `responsive.test.js` **17**；`api_contract_check.js` **44/44**；`check_swift.js` **30 个 Swift 文件 / 132 个类型 / 0 错误 / 0 警告**。
 - **如实标注**：`ai_dispatch/package.json` 仍为 1.12.0，v1.13.0 版本号切换、打包安装、iOS 云构建首跑与真机验证尚未执行。
+
+## v1.13.0 版本发布（2026-12-28，`release/1.13.0`，基于 `main` @ `dedb76a`）
+
+- **版本号与定版**：`ai_dispatch/package.json`、`ai_dispatch/package-lock.json` 升至 `1.13.0`；`CHANGELOG.md` 定版 `v1.13.0`（汇总 PR #33–#47），同步 `README.md`、`AGENTS.md`、`HANDOVER.md`、`KNOWN_ISSUES.md` 与 `ai_dispatch/tests/README.md`。
+- **全量测试（2026-12-28 实测）**：
+  - 22 套纯 Node 单元测试（`npm test`）：**944 通过 / 0 失败**（core 231 / monitor 152 / server 110 / routing 20 / workspaces 40 / advanced 10 / executor 21 / ipc-contract 88 / e2e 8 / onboarding 27 / workflow 40 / superagent-gui 39 / mcp 17 / screen-monitor 16 / honest-gates 32 / naiwa-float 17 / readonly-monitor 15 / task-tier-routing 9 / single-instance 8 / executor-gemini 12 / provider-panel 23 / agy-direct 9）。
+  - CDP `regression.test.js`：**128 通过 / 0 失败**；CDP `responsive.test.js`：**17 通过 / 0 失败**（34 张图 0 破图）。
+  - `ios/tools/api_contract_check.js`：**44 通过 / 0 失败**；`ios/tools/check_swift.js`：**30 个 Swift 文件 / 132 个类型 / 0 错误 / 0 警告**；`ai_dispatch/scripts/ai-bootstrap.js check`：`ok: true`。
+- **打包产物（`electron-builder --win`，`afterPack` 图标注入成功）**：
+  - NSIS 安装包：`AI 调度台-1.13.0-x64.exe`（`124,788,174` B，SHA-256 `fd13522da7f5d253b33451058d7a98b1266802439c8c2603802c1a9ae8fb52c6`）
+  - 便携版：`AI调度台-便携版.exe`（`113,347,382` B，SHA-256 `ab75faf7cb2e96149c5b5ace7834dd4ad99c8184f58e8b4946417598e01e730c`）
+  - `win-unpacked/resources/app.asar` 版本确认为 `1.13.0`。
+- **备份与静默覆盖安装验证**：
+  - 备份 `%APPDATA%\AI 调度台` → `AI 调度台.backup-20261228-173736`（90/90 文件一致），`%APPDATA%\AI 调度台-开发` → `AI 调度台-开发.backup-20261228-173736`（544/544 文件一致）。
+  - 静默覆盖安装 `rc=0`，安装目录 `resources/app.asar` 与注册表 `DisplayVersion` 均为 `1.13.0`。
+  - 只读 CDP 验证（端口 19231）：`mainCount=1`、`floatCount=1`、`version=1.13.0`（Electron 44.13.3 / Node 24.24.0），数据 `6/1/9`（6 成员 / 1 项目 / 9 任务，安装前后与退出后磁盘一致）；核心面板渲染正常（首页 42 图 0 破图、成员 6 卡 34 图 0 破图、模型供应商 6 卡 29 图 0 破图、告警 22 图 0 破图、设置 About 含 `1.13.0` 与 `AI-Farm` 32 图 0 破图；云端/画面页未加载云端截图时保留 `cloudScreenLightboxImg` 空 `src` 占位）；奶蛙独立悬浮窗 `peek_right.webp`（512×512，116×116px）正常显示。
+- **GitHub Release**：发布流程合并 `release/1.13.0` → `main` 后创建 annotated tag `v1.13.0` 并发布 GitHub Release `v1.13.0`（附 NSIS 安装包与便携版）。

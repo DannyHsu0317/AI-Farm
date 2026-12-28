@@ -30,9 +30,9 @@
                                                      └─ 用户数据：%APPDATA%\AI 调度台(-开发)\
 ```
 
-## 3. 当前进度（v1.12.0 已发布，v1.13.0 准备中，2026-12-28，main @ `21d2ff8`）
+## 3. 当前进度（v1.13.0，2026-12-28，release/1.13.0 基于 main @ `dedb76a`）
 
-- 已实现并合并：动态 Agent 与自定义模型服务商；规则化智能调度中心；平台适配器目录；`ai-bootstrap.js`；云端任务队列（按成员令牌、多工作区、租约/释放、用量聚合）；Windows 轮询执行器（API 通道，含 PR #7 空闲存活修复；打包版运行时解压到 `resources/executor-runtime`、等待 `spawn` 事件后才报运行中，PR #16）；三档模型路由；多成员隔离与通用任务模板；任务独立工作目录、双模型赛马与逐段批注的桌面 UI 及人工选定/审回流（PR #11）；协作闭环 workflow-loop（PR #6）；云端队列面板与执行器启停管理（PR #9）；多项目文件夹切换器与归档只读（PR #10）；iOS 安全加固（PR #12）；Electron 44.13.3 / electron-builder ^26.18.0（PR #14）；桌面 UI 改版与奶蛙吉祥物系统（PR #30）；奶蛙抠图版与无表情事件动画（PR #33）；四项诚实门禁（PR #35）；以及 v1.13.0 准备中的六项新能力：
+- 已实现并合并：动态 Agent 与自定义模型服务商；规则化智能调度中心；平台适配器目录；`ai-bootstrap.js`；云端任务队列（按成员令牌、多工作区、租约/释放、用量聚合）；Windows 轮询执行器（API 通道，含 PR #7 空闲存活修复；打包版运行时解压到 `resources/executor-runtime`、等待 `spawn` 事件后才报运行中，PR #16）；三档模型路由；多成员隔离与通用任务模板；任务独立工作目录、双模型赛马与逐段批注的桌面 UI 及人工选定/审回流（PR #11）；协作闭环 workflow-loop（PR #6）；云端队列面板与执行器启停管理（PR #9）；多项目文件夹切换器与归档只读（PR #10）；iOS 安全加固（PR #12）；Electron 44.13.3 / electron-builder ^26.18.0（PR #14）；桌面 UI 改版与奶蛙吉祥物系统（PR #30）；奶蛙抠图版与无表情事件动画（PR #33）；四项诚实门禁（PR #35）；以及 v1.13.0 正式发布涵盖的新能力：
   - **奶蛙悬浮窗**（PR #36、#41）：独立透明悬浮窗、四边停靠与 4 张边缘探头 WebP 素材；
   - **高密度 UI**（PR #37）：图标栏、可折叠分组与右侧检查器；
   - **同 Wi-Fi 只读监看**（PR #39）：iPad 局域网 GET-only 只读监看，默认关闭、需显式确认；
@@ -42,8 +42,8 @@
   - **agy 只读直派**（PR #45）：`agy -p` 只读通道与额度 delta 采样；
   - **部署与目录整理**（PR #46、#47）：云端升级预检脚本、Caddy MCP 路由与目录统一为 `AI-Farm`。
 - 部署与脚本：云端队列服务已部署（`deploy/deploy.sh`，systemd + Caddy，Bearer 令牌鉴权）；`deploy/proxy.sh` 为可选网络代理安装脚本；具体服务器地址、令牌与凭据不写入文档。
-- 测试基线（2026-12-28）：单元 **21 套 933 项**（含单实例锁、Gemini 配置、供应商面板、分档路由与 agy 直派）；CDP `regression.test.js` **128** / `responsive.test.js` **17**；`ios/tools/api_contract_check.js` **44/44**（PR #38 修复客户端 RFC6455 掩码后全过）；`ios/tools/check_swift.js` **30 个 Swift 文件 / 132 个类型 / 0 错误 0 警告**。
-- 已合并：PR #1–#16、#18–#25、#27–#30、#33、#35–#47；#17 已 revert，#26 / #32 已关闭未合并，PR #34 为文档同步待合并。协作方式为分支 + PR 复核合并。待办/待确认：Git 历史处理决策、iOS 真机与云构建首跑、真实模型 Key 验证。
+- 测试基线（2026-12-28 实测）：单元 **22 套 944 项**（含单实例锁、Gemini 配置、供应商面板、分档路由与 agy 直派）；CDP `regression.test.js` **128** / `responsive.test.js` **17**（34 图 0 破图）；`ios/tools/api_contract_check.js` **44/44**（PR #38 修复客户端 RFC6455 掩码后全过）；`ios/tools/check_swift.js` **30 个 Swift 文件 / 132 个类型 / 0 错误 0 警告**；`ai-bootstrap.js check` 通过。
+- 已合并：PR #1–#16、#18–#25、#27–#30、#33–#47；#17 已 revert，#26 / #32 已关闭未合并。协作方式为分支 + PR 复核合并。待办/待确认：Git 历史处理决策、iOS 真机与云构建首跑、真实模型 Key 验证。
 - 部分实现 / 受外部条件阻塞：模型真实调用（仅 Gemini 加密配置与 1-token 最小测试路径，其余无真实 Key）、执行器 GUI 通道默认 `observe`、iOS 真机编译签名。
 - 未实现：WorkBuddy 桌面窗口/截图/脚本执行、APNs 推送；不要伪造这些状态。
 
@@ -62,11 +62,11 @@
 
 ```powershell
 cd ai_dispatch
-npm test                                      # 21 套单元测试共 933 项（2026-12-28 基线）
+npm test                                      # 22 套单元测试共 944 项（2026-12-28 实测）
 $env:OPENSSL_BIN="<PortableGit>\usr\bin\openssl.exe"; node tests/monitor.test.js   # 152 项
 npm start -- --remote-debugging-port=19230    # 启动开发实例（另开终端；需先 npm install）
-node tests/regression.test.js                 # 128 项（2026-12-28 基线），CDP 19230
-node tests/responsive.test.js                 # 17 项（2026-12-28 基线），CDP 19230
+node tests/regression.test.js                 # 128 项（2026-12-28 实测），CDP 19230
+node tests/responsive.test.js                 # 17 项（2026-12-28 实测），CDP 19230
 cd ..; node ios/tools/check_swift.js          # Swift 静态自检（30 文件 / 132 类型 / 0 错误 0 警告）
 cd ..; node ios/tools/api_contract_check.js   # iOS 数据契约校验（44/44，需监控服务运行）
 node ios/tools/gen-xcodeproj.js               # 增删 Swift 文件后必须重跑
@@ -80,7 +80,7 @@ node ai_dispatch/scripts/ai-bootstrap.js check
 ## 6. 历史决策、已知问题与未完成项
 
 - 重要决策见 `docs/handover/DECISIONS.md`（Windows 执行中心、iOS 只读、Tailscale、统一 Adapter、Provider 解耦、数据在仓库外、手动交接优先、不伪造能力、多项目隔离与归档只读、双模型赛马仅人工选定、iOS 默认强制 HTTPS）。
-- 已知问题见 `docs/handover/KNOWN_ISSUES.md`；未完成项包括：iOS 云构建首跑与真机验证（含 PR #12 改动）、真实模型 API 调用验证、Native Bridge 高危能力、APNs、Git 历史脱敏/重写决定、LICENSE 与素材授权、`v1.13.0` 版本发布与打包安装验证。`api_contract_check.js` 已在 PR #38 修复客户端掩码后达到 44/44 全过，不再列为未完成。
+- 已知问题见 `docs/handover/KNOWN_ISSUES.md`；未完成项包括：iOS 云构建首跑与真机验证（含 PR #12 改动）、真实模型 API 调用验证、Native Bridge 高危能力、APNs、Git 历史脱敏/重写决定、LICENSE 与素材授权。`v1.13.0` 已完成版本号切换、打包与静默覆盖安装验证（数据 `6/1/9`、核心面板、奶蛙独立悬浮窗）；`api_contract_check.js` 44/44 全过。
 - 历史敏感项：早期 Git 提交含真实内网 IP/路径（当前工作树已脱敏），是否重写历史待所有者拍板；仓库已公开，安全审计报告与漏洞细节不入仓，修复提交只写泛称。
 
 ## 7. 每次开发结束后的必做动作
