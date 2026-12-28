@@ -62,16 +62,33 @@ function main() {
     const bottomRet = nf.computeDockBounds('bottom', { x: 400, y: 880, width: 180, height: 160 }, wa, false);
     ok('上下贴边缩回均保留可见露头', topRet.y < 0 && topRet.y + 160 > 0 && bottomRet.y < wa.height && bottomRet.y + 160 > wa.height, { topRet, bottomRet });
 
-    console.log('\n--- 3. 四边贴边视觉呈现（镜像/旋转/忧郁坐姿）---');
+    console.log('\n--- 3. 四边贴边视觉呈现（专用透明抠图，无 CSS 镜像/旋转）---');
     const pLeft = nf.edgePresentation('left', false, false);
     const pRight = nf.edgePresentation('right', false, false);
+    const pBottom = nf.edgePresentation('bottom', false, false);
     const pBottomNap = nf.edgePresentation('bottom', false, true);
     const pTop = nf.edgePresentation('top', false, false);
-    ok('左侧探头 / 右侧镜像探头 / 下边忧郁云端 / 上边吊挂映射正确',
-      pLeft.className === 'edge-left-peek' && !pLeft.mirrorX &&
-      pRight.className === 'edge-right-peek' && pRight.mirrorX &&
+    ok('四边均使用专用图且 mirrorX=false / rotateDeg=0（久闲下边切忧郁云端）',
+      pLeft.className === 'edge-left-peek' && pLeft.overrideSrc === nf.NAIWA_ASSETS.peekLeft && !pLeft.mirrorX && pLeft.rotateDeg === 0 &&
+      pRight.className === 'edge-right-peek' && pRight.overrideSrc === nf.NAIWA_ASSETS.peekRight && !pRight.mirrorX && pRight.rotateDeg === 0 &&
+      pBottom.className === 'edge-bottom-peek' && pBottom.overrideSrc === nf.NAIWA_ASSETS.sitEdge && !pBottom.mirrorX && pBottom.rotateDeg === 0 &&
       pBottomNap.className === 'edge-bottom-peek' && pBottomNap.overrideSrc === nf.NAIWA_ASSETS.melancholic &&
-      pTop.className === 'edge-top-hang' && pTop.rotateDeg === 180);
+      pTop.className === 'edge-top-hang' && pTop.overrideSrc === nf.NAIWA_ASSETS.hang && !pTop.mirrorX && pTop.rotateDeg === 0,
+      { pLeft, pRight, pBottom, pBottomNap, pTop });
+
+    const assetRoot = path.join(__dirname, '..');
+    const webpOk = [
+      nf.NAIWA_ASSETS.peekLeft,
+      nf.NAIWA_ASSETS.peekRight,
+      nf.NAIWA_ASSETS.hang,
+      nf.NAIWA_ASSETS.sitEdge
+    ].every(rel => {
+      const full = path.join(assetRoot, rel);
+      if (!fs.existsSync(full)) return false;
+      const buf = fs.readFileSync(full);
+      return buf.length > 1000 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP';
+    });
+    ok('四张专用 WebP 文件存在且为有效 RIFF/WEBP', webpOk);
 
     console.log('\n--- 4. 多显示器 DPI 钳制与状态持久化 ---');
     const displays = [

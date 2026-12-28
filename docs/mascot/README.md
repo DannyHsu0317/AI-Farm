@@ -7,5 +7,6 @@
 服装: outfits.webp 7套敞口露肚
 场景: melancholic-cloud.webp 忧郁云端戴耳机
 动画参考: idle.mp4 6秒循环
+贴边四姿势: peek-hang-sheet.webp（2×2：peek_left / peek_right / hang / sit_edge）
 骨骼: Root/Pelvis/Belly/Spine/Head/Arm.LR/Hand.LR/Leg.LR/Foot.LR
 第一阶段只交基础模型正侧预览确认, 确认后再做服装动画
