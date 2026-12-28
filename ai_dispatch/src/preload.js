@@ -154,6 +154,9 @@ contextBridge.exposeInMainWorld('api', {
   providerPanelRefresh: opts => ipcRenderer.invoke('providerPanel:refresh', opts),
   providerPanelPing: opts => ipcRenderer.invoke('providerPanel:ping', opts),
 
+  // Antigravity（agy CLI）直派通道
+  agyDirectRun: payload => ipcRenderer.invoke('agyDirect:run', payload),
+
   // 系统
   systemInfo: () => ipcRenderer.invoke('system:info'),
 

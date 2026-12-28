@@ -39,6 +39,7 @@ const readonlyMonitor = new ReadonlyLanMonitor();
 const tierRoutingMod = require('./core/task-tier-routing');
 const executorGeminiMod = require('./core/executor-gemini');
 const providerPanelMod = require('./core/provider-panel');
+const agyDirectMod = require('./core/agy-direct');
 let providerRefreshHandle = null;
 const { ExecutorManager } = require('./core/executor-manager');
 const ai = require('./core/ai');
@@ -2997,6 +2998,29 @@ ipc.handle('providerPanel:ping', async (e, payload) => {
     modelOverride: p.model
   });
   logger.record('模型供应商 Ping 测试', `id=${p.id || ''} · ok=${r.ok} · status=${r.status}`, { level: logger.LEVEL.ACTION });
+  return r;
+});
+
+// ============ Antigravity（agy CLI）直派通道 ============
+
+ipc.handle('agyDirect:run', async (e, payload) => {
+  const p = payload || {};
+  const readonly = p.readonly !== false;
+  if (!readonly && p.confirm !== true) {
+    return fail('非只读直派需要显式 confirm:true 人工确认');
+  }
+  const r = await agyDirectMod.runAgyDirectTask({
+    prompt: p.prompt,
+    model: p.model,
+    effort: p.effort,
+    readonly,
+    timeoutSec: p.timeoutSec,
+    measureUsage: p.measureUsage !== false
+  });
+  const totalTok = (r.usage && r.usage.totalTokens) || 0;
+  logger.record('agy 直派任务',
+    `ok=${r.ok} · readonly=${readonly} · latency=${r.latencyMs}ms · tokens=${totalTok}`,
+    { level: logger.LEVEL.ACTION });
   return r;
 });
 
