@@ -632,3 +632,61 @@ html[data-force="dark"] .sidebar{background:#201F1B}
 @media (prefers-reduced-motion:reduce){
   *{transition:none !important;animation:none !important}
 }
+
+/* 模型供应商实时管理面板 */
+.provider-panel-grid{
+  display:grid;
+  grid-template-columns:repeat(auto-fill,minmax(340px,1fr));
+  gap:12px;
+}
+.provider-card{
+  container-type:inline-size;
+  display:flex;
+  flex-direction:column;
+  gap:10px;
+  margin-bottom:0;
+  border-left:3px solid var(--line);
+}
+.provider-card[data-gate="UNMEASURED"]{border-left-color:#d99b00}
+.provider-card[data-gate="FAIL"]{border-left-color:var(--red)}
+.provider-card[data-gate="PASS"]{border-left-color:var(--green)}
+.pp-head{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+}
+.pp-head h3{font-size:var(--fs-name);font-weight:600;color:var(--title);display:inline;margin-right:6px}
+.pp-fields{
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:8px 10px;
+  font-size:var(--fs-xs);
+}
+.pp-field{display:flex;flex-direction:column;gap:3px;min-width:0}
+.pp-field.pp-full{grid-column:1 / -1}
+.pp-field label,.pp-lbl{font-size:var(--fs-xs);color:var(--sub);font-weight:500}
+.pp-field input,.pp-field select{width:100%;min-width:0}
+.pp-inline-chk{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;color:var(--sub)}
+.pp-inline-chk input{width:auto}
+.pp-deprecated{color:var(--sub);opacity:.65}
+.pp-quota-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pp-quota-list{display:flex;flex-direction:column;gap:6px}
+.pp-quota-item{background:var(--content-bg);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
+.pp-quota-meta{display:flex;justify-content:space-between;gap:8px;font-size:var(--fs-xs);color:var(--text)}
+.pp-quota-bar{height:5px;border-radius:999px;background:var(--hover);overflow:hidden;margin:4px 0}
+.pp-quota-fill{display:block;height:100%;border-radius:999px;background:var(--green)}
+.pp-quota-fill.mid{background:#d99b00}
+.pp-quota-fill.low{background:var(--red)}
+.pp-status{word-break:break-word;line-height:1.4}
+.pp-footer{
+  display:flex;
+  align-items:center;
+  gap:8px;
+  margin-top:auto;
+  padding-top:6px;
+  border-top:1px solid var(--line);
+}
+@container (max-width:300px){
+  .pp-fields{grid-template-columns:1fr}
+}

@@ -786,6 +786,51 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
     hgUi.gsUnmeasured && hgUi.tagUnm && hgUi.tagDu && hgUi.tagVer &&
     hgUi.hasWdBtn && hgUi.hasVerifyCard && hgUi.dryModalOk && hgUi.statusUnchanged, hgUi);
 
+  console.log('--- 34. 模型供应商实时管理面板与分档联动 ---');
+  const ppUi = JSON.parse(await evalJS(`(async()=>{
+    document.querySelector('.nav-item[data-page="models"]').click();
+    await new Promise(function(r){ setTimeout(r, 350); });
+    var section = document.getElementById('providerPanelSection');
+    var cards = Array.from(document.querySelectorAll('[data-provider-card]'));
+    var ids = cards.map(function(el){ return el.getAttribute('data-provider-card'); });
+    var manualUnm = ['doubao','workbuddy','gpt','metamuse'].every(function(id){
+      var el = document.querySelector('[data-provider-card="'+id+'"]');
+      return !!(el && el.getAttribute('data-gate') === 'UNMEASURED' && el.innerHTML.indexOf('tag yellow') >= 0 && el.innerHTML.indexOf('UNMEASURED') >= 0);
+    });
+    var c1 = await window.api.createTask({ title: '文档翻译摘要', owner: 'Gemini', workspace: 'engineering', expect: '交付', basis: '依据' });
+    var dryEffortOk = false;
+    var overrideUpdated = false;
+    if (c1 && c1.ok && c1.task) {
+      await reload();
+      await doHandoff(c1.task.id);
+      var me = document.getElementById('dryTierModelEffort');
+      dryEffortOk = !!(me && me.textContent.indexOf('思考强度') >= 0);
+      var sel = document.getElementById('dryTierOverride');
+      if (sel) {
+        var beforeTxt = me ? me.textContent : '';
+        sel.value = 'heavy';
+        sel.dispatchEvent(new Event('change'));
+        await new Promise(function(r){ setTimeout(r, 200); });
+        var afterTxt = (document.getElementById('dryTierModelEffort') || {}).textContent || '';
+        overrideUpdated = afterTxt.indexOf('high') >= 0 && afterTxt !== beforeTxt;
+      }
+      closeModal();
+      await window.api.deleteTask(c1.task.id);
+      await reload();
+    }
+    document.querySelector('.nav-item[data-page="home"]').click();
+    return JSON.stringify({
+      hasSection: !!section,
+      cardCount: cards.length,
+      ids: ids,
+      manualUnm: manualUnm,
+      dryEffortOk: dryEffortOk,
+      overrideUpdated: overrideUpdated
+    });
+  })()`));
+  ok('模型供应商实时管理面板：6 张卡片/手动卡 UNMEASURED 黄标/dry-run 联动模型与思考强度',
+    ppUi.hasSection && ppUi.cardCount === 6 && ppUi.manualUnm && ppUi.dryEffortOk && ppUi.overrideUpdated, ppUi);
+
   console.log('');
   console.log('回归结果: '+pass+' 通过, '+fail+' 失败');
   process.exit(fail?1:0);

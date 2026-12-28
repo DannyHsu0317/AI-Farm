@@ -88,7 +88,8 @@ function buildDispatchPreview(input) {
       role: member.role || '',
       enabled: member.enabled !== false,
       channel,
-      model: (provider && provider.defaultModel) || member.apiModel || ''
+      model: (provider && provider.defaultModel) || (d.tierRouting && d.tierRouting.model) || member.apiModel || '',
+      thinkingEffort: (d.tierRouting && d.tierRouting.thinkingEffort) || ''
     },
     quota: Object.assign({}, quotaObj, { gateStatus: quotaGate.status }),
     tierRouting: d.tierRouting || null,

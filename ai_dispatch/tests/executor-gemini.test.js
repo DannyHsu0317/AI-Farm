@@ -56,7 +56,7 @@ async function main() {
 
     const saved = gem.saveConfig(tmpDir, {
       enabled: true,
-      model: 'gemini-2.0-flash',
+      model: 'gemini-3.0-flash',
       monthlyCapHkd: 78,
       apiKey: fakeKey
     }, ssOk, appDir);
@@ -97,7 +97,7 @@ async function main() {
     modelsMod.appendUsage(tmpDir, {
       ts: Date.now(),
       providerId: 'gemini',
-      model: 'gemini-2.0-flash',
+      model: 'gemini-3.0-flash',
       tier: 'cheap',
       ok: true,
       promptTokens: 1000,
