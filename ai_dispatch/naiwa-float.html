@@ -14,11 +14,13 @@
     user-select:none;
   }
   .float-root{
+    --fig:116px;
     width:100%;height:100%;
     display:flex;flex-direction:column;
     align-items:center;justify-content:flex-end;
     padding:4px 8px 6px;
     position:relative;
+    overflow:hidden;
     background:transparent;
   }
   .bubble{
@@ -58,33 +60,86 @@
     display:flex;align-items:center;justify-content:center;
     cursor:grab;
     outline:none;
+    flex-shrink:0;
   }
   .stage:active{cursor:grabbing}
+  .stage:focus-visible{
+    outline:2px solid #F4C84A;
+    outline-offset:2px;
+    border-radius:12px;
+  }
   .naiwa-img{
     display:block;
-    width:116px;
-    height:116px;
+    width:var(--fig);
+    height:var(--fig);
+    flex-shrink:0;
     object-fit:contain;
     background:transparent;
     pointer-events:none;
     filter:drop-shadow(0 4px 10px rgba(45,38,24,.24));
+    transform:none;
     transform-origin:50% 60%;
+    transition:filter 160ms ease-out;
   }
   body.dark .naiwa-img{
     filter:drop-shadow(0 0 2px rgba(255,244,210,.55)) drop-shadow(0 0 8px rgba(244,200,74,.24)) drop-shadow(0 6px 14px rgba(0,0,0,.55));
   }
-  /* 贴边形态：使用专用透明抠图（peek_left / peek_right / hang / sit_edge），无需旋转或镜像 */
-  .float-root.edge-left-peek{align-items:flex-end;justify-content:center;padding:0}
-  .float-root.edge-left-peek .naiwa-img{transform:none}
-  .float-root.edge-right-peek{align-items:flex-start;justify-content:center;padding:0}
-  .float-root.edge-right-peek .naiwa-img{transform:none}
-  .float-root.edge-bottom-peek{align-items:center;justify-content:flex-start;padding:0}
-  .float-root.edge-bottom-peek .naiwa-img{transform:none}
-  .float-root.edge-top-hang{align-items:center;justify-content:flex-end;padding:0}
-  .float-root.edge-top-hang .naiwa-img{transform:none}
+  /* 悬停只高亮：不缩小、不位移、不换装；贴边窗口紧凑，使用零裁切边缘高亮避免透明窗矩形光晕边 */
+  .float-root.is-hovered .naiwa-img,
+  .stage:hover .naiwa-img{
+    filter:brightness(1.10) drop-shadow(0 0 7px rgba(244,200,74,.75)) drop-shadow(0 4px 12px rgba(45,38,24,.28));
+    transform:none;
+  }
+  body.dark .float-root.is-hovered .naiwa-img,
+  body.dark .stage:hover .naiwa-img{
+    filter:brightness(1.12) drop-shadow(0 0 4px rgba(255,244,210,.90)) drop-shadow(0 0 12px rgba(244,200,74,.58)) drop-shadow(0 6px 14px rgba(0,0,0,.62));
+    transform:none;
+  }
+  .float-root:not(.edge-open).is-hovered .naiwa-img,
+  .float-root:not(.edge-open) .stage:hover .naiwa-img{
+    filter:brightness(1.14) contrast(1.04) saturate(1.08) drop-shadow(0 0 1.5px rgba(244,200,74,.92));
+    transform:none;
+  }
+  body.dark .float-root:not(.edge-open).is-hovered .naiwa-img,
+  body.dark .float-root:not(.edge-open) .stage:hover .naiwa-img{
+    filter:brightness(1.15) contrast(1.04) saturate(1.08) drop-shadow(0 0 1.5px rgba(255,244,210,.95));
+    transform:none;
+  }
+  /* 四边贴边形态：专用透明抠图无缝贴齐边缘，img 维持 full var(--fig) 尺寸绝不缩小 */
+  .float-root.edge-left-peek{
+    align-items:flex-start;justify-content:center;padding:0;
+  }
+  .float-root.edge-left-peek .stage{align-items:center;justify-content:flex-start}
+  .float-root.edge-left-peek .naiwa-img{
+    object-position:left center;
+    margin-left:calc(var(--fig) * -0.0723);
+  }
+  .float-root.edge-right-peek{
+    align-items:flex-end;justify-content:center;padding:0;
+  }
+  .float-root.edge-right-peek .stage{align-items:center;justify-content:flex-end}
+  .float-root.edge-right-peek .naiwa-img{
+    object-position:right center;
+    margin-right:calc(var(--fig) * -0.0723);
+  }
+  .float-root.edge-top-hang{
+    align-items:center;justify-content:flex-start;padding:0;
+  }
+  .float-root.edge-top-hang .stage{align-items:flex-start;justify-content:center}
+  .float-root.edge-top-hang .naiwa-img{
+    object-position:center top;
+  }
+  .float-root.edge-bottom-peek{
+    align-items:center;justify-content:flex-end;padding:0;
+  }
+  .float-root.edge-bottom-peek .stage{align-items:flex-end;justify-content:center}
+  .float-root.edge-bottom-peek .naiwa-img{
+    object-position:center bottom;
+  }
   .float-root.edge-left-peek .bubble,
   .float-root.edge-right-peek .bubble,
-  .float-root.edge-top-hang .bubble{display:none}
+  .float-root.edge-top-hang .bubble,
+  .float-root.edge-bottom-peek .bubble{display:none}
   @media (prefers-reduced-motion: no-preference){
     .float-root.act-alert .naiwa-img{animation:naiwaAlert 650ms cubic-bezier(.22,1,.36,1) 1}
     .float-root.act-celebrate .naiwa-img{animation:naiwaCelebrate 800ms cubic-bezier(.22,1,.36,1) 1}

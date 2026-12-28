@@ -10,9 +10,11 @@
   let curSrc = '';
   let bubbleTimer = null;
   let actTimer = null;
+  let turnSwapTimer = null;
   let dragging = false;
 
   const SIZE_FIG = { sm: 92, md: 116, lg: 140 };
+  const SIDE_ASSET = 'assets/naiwa/mascot/base_side.webp';
 
   function showBubble(text, tone, holdMs) {
     if (bubbleTimer) { clearTimeout(bubbleTimer); bubbleTimer = null; }
@@ -46,8 +48,10 @@
   function applyState(st) {
     if (!st || typeof st !== 'object') return;
     document.body.classList.toggle('dark', st.dark === true);
+    root.classList.toggle('is-hovered', st.hovered === true);
 
     const fig = SIZE_FIG[st.size] || SIZE_FIG.md;
+    root.style.setProperty('--fig', fig + 'px');
     img.style.width = fig + 'px';
     img.style.height = fig + 'px';
 
@@ -57,10 +61,18 @@
 
     const desiredSrc = pres.overrideSrc || st.src || 'assets/naiwa/mascot/base.webp';
     if (desiredSrc && desiredSrc !== curSrc) {
+      if (turnSwapTimer) { clearTimeout(turnSwapTimer); turnSwapTimer = null; }
+      const shouldTurnFlash = st.animateTurn === true && !pres.retracted && curSrc !== '';
       curSrc = desiredSrc;
-      img.setAttribute('src', desiredSrc);
-      if (st.animateTurn === true && !pres.retracted) {
+      if (shouldTurnFlash) {
+        img.setAttribute('src', SIDE_ASSET);
         playAction('act-turn', 380);
+        turnSwapTimer = setTimeout(() => {
+          turnSwapTimer = null;
+          if (curSrc === desiredSrc) img.setAttribute('src', desiredSrc);
+        }, 180);
+      } else {
+        img.setAttribute('src', desiredSrc);
       }
     }
 
@@ -70,7 +82,9 @@
       playAction('act-celebrate', 840);
     }
 
-    if (st.bubbleText) {
+    if (pres.retracted) {
+      showBubble('', 'idle', 0);
+    } else if (st.bubbleText) {
       showBubble(st.bubbleText, st.bubbleTone || st.tone || 'idle', st.bubbleHoldMs || 0);
     } else if (st.tone && st.tone !== 'idle') {
       showBubble(st.statusLabel || st.poseLabel || '', st.tone, 0);
