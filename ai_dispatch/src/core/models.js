@@ -460,16 +460,24 @@ async function callModel(registry, userDataDir, params) {
       if (r.status >= 200 && r.status < 300) {
         const ext = extractCompletion(r.json);
         const usage = extractUsage(r.json);
+        const pr = p.pricing || {};
+        const inRate = Number(pr.inputPer1M) || 0;
+        const outRate = Number(pr.outputPer1M) || 0;
+        const estimatedCostUsd = (inRate > 0 || outRate > 0)
+          ? Math.round(((usage.promptTokens / 1e6) * inRate + (usage.completionTokens / 1e6) * outRate) * 1e6) / 1e6
+          : 0;
         appendUsage(userDataDir, { ts: Date.now(), providerId: p.id, model: model, ok: true, latencyMs: latencyMs,
           member: params.member || '',
           taskId: params.taskId || '',
           tier: params.tier || p.tier || '',
           promptTokens: usage.promptTokens, completionTokens: usage.completionTokens, totalTokens: usage.totalTokens,
+          estimatedCostUsd: estimatedCostUsd,
           toolCalls: ext.toolCalls.length, error: ''
         });
         return Object.assign({
           ok: true, providerId: p.id, providerName: p.name, model: model, latencyMs: latencyMs, status: '可用',
-          content: ext.content, toolCalls: ext.toolCalls, finishReason: ext.finishReason, usage: usage
+          content: ext.content, toolCalls: ext.toolCalls, finishReason: ext.finishReason, usage: usage,
+          estimatedCostUsd: estimatedCostUsd
         });
       }
       lastStatus = statusFromHttp(r.status);

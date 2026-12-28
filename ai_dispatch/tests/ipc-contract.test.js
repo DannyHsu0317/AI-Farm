@@ -876,6 +876,17 @@ async function main() {
     const trCls = await handlers.get('tierRouting:classify')(trustedEvent, { task: { title: '文档翻译' } });
     ok('tierRouting:get/classify 默认轻活→Gemini桌面额度',
       trGet.ok && trGet.rules.enabled === true && trCls.ok && trCls.result.recommendedMember === 'Gemini');
+
+    console.log('\n--- 13. 执行器 Gemini API 配置与月上限 IPC ---');
+    ok('preload 暴露 executorGeminiGet / Save / Test',
+      typeof exposedApi.executorGeminiGet === 'function' &&
+      typeof exposedApi.executorGeminiSave === 'function' &&
+      typeof exposedApi.executorGeminiTest === 'function');
+    const gemDeny = await handlers.get('executorGemini:get')({ senderFrame: { url: 'https://evil.example/' } });
+    const gemGet = await handlers.get('executorGemini:get')(trustedEvent);
+    ok('executorGemini:get 拒绝未授权来源且默认月上限 HK$78 不泄漏密钥',
+      !gemDeny.ok && gemGet.ok && gemGet.config.monthlyCapHkd === 78 &&
+      !('apiKey' in gemGet.config) && !('apiKeyEnc' in gemGet.config));
   } finally {
     Module._load = origLoad;
     void mainStubPath;

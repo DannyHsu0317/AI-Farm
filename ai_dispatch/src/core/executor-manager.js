@@ -152,7 +152,7 @@ class ExecutorManager {
 
     this._stopRequested = false;
     this._onStatus = typeof o.onStatus === 'function' ? o.onStatus : null;
-    this._secrets = [executorToken, o.adminToken].filter(Boolean);
+    this._secrets = [executorToken, o.adminToken, o.geminiApiKey].filter(Boolean);
     this._stdoutBuf = '';
     this._stderrBuf = '';
     this.logs = [];
@@ -181,6 +181,12 @@ class ExecutorManager {
       AI_FARM_HANDLER: handlerMode
     });
     if (o.userDataDir) childEnv.AI_FARM_DATA_DIR = String(o.userDataDir);
+    if (o.geminiApiKey && String(o.geminiApiKey).trim()) {
+      childEnv.GEMINI_API_KEY = String(o.geminiApiKey).trim();
+    }
+    if (Number.isFinite(Number(o.geminiMonthlyCapHkd)) && Number(o.geminiMonthlyCapHkd) > 0) {
+      childEnv.AI_FARM_GEMINI_MONTHLY_CAP_HKD = String(Number(o.geminiMonthlyCapHkd));
+    }
     delete childEnv.AI_FARM_TOKEN;
     delete childEnv.AI_FARM_MEMBER_TOKENS;
 

@@ -481,6 +481,37 @@ function renderSettings() {
     </div>
   </div>
 
+  <div class="card" id="executorGeminiCard"><div class="sec-title"><img src="${A}mcp.png" alt=""><h2>执行器 Gemini API 配置</h2>
+      <span class="tag gray" id="geminiKeyStatusTag" style="margin-left:6px">未配置</span>
+      <span class="tag yellow" id="geminiBudgetTag" style="margin-left:6px">本月 HK$0.00 / HK$78.00</span>
+    </div>
+    <div class="hint" style="margin-bottom:8px">API Key 仅经系统 <code>safeStorage</code> 加密落盘（<code>executor-gemini.json</code>，mode 0600），绝不写入 <code>models.json</code>、日志或回传渲染层；留空表示保持原有已保存 Key。月上限默认 <b>HK$78</b>（≈ US$10.00），超额自动阻止调用。</div>
+    <div class="row wrap" style="align-items:flex-end;gap:12px">
+      <div style="min-width:280px;flex:1">
+        <label class="field" for="geminiApiKeyInput">Gemini API Key（OpenAI 兼容端点）</label>
+        <input type="password" id="geminiApiKeyInput" class="mono" style="width:100%" placeholder="粘贴 Gemini API Key（AIza...），留空不修改" autocomplete="off">
+      </div>
+      <label class="field" style="margin-bottom:6px"><input type="checkbox" id="geminiClearKey"> 清除已存 Key</label>
+    </div>
+    <div class="row wrap" style="align-items:flex-end;gap:12px;margin-top:8px">
+      <div>
+        <label class="field" for="geminiModelSel">模型</label>
+        <select id="geminiModelSel" style="min-width:170px">
+          <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+          <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+        </select>
+      </div>
+      <div>
+        <label class="field" for="geminiMonthlyCapHkd">月上限（HK$）</label>
+        <input type="number" id="geminiMonthlyCapHkd" min="1" max="5000" step="1" value="78" style="width:110px">
+      </div>
+      <label class="field" style="margin-bottom:6px"><input type="checkbox" id="geminiExecEnabled" checked> 启用执行器 Gemini 通道</label>
+      <button type="button" class="btn sm primary" id="btnSaveGeminiConfig">保存 Gemini 配置</button>
+      <button type="button" class="btn sm" id="btnTestGeminiMinimal">最小连通测试（1 token）</button>
+    </div>
+    <div class="hint" id="geminiTestResult" style="margin-top:8px">尚未运行连通测试。填入 Key 并保存后可点击「最小连通测试（1 token）」。</div>
+  </div>
+
   <div class="card"><div class="sec-title"><img src="${A}dispatch.png" alt=""><h2>云端队列与执行器配置</h2></div>
     <div class="hint" style="margin-bottom:8px">管理员令牌（只读查询云端状态）与执行器令牌（轮询领取任务）分开加密保存，经系统 safeStorage 加密落盘，绝不回传渲染层或写入日志。留空表示保持原有已保存令牌。</div>
     ${cc.encryptionAvailable === false ? '<div class="note" style="margin-bottom:8px">当前环境 safeStorage 不可用，无法保存新令牌（禁止明文落盘）。</div>' : ''}

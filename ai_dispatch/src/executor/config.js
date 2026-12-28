@@ -130,6 +130,8 @@ function loadExecutorConfig(envOrOpts) {
   const screenStateFile = String(
     src.screenStateFile !== undefined ? src.screenStateFile : (src.AI_FARM_SCREEN_STATE_FILE || '')
   ).trim();
+  const rawGemCap = Number(src.geminiMonthlyCapHkd !== undefined ? src.geminiMonthlyCapHkd : src.AI_FARM_GEMINI_MONTHLY_CAP_HKD);
+  const geminiMonthlyCapHkd = Number.isFinite(rawGemCap) && rawGemCap >= 1 ? Math.min(5000, Math.round(rawGemCap * 100) / 100) : 78;
 
   return Object.freeze({
     serverUrl,
@@ -152,7 +154,8 @@ function loadExecutorConfig(envOrOpts) {
     screenMode,
     screenFallbackFullscreen,
     screenJpegQuality,
-    screenStateFile
+    screenStateFile,
+    geminiMonthlyCapHkd
   });
 }
 

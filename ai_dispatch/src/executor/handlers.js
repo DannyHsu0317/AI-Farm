@@ -14,6 +14,7 @@
 const modelsMod = require('../core/models');
 const routerMod = require('../core/router');
 const templatesMod = require('../core/templates');
+const executorGeminiMod = require('../core/executor-gemini');
 
 function createEchoHandler() {
   return async function echoHandler(task, ctx) {
@@ -82,14 +83,24 @@ function createDefaultHandler(options) {
       }
       const messages = enforceGuardrailMessages(task, payload.messages);
       const loaded = modelsMod.loadModels(dataDir, appDir);
-      const hasReadyProvider = callFn || loaded.registry.providers.some(
+      const gemCap = o.geminiMonthlyCapHkd !== undefined ? o.geminiMonthlyCapHkd : process.env.AI_FARM_GEMINI_MONTHLY_CAP_HKD;
+      const gemBudget = executorGeminiMod.checkMonthlyBudget(dataDir, gemCap);
+      const registry = loaded.registry;
+      if (gemBudget.capReached) {
+        const hadGemini = registry.providers.some(p => p.id === 'gemini' && p.enabled);
+        registry.providers = registry.providers.filter(p => p.id !== 'gemini');
+        if (hadGemini && !callFn && !registry.providers.some(p => p.enabled && modelsMod.apiKeyOf(p).present)) {
+          throw new Error(`已达到本月 Gemini 费用上限（HK$${gemBudget.monthlyCapHkd}），拒绝执行 Gemini API 调用`);
+        }
+      }
+      const hasReadyProvider = callFn || registry.providers.some(
         p => p.enabled && modelsMod.apiKeyOf(p).present
       );
       if (!hasReadyProvider) {
         throw new Error('未配置已启用且含有效环境变量密钥的模型服务商，无法自动执行 API 任务');
       }
       const res = await routerMod.routeAndCall({
-        registry: loaded.registry,
+        registry,
         userDataDir: dataDir,
         task,
         messages,
