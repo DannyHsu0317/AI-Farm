@@ -30,13 +30,21 @@
                                                      └─ 用户数据：%APPDATA%\AI 调度台(-开发)\
 ```
 
-## 3. 当前进度（v1.10.0，2026-12-25，main @ ae7b9a5）
+## 3. 当前进度（v1.12.0 已发布，v1.13.0 准备中，2026-12-28，main @ `21d2ff8`）
 
-- 已实现并合并：动态 Agent 与自定义模型服务商；规则化智能调度中心；平台适配器目录；`ai-bootstrap.js`；云端任务队列（按成员令牌、多工作区、租约/释放、用量聚合）；Windows 轮询执行器（API 通道，含 PR #7 空闲存活修复；打包版运行时解压到 `resources/executor-runtime`、等待 `spawn` 事件后才报运行中，PR #16）；三档模型路由；多成员隔离与通用任务模板；任务独立工作目录、双模型赛马与逐段批注的桌面 UI 及人工选定/审回流（PR #11）；协作闭环 workflow-loop（PR #6）；桌面端 1.10.0 已重新打包、覆盖安装并启动验证，含云端队列面板与执行器启停管理（PR #9）；多项目文件夹切换器、项目级数据隔离、项目级成员停用与归档只读（PR #10）；iOS 安全加固（移除任意加载、仅保留本地网络例外，旧明文令牌迁移 Keychain，后台隐私遮罩，外部链接校验，PR #12）；依赖升级 Electron 44.13.3 / electron-builder ^26.18.0（PR #14，已重新打包、覆盖安装并启动验证）。
+- 已实现并合并：动态 Agent 与自定义模型服务商；规则化智能调度中心；平台适配器目录；`ai-bootstrap.js`；云端任务队列（按成员令牌、多工作区、租约/释放、用量聚合）；Windows 轮询执行器（API 通道，含 PR #7 空闲存活修复；打包版运行时解压到 `resources/executor-runtime`、等待 `spawn` 事件后才报运行中，PR #16）；三档模型路由；多成员隔离与通用任务模板；任务独立工作目录、双模型赛马与逐段批注的桌面 UI 及人工选定/审回流（PR #11）；协作闭环 workflow-loop（PR #6）；云端队列面板与执行器启停管理（PR #9）；多项目文件夹切换器与归档只读（PR #10）；iOS 安全加固（PR #12）；Electron 44.13.3 / electron-builder ^26.18.0（PR #14）；桌面 UI 改版与奶蛙吉祥物系统（PR #30）；奶蛙抠图版与无表情事件动画（PR #33）；四项诚实门禁（PR #35）；以及 v1.13.0 准备中的六项新能力：
+  - **奶蛙悬浮窗**（PR #36、#41）：独立透明悬浮窗、四边停靠与 4 张边缘探头 WebP 素材；
+  - **高密度 UI**（PR #37）：图标栏、可折叠分组与右侧检查器；
+  - **同 Wi-Fi 只读监看**（PR #39）：iPad 局域网 GET-only 只读监看，默认关闭、需显式确认；
+  - **可配置分档路由**（PR #40）：轻活/重活分档与 dry-run 覆盖，联动模型与思考强度；
+  - **实时模型供应商面板与加密 Gemini 配置**（PR #42）：6 张程序卡片、HK$78 月上限、1-token 最小测试、`agy` 模型/额度同步与档位联动；
+  - **Electron 单实例锁加固**（PR #43）：防止重复主实例与重复奶蛙悬浮窗；
+  - **agy 只读直派**（PR #45）：`agy -p` 只读通道与额度 delta 采样；
+  - **部署与目录整理**（PR #46、#47）：云端升级预检脚本、Caddy MCP 路由与目录统一为 `AI-Farm`。
 - 部署与脚本：云端队列服务已部署（`deploy/deploy.sh`，systemd + Caddy，Bearer 令牌鉴权）；`deploy/proxy.sh` 为可选网络代理安装脚本；具体服务器地址、令牌与凭据不写入文档。
-- 测试基线：单元 11 套 725（2026-12-25 实测，`ipc-contract` 67）；`check_swift.js` 0 错误 0 警告（2026-12-25 实测）；CDP regression 122 / responsive 17（2026-12-25 实测通过）；`api_contract_check.js` 44 项本轮未重跑（待确认）。
-- 已合并：PR #1–#16 全部合并（含 P0+P1 安全加固与模板通用化 PR #4、安装访谈 profile 与本地专属模板 PR #5、协作闭环 workflow-loop PR #6、执行器空闲退出修复 PR #7、backlog 修复 PR #8、桌面端云端队列面板与执行器启停管理 PR #9、项目文件夹切换器 PR #10、双模型赛马与段落批注 UI PR #11、iOS 监控优化 PR #12、Electron 依赖升级 PR #14、文档状态同步 PR #15、打包版执行器运行时解压与 spawn 时机修复 PR #16）；协作方式为分支 + PR 复核合并。待办/待确认：Git 历史处理决策、iOS 真机与云构建首跑、`api_contract_check.js` 重跑、真实模型 Key 验证。
-- 部分实现 / 受外部条件阻塞：模型真实调用（无 API Key）、执行器 GUI 通道未接线、iOS 真机编译签名。
+- 测试基线（2026-12-28）：单元 **21 套 933 项**（含单实例锁、Gemini 配置、供应商面板、分档路由与 agy 直派）；CDP `regression.test.js` **128** / `responsive.test.js` **17**；`ios/tools/api_contract_check.js` **44/44**（PR #38 修复客户端 RFC6455 掩码后全过）；`ios/tools/check_swift.js` **30 个 Swift 文件 / 132 个类型 / 0 错误 0 警告**。
+- 已合并：PR #1–#16、#18–#25、#27–#30、#33、#35–#47；#17 已 revert，#26 / #32 已关闭未合并，PR #34 为文档同步待合并。协作方式为分支 + PR 复核合并。待办/待确认：Git 历史处理决策、iOS 真机与云构建首跑、真实模型 Key 验证。
+- 部分实现 / 受外部条件阻塞：模型真实调用（仅 Gemini 加密配置与 1-token 最小测试路径，其余无真实 Key）、执行器 GUI 通道默认 `observe`、iOS 真机编译签名。
 - 未实现：WorkBuddy 桌面窗口/截图/脚本执行、APNs 推送；不要伪造这些状态。
 
 ## 4. 开发规范
@@ -54,12 +62,13 @@
 
 ```powershell
 cd ai_dispatch
-npm test                                      # 11 套单元测试共 725 项
+npm test                                      # 21 套单元测试共 933 项（2026-12-28 基线）
 $env:OPENSSL_BIN="<PortableGit>\usr\bin\openssl.exe"; node tests/monitor.test.js   # 152 项
 npm start -- --remote-debugging-port=19230    # 启动开发实例（另开终端；需先 npm install）
-node tests/regression.test.js                 # 122 项（2026-12-25 实测），CDP 19230
-node tests/responsive.test.js                 # 17 项（2026-12-25 实测），CDP 19230
-cd ..; node ios/tools/check_swift.js          # Swift 静态自检
+node tests/regression.test.js                 # 128 项（2026-12-28 基线），CDP 19230
+node tests/responsive.test.js                 # 17 项（2026-12-28 基线），CDP 19230
+cd ..; node ios/tools/check_swift.js          # Swift 静态自检（30 文件 / 132 类型 / 0 错误 0 警告）
+cd ..; node ios/tools/api_contract_check.js   # iOS 数据契约校验（44/44，需监控服务运行）
 node ios/tools/gen-xcodeproj.js               # 增删 Swift 文件后必须重跑
 node ai_dispatch/scripts/ai-bootstrap.js check
 ```
@@ -71,7 +80,7 @@ node ai_dispatch/scripts/ai-bootstrap.js check
 ## 6. 历史决策、已知问题与未完成项
 
 - 重要决策见 `docs/handover/DECISIONS.md`（Windows 执行中心、iOS 只读、Tailscale、统一 Adapter、Provider 解耦、数据在仓库外、手动交接优先、不伪造能力、多项目隔离与归档只读、双模型赛马仅人工选定、iOS 默认强制 HTTPS）。
-- 已知问题见 `docs/handover/KNOWN_ISSUES.md`；未完成项包括：iOS 云构建首跑与真机验证（含 PR #12 改动）、`api_contract_check.js` 重跑、真实模型 API 调用验证、Native Bridge 高危能力、APNs、Git 历史脱敏/重写决定、LICENSE 与素材授权、`v1.10.0` 标签确认。
+- 已知问题见 `docs/handover/KNOWN_ISSUES.md`；未完成项包括：iOS 云构建首跑与真机验证（含 PR #12 改动）、真实模型 API 调用验证、Native Bridge 高危能力、APNs、Git 历史脱敏/重写决定、LICENSE 与素材授权、`v1.13.0` 版本发布与打包安装验证。`api_contract_check.js` 已在 PR #38 修复客户端掩码后达到 44/44 全过，不再列为未完成。
 - 历史敏感项：早期 Git 提交含真实内网 IP/路径（当前工作树已脱敏），是否重写历史待所有者拍板；仓库已公开，安全审计报告与漏洞细节不入仓，修复提交只写泛称。
 
 ## 7. 每次开发结束后的必做动作
@@ -90,4 +99,5 @@ node ai_dispatch/scripts/ai-bootstrap.js check
 - `src/monitor/server.js` 只读语义与鉴权、文件预览白名单；
 - `src/preload.js` 白名单；
 - iOS `Models.swift` 旧字段兼容；
+- `src/main.js` 单实例锁与奶蛙悬浮窗单例（PR #43）、`src/core/executor-gemini.js` 加密 Key 与月度预算硬闸门（PR #42）、`src/core/agy-direct.js` 只读直派与额度 delta（PR #45）、`src/core/readonly-monitor.js` 同 Wi-Fi GET-only 默认关闭约束（PR #39）；
 - 用户真实数据目录 `%APPDATA%\AI 调度台`。

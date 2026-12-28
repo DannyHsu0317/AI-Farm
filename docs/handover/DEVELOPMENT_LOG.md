@@ -387,3 +387,22 @@ docs/18 存在一处与实际配置不符的描述）。
   3. **`UNMEASURED` 黄标优先级**：`src/core/honest-status.js` 统一实现 `FAIL > UNMEASURED > PASS`；`models.js` 附加 `gateStatus`；`GET /healthz` 返回 `honestGate`（OCR 未就绪即标 `UNMEASURED`）；桌面端状态栏未查询时显示黄点 `UNMEASURED`。
   4. **Watchdog 故障注入自测**：`src/server/watchdog.js` 默认 `enabled=false`、`status=UNMEASURED`；启动在隔离临时目录验证 `lease_expired`、`heartbeat_timeout`、`worker_abnormal_exit`、`alert_persistence_ack` 四项探针，结果写 `*-selftest.log`（mode `0600`），失败时保持禁用；`POST /api/watchdog/selftest` 默认忽略请求中的 `simulateFault`。
 - **验证基线（2026-12-28 实测）**：15 套单元测试 **839** 通过 / 0 失败（core 231 / monitor 152 / server 110 / routing 20 / workspaces 40 / advanced 10 / executor 21 / ipc-contract 76 / e2e 8 / onboarding 27 / workflow 40 / superagent-gui 39 / mcp 17 / screen-monitor 16 / honest-gates 32）；CDP `regression.test.js` **126** 通过 / 0 失败、`responsive.test.js` **17** 通过 / 0 失败（40 张图 0 破图）；`check_swift.js` **30 个 Swift 文件 / 132 个类型 / 0 错误 / 0 警告**。
+
+## PR #33 / #35–#47 合入与 v1.13.0 准备（2026-12-28，`main` @ `21d2ff8`）
+
+**主题：奶蛙抠图版、四项诚实门禁、奶蛙悬浮窗、供应商面板、agy 直派、单实例锁、分档路由、同 Wi-Fi 只读监看；v1.13.0 准备中**
+
+- **PR #33（`feat/mascot-3d`，`39ade8d` 合并）**：停用 Blender 建模，改用 `docs/mascot/` 生成图经 Pillow + NumPy 抠出 10 张 512×512 透明底 WebP（含 `base_side` 转身与 `melancholic` 忧郁云端），无表情系统、事件驱动 CSS `transform`/`opacity` 动画；`ipc-contract.test.js` 与 `regression.test.js` §32 同步校验。
+- **PR #35（`feat/honest-gates`，`a8a661e` 合并）**：落地四项诚实门禁——`done_unverified → verified` 完成与复核分离、默认 dry-run 派工、`UNMEASURED` 黄标优先级 `FAIL > UNMEASURED > PASS`、Watchdog 隔离故障注入自测 fail-closed；新增 `tests/honest-gates.test.js` 32 项，单元基线 15 套 839、CDP regression 126。
+- **PR #36（`feat/naiwa-float`，`3db718a` 合并）与 PR #41（`feat/naiwa-peek-assets`，`95614d7` 合并）**：奶蛙迁至独立透明悬浮窗口，支持四边停靠；新增 4 张专属边缘探头 WebP（`peek_left / peek_right / hang / sit_edge`）；`tests/naiwa-float.test.js` 17 项。
+- **PR #37（`feat/ui-density`，`e5e10e1` 合并）**：高密度图标栏、可折叠分组、右侧检查器与更多菜单。
+- **PR #38（`fix/api-contract-ws`，`63b89fd` 合并）**：`ios/tools/api_contract_check.js` 客户端按 RFC6455 发送掩码帧，补回 ping→pong、resync、周期 heartbeat 三项断言，**44/44 全过**（此前 41/44 为脚本过期，服务端与 iOS 客户端不受影响）。
+- **PR #39（`feat/readonly-monitor`，`d191433` 合并）**：iPad 同 Wi-Fi 只读 LAN 监看，默认关闭、GET-only、需显式确认；`tests/readonly-monitor.test.js` 15 项。
+- **PR #40（`feat/task-tier-routing`，`50f9331` 合并）**：可配置轻活/重活分档路由与 dry-run 覆盖，联动模型与思考强度；`tests/task-tier-routing.test.js` 9 项。
+- **PR #42（`feat/executor-gemini-config`，`e8f54ce` 合并）**：实时模型供应商面板与 6 张程序卡片、Gemini 加密 API Key 配置与 HK$78 月度上限硬闸门、1-token 最小测试、`agy` 模型与额度同步、档位联动；`tests/executor-gemini.test.js` 12 项、`tests/provider-panel.test.js` 23 项；无公开 API 程序恒标 `UNMEASURED`，绝不伪造通过。
+- **PR #43（`fix/single-instance`，`31a363b` 合并）**：加固 Electron 单实例锁，按 userData 目录锁定并防止重复创建奶蛙悬浮窗；`tests/single-instance.test.js` 8 项。
+- **PR #45（`feat/agy-direct`，`3fcf13e` 合并）**：安全只读 `agy -p` 直派通道与前后额度 delta 采样；非法思考强度/空提示词拒绝，额度缺失标 `UNMEASURED`，CLI 异常返回 FAIL；`tests/agy-direct.test.js` 9 项。
+- **PR #46 / #47（`ad6f6e0` / `21d2ff8` 合并）**：云端升级预检脚本、Caddy MCP 路由与 MCP 检查清单；目录统一建议 `AI-Farm`、README 版本与 About 卡片同步、备份清单指南。
+- **PR #34（`docs/sync-final`，文档最后同步，待合并）**：rebase 到 `main` @ `21d2ff8`，仅改 `.md`，同步 README / AGENTS.md / HANDOVER / DEVELOPMENT_LOG / CHANGELOG / tests README 至 21 套 933、CDP 128、api_contract 44/44，版本号准备 1.13.0；强推更新 PR，不合并。
+- **验证基线（2026-12-28）**：单元 **21 套 933 项**（含 PR #45 `agy-direct.test.js` 后当前 22 套实测 940 项，其中 `executor.test.js` 在负载下偶发 4 项租约时序波动）；CDP `regression.test.js` **128** / `responsive.test.js` **17**；`api_contract_check.js` **44/44**；`check_swift.js` **30 个 Swift 文件 / 132 个类型 / 0 错误 / 0 警告**。
+- **如实标注**：`ai_dispatch/package.json` 仍为 1.12.0，v1.13.0 版本号切换、打包安装、iOS 云构建首跑与真机验证尚未执行。
