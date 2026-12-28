@@ -1,6 +1,6 @@
-# AI Farm Caddy v2 反向代理示例
-# 部署到 /etc/caddy/Caddyfile 后执行：sudo systemctl reload caddy
-# 前提：farm.example.com 的 DNS A/AAAA 记录已指向本机 VPS
+# AI Farm Caddy v2 反向代理示例（含 MCP Streamable HTTP 与 OAuth 2.1 路由）
+# 部署到 /etc/caddy/Caddyfile 前请把 farm.example.com 替换为你自己的域名，并确认 DNS A/AAAA 已指向 VPS。
+# 应用命令：sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy
 
 farm.example.com {
     encode gzip
@@ -15,5 +15,26 @@ farm.example.com {
         -Server
     }
 
-    reverse_proxy 127.0.0.1:8787
+    # OAuth 2.1 元数据与授权端点（RFC 8414 / RFC 9728 / RFC 7591）
+    handle /.well-known/oauth-authorization-server {
+        reverse_proxy 127.0.0.1:8787
+    }
+    handle /.well-known/oauth-protected-resource {
+        reverse_proxy 127.0.0.1:8787
+    }
+    handle /oauth/* {
+        reverse_proxy 127.0.0.1:8787
+    }
+
+    # MCP Streamable HTTP 端点（禁止代理缓冲）
+    handle /mcp {
+        reverse_proxy 127.0.0.1:8787 {
+            flush_interval -1
+        }
+    }
+
+    # 队列 API、画面监测与健康检查
+    handle {
+        reverse_proxy 127.0.0.1:8787
+    }
 }
