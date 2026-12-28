@@ -43,8 +43,8 @@ contextBridge.exposeInMainWorld('api', {
   // 交接与执行
   handoffPrompt: (projectId, taskId, member, execMode, viewer) =>
     ipcRenderer.invoke('handoff:prompt', { taskId, member, execMode, viewer }),
-  dispatchPreview: (projectId, taskId, member, channel, prompt, viewer) =>
-    ipcRenderer.invoke('handoff:preview', { taskId, member, channel, prompt, viewer }),
+  dispatchPreview: (projectId, taskId, member, channel, prompt, viewer, tierOverride) =>
+    ipcRenderer.invoke('handoff:preview', { taskId, member, channel, prompt, viewer, tierOverride }),
   markHandoff: (projectId, taskId, member, execMode, viewer, opts) =>
     ipcRenderer.invoke('handoff:mark', Object.assign({ taskId, member, execMode, viewer }, opts || {})),
   dispatch: (projectId, taskId, member, prompt, execMode, viewer, opts) =>
@@ -137,6 +137,11 @@ contextBridge.exposeInMainWorld('api', {
   readonlyMonitorStatus: () => ipcRenderer.invoke('readonlyMonitor:status'),
   readonlyMonitorStart: opts => ipcRenderer.invoke('readonlyMonitor:start', opts),
   readonlyMonitorStop: () => ipcRenderer.invoke('readonlyMonitor:stop'),
+
+  // 轻活 / 重活分档路由
+  tierRoutingGet: () => ipcRenderer.invoke('tierRouting:get'),
+  tierRoutingSave: patch => ipcRenderer.invoke('tierRouting:save', patch),
+  tierRoutingClassify: payload => ipcRenderer.invoke('tierRouting:classify', payload),
 
   // 系统
   systemInfo: () => ipcRenderer.invoke('system:info'),

@@ -91,6 +91,7 @@ function buildDispatchPreview(input) {
       model: (provider && provider.defaultModel) || member.apiModel || ''
     },
     quota: Object.assign({}, quotaObj, { gateStatus: quotaGate.status }),
+    tierRouting: d.tierRouting || null,
     warnings
   };
 }

@@ -507,6 +507,7 @@ function bindCloud() {
   }
 
   if (page === 'settings') bindReadonlyMonitorCard();
+  if (page === 'settings') bindTierRoutingCard();
 
   if (isCloudLikePage(page)) {
     if (!DATA.cloudLoaded && window.api && typeof window.api.cloudConfigGet === 'function') {
@@ -1567,15 +1568,38 @@ async function doHandoff(taskId, preferredMode) {
       });
     return true;
   };
+  const trData = pvData.tierRouting || null;
+  const tierHtml = trData
+    ? `<span class="k">分档路由建议</span><span class="v"><span id="dryTierText">${esc(trData.label || '—')} · 建议 ${esc(trData.recommendedMember || '—')}</span> ` +
+      `<select id="dryTierOverride" style="width:auto;min-width:140px;margin-left:6px">` +
+      `<option value="">自动建议</option>` +
+      `<option value="light">强制轻活（Gemini）</option>` +
+      `<option value="heavy">强制重活（Antigravity）</option>` +
+      `</select></span>`
+    : '';
   showModal('派工 dry-run 预览 · ' + t.id,
     `<div class="hint" style="margin-bottom:8px">默认处于 <b>dry-run</b> 预览模式：确认前不会写入台账、不会修改任务状态。</div>` +
     `<div class="kv">` +
     `<span class="k">任务</span><span class="v">${esc(t.id)} · ${esc(t.title)}</span>` +
     `<span class="k">执行者</span><span class="v">${esc(t.owner)}（${esc(execMode)}）</span>` +
     `<span class="k">档位 / 预计额度</span><span class="v">${esc(qData.tier || 'cheap')} · ${qData.estimatedTokens != null ? esc(qData.estimatedTokens + ' tok（粗估）') : '—'} ${honestGateTag(qData.gateStatus || 'UNMEASURED', qData.reason || '')}</span>` +
+    tierHtml +
     `</div>${warnHtml}`,
     '确认派发',
-    async () => !(await openHandoffModal()));
+    async () => !(await openHandoffModal()),
+    modal => {
+      const sel = modal.querySelector('#dryTierOverride');
+      if (sel) {
+        sel.addEventListener('change', async () => {
+          const ov = sel.value || '';
+          const r2 = await window.api.tierRoutingClassify({ task: t, override: ov });
+          if (r2 && r2.ok && r2.result) {
+            const el = modal.querySelector('#dryTierText');
+            if (el) el.textContent = `${r2.result.label} · 建议 ${r2.result.recommendedMember}${r2.result.overridden ? '（已手动覆盖）' : ''}`;
+          }
+        });
+      }
+    });
 }
 
 // ---------- 官方接口派发 ----------
@@ -2537,6 +2561,48 @@ function bindReadonlyMonitorCard() {
     copyBtn.onclick = () => {
       if (!lastRoAccessToken) { toast('无可用访问码，请重新开启'); return; }
       navigator.clipboard.writeText(lastRoAccessToken).then(() => toast('已复制访问码')).catch(() => toast('复制失败'));
+    };
+  }
+}
+
+// ---------- 轻活 / 重活分档路由设置卡片 ----------
+function applyTierRuleCard(rules) {
+  const tag = $('tierRuleStatusTag');
+  const en = $('tierRuleEnabled');
+  const lm = $('tierLightMember');
+  const hm = $('tierHeavyMember');
+  const lk = $('tierLightKw');
+  const hk = $('tierHeavyKw');
+  if (!rules) return;
+  if (tag) {
+    tag.className = 'tag ' + (rules.enabled ? 'green' : 'gray');
+    tag.textContent = rules.enabled ? '已启用' : '已关闭';
+  }
+  if (en) en.checked = rules.enabled !== false;
+  if (lm) lm.value = (rules.lightTarget && rules.lightTarget.member) || 'Gemini';
+  if (hm) hm.value = (rules.heavyTarget && rules.heavyTarget.member) || 'Antigravity';
+  if (lk) lk.value = (rules.lightKeywords || []).join(', ');
+  if (hk) hk.value = (rules.heavyKeywords || []).join(', ');
+}
+function bindTierRoutingCard() {
+  if (!window.api || typeof window.api.tierRoutingGet !== 'function') return;
+  window.api.tierRoutingGet().then(r => { if (r && r.ok) applyTierRuleCard(r.rules); }).catch(() => {});
+  const btn = $('btnTierRuleSave');
+  if (btn) {
+    btn.onclick = async () => {
+      const r = await window.api.tierRoutingSave({
+        enabled: Boolean($('tierRuleEnabled') && $('tierRuleEnabled').checked),
+        lightMember: ($('tierLightMember') && $('tierLightMember').value.trim()) || 'Gemini',
+        heavyMember: ($('tierHeavyMember') && $('tierHeavyMember').value.trim()) || 'Antigravity',
+        lightKeywords: ($('tierLightKw') && $('tierLightKw').value) || '',
+        heavyKeywords: ($('tierHeavyKw') && $('tierHeavyKw').value) || ''
+      });
+      if (r && r.ok) {
+        applyTierRuleCard(r.rules);
+        toast('已保存轻活/重活分档路由规则');
+      } else {
+        toast((r && r.error) || '保存失败');
+      }
     };
   }
 }

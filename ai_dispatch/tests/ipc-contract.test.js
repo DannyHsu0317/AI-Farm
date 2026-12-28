@@ -866,6 +866,16 @@ async function main() {
     const roInit = await handlers.get('readonlyMonitor:status')(trustedEvent);
     const roDeny = await handlers.get('readonlyMonitor:start')(trustedEvent, { confirmed: false });
     ok('只读监看默认关闭且未确认拒绝开启', roInit.ok && roInit.running === false && !roDeny.ok);
+
+    console.log('\n--- 12. 轻活/重活分档路由 IPC ---');
+    ok('preload 暴露 tierRoutingGet / Save / Classify',
+      typeof exposedApi.tierRoutingGet === 'function' &&
+      typeof exposedApi.tierRoutingSave === 'function' &&
+      typeof exposedApi.tierRoutingClassify === 'function');
+    const trGet = await handlers.get('tierRouting:get')(trustedEvent);
+    const trCls = await handlers.get('tierRouting:classify')(trustedEvent, { task: { title: '文档翻译' } });
+    ok('tierRouting:get/classify 默认轻活→Gemini桌面额度',
+      trGet.ok && trGet.rules.enabled === true && trCls.ok && trCls.result.recommendedMember === 'Gemini');
   } finally {
     Module._load = origLoad;
     void mainStubPath;
