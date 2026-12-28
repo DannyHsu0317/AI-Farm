@@ -174,9 +174,9 @@ async function main() {
 
     const engAfter = await reqJson(srv.url + `/api/tasks/${engTask.json.task.id}`, { headers: hEng });
     const accAfter = await reqJson(srv.url + `/api/tasks/${accTask.json.task.id}`, { headers: hAcc });
-    ok('任务均已回传 done 并携带模型用量信息',
-      engAfter.json.task.status === 'done' && engAfter.json.task.modelUsage.providerId === 'demo_cheap' &&
-      accAfter.json.task.status === 'done' && accAfter.json.task.modelUsage.providerId === 'demo_main');
+    ok('任务均已回传 done_unverified 并携带模型用量信息',
+      engAfter.json.task.status === 'done_unverified' && engAfter.json.task.modelUsage.providerId === 'demo_cheap' &&
+      accAfter.json.task.status === 'done_unverified' && accAfter.json.task.modelUsage.providerId === 'demo_main');
 
     console.log('\n--- 4. 监控服务验证本月通道用量 ---');
     monSrv = await createMonitorServer({
@@ -207,9 +207,9 @@ async function main() {
     await srv.close();
     srv = await createCloudServer({ memberTokens, dataDir, host: '127.0.0.1', port: 0, dispatchMode: 'auto', autoDispatchAllowlist: '*', sweepMs: 60000 });
     const afterRestart = await reqJson(srv.url + '/api/tasks', { headers: hAdm });
-    ok('重启后 2 条任务与 done 状态完整保留',
+    ok('重启后 2 条任务与 done_unverified 状态完整保留',
       afterRestart.status === 200 && afterRestart.json.tasks.length === 2 &&
-      afterRestart.json.tasks.every(t => t.status === 'done'));
+      afterRestart.json.tasks.every(t => t.status === 'done_unverified'));
   } finally {
     if (monSrv) await monSrv.close();
     if (srv) await srv.close();

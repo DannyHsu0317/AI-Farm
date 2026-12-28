@@ -260,16 +260,24 @@ async function main() {
       headers: authHeader,
       body: { workerId: 'admin', leaseToken: t2.leaseToken, status: 'done', result: { summary: 'ok' } }
     });
-    ok('running → done 成功', dn2.status === 200 && dn2.json.task.status === 'done' && dn2.json.task.result.summary === 'ok');
+    ok('running → done_unverified 成功', dn2.status === 200 && dn2.json.task.status === 'done_unverified' && dn2.json.task.result.summary === 'ok');
     ok('result 响应不含 leaseToken', !('leaseToken' in dn2.json.task));
 
-    // 已完成任务不可取消
+    // done_unverified 任务不可取消
     const badCancel = await request(base + `/api/tasks/${t2.id}/cancel`, {
       method: 'POST',
       headers: authHeader,
       body: { reason: 'too late' }
     });
-    ok('done 任务取消被拒（409）', badCancel.status === 409);
+    ok('done_unverified 任务取消被拒（409）', badCancel.status === 409);
+
+    // 复核确认 done_unverified → verified
+    const vf2 = await request(base + `/api/tasks/${t2.id}/verify`, {
+      method: 'POST',
+      headers: authHeader,
+      body: { verdict: 'approve', note: 'looks good' }
+    });
+    ok('done_unverified → verified 复核成功', vf2.status === 200 && vf2.json.task.status === 'verified');
 
     // 取消 pending 任务
     const can3 = await request(base + `/api/tasks/${c3.json.task.id}/cancel`, {
@@ -743,7 +751,8 @@ async function main() {
     const retQ = new TaskQueue({ file: path.join(tmpDir, 'ret.json'), retentionDays: 1, dispatchMode: 'auto', autoDispatchAllowlist: '*', now: () => retClock });
     const rt1 = retQ.create({ title: 'old-done' }).task;
     const rcl = retQ.claim({ taskId: rt1.id, workerId: 'w1' }).task;
-    retQ.complete(rt1.id, { workerId: 'w1', leaseToken: rcl.leaseToken, status: 'done', result: 'ok' });
+    retQ.complete(rt1.id, { workerId: 'w1', leaseToken: rcl.leaseToken, status: 'done_unverified', result: 'ok' });
+    retQ.verify(rt1.id, { verdict: 'approve', verifiedBy: 'admin' });
     retClock += 2 * 24 * 60 * 60 * 1000;
     const pruned = retQ.pruneExpiredTerminal(retClock);
     ok('终态任务超过保留期被清理', pruned.length === 1 && retQ.stats().total === 0);
@@ -772,13 +781,15 @@ async function main() {
     // 过大 result 被拒绝
     const badResultLen = capQ.complete(ct1.id, { workerId: 'w1', leaseToken: cl1.leaseToken, status: 'done', result: 'r'.repeat(80) });
     ok('result 超过上限返回 413', badResultLen.ok === false && badResultLen.code === 413, badResultLen);
-    capQ.complete(ct1.id, { workerId: 'w1', leaseToken: cl1.leaseToken, status: 'done', result: 'ok' });
+    capQ.complete(ct1.id, { workerId: 'w1', leaseToken: cl1.leaseToken, status: 'done_unverified', result: 'ok' });
+    capQ.verify(ct1.id, { verdict: 'approve', verifiedBy: 'admin' });
     // 队列满但已有终态任务时，create 自动淘汰最老终态任务不阻塞新建
     const ct2 = capQ.create({ title: 'after-evict' }).task;
     ok('终态任务自动淘汰后新建成功', !!ct2 && capQ.stats().total === 1);
     // pruneExpiredTerminal 落盘失败回滚内存
     const origCapPersist = capQ._persist;
-    capQ.complete(ct2.id, { workerId: 'w1', leaseToken: capQ.claim({ taskId: ct2.id, workerId: 'w1' }).task.leaseToken, status: 'done', result: 'done' });
+    capQ.complete(ct2.id, { workerId: 'w1', leaseToken: capQ.claim({ taskId: ct2.id, workerId: 'w1' }).task.leaseToken, status: 'done_unverified', result: 'done' });
+    capQ.verify(ct2.id, { verdict: 'approve', verifiedBy: 'admin' });
     capQ._persist = () => { throw new Error('disk full'); };
     let pruneFailed = false;
     try { capQ.pruneExpiredTerminal(Date.now() + 365 * 24 * 3600 * 1000); } catch (e) { pruneFailed = true; }

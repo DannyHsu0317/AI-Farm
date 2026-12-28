@@ -57,7 +57,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
     if(pre && (pre.status==='已完成'||pre.status==='已取消'||pre.status==='失败')){
       await window.api.reopenTask({taskId:'T-001', reason:'回归前置重置'});
     }
-    var r=await window.api.markHandoff(d.currentProjectId,'T-001','Antigravity');
+    var r=await window.api.markHandoff(d.currentProjectId,'T-001','Antigravity',undefined,undefined,{confirm:true});
     var d2=await window.api.load();
     var t=d2.projects.projects[0].tasks.find(function(x){return x.id==='T-001';});
     return JSON.stringify({ok:r.ok, st:t.status, running:t.status==='运行中'});
@@ -239,7 +239,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
     if(!c.ok) return JSON.stringify(c);
     var id=c.task.id;
     var p=await window.api.handoffPrompt(d.currentProjectId,id,'Meta Muse');
-    var h=await window.api.markHandoff(d.currentProjectId,id,'Meta Muse');
+    var h=await window.api.markHandoff(d.currentProjectId,id,'Meta Muse',undefined,undefined,{confirm:true});
     var d2=await window.api.load();
     var t=d2.projects.projects[0].tasks.find(function(x){return x.id===id;});
     var mid={st:t.status, assigned:!!t.assignedAt, started:!!t.startedAt};
@@ -366,7 +366,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
     var d=await window.api.updateTask('',id2,{status:'等待交接'});
     // 取消的任务可重新派发并经审核完成：已取消 → retry → 等待交接 → 导入结果 → 审核通过 → 已完成
     await window.api.retryTask({ taskId: id1 });
-    await window.api.markHandoff('', id1, 'GPT');
+    await window.api.markHandoff('', id1, 'GPT', undefined, undefined, {confirm:true});
     await window.api.importResult('', id1, 'GPT', '依赖前置回归结论', '');
     var fin=await window.api.review('', id1, '已确认');
     var d2=await window.api.updateTask('',id2,{status:'等待交接'});
@@ -797,6 +797,73 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
     uiRevamp.alertAct && uiRevamp.alertCapExpanded &&
     uiRevamp.celAct && uiRevamp.celOk && uiRevamp.darkGlowOk &&
     uiRevamp.napActive && uiRevamp.removedWhenOff, uiRevamp);
+
+  console.log('--- 33. 诚实门禁 UI（UNMEASURED / done_unverified / dry-run 预览 / Watchdog 自测）---');
+  const hgUi = JSON.parse(await evalJS(`(async()=>{
+    var origCloudStatus = DATA.cloudStatus;
+    var origCloudExec = DATA.cloudExecutor;
+    // 1. 未查询云端时顶部状态栏显示黄点与 UNMEASURED
+    DATA.cloudStatus = null;
+    DATA.cloudExecutor = { state: 'idle', running: false, logs: [] };
+    updateGlobalStatusBarAndBadges();
+    var gsEl = document.getElementById('gsExecutor');
+    var gsUnmeasured = !!(gsEl && gsEl.querySelector('.status-dot.yellow') && gsEl.textContent.indexOf('UNMEASURED') >= 0);
+    // 2. statusTag 配色：UNMEASURED 与 done_unverified 标黄，verified 标绿
+    var tagUnm = statusTag('UNMEASURED').indexOf('tag yellow') >= 0;
+    var tagDu = statusTag('done_unverified').indexOf('tag yellow') >= 0;
+    var tagVer = statusTag('verified').indexOf('tag green') >= 0;
+    // 3. 云端页渲染 Watchdog 自测行与 #cloudVerifyCard
+    DATA.cloudStatus = {
+      ok: true, configured: true, canSwitchDispatchMode: true,
+      health: {
+        ok: true, accessRole: 'admin', dispatchMode: 'observe', uptimeSec: 12,
+        watchdog: { status: 'PASS', enabled: true, logFile: 'queue-alerts-selftest.log' },
+        honestGate: { status: 'UNMEASURED', checks: [] },
+        queue: { pending: 0, done_unverified: 1, verified: 0 }
+      },
+      tasks: { ok: true, items: [{ id: 'Q-9001', title: '待验任务', workspace: 'shared', status: 'done_unverified', owner: 'admin' }] },
+      usage: { ok: true, month: '2026-12', totalTokens: 0, totalCalls: 0, estimatedCostUsd: 0, byProvider: {}, byTier: {} },
+      alerts: { ok: true, openCount: 0, items: [] },
+      dispatchMode: { ok: true, mode: 'observe' }
+    };
+    document.querySelector('.nav-item[data-page="cloud"]').click();
+    await new Promise(function(r){ setTimeout(r, 60); });
+    var hasWdBtn = !!document.getElementById('btnWatchdogSelfTest');
+    var verifyCard = document.getElementById('cloudVerifyCard');
+    var hasVerifyCard = !!(verifyCard && verifyCard.querySelector('[data-verify-task="Q-9001"]') && verifyCard.querySelector('[data-verify-reject="Q-9001"]'));
+    // 4. 手动交接默认弹 dry-run 预览窗且不改变任务状态
+    DATA.cloudStatus = origCloudStatus;
+    DATA.cloudExecutor = origCloudExec;
+    updateGlobalStatusBarAndBadges();
+    document.querySelector('.nav-item[data-page="dispatch"]').click();
+    await new Promise(function(r){ setTimeout(r, 60); });
+    var d0 = await window.api.load();
+    var c0 = await window.api.createTask({ title: 'dryrun-ui-check', owner: 'Antigravity', workspace: 'engineering', expect: '交付', basis: '依据' });
+    var dryModalOk = false;
+    var statusUnchanged = false;
+    if (c0 && c0.ok && c0.task) {
+      await reload();
+      await doHandoff(c0.task.id);
+      var mTitle = (document.getElementById('mTitle') || {}).textContent || '';
+      var mBody = (document.getElementById('mBody') || {}).innerHTML || '';
+      dryModalOk = mTitle.indexOf('dry-run') >= 0 && mBody.indexOf('UNMEASURED') >= 0 && mBody.indexOf('Antigravity') >= 0;
+      closeModal();
+      var d1 = await window.api.load();
+      var t1 = d1.projects.projects.find(function(p){ return p.id === d1.currentProjectId; }).tasks.find(function(t){ return t.id === c0.task.id; });
+      statusUnchanged = !!(t1 && t1.status === '空闲');
+      await window.api.deleteTask(c0.task.id);
+      await reload();
+    }
+    document.querySelector('.nav-item[data-page="home"]').click();
+    return JSON.stringify({
+      gsUnmeasured: gsUnmeasured, tagUnm: tagUnm, tagDu: tagDu, tagVer: tagVer,
+      hasWdBtn: hasWdBtn, hasVerifyCard: hasVerifyCard,
+      dryModalOk: dryModalOk, statusUnchanged: statusUnchanged
+    });
+  })()`));
+  ok('诚实门禁 UI：未查询 UNMEASURED 黄点/标签黄绿语义/Watchdog 自测/待验卡片/dry-run 预览窗不改状态',
+    hgUi.gsUnmeasured && hgUi.tagUnm && hgUi.tagDu && hgUi.tagVer &&
+    hgUi.hasWdBtn && hgUi.hasVerifyCard && hgUi.dryModalOk && hgUi.statusUnchanged, hgUi);
 
   console.log('');
   console.log('回归结果: '+pass+' 通过, '+fail+' 失败');

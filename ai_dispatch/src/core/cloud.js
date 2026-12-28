@@ -556,6 +556,8 @@ async function fetchCloudStatus(userDataDir, safeStorage, opts) {
     workspace: String(healthRes.data.workspace || ''),
     dispatchMode: String(healthRes.data.dispatchMode || ''),
     openAlerts: Number(healthRes.data.openAlerts) || 0,
+    watchdog: healthRes.data.watchdog || null,
+    honestGate: healthRes.data.honestGate || null,
     queue: healthRes.data.queue || null,
     error: ''
   } : {
@@ -568,6 +570,8 @@ async function fetchCloudStatus(userDataDir, safeStorage, opts) {
     workspace: '',
     dispatchMode: '',
     openAlerts: 0,
+    watchdog: null,
+    honestGate: null,
     queue: null,
     error: scrub(healthRes.error)
   };
@@ -589,6 +593,9 @@ async function fetchCloudStatus(userDataDir, safeStorage, opts) {
         priority: Number((t && t.priority) || 5),
         modelTier: String((t && (t.modelTier || t.tier)) || ''),
         createdAt: (t && t.createdAt) || null,
+        verifiedAt: (t && t.verifiedAt) || null,
+        verifiedBy: String((t && t.verifiedBy) || ''),
+        verificationNote: String((t && t.verificationNote) || ''),
         routing: rt ? {
           status: String(rt.status || ''),
           blockReason: String(rt.blockReason || ''),
@@ -761,6 +768,63 @@ async function setCloudDispatchMode(userDataDir, safeStorage, params, opts) {
   };
 }
 
+async function verifyCloudTask(userDataDir, safeStorage, params, opts) {
+  const auth = resolveAdminAuth(userDataDir, safeStorage);
+  if (!auth.ok) return { ok: false, error: auth.error };
+  const p = params || {};
+  const taskId = String(p.taskId || '').trim();
+  if (!taskId) return { ok: false, error: '缺少 taskId' };
+  const verdict = String(p.verdict || 'approve').trim().toLowerCase();
+  if (verdict !== 'approve' && verdict !== 'reject') {
+    return { ok: false, error: 'verdict 仅允许 approve 或 reject' };
+  }
+  const note = String(p.note || '').trim().slice(0, 500);
+  const res = await httpJsonRequest(
+    'POST', auth.secrets.serverUrl, `/api/tasks/${encodeURIComponent(taskId)}/verify`,
+    auth.secrets.adminToken, { verdict, note }, opts && opts.timeoutMs
+  );
+  if (!res.ok) return { ok: false, statusCode: res.statusCode, error: scrubSecrets(res.error, [auth.secrets.adminToken, auth.secrets.executorToken]) };
+  const t = res.data.task || null;
+  return { ok: true, task: t ? { id: t.id, status: t.status, verifiedAt: t.verifiedAt || null, verifiedBy: t.verifiedBy || '' } : null };
+}
+
+async function fetchWatchdogSelfTest(userDataDir, safeStorage, opts) {
+  const auth = resolveAdminAuth(userDataDir, safeStorage);
+  if (!auth.ok) return { ok: false, error: auth.error };
+  const res = await httpGetJson(
+    auth.secrets.serverUrl, '/api/watchdog/selftest',
+    auth.secrets.adminToken, (opts && opts.timeoutMs) || DEFAULT_TIMEOUT_MS
+  );
+  if (!res.ok) return { ok: false, statusCode: res.statusCode, error: scrubSecrets(res.error, [auth.secrets.adminToken, auth.secrets.executorToken]) };
+  return { ok: true, selftest: res.data.selftest || null, logs: Array.isArray(res.data.logs) ? res.data.logs : [] };
+}
+
+async function runWatchdogSelfTest(userDataDir, safeStorage, params, opts) {
+  const auth = resolveAdminAuth(userDataDir, safeStorage);
+  if (!auth.ok) return { ok: false, error: auth.error };
+  const p = params || {};
+  const body = p.simulateFault ? { simulateFault: String(p.simulateFault) } : {};
+  const res = await httpJsonRequest(
+    'POST', auth.secrets.serverUrl, '/api/watchdog/selftest',
+    auth.secrets.adminToken, body, opts && opts.timeoutMs
+  );
+  if (!res.ok) return { ok: false, statusCode: res.statusCode, error: scrubSecrets(res.error, [auth.secrets.adminToken, auth.secrets.executorToken]) };
+  return { ok: res.data.ok !== false, selftest: res.data.selftest || null };
+}
+
+async function dispatchCloudTask(userDataDir, safeStorage, params, opts) {
+  const auth = resolveAdminAuth(userDataDir, safeStorage);
+  if (!auth.ok) return { ok: false, error: auth.error };
+  const p = params || {};
+  const body = Object.assign({}, p, { confirm: p.confirm === true });
+  const res = await httpJsonRequest(
+    'POST', auth.secrets.serverUrl, '/api/dispatch',
+    auth.secrets.adminToken, body, opts && opts.timeoutMs
+  );
+  if (!res.ok) return { ok: false, statusCode: res.statusCode, error: scrubSecrets(res.error, [auth.secrets.adminToken, auth.secrets.executorToken]) };
+  return res.data;
+}
+
 module.exports = {
   CONFIG_FILE,
   LOCAL_SCREEN_STATE_FILE,
@@ -783,5 +847,9 @@ module.exports = {
   ackCloudAlert,
   approveCloudTask,
   rejectCloudTask,
+  verifyCloudTask,
+  fetchWatchdogSelfTest,
+  runWatchdogSelfTest,
+  dispatchCloudTask,
   setCloudDispatchMode
 };

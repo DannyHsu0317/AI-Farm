@@ -33,6 +33,7 @@ const taskWorkdirMod = require('./core/task-workdir');
 const netGuard = require('./core/net-guard');
 const workflow = require('./core/workflow');
 const cloudMod = require('./core/cloud');
+const { buildDispatchPreview } = require('./core/dispatch-preview');
 const { ExecutorManager } = require('./core/executor-manager');
 const ai = require('./core/ai');
 const project = require('./project');
@@ -1456,8 +1457,54 @@ ipc.handle('handoff:prompt', (e, payload) => {
   }
 });
 
+function buildDesktopDispatchPreview(proj, task, memberName, om, channel, promptText) {
+  let monthlyTokens = 0;
+  let provider = null;
+  try {
+    const userDataDir = paths.context().userDataDir;
+    const summary = modelsMod.usageSummary(userDataDir);
+    if (summary && summary.monthlyTokensByMember && Number.isFinite(Number(summary.monthlyTokensByMember[memberName]))) {
+      monthlyTokens = Number(summary.monthlyTokensByMember[memberName]);
+    }
+    if (om && om.providerId) {
+      const reg = modelsMod.loadModels(userDataDir);
+      provider = modelsMod.findProvider(reg, om.providerId) || null;
+    }
+  } catch (e) { /* 无法读取用量或模型登记时保持 0 / null，由 preview 标 UNMEASURED */ }
+  return buildDispatchPreview({
+    task: Object.assign({}, task, { projectId: proj.id }),
+    member: Object.assign({ id: memberName, name: memberName }, om),
+    channel,
+    promptText,
+    provider,
+    route: { tier: task.modelTier || 'cheap' },
+    usage: { monthlyTokens }
+  });
+}
+
 /**
- * 手动交接 / 本地客户端执行：标记「等待交接」并写入派发台账。
+ * 派工 dry-run 预览（不改台账、不改任务状态、不发起真实执行）。
+ */
+ipc.handle('handoff:preview', (e, payload) => {
+  const p = payload || {};
+  const taskId = p.taskId;
+  const memberName = p.member;
+  const proj = currentProject();
+  const task = tasks.findTask(proj, taskId);
+  if (!task) return fail('任务不存在');
+  const access = assertTaskWorkspaceAccess(task, p);
+  if (!access.ok) return fail(access.error);
+  const ms = project.loadMembers();
+  const om = ms[memberName];
+  if (!om) return fail('成员不存在：' + memberName);
+  const channel = p.channel === 'api' ? 'api' : 'handoff';
+  const promptText = p.prompt || task.desc || task.title || '';
+  const preview = buildDesktopDispatchPreview(proj, task, memberName, om, channel, promptText);
+  return { ok: true, dryRun: true, dispatched: false, preview };
+});
+
+/**
+ * 手动交接 / 本地客户端执行：默认 dry-run 预览，仅 confirm===true 时写入派发台账并置「等待交接」。
  * 幂等：同一任务已有未回收/待审核的派发记录时不重复派发、不重置计时。
  */
 ipc.handle('handoff:mark', (e, payload) => {
@@ -1519,6 +1566,12 @@ ipc.handle('handoff:mark', (e, payload) => {
   // 与 prompt/dispatch/import 同一标准：交接目录越界或为空时不建立在途派发记录
   const dirCheck = project.assertHandoffDirSafe(proj, paths.context().baseDir);
   if (!dirCheck.ok) return fail('交接目录越界或为空，已拒绝标记派发：' + dirCheck.errors.join('；'));
+
+  // 派工默认 dry-run：未传 confirm:true 时仅返回预览，不写台账、不改状态
+  if (p.confirm !== true) {
+    const preview = buildDesktopDispatchPreview(proj, task, memberName, om, 'handoff', task.desc || task.title || '');
+    return { ok: true, dryRun: true, dispatched: false, preview };
+  }
 
   const rec = workflow.recordDispatch(ledger, {
     projectId: proj.id, taskId: taskId, member: memberName,
@@ -1603,6 +1656,11 @@ ipc.handle('member:dispatch', async (e, payload) => {
   const projectId = proj.id;
   const opts = handoffOptionsOf(proj, task, memberName, ms, ledger, workflow.EXEC_MODE.API);
   const prompt = p.prompt || tasks.buildPrompt(task, memberName, proj, opts);
+  // 派工默认 dry-run：未传 confirm:true 时仅返回预览，不写台账、不调用外部 CLI
+  if (p.confirm !== true) {
+    const preview = buildDesktopDispatchPreview(proj, task, memberName, m, 'api', prompt);
+    return { ok: true, dryRun: true, dispatched: false, preview };
+  }
   const rec = workflow.recordDispatch(ledger, {
     projectId: projectId, taskId: taskId, member: memberName,
     execMode: workflow.EXEC_MODE.API
@@ -2658,6 +2716,36 @@ ipc.handle('cloud:taskReject', async (e, payload) => {
   const r = await cloudMod.rejectCloudTask(ctx.userDataDir, safeStorage, payload || {});
   if (r.ok) {
     logger.record('拒绝云端任务', String((payload && payload.taskId) || ''), { level: logger.LEVEL.ACTION });
+  }
+  return r;
+});
+
+ipc.handle('cloud:taskVerify', async (e, payload) => {
+  const ctx = paths.context();
+  const r = await cloudMod.verifyCloudTask(ctx.userDataDir, safeStorage, payload || {});
+  if (r.ok) {
+    logger.record('复核云端任务', String((payload && payload.taskId) || '') + ' · ' + String((payload && payload.verdict) || 'approve'), { level: logger.LEVEL.ACTION });
+  }
+  return r;
+});
+
+ipc.handle('cloud:watchdogSelfTest', async () => {
+  const ctx = paths.context();
+  return cloudMod.fetchWatchdogSelfTest(ctx.userDataDir, safeStorage);
+});
+
+ipc.handle('cloud:watchdogSelfTestRun', async (e, payload) => {
+  const ctx = paths.context();
+  const r = await cloudMod.runWatchdogSelfTest(ctx.userDataDir, safeStorage, payload || {});
+  logger.record('重跑 Watchdog 守卫自测', r.ok ? 'PASS' : 'FAIL', { level: logger.LEVEL.ACTION });
+  return r;
+});
+
+ipc.handle('cloud:dispatch', async (e, payload) => {
+  const ctx = paths.context();
+  const r = await cloudMod.dispatchCloudTask(ctx.userDataDir, safeStorage, payload || {});
+  if (r.ok && r.dispatched) {
+    logger.record('确认派发云端任务', String((r.task && r.task.id) || ''), { level: logger.LEVEL.ACTION });
   }
   return r;
 });

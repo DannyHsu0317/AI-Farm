@@ -84,7 +84,7 @@ async function main() {
     });
     const worked1 = await ex1.runOnce();
     const got1 = srv.queue.get(t1.id);
-    ok('长任务靠心跳保活并回传 done', worked1 === true && got1.status === 'done' && got1.result.echoed === '心跳保活任务', got1);
+    ok('长任务靠心跳保活并回传 done_unverified', worked1 === true && got1.status === 'done_unverified' && got1.result.echoed === '心跳保活任务', got1);
 
     console.log('\n--- 3. handler 抛错 → failed ---');
     const t2 = srv.queue.create({ title: '会失败的任务', workspace: 'engineering' }).task;
@@ -105,7 +105,7 @@ async function main() {
     const ex3 = new TaskExecutor({ config: cfgRun, logger: quietLogger, handler: createEchoHandler() });
     await ex3.runOnce();
     const got3 = srv.queue.get(t3.id);
-    ok('租约超时后执行器重新领取并完成（attempts=2）', got3.status === 'done' && got3.attempts === 2 && got3.result.mode === 'echo', got3);
+    ok('租约超时后执行器重新领取并完成（attempts=2）', got3.status === 'done_unverified' && got3.attempts === 2 && got3.result.mode === 'echo', got3);
 
     console.log('\n--- 5. 令牌错误 401 不崩溃且退避 ---');
     const cfgBad = loadExecutorConfig({
@@ -227,7 +227,7 @@ async function main() {
     await exAutoId.runOnce();
     const gotAuto = srv.queue.get(tAuto.id);
     ok('缺省 workerId 自动绑定到令牌 memberId（admin）',
-      gotAuto.status === 'done' && gotAuto.workerId === 'admin' && gotAuto.result.boundWorker === 'admin', gotAuto);
+      gotAuto.status === 'done_unverified' && gotAuto.workerId === 'admin' && gotAuto.result.boundWorker === 'admin', gotAuto);
 
     // 心跳 401/403 立即 abort 且旧任务心跳 409 不误杀下一任务
     let aborted403 = false;

@@ -43,10 +43,12 @@ contextBridge.exposeInMainWorld('api', {
   // 交接与执行
   handoffPrompt: (projectId, taskId, member, execMode, viewer) =>
     ipcRenderer.invoke('handoff:prompt', { taskId, member, execMode, viewer }),
-  markHandoff: (projectId, taskId, member, execMode, viewer) =>
-    ipcRenderer.invoke('handoff:mark', { taskId, member, execMode, viewer }),
-  dispatch: (projectId, taskId, member, prompt, execMode, viewer) =>
-    ipcRenderer.invoke('member:dispatch', { taskId, member, prompt, execMode, viewer }),
+  dispatchPreview: (projectId, taskId, member, channel, prompt, viewer) =>
+    ipcRenderer.invoke('handoff:preview', { taskId, member, channel, prompt, viewer }),
+  markHandoff: (projectId, taskId, member, execMode, viewer, opts) =>
+    ipcRenderer.invoke('handoff:mark', Object.assign({ taskId, member, execMode, viewer }, opts || {})),
+  dispatch: (projectId, taskId, member, prompt, execMode, viewer, opts) =>
+    ipcRenderer.invoke('member:dispatch', Object.assign({ taskId, member, prompt, execMode, viewer }, opts || {})),
   workflowGet: (taskId, viewer) => ipcRenderer.invoke('workflow:get', { taskId, viewer }),
 
   // 结果
@@ -112,6 +114,10 @@ contextBridge.exposeInMainWorld('api', {
   cloudAlertAck: payload => ipcRenderer.invoke('cloud:alertAck', payload),
   cloudTaskApprove: payload => ipcRenderer.invoke('cloud:taskApprove', payload),
   cloudTaskReject: payload => ipcRenderer.invoke('cloud:taskReject', payload),
+  cloudTaskVerify: payload => ipcRenderer.invoke('cloud:taskVerify', payload),
+  cloudWatchdogSelfTest: () => ipcRenderer.invoke('cloud:watchdogSelfTest'),
+  cloudWatchdogSelfTestRun: payload => ipcRenderer.invoke('cloud:watchdogSelfTestRun', payload),
+  cloudDispatch: payload => ipcRenderer.invoke('cloud:dispatch', payload),
   cloudSetDispatchMode: payload => ipcRenderer.invoke('cloud:setDispatchMode', payload),
   cloudScreenshots: opts => ipcRenderer.invoke('cloud:screenshots', opts),
   cloudScreenshotImage: opts => ipcRenderer.invoke('cloud:screenshotImage', opts),

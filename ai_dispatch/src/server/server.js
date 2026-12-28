@@ -21,6 +21,7 @@ const { isCreatorAllowlisted } = require('./router');
 const { OAuthServer } = require('./oauth');
 const { createMcpHandler } = require('./mcp');
 const { ScreenMonitorStore, MAX_SCREENSHOT_BYTES } = require('./screen-monitor');
+const { classifyWatchdogSelfTest, aggregateGateStatus, GATE_STATUS } = require('../core/honest-status');
 
 const MAX_BODY_BYTES = 1024 * 1024; // 1 MB
 const DEFAULT_MAX_CONCURRENT_BODIES = 20;
@@ -211,6 +212,11 @@ async function createCloudServer(options) {
     warnFn(`队列文件曾损坏，已备份为 ${queue.state.corruptBackupName} 并按 AI_FARM_ALLOW_QUEUE_RESET=1 重建空队列。`);
   }
 
+  // Watchdog 故障注入自测：必须证明会报警后才启用守卫（可通过 skipWatchdogSelfTest 显式跳过，保持禁用/UNMEASURED）
+  if (o.skipWatchdogSelfTest !== true) {
+    queue.runWatchdogSelfTest({ simulateFault: o.simulateWatchdogFault });
+  }
+
   const screenMonitor = new ScreenMonitorStore({
     dir: o.screenshotsDir || path.join(dataDir, 'screenshots'),
     indexFile: o.screenIndexFile || path.join(dataDir, 'screen-monitor.json'),
@@ -324,7 +330,7 @@ async function createCloudServer(options) {
     return canAccessWorkspace(principal, task.workspace);
   }
 
-  function createEnforcedTask(principal, body) {
+  function validateTaskCreateRequest(principal, body) {
     const b = (body && typeof body === 'object' && !Array.isArray(body)) ? body : {};
     const isAdmin = principal.accessRole === 'admin';
     const reqTier = String(b.tier || b.modelTier || 'cheap').trim().toLowerCase();
@@ -391,16 +397,24 @@ async function createCloudServer(options) {
       });
     }
 
-    const enforcedBody = Object.assign({}, b, {
-      createdBy: principal.memberId,
-      createdByRole: principal.accessRole,
-      allowAutoDispatch: principal.allowAutoDispatch,
-      owner: isAdmin ? (b.owner || '') : principal.memberId,
-      workspace: targetWorkspace,
-      templateId: tpl ? tpl.id : String(b.templateId || '').trim(),
-      payload: sanitizedPayload
-    });
-    return queue.create(enforcedBody);
+    return {
+      ok: true,
+      enforcedBody: Object.assign({}, b, {
+        createdBy: principal.memberId,
+        createdByRole: principal.accessRole,
+        allowAutoDispatch: principal.allowAutoDispatch,
+        owner: isAdmin ? (b.owner || '') : principal.memberId,
+        workspace: targetWorkspace,
+        templateId: tpl ? tpl.id : String(b.templateId || '').trim(),
+        payload: sanitizedPayload
+      })
+    };
+  }
+
+  function createEnforcedTask(principal, body) {
+    const validated = validateTaskCreateRequest(principal, body);
+    if (!validated.ok) return validated;
+    return queue.create(validated.enforcedBody);
   }
 
   const oauth = new OAuthServer({
@@ -458,6 +472,13 @@ async function createCloudServer(options) {
       // 健康检查
       if (pathname === '/healthz') {
         if (method !== 'GET') return sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });
+        const watchdogStatus = queue.getWatchdogSelfTest();
+        const wdGate = classifyWatchdogSelfTest(watchdogStatus);
+        const scrStatus = screenMonitor.getStatus();
+        const scrGate = (!scrStatus || scrStatus.ocrAvailable === false || scrStatus.ocrMode === 'none' || scrStatus.ocrMode === 'degraded_hash_only')
+          ? { status: GATE_STATUS.UNMEASURED, reason: 'OCR 未就绪，仅做哈希检测' }
+          : { status: GATE_STATUS.PASS, reason: 'OCR 可用' };
+        const overallStatus = aggregateGateStatus([wdGate, scrGate]);
         return sendJson(res, 200, {
           ok: true,
           status: 'ok',
@@ -468,8 +489,66 @@ async function createCloudServer(options) {
           workspace: principal.workspace,
           dispatchMode: queue.dispatchMode,
           openAlerts: queue.watchdog.countOpen(a => canViewTask(principal, { workspace: a.workspace })),
-          screenMonitor: screenMonitor.getStatus(),
+          watchdog: watchdogStatus,
+          honestGate: {
+            status: overallStatus,
+            checks: [
+              Object.assign({ id: 'watchdog_selftest', label: 'Watchdog 守卫自测' }, wdGate),
+              Object.assign({ id: 'screen_monitor', label: '画面监测 OCR' }, scrGate)
+            ]
+          },
+          screenMonitor: scrStatus,
           queue: queue.stats(visiblePredicate)
+        });
+      }
+
+      // Watchdog 守卫自测查询（member/admin）与重跑（仅 admin）
+      if (pathname === '/api/watchdog/selftest') {
+        if (method === 'GET') {
+          if (isExecutor) {
+            return sendJson(res, 403, { ok: false, error: 'Forbidden: executor 令牌无权查看自测状态' });
+          }
+          return sendJson(res, 200, {
+            ok: true,
+            selftest: queue.getWatchdogSelfTest(),
+            logs: queue.watchdog.readSelfTestLogs(20)
+          });
+        }
+        if (method === 'POST') {
+          if (!isAdmin) {
+            return sendJson(res, 403, { ok: false, error: 'Forbidden: 仅 admin 可重跑 Watchdog 守卫自测' });
+          }
+          const body = await readJsonBody(req);
+          const selftestOpts = o.allowFaultInjectionApi === true && body.simulateFault
+            ? { simulateFault: body.simulateFault }
+            : {};
+          const result = queue.runWatchdogSelfTest(selftestOpts);
+          return sendJson(res, 200, { ok: result.status === 'PASS', selftest: result });
+        }
+        return sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });
+      }
+
+      // 云端派工 dry-run 预览与确认派发（默认 dry-run，仅 confirm===true 时真实入队）
+      if (pathname === '/api/dispatch') {
+        if (method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });
+        if (isExecutor) {
+          return sendJson(res, 403, { ok: false, error: 'Forbidden: executor 令牌无权派发任务' });
+        }
+        const body = await readJsonBody(req);
+        if (body.confirm !== true) {
+          const validated = validateTaskCreateRequest(principal, body);
+          if (!validated.ok) return sendJson(res, validated.code || 400, { ok: false, error: validated.error });
+          const preview = queue.previewDispatch(validated.enforcedBody);
+          if (!preview.ok) return sendJson(res, preview.code || 400, { ok: false, error: preview.error });
+          return sendJson(res, 200, preview);
+        }
+        const created = createEnforcedTask(principal, body);
+        if (!created.ok) return sendJson(res, created.code || 400, { ok: false, error: created.error });
+        return sendJson(res, 201, {
+          ok: true,
+          dryRun: false,
+          dispatched: true,
+          task: sanitizeTask(created.task)
         });
       }
 
@@ -664,6 +743,13 @@ async function createCloudServer(options) {
         }
         if (method === 'POST') {
           const body = await readJsonBody(req);
+          if (body.dryRun === true) {
+            const validated = validateTaskCreateRequest(principal, body);
+            if (!validated.ok) return sendJson(res, validated.code || 400, { ok: false, error: validated.error });
+            const preview = queue.previewDispatch(validated.enforcedBody);
+            if (!preview.ok) return sendJson(res, preview.code || 400, { ok: false, error: preview.error });
+            return sendJson(res, 200, preview);
+          }
           const created = createEnforcedTask(principal, body);
           if (!created.ok) return sendJson(res, created.code || 400, { ok: false, error: created.error });
           return sendJson(res, 201, { ok: true, task: sanitizeTask(created.task) });
@@ -750,6 +836,29 @@ async function createCloudServer(options) {
         });
         if (!approved.ok) return sendJson(res, approved.code || 409, { ok: false, error: approved.error });
         return sendJson(res, 200, { ok: true, task: sanitizeTask(approved.task) });
+      }
+
+      // 人工复核确认 done_unverified 任务（approve -> verified / reject -> pending；executor 禁止）
+      const verifyMatch = /^\/api\/tasks\/([^/]+)\/verify$/.exec(pathname);
+      if (verifyMatch) {
+        if (method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });
+        if (isExecutor) {
+          return sendJson(res, 403, { ok: false, error: 'Forbidden: executor 令牌无权复核任务' });
+        }
+        const id = decodeSegment(verifyMatch[1]);
+        const existing = queue.get(id);
+        if (!existing) return sendJson(res, 404, { ok: false, error: `任务不存在：${id}` });
+        if (!canViewTask(principal, existing)) {
+          return sendJson(res, 403, { ok: false, error: 'Forbidden: 无权复核其他工作区的任务' });
+        }
+        const body = await readJsonBody(req);
+        const verified = queue.verify(id, {
+          verdict: body.verdict || 'approve',
+          verifiedBy: principal.memberId,
+          note: body.note || ''
+        });
+        if (!verified.ok) return sendJson(res, verified.code || 409, { ok: false, error: verified.error });
+        return sendJson(res, 200, { ok: true, task: sanitizeTask(verified.task) });
       }
 
       // 独立读取任务执行日志（算存分离，executor 禁止）
@@ -858,7 +967,9 @@ async function createCloudServer(options) {
   const actualPort = addr && typeof addr === 'object' ? addr.port : port;
   const sweepTimer = setInterval(() => {
     try {
-      queue.reclaimExpired();
+      if (queue.watchdog.enabled === true) {
+        queue.reclaimExpired();
+      }
       queue.pruneExpiredTerminal();
       generalLimiter.prune();
       authFailLimiter.prune();

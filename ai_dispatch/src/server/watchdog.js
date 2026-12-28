@@ -7,6 +7,7 @@
 'use strict';
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 
@@ -51,6 +52,18 @@ class WatchdogStore {
       : MAX_ALERTS;
     this.onWarn = typeof o.onWarn === 'function' ? o.onWarn : null;
     this.now = typeof o.now === 'function' ? o.now : () => Date.now();
+    this.selfTestLogFile = o.selfTestLogFile
+      ? path.resolve(o.selfTestLogFile)
+      : path.join(path.dirname(this.file), path.basename(this.file, path.extname(this.file)) + '-selftest.log');
+    // Fail-closed：自测通过证明会报警之前，守卫默认不启用，状态为 UNMEASURED
+    this.enabled = false;
+    this.selfTestResult = {
+      status: 'UNMEASURED',
+      enabled: false,
+      ranAt: null,
+      checks: [],
+      error: '尚未执行守卫故障自测'
+    };
     this.recoveredFromCorrupt = false;
     this.corruptBackupName = '';
     this.cleanedTmpCount = cleanupStaleTmpFiles(this.file);
@@ -217,6 +230,130 @@ class WatchdogStore {
       if (typeof predicate === 'function' && !predicate(a)) return false;
       return true;
     }).length;
+  }
+
+  appendSelfTestLog(record) {
+    try {
+      const dir = path.dirname(this.selfTestLogFile);
+      fs.mkdirSync(dir, { recursive: true });
+      const line = JSON.stringify(record) + '\n';
+      fs.appendFileSync(this.selfTestLogFile, line, { encoding: 'utf8', mode: 0o600 });
+      tryChmod(this.selfTestLogFile, 0o600);
+    } catch (e) {
+      if (this.onWarn) {
+        try { this.onWarn(`Watchdog 自测日志写入失败：${e.message || e}`); } catch (_) { /* ignore */ }
+      }
+    }
+  }
+
+  readSelfTestLogs(limit) {
+    const cap = Math.max(1, Math.min(200, Math.floor(Number(limit) || 20)));
+    if (!fs.existsSync(this.selfTestLogFile)) return [];
+    try {
+      const lines = fs.readFileSync(this.selfTestLogFile, 'utf8').split(/\r?\n/).filter(Boolean);
+      return lines.slice(-cap).reverse().map(line => {
+        try { return JSON.parse(line); } catch (e) { return { raw: line }; }
+      });
+    } catch (e) {
+      return [];
+    }
+  }
+
+  /**
+   * 隔离故障注入自测：证明 Watchdog 确实能检测故障并落盘告警后才置 enabled=true。
+   * 所有探针均在 os.tmpdir() 临时目录运行，绝不向生产告警表写入假告警。
+   */
+  runSelfTest(options) {
+    const o = options || {};
+    const ranAt = this.now();
+    const simulateFault = String(o.simulateFault || '').trim();
+    const checks = [];
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-farm-wd-selftest-'));
+
+    const recordCheck = (id, label, fn) => {
+      const t0 = Date.now();
+      try {
+        if (simulateFault && simulateFault === id) {
+          throw new Error(`注入故障：${id} 未触发预期告警`);
+        }
+        const detail = fn();
+        checks.push({
+          id,
+          label,
+          status: 'PASS',
+          latencyMs: Date.now() - t0,
+          detail: detail ? String(detail) : 'ok'
+        });
+      } catch (err) {
+        checks.push({
+          id,
+          label,
+          status: 'FAIL',
+          latencyMs: Date.now() - t0,
+          detail: String((err && err.message) || err)
+        });
+      }
+    };
+
+    try {
+      if (typeof o.runQueueProbes === 'function') {
+        o.runQueueProbes({ tmpDir, recordCheck, simulateFault });
+      } else {
+        // 独立 WatchdogStore 探针（不依赖 queue.js 避免循环引用）
+        recordCheck('alert_persistence_ack', '告警持久化与确认', () => {
+          const probeFile = path.join(tmpDir, 'probe-alerts.json');
+          const store = new WatchdogStore({ file: probeFile, now: () => ranAt });
+          const created = store.recordAlert({
+            kind: ALERT_KIND.LEASE_EXPIRED,
+            taskId: 'Q-0000',
+            workspace: 'shared',
+            reason: 'selftest_probe',
+            message: 'selftest'
+          });
+          if (!created || !created.id) throw new Error('告警创建失败');
+          const reloaded = new WatchdogStore({ file: probeFile, now: () => ranAt });
+          if (reloaded.countOpen() !== 1) throw new Error('重读后未见 open 告警');
+          const ack = reloaded.acknowledge(created.id, { acknowledgedBy: 'selftest' });
+          if (!ack.ok || reloaded.countOpen() !== 0) throw new Error('确认告警后 countOpen 未归零');
+          return 'persist+reload+ack verified';
+        });
+      }
+
+      const failed = checks.filter(c => c.status !== 'PASS');
+      const allPassed = checks.length > 0 && failed.length === 0;
+      const result = {
+        status: allPassed ? 'PASS' : 'FAIL',
+        enabled: allPassed,
+        ranAt,
+        logFile: path.basename(this.selfTestLogFile),
+        checks,
+        error: allPassed ? '' : failed.map(c => `${c.id}: ${c.detail}`).join('; ')
+      };
+      this.enabled = allPassed;
+      this.selfTestResult = result;
+      this.appendSelfTestLog({
+        ts: new Date(ranAt).toISOString(),
+        status: result.status,
+        enabled: result.enabled,
+        simulatedFault: simulateFault || '',
+        checks: checks.map(c => ({ id: c.id, status: c.status, latencyMs: c.latencyMs, detail: c.detail }))
+      });
+      if (!allPassed && this.onWarn) {
+        try {
+          this.onWarn(`Watchdog 故障自测未通过，守卫保持禁用状态（enabled=false）：${result.error}`);
+        } catch (_) { /* ignore */ }
+      }
+      return JSON.parse(JSON.stringify(result));
+    } finally {
+      try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+    }
+  }
+
+  getSelfTestStatus() {
+    return JSON.parse(JSON.stringify(Object.assign({}, this.selfTestResult, {
+      enabled: this.enabled === true,
+      logFile: path.basename(this.selfTestLogFile)
+    })));
   }
 }
 

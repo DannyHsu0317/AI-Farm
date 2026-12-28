@@ -7,6 +7,18 @@
 
 ---
 
+## [Unreleased · feat/honest-gates] · 2026-12-28
+
+**主题：落地四项诚实门禁设计（`done_unverified → verified`、默认 dry-run 派工、`UNMEASURED` 黄标优先级、Watchdog 故障注入自测）**
+
+- **完成与复核分离（`done_unverified → verified`）**：云端队列与执行器报告完成统一落入 `done_unverified`（拒绝直接报告 `verified`，返回 `403`）；新增 `POST /api/tasks/:id/verify`（`approve`→`verified` / `reject`→`pending`，executor 与跨工作区 `403`）；`done_unverified` 不可取消（`409`）且不进终态清理；保留历史 `done` 读取兼容；iOS `CloudConsoleModels.swift` 增量兼容解码 `done_unverified` / `verified` / `verifiedAt` / `verifiedBy`。
+- **默认 dry-run 派工**：云端 `POST /api/dispatch` 与 `POST /api/tasks`（`dryRun: true`）默认只返回预览（任务 / 执行者 / 预计额度）且校验与真实创建同口径（权限一致）；仅 `confirm: true` 真实入队。桌面端新增 `src/core/dispatch-preview.js` 与 `handoff:preview`；`handoff:mark` / `member:dispatch` 默认 dry-run，UI 弹出预览窗确认后才真正派发。
+- **`UNMEASURED` 状态与严格优先级**：新增 `src/core/honest-status.js`，统一将未探测 / 缺密钥 / 限流 / 未查询 / OCR 降级标记为黄标 `UNMEASURED`，聚合优先级严格为 `FAIL > UNMEASURED > PASS`；`models.js` 探针与视图附加 `gateStatus`（保留原中文 `status` 字段）；`/healthz` 暴露 `honestGate`；桌面端状态栏与标签同步黄绿红语义。
+- **Watchdog 故障注入自测（fail-closed）**：`WatchdogStore` 启动默认 `enabled=false`、`status=UNMEASURED`；云端服务启动在 `os.tmpdir()` 隔离运行 4 项真实探针（`lease_expired`、`heartbeat_timeout`、`worker_abnormal_exit`、`alert_persistence_ack`），通过才启用并写 JSONL 日志（`*-selftest.log`，mode `0600`），失败保持禁用且 `sweepTimer` 不自动回收；新增 `GET / POST /api/watchdog/selftest`（生产默认忽略外部 `simulateFault`）。
+- **测试基线**：15 套单元测试 **839** 通过 / 0 失败（新增 `tests/honest-gates.test.js` 32 项）；CDP `regression.test.js` **126** / `responsive.test.js` **17**（含 §33 诚实门禁 UI）；`check_swift.js` **30 个 Swift 文件 / 132 个类型 / 0 错误 / 0 警告**。
+
+---
+
 ## [Unreleased · feat/mascot-3d] · 2026-12-27
 
 **主题：停用 Blender 建模，改用 `docs/mascot/` 生成图抠透明底（`base` + 7 套服装 + `melancholic` 忧郁云端 + `base_side`），无表情系统，CSS `transform`/`opacity` 事件动画**

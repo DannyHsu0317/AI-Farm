@@ -108,3 +108,12 @@
 | iOS 外部链接必须 HTTPS 且拒绝回环/私网/链路本地/CGNAT/保留/元数据地址 | 防止通过外部链接访问本机或内网资源 |
 | 升级 Electron 44.13.3 / electron-builder ^26.18.0（Node ≥ 22.12），版本号保持 1.10.0 | 跟进运行时与打包依赖；2026-12-25 已重新打包、覆盖安装并启动验证通过 |
 | 打包版执行器运行时由 `extraResources` 解压到 `resources/executor-runtime`，收到 `spawn` 事件后才置 `running`（PR #16） | 打包版 `appDir` 为 `app.asar` 文件，不能作为 `spawn` 的 `cwd`，直接启动源码会报 `spawn ENOENT`；改为真实目录并显式校验运行目录/入口，失败标 `crashed` 不假报运行中 |
+
+## 12. 诚实门禁决策（`feat/honest-gates`，2026-12-28）
+
+| 决策 | 原因 |
+| --- | --- |
+| 执行者完成统一进入 `done_unverified`，仅复核可转 `verified` | 防止执行者自报“已完成”跳过人工核验；历史 `done` 保留读取兼容但不用于新任务 |
+| 云端与桌面端派工默认 dry-run | 派发前展示任务、执行者与预计额度，避免误派与额度超支；`confirm: true` 才真正入队或落台账 |
+| 未知/未探测/缺密钥/OCR 降级一律标黄 `UNMEASURED`，且 `FAIL > UNMEASURED > PASS` | 测不到不等于通过；严禁将未测量状态静默折叠为绿色通过 |
+| Watchdog 默认禁用，隔离故障自测通过才启用 | 防止静默失效的守卫造成虚假安全感；探针只在 `os.tmpdir()` 运行，不污染生产告警表，且生产 API 默认忽略外部 `simulateFault` |

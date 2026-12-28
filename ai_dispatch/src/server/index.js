@@ -8,6 +8,7 @@ const { createCloudServer } = require('./server');
 
 async function main() {
   const srv = await createCloudServer();
+  const wdStatus = srv.queue.watchdog.getSelfTestStatus();
   process.stdout.write([
     'AI Farm Cloud Queue Server 已启动',
     `  监听地址：${srv.url}`,
@@ -15,6 +16,7 @@ async function main() {
     `  队列文件：${srv.queueFile}`,
     `  执行日志：${srv.logFile}`,
     `  告警存储：${srv.alertsFile}`,
+    `  Watchdog 自测：${wdStatus.status}（enabled=${wdStatus.enabled}，日志 ${wdStatus.logFile}）`,
     `  画面监测：OCR=${srv.screenMonitor.ocrMode}（单图上限 ${Math.round(srv.screenMonitor.maxBytes / 1024)}KB，每执行器保留 ${srv.screenMonitor.maxPerExecutor} 张）`,
     `  调度模式：${srv.dispatchMode}（默认 observe，仅记录不真派发）`,
     `  已加载令牌身份数：${srv.principalCount}`,

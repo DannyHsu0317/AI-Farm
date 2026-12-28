@@ -8,9 +8,17 @@ struct CloudQueueCounts: Codable, Equatable {
     let pending: Int?
     let claimed: Int?
     let running: Int?
+    let doneUnverified: Int?
+    let verified: Int?
     let done: Int?
     let failed: Int?
     let cancelled: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case total, pending, claimed, running
+        case doneUnverified = "done_unverified"
+        case verified, done, failed, cancelled
+    }
 }
 
 struct CloudHealthResponse: Codable, Equatable {
@@ -77,6 +85,8 @@ struct CloudTaskItem: Codable, Identifiable, Equatable {
     let updatedAt: Double?
     let startedAt: Double?
     let finishedAt: Double?
+    let verifiedAt: Double?
+    let verifiedBy: String?
     let leaseExpiresAt: Double?
     let error: String?
     let resultText: String?
@@ -99,7 +109,7 @@ struct CloudTaskItem: Codable, Identifiable, Equatable {
     enum CodingKeys: String, CodingKey {
         case id, title, description, workspace, status, priority, tier, modelTier
         case createdBy, owner, workerId, attempts
-        case createdAt, updatedAt, startedAt, finishedAt, leaseExpiresAt
+        case createdAt, updatedAt, startedAt, finishedAt, verifiedAt, verifiedBy, leaseExpiresAt
         case error, result, payload, routing, ticket, watchdogFlag
     }
 
@@ -120,6 +130,8 @@ struct CloudTaskItem: Codable, Identifiable, Equatable {
         updatedAt = try? c.decodeIfPresent(Double.self, forKey: .updatedAt)
         startedAt = try? c.decodeIfPresent(Double.self, forKey: .startedAt)
         finishedAt = try? c.decodeIfPresent(Double.self, forKey: .finishedAt)
+        verifiedAt = try? c.decodeIfPresent(Double.self, forKey: .verifiedAt)
+        verifiedBy = try? c.decodeIfPresent(String.self, forKey: .verifiedBy)
         leaseExpiresAt = try? c.decodeIfPresent(Double.self, forKey: .leaseExpiresAt)
         error = try? c.decodeIfPresent(String.self, forKey: .error)
         routing = try? c.decodeIfPresent(CloudRoutingInfo.self, forKey: .routing)
@@ -159,6 +171,8 @@ struct CloudTaskItem: Codable, Identifiable, Equatable {
         try c.encodeIfPresent(updatedAt, forKey: .updatedAt)
         try c.encodeIfPresent(startedAt, forKey: .startedAt)
         try c.encodeIfPresent(finishedAt, forKey: .finishedAt)
+        try c.encodeIfPresent(verifiedAt, forKey: .verifiedAt)
+        try c.encodeIfPresent(verifiedBy, forKey: .verifiedBy)
         try c.encodeIfPresent(leaseExpiresAt, forKey: .leaseExpiresAt)
         try c.encodeIfPresent(error, forKey: .error)
         try c.encodeIfPresent(resultText, forKey: .result)

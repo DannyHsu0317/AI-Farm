@@ -341,7 +341,7 @@ async function main() {
     srv.queue.complete(createdTask.id, {
       workerId: 'win-eng-01',
       leaseToken: claimTmp.leaseToken,
-      status: 'done',
+      status: 'done_unverified',
       result: 'R'.repeat(1500)
     });
 

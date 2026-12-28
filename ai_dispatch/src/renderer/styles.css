@@ -112,6 +112,8 @@ input,textarea,select{font-family:inherit;font-size:var(--fs-body);color:var(--t
 .tag.blue{background:var(--accent-soft);color:var(--accent)}
 .tag.green{background:rgba(52,199,89,.14);color:var(--green)}
 .tag.orange{background:rgba(255,159,10,.16);color:var(--orange)}
+.tag.yellow{background:rgba(217,155,0,.18);color:#9a6b00;border:1px solid rgba(217,155,0,.35)}
+[data-theme="dark"] .tag.yellow{background:rgba(245,190,46,.16);color:#f5c542;border-color:rgba(245,190,46,.35)}
 .tag.purple{background:rgba(175,82,222,.14);color:var(--purple)}
 .tag.red{background:rgba(255,59,48,.13);color:var(--red)}
 .tag.gray{background:var(--hover);color:var(--sub)}
@@ -199,7 +201,11 @@ body.folded .compact{display:flex}
 .tag.blue .srcbadge{background:rgba(10,132,255,.14);color:var(--accent)}
 .tag.green .srcbadge{background:rgba(52,199,89,.14);color:var(--green)}
 .tag.orange .srcbadge{background:rgba(255,159,10,.16);color:var(--orange)}
+.tag.yellow .srcbadge{background:rgba(217,155,0,.18);color:#9a6b00}
+[data-theme="dark"] .tag.yellow .srcbadge{background:rgba(245,190,46,.16);color:#f5c542}
 .tag.gray .srcbadge{background:rgba(0,0,0,.06);color:var(--sub)}
+.status-dot.yellow{background:#d99b00}
+[data-theme="dark"] .status-dot.yellow{background:#f5c542}
 .tag.red .srcbadge{background:rgba(255,59,48,.13);color:var(--red)}
 .tag.purple .srcbadge{background:rgba(175,82,222,.14);color:var(--purple)}
 
