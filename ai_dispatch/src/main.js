@@ -12,6 +12,7 @@ const path = require('path');
 const paths = require('./paths');
 const logger = require('./core/logger');
 const naiwaFloatCore = require('./core/naiwa-float');
+const singleInstance = require('./core/single-instance');
 
 // 程序根目录：本文件在 src/ 下，根目录是它的上一级
 const ROOT = path.join(__dirname, '..');
@@ -24,6 +25,16 @@ const ROOT = path.join(__dirname, '..');
 if (!app.isPackaged) {
   app.setPath('userData', path.join(app.getPath('appData'), 'AI 调度台-开发'));
 }
+// 立即申请单实例锁：第二实例立刻退出，绝不触碰窗口、托盘、心跳或 IPC
+const lockResult = singleInstance.acquireSingleInstanceLock(app, () => {
+  singleInstance.handleSecondInstance({
+    getMainWindow: () => win,
+    createMainWindow: createWindow,
+    isFolded: () => folded,
+    expandWindow,
+    getNaiwaWindow: () => naiwaWin
+  });
+});
 const USER_DIR = app.getPath('userData');
 const DATA_DIR = path.join(USER_DIR, 'data');
 const LOG_DIR = path.join(USER_DIR, 'logs');
@@ -261,6 +272,12 @@ function createNaiwaWindow() {
   naiwaPrefs = naiwaFloatCore.loadFloatState(USER_DIR);
   if (!naiwaPrefs.enabled) return null;
   if (naiwaWin && !naiwaWin.isDestroyed()) {
+    naiwaWin.showInactive();
+    return naiwaWin;
+  }
+  const existingNaiwa = singleInstance.findExistingNaiwaWindow(BrowserWindow.getAllWindows());
+  if (existingNaiwa) {
+    naiwaWin = existingNaiwa;
     naiwaWin.showInactive();
     return naiwaWin;
   }
@@ -582,72 +599,60 @@ function togglePin() {
 }
 
 // ---------- 单实例锁 ----------
-// 重复启动时聚焦已有窗口，不新开实例（避免两个进程争抢同一 userData 缓存）
-const isPrimaryInstance = app.requestSingleInstanceLock();
-if (!isPrimaryInstance) {
-  app.quit();
-} else {
-  app.on('second-instance', () => {
-    if (!win) return;
-    if (folded) expandWindow();
-    win.show();
-    win.focus();
+// ---------- 启动 ----------
+if (lockResult.isPrimary) {
+  app.disableHardwareAcceleration();
+
+  app.whenReady().then(() => {
+    Menu.setApplicationMenu(null);
+    try {
+      session.defaultSession.setPermissionRequestHandler((_wc, _perm, callback) => callback(false));
+    } catch (e) { /* ignore */ }
+    migrateLegacy();
+    logger.init({ eventsFile: FILES.history, logDir: LOG_DIR });
+    paths.init({ appDir: ROOT, baseDir: BASE, userDataDir: USER_DIR, dataDir: DATA_DIR, files: FILES });
+    try {
+      const cfgMod = require('./core/config');
+      const idCheck = cfgMod.validateUniqueMemberIds(require('./project').loadMembers());
+      if (!idCheck.ok) {
+        logger.record('成员ID冲突', JSON.stringify(idCheck.duplicates), { level: logger.LEVEL.WARN });
+      }
+    } catch (e) { /* ignore */ }
+
+    // 只读监控服务心跳：每 5 秒写一次，供 AI Farm Monitor 判断调度台是否在运行
+    monitorBeat = require('./monitor/heartbeat').start({ dataDir: DATA_DIR, version: app.getVersion() });
+
+    // 项目目录骨架（原件只读 / 输出可写 / 交接记录 / 待确认）
+    require('./project').ensureDirs();
+
+    createWindow();
+    buildTray();
+    createNaiwaWindow();
+
+    screen.on('display-metrics-changed', () => reclampNaiwaToDisplays());
+    screen.on('display-removed', () => reclampNaiwaToDisplays());
+
+    // 启动后异步探测接入通道，不阻塞界面
+    require('./ipc').probeAll();
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+      else restoreFromTray();
+    });
+    logger.record('启动', 'AI 调度台已启动（' + (app.isPackaged ? '安装版' : '开发版') + '）',
+      { level: logger.LEVEL.INFO });
+  });
+
+  // 关闭窗口时驻留托盘，不退出
+  app.on('window-all-closed', e => { e.preventDefault(); });
+  app.on('before-quit', () => {
+    isQuitting = true;
+    destroyNaiwaWindow();
+    if (monitorBeat) { try { monitorBeat.stop(); } catch (e) { /* 忽略 */ } monitorBeat = null; }
+    try { require('./ipc').stopExecutor(); } catch (e) { /* 忽略 */ }
+    try { require('./ipc').stopReadonlyMonitor(); } catch (e) { /* 忽略 */ }
   });
 }
-
-// ---------- 启动 ----------
-app.disableHardwareAcceleration();
-
-app.whenReady().then(() => {
-  if (!isPrimaryInstance) return;
-  Menu.setApplicationMenu(null);
-  try {
-    session.defaultSession.setPermissionRequestHandler((_wc, _perm, callback) => callback(false));
-  } catch (e) { /* ignore */ }
-  migrateLegacy();
-  logger.init({ eventsFile: FILES.history, logDir: LOG_DIR });
-  paths.init({ appDir: ROOT, baseDir: BASE, userDataDir: USER_DIR, dataDir: DATA_DIR, files: FILES });
-  try {
-    const cfgMod = require('./core/config');
-    const idCheck = cfgMod.validateUniqueMemberIds(require('./project').loadMembers());
-    if (!idCheck.ok) {
-      logger.record('成员ID冲突', JSON.stringify(idCheck.duplicates), { level: logger.LEVEL.WARN });
-    }
-  } catch (e) { /* ignore */ }
-
-  // 只读监控服务心跳：每 5 秒写一次，供 AI Farm Monitor 判断调度台是否在运行
-  monitorBeat = require('./monitor/heartbeat').start({ dataDir: DATA_DIR, version: app.getVersion() });
-
-  // 项目目录骨架（原件只读 / 输出可写 / 交接记录 / 待确认）
-  require('./project').ensureDirs();
-
-  createWindow();
-  buildTray();
-  createNaiwaWindow();
-
-  screen.on('display-metrics-changed', () => reclampNaiwaToDisplays());
-  screen.on('display-removed', () => reclampNaiwaToDisplays());
-
-  // 启动后异步探测接入通道，不阻塞界面
-  require('./ipc').probeAll();
-
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
-    else restoreFromTray();
-  });
-  logger.record('启动', 'AI 调度台已启动（' + (app.isPackaged ? '安装版' : '开发版') + '）',
-    { level: logger.LEVEL.INFO });
-});
-
-// 关闭窗口时驻留托盘，不退出
-app.on('window-all-closed', e => { e.preventDefault(); });
-app.on('before-quit', () => {
-  isQuitting = true;
-  destroyNaiwaWindow();
-  if (monitorBeat) { try { monitorBeat.stop(); } catch (e) { /* 忽略 */ } monitorBeat = null; }
-  try { require('./ipc').stopExecutor(); } catch (e) { /* 忽略 */ }
-  try { require('./ipc').stopReadonlyMonitor(); } catch (e) { /* 忽略 */ }
-});
 
 module.exports = {
   get win() { return win; },
