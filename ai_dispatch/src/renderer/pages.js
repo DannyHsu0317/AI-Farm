@@ -440,6 +440,19 @@ function renderSettings() {
     </div>
   </div>
 
+  <div class="card" id="readonlyMonitorCard"><div class="sec-title"><img src="${A}running.png" alt=""><h2>iPad 同 Wi-Fi 只读监看</h2>
+      <span class="tag gray" id="roMonStatusTag" style="margin-left:6px">已关闭</span>
+      <div class="spacer"></div>
+      <button type="button" class="btn sm primary" id="btnRoMonStart">开启只读监看</button>
+      <button type="button" class="btn sm danger" id="btnRoMonStop" style="display:none">关闭监看</button>
+    </div>
+    <div class="hint" style="margin-bottom:8px">默认关闭；需人工确认后开启。仅监听本机/局域网 IPv4（绝不绑定 0.0.0.0），严格只读（仅 GET，写操作一律 405），关闭即停服务并清空访问码。</div>
+    <div id="roMonInfo" class="kv" style="display:none">
+      <span class="k">监看地址</span><span class="v mono" id="roMonUrls">—</span>
+      <span class="k">访问码</span><span class="v"><span class="mono" id="roMonMask">••••••••</span> <button type="button" class="btn sm" id="btnRoMonCopy">复制访问码</button></span>
+    </div>
+  </div>
+
   <div class="card"><div class="sec-title"><img src="${A}dispatch.png" alt=""><h2>云端队列与执行器配置</h2></div>
     <div class="hint" style="margin-bottom:8px">管理员令牌（只读查询云端状态）与执行器令牌（轮询领取任务）分开加密保存，经系统 safeStorage 加密落盘，绝不回传渲染层或写入日志。留空表示保持原有已保存令牌。</div>
     ${cc.encryptionAvailable === false ? '<div class="note" style="margin-bottom:8px">当前环境 safeStorage 不可用，无法保存新令牌（禁止明文落盘）。</div>' : ''}

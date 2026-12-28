@@ -133,6 +133,11 @@ contextBridge.exposeInMainWorld('api', {
   naiwaSetDockEdge: (edge, peeked) => ipcRenderer.invoke('naiwa:setDockEdge', { edge, peeked }),
   naiwaToggleMain: () => ipcRenderer.invoke('naiwa:toggleMain'),
 
+  // iPad 同 Wi-Fi 只读监看
+  readonlyMonitorStatus: () => ipcRenderer.invoke('readonlyMonitor:status'),
+  readonlyMonitorStart: opts => ipcRenderer.invoke('readonlyMonitor:start', opts),
+  readonlyMonitorStop: () => ipcRenderer.invoke('readonlyMonitor:stop'),
+
   // 系统
   systemInfo: () => ipcRenderer.invoke('system:info'),
 

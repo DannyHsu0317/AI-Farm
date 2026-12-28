@@ -34,6 +34,8 @@ const netGuard = require('./core/net-guard');
 const workflow = require('./core/workflow');
 const cloudMod = require('./core/cloud');
 const { buildDispatchPreview } = require('./core/dispatch-preview');
+const { ReadonlyLanMonitor } = require('./core/readonly-monitor');
+const readonlyMonitor = new ReadonlyLanMonitor();
 const { ExecutorManager } = require('./core/executor-manager');
 const ai = require('./core/ai');
 const project = require('./project');
@@ -2870,10 +2872,42 @@ if (ipcMain && typeof ipcMain.on === 'function') {
   });
 }
 
+// ============ iPad 同 Wi-Fi 只读监看 ============
+
+ipc.handle('readonlyMonitor:status', () => {
+  return readonlyMonitor.getPublicStatus();
+});
+
+ipc.handle('readonlyMonitor:start', async (e, payload) => {
+  const p = payload || {};
+  const r = await readonlyMonitor.start({
+    confirmed: p.confirmed === true,
+    port: p.port,
+    getSnapshot: () => {
+      const memsRaw = project.loadMembers();
+      const mems = Object.keys(memsRaw || {}).filter(k => k.charAt(0) !== '_').map(name => members.memberView(name, memsRaw[name]));
+      const projs = currentProjects().projects || [];
+      const evs = logger.recent ? logger.recent(30) : [];
+      return { members: mems, projects: projs, events: evs };
+    }
+  });
+  if (r.ok) {
+    logger.record('开启只读监看', 'port=' + r.port + ' · hosts=' + r.urls.length, { level: logger.LEVEL.ACTION });
+  }
+  return r;
+});
+
+ipc.handle('readonlyMonitor:stop', async () => {
+  const r = await readonlyMonitor.stop();
+  logger.record('关闭只读监看', '已停止服务并清空访问码', { level: logger.LEVEL.ACTION });
+  return r;
+});
+
 module.exports = {
   probeAll,
   broadcast,
   currentProject,
   stopExecutor: () => executorManager.stop(3000),
+  stopReadonlyMonitor: () => readonlyMonitor.stop(),
   _executorManager: executorManager
 };

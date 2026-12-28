@@ -857,6 +857,15 @@ async function main() {
     const floatHtml = fs.readFileSync(path.join(appRoot, 'naiwa-float.html'), 'utf8');
     ok('naiwa-float.html 包含 CSP 且无手绘 SVG',
       floatHtml.includes('Content-Security-Policy') && !/<svg/i.test(floatHtml));
+
+    console.log('\n--- 11. iPad 同 Wi-Fi 只读监看 IPC ---');
+    ok('preload 暴露 readonlyMonitorStatus / Start / Stop',
+      typeof exposedApi.readonlyMonitorStatus === 'function' &&
+      typeof exposedApi.readonlyMonitorStart === 'function' &&
+      typeof exposedApi.readonlyMonitorStop === 'function');
+    const roInit = await handlers.get('readonlyMonitor:status')(trustedEvent);
+    const roDeny = await handlers.get('readonlyMonitor:start')(trustedEvent, { confirmed: false });
+    ok('只读监看默认关闭且未确认拒绝开启', roInit.ok && roInit.running === false && !roDeny.ok);
   } finally {
     Module._load = origLoad;
     void mainStubPath;
