@@ -36,6 +36,7 @@ const cloudMod = require('./core/cloud');
 const { buildDispatchPreview } = require('./core/dispatch-preview');
 const { ReadonlyLanMonitor } = require('./core/readonly-monitor');
 const readonlyMonitor = new ReadonlyLanMonitor();
+const tierRoutingMod = require('./core/task-tier-routing');
 const { ExecutorManager } = require('./core/executor-manager');
 const ai = require('./core/ai');
 const project = require('./project');
@@ -1467,9 +1468,10 @@ ipc.handle('handoff:prompt', (e, payload) => {
   }
 });
 
-function buildDesktopDispatchPreview(proj, task, memberName, om, channel, promptText) {
+function buildDesktopDispatchPreview(proj, task, memberName, om, channel, promptText, tierOverride) {
   let monthlyTokens = 0;
   let provider = null;
+  let tierRouting = null;
   try {
     const userDataDir = paths.context().userDataDir;
     const summary = modelsMod.usageSummary(userDataDir);
@@ -1480,6 +1482,8 @@ function buildDesktopDispatchPreview(proj, task, memberName, om, channel, prompt
       const reg = modelsMod.loadModels(userDataDir);
       provider = modelsMod.findProvider(reg, om.providerId) || null;
     }
+    const rules = tierRoutingMod.loadTierRules(userDataDir);
+    tierRouting = tierRoutingMod.classifyTaskTier(task, rules, tierOverride);
   } catch (e) { /* 无法读取用量或模型登记时保持 0 / null，由 preview 标 UNMEASURED */ }
   return buildDispatchPreview({
     task: Object.assign({}, task, { projectId: proj.id }),
@@ -1488,7 +1492,8 @@ function buildDesktopDispatchPreview(proj, task, memberName, om, channel, prompt
     promptText,
     provider,
     route: { tier: task.modelTier || 'cheap' },
-    usage: { monthlyTokens }
+    usage: { monthlyTokens },
+    tierRouting
   });
 }
 
@@ -1509,7 +1514,7 @@ ipc.handle('handoff:preview', (e, payload) => {
   if (!om) return fail('成员不存在：' + memberName);
   const channel = p.channel === 'api' ? 'api' : 'handoff';
   const promptText = p.prompt || task.desc || task.title || '';
-  const preview = buildDesktopDispatchPreview(proj, task, memberName, om, channel, promptText);
+  const preview = buildDesktopDispatchPreview(proj, task, memberName, om, channel, promptText, p.tierOverride);
   return { ok: true, dryRun: true, dispatched: false, preview };
 });
 
@@ -2901,6 +2906,28 @@ ipc.handle('readonlyMonitor:stop', async () => {
   const r = await readonlyMonitor.stop();
   logger.record('关闭只读监看', '已停止服务并清空访问码', { level: logger.LEVEL.ACTION });
   return r;
+});
+
+// ============ 轻活 / 重活分档路由 ============
+
+ipc.handle('tierRouting:get', () => {
+  const ctx = paths.context();
+  return { ok: true, rules: tierRoutingMod.loadTierRules(ctx.userDataDir) };
+});
+
+ipc.handle('tierRouting:save', (e, patch) => {
+  const ctx = paths.context();
+  const rules = tierRoutingMod.saveTierRules(ctx.userDataDir, patch || {});
+  logger.record('保存分档路由规则', 'enabled=' + rules.enabled + ' · light=' + rules.lightTarget.member + ' · heavy=' + rules.heavyTarget.member,
+    { level: logger.LEVEL.ACTION });
+  return { ok: true, rules };
+});
+
+ipc.handle('tierRouting:classify', (e, payload) => {
+  const ctx = paths.context();
+  const p = payload || {};
+  const rules = tierRoutingMod.loadTierRules(ctx.userDataDir);
+  return { ok: true, result: tierRoutingMod.classifyTaskTier(p.task || {}, rules, p.override) };
 });
 
 module.exports = {
