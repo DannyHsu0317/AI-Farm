@@ -113,11 +113,14 @@ function renderHome() {
     <img class="hero-mini" src="${A}hero.png" alt="">
   </div>
   ${archivedProjectBanner(p)}
-  <div class="grid g4" style="margin-bottom:16px">
-    <div class="stat"><div class="lbl">任务总数</div><div class="val">${s.total}</div></div>
-    <div class="stat"><div class="lbl">运行中</div><div class="val" style="color:var(--accent)">${s.running}</div></div>
-    <div class="stat"><div class="lbl">等待交接/确认</div><div class="val" style="color:var(--orange)">${s.handoff}</div></div>
-    <div class="stat"><div class="lbl">已完成</div><div class="val" style="color:var(--green)">${s.done}</div></div>
+  <div class="stat-strip" role="region" aria-label="任务统计">
+    <div class="ss-item"><span class="ss-lbl">任务总数</span><strong class="ss-val">${s.total}</strong></div>
+    <div class="ss-sep"></div>
+    <div class="ss-item"><span class="ss-lbl">运行中</span><strong class="ss-val" style="color:var(--accent)">${s.running}</strong></div>
+    <div class="ss-sep"></div>
+    <div class="ss-item"><span class="ss-lbl">等待交接/确认</span><strong class="ss-val" style="color:var(--orange)">${s.handoff}</strong></div>
+    <div class="ss-sep"></div>
+    <div class="ss-item"><span class="ss-lbl">已完成</span><strong class="ss-val" style="color:var(--green)">${s.done}</strong></div>
   </div>
   ${queueCards}
   <div class="card">
@@ -480,16 +483,21 @@ function renderSettings() {
       <tbody>${memberRows}</tbody></table></div>
   </div>
 
-  <div class="card"><div class="sec-title"><img src="${A}library.png" alt=""><h2>配置备份与迁移</h2></div>
-    <div class="hint" style="margin-bottom:9px">
-      导出的配置包不含任何密钥（只保存环境变量名）。导入可在其它电脑上复用同一套成员与任务配置。</div>
-    <div class="row wrap">
-      <button class="btn sm" id="btnExportConfig">导出配置包</button>
-      <button class="btn sm" id="btnImportConfig">导入配置包</button>
-      <button class="btn sm" id="btnBackup">创建完整备份</button>
-      <button class="btn sm" id="btnResetMembers">恢复默认成员</button>
-      <button class="btn sm" id="btnResetProjects">恢复默认项目</button>
+  <div class="card"><div class="sec-title"><img src="${A}library.png" alt=""><h2>配置备份与迁移</h2>
+      <div class="spacer"></div>
+      <details class="more-menu">
+        <summary class="btn sm">更多 ▾</summary>
+        <div class="more-menu-panel">
+          <button class="btn sm" id="btnExportConfig">导出配置包</button>
+          <button class="btn sm" id="btnImportConfig">导入配置包</button>
+          <button class="btn sm" id="btnBackup">创建完整备份</button>
+          <hr class="menu-sep">
+          <button class="btn sm danger" id="btnResetMembers">恢复默认成员</button>
+          <button class="btn sm danger" id="btnResetProjects">恢复默认项目</button>
+        </div>
+      </details>
     </div>
+    <div class="hint">导出的配置包不含任何密钥（只保存环境变量名）。导出/导入/备份与危险恢复操作已收进右上「更多」菜单。</div>
   </div>
 
   <div class="card"><div class="sec-title"><img src="${A}review.png" alt=""><h2>项目目录与权限</h2></div>

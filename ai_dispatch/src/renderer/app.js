@@ -80,6 +80,7 @@ function updateGlobalStatusBarAndBadges() {
           ? '执行器：云端在线'
           : (unqueried ? '云端：UNMEASURED（未查询）' : '执行器：未启动')));
     gsExec.innerHTML = `<span class="status-dot ${dotCls}" aria-hidden="true"></span><span>${esc(lbl)}</span>`;
+    gsExec.classList.toggle('pill-elevated', dotCls === 'yellow' || dotCls === 'red');
   }
   const gsRun = $('gsRunning');
   if (gsRun) {
@@ -131,9 +132,13 @@ function render() {
   renderCompact();
   updateGlobalStatusBarAndBadges();
   if (window.NaiwaMascot) window.NaiwaMascot.setPage(page);
+  if (typeof syncNavGroupsForPage === 'function') syncNavGroupsForPage(page);
+  if (typeof renderRightInspector === 'function') renderRightInspector();
   // 设置页的外观分段按钮与实际主题保持一致
   document.querySelectorAll('[data-theme]').forEach(x =>
     x.classList.toggle('active', x.dataset.theme === themeOrder[themeIdx]));
+  document.querySelectorAll('[data-theme-pill]').forEach(x =>
+    x.classList.toggle('active', x.dataset.themePill === themeOrder[themeIdx]));
   if (page === 'settings') loadSystemInfo();
 }
 
@@ -2203,7 +2208,6 @@ $('modalMask').onclick = e => { if (e.target === $('modalMask')) closeModal(); }
 $('winClose').onclick = () => window.api.hide();
 $('winMin').onclick = () => window.api.fold();
 $('winMax').onclick = () => window.api.maximize();
-$('foldBtn').onclick = () => window.api.fold();
 if ($('cExpand')) $('cExpand').onclick = () => window.api.expand();
 if ($('cPin')) $('cPin').onclick = async () => {
   const r = await window.api.pin();
@@ -2223,11 +2227,139 @@ function setTheme(t) {
   $('themeBtn').textContent = '外观：' + themeName[t];
   document.querySelectorAll('[data-theme]').forEach(x =>
     x.classList.toggle('active', x.dataset.theme === t));
+  document.querySelectorAll('[data-theme-pill]').forEach(x =>
+    x.classList.toggle('active', x.dataset.themePill === t));
   if (window.NaiwaMascot) window.NaiwaMascot.syncThemeOutfit();
 }
 $('themeBtn').onclick = () => {
   const t = themeOrder[(themeIdx + 1) % 3];
   setTheme(t);
+};
+document.querySelectorAll('[data-theme-pill]').forEach(btn => {
+  btn.addEventListener('click', () => setTheme(btn.dataset.themePill));
+});
+
+// ---------- 阶段二：左侧可折叠分组 + 窄图标栏 + 右侧信息栏 ----------
+const NAV_GROUP_MAP = {
+  home: 'work', dispatch: 'work', running: 'work', review: 'work',
+  cloud: 'watch', screen: 'watch', alerts: 'watch', history: 'watch',
+  members: 'config', workbench: 'config', models: 'config', mcp: 'config', library: 'config', settings: 'config'
+};
+const NAV_GROUP_FIRST = { work: 'home', watch: 'cloud', config: 'members' };
+let selectedInspectorTaskId = '';
+
+function loadNavGroupState() {
+  try {
+    const raw = JSON.parse(localStorage.getItem('aifarm-nav-groups') || 'null');
+    if (raw && typeof raw === 'object') return raw;
+  } catch (e) { /* ignore */ }
+  return { work: true, watch: true, config: true };
+}
+function saveNavGroupState(st) {
+  try { localStorage.setItem('aifarm-nav-groups', JSON.stringify(st)); } catch (e) { /* ignore */ }
+}
+function applyNavGroupState(st) {
+  document.querySelectorAll('.nav-group[data-group]').forEach(el => {
+    const g = el.dataset.group;
+    const isOpen = st[g] !== false;
+    el.classList.toggle('open', isOpen);
+    const btn = el.querySelector('.nav-group-head');
+    if (btn) btn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+  });
+}
+function syncNavGroupsForPage(pg) {
+  const activeGroup = NAV_GROUP_MAP[pg] || 'work';
+  const st = loadNavGroupState();
+  if (st[activeGroup] === false) {
+    st[activeGroup] = true;
+    saveNavGroupState(st);
+  }
+  applyNavGroupState(st);
+  document.querySelectorAll('.rail-btn[data-rail-group]').forEach(b => {
+    b.classList.toggle('active', b.dataset.railGroup === activeGroup);
+  });
+}
+document.querySelectorAll('[data-toggle-group]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const g = btn.dataset.toggleGroup;
+    const st = loadNavGroupState();
+    st[g] = st[g] === false;
+    saveNavGroupState(st);
+    applyNavGroupState(st);
+  });
+});
+document.querySelectorAll('.rail-btn[data-rail-group]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const g = btn.dataset.railGroup;
+    const target = NAV_GROUP_FIRST[g] || 'home';
+    page = target;
+    render();
+  });
+});
+
+function setRightInspectorCollapsed(collapsed) {
+  const panel = $('rightInspector');
+  if (!panel) return;
+  panel.classList.toggle('collapsed', collapsed);
+  try { localStorage.setItem('aifarm-right-panel', collapsed ? '0' : '1'); } catch (e) { /* ignore */ }
+}
+function initRightInspector() {
+  let saved = null;
+  try { saved = localStorage.getItem('aifarm-right-panel'); } catch (e) { /* ignore */ }
+  const collapsed = saved === '0';
+  setRightInspectorCollapsed(collapsed);
+}
+function renderRightInspector() {
+  const body = $('rightInspectorBody');
+  if (!body) return;
+  const ts = tasks();
+  const s = stats();
+  const t = selectedInspectorTaskId ? ts.find(x => x.id === selectedInspectorTaskId) : ts[0];
+  const st = DATA.cloudStatus || null;
+  const openAlerts = (st && st.alerts && Array.isArray(st.alerts.items)) ? st.alerts.items.length : 0;
+  body.innerHTML =
+    `<div class="ri-block"><div class="ri-title">当前状态摘要</div>` +
+    `<div class="kv"><span class="k">任务总数</span><span class="v">${esc(s.total)}</span>` +
+    `<span class="k">运行中</span><span class="v">${esc(s.running)}</span>` +
+    `<span class="k">待确认/交接</span><span class="v">${esc(s.handoff)}</span>` +
+    `<span class="k">未确认告警</span><span class="v">${esc(openAlerts)}</span></div></div>` +
+    (t ? `<div class="ri-block"><div class="ri-title">任务详情 · ${esc(t.id)}</div>` +
+      `<div style="font-weight:600;color:var(--title);margin-bottom:6px">${esc(t.title || '')}</div>` +
+      `<div class="kv"><span class="k">负责人</span><span class="v">${esc(t.owner || '—')}</span>` +
+      `<span class="k">状态</span><span class="v">${statusTag(t.status || '空闲')}</span>` +
+      `<span class="k">工作区</span><span class="v">${esc(t.workspace || 'shared')}</span>` +
+      `<span class="k">依据</span><span class="v">${esc(t.basis || '—')}</span></div></div>`
+      : `<div class="ri-block"><div class="hint">暂无任务详情</div></div>`);
+}
+document.addEventListener('click', e => {
+  const card = e.target && e.target.closest ? e.target.closest('.task-qcard[data-task], tr[data-task]') : null;
+  if (!card) return;
+  selectedInspectorTaskId = card.dataset.task || '';
+  renderRightInspector();
+});
+if ($('btnToggleRightPanel')) $('btnToggleRightPanel').onclick = () => {
+  const panel = $('rightInspector');
+  if (panel) setRightInspectorCollapsed(!panel.classList.contains('collapsed'));
+};
+if ($('railToggleRight')) $('railToggleRight').onclick = () => {
+  const panel = $('rightInspector');
+  if (panel) setRightInspectorCollapsed(!panel.classList.contains('collapsed'));
+};
+if ($('btnCloseRightPanel')) $('btnCloseRightPanel').onclick = () => setRightInspectorCollapsed(true);
+applyNavGroupState(loadNavGroupState());
+initRightInspector();
+
+// 顶栏「隐藏奶蛙」切换
+if ($('foldBtn')) $('foldBtn').onclick = () => {
+  const nw = window.Naiwa || window.NaiwaMascot;
+  if (nw && typeof nw.getPrefs === 'function') {
+    const cur = nw.getPrefs().enabled;
+    nw.setPrefs({ enabled: !cur });
+    $('foldBtn').textContent = cur ? '显示奶蛙' : '隐藏奶蛙';
+    toast(cur ? '已隐藏奶蛙' : '已显示奶蛙');
+  } else {
+    window.api.fold();
+  }
 };
 
 $('btnProbe').onclick = async () => {
