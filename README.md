@@ -2,13 +2,13 @@
 
 开放式、可由任何用户自行安装与扩展的多 AI 协作平台：**云端队列 24 小时排队派发，Windows 桌面端与执行器负责执行，iPhone 只读监督**。支持动态 Agent、可插拔模型服务商、开放式平台适配器、多成员工作区隔离与三档模型路由；默认保留 6 个成员作为示例，成员数量不固定。
 
-> 当前版本：**v1.12.0（已发布）；v1.13.0 准备中**（2026-12-28，基于 `main` @ `21d2ff8`；PR #1–#16、#18–#25、#27–#30、#33、#35–#47 已合入，#17 已 revert，#26 / #32 已关闭未合并，PR #34 为文档同步待合并）。本地仓库目录统一建议使用不带版本号的 **`AI-Farm`**（版本号只在 `ai_dispatch/package.json`、`README.md` 与桌面端「设置 → 关于与运行环境」维护；用户数据独立保存在 `%APPDATA%\AI 调度台\`，改名仓库目录不影响任何数据）。仓库地址：`https://github.com/DannyHsu0317/AI-Farm`。开源与隐私事项见 [docs/OPEN_SOURCE_CHECKLIST.md](docs/OPEN_SOURCE_CHECKLIST.md)。
+> 当前版本：**v1.13.0**（2026-12-28，基于 `main` @ `dedb76a`；PR #1–#16、#18–#25、#27–#30、#33–#47 已合入，#17 已 revert，#26 / #32 已关闭未合并）。本地仓库目录统一建议使用不带版本号的 **`AI-Farm`**（版本号只在 `ai_dispatch/package.json`、`README.md` 与桌面端「设置 → 关于与运行环境」维护；用户数据独立保存在 `%APPDATA%\AI 调度台\`，改名仓库目录不影响任何数据）。仓库地址：`https://github.com/DannyHsu0317/AI-Farm`。开源与隐私事项见 [docs/OPEN_SOURCE_CHECKLIST.md](docs/OPEN_SOURCE_CHECKLIST.md)。
 
 ## 功能概览
 
 | 模块 | 状态 | 说明 |
 | --- | --- | --- |
-| Windows 桌面端（Electron） | 已实现（1.12.0 发布，v1.13.0 准备中；含高密度布局、奶蛙悬浮窗与单实例锁） | 核心 5 导航（任务/云端/画面监测/告警/设置 + 红点徽标）与既有二级页、顶部全局状态栏、独立画面监测与告警页、浅色/深色主题切换、分层矢量奶蛙吉祥物系统（7 套服装，PR #30）、云端队列面板与执行器启停（PR #9）、侧栏项目切换器（PR #10）、Watchdog 告警与审批卡（PR #21）、高密度图标栏与可折叠分组/右侧检查器（PR #37）、强化 Electron 单实例锁并防止奶蛙悬浮窗重复创建（PR #43）；设计令牌见 `DESIGN.md`。依赖：Electron 44.13.3 / electron-builder ^26.18.0（PR #14） |
+| Windows 桌面端（Electron） | 已实现（v1.13.0 发布；含高密度布局、奶蛙悬浮窗与单实例锁） | 核心 5 导航（任务/云端/画面监测/告警/设置 + 红点徽标）与既有二级页、顶部全局状态栏、独立画面监测与告警页、浅色/深色主题切换、分层矢量奶蛙吉祥物系统（7 套服装，PR #30）、云端队列面板与执行器启停（PR #9）、侧栏项目切换器（PR #10）、Watchdog 告警与审批卡（PR #21）、高密度图标栏与可折叠分组/右侧检查器（PR #37）、强化 Electron 单实例锁并防止奶蛙悬浮窗重复创建（PR #43）；设计令牌见 `DESIGN.md`。依赖：Electron 44.13.3 / electron-builder ^26.18.0（PR #14） |
 | 奶蛙悬浮窗（Naiwa Float） | 已实现（PR #36、#41） | 独立透明悬浮窗口承载奶蛙，支持四边停靠（4 张专属边缘探头 WebP：`peek_left / peek_right / hang / sit_edge`）；单实例锁防止重复窗口（PR #43） |
 | 实时模型供应商面板 | 已实现（PR #42） | 6 张程序卡片、Gemini 加密 API Key 配置（默认月上限 HK$78 与 1-token 最小测试）、`agy` 模型/额度同步、轻/重档位模型与思考强度联动；无公开 API 程序恒标 `UNMEASURED`，绝不伪造通过 |
 | agy 只读直派 | 已实现（PR #45） | 安全只读 `agy -p` 直派通道，前后额度采样计算 delta；非法思考强度/空提示词拒绝，额度缺失标 `UNMEASURED`，CLI 异常返回 FAIL |
@@ -84,10 +84,10 @@ AI-Farm/
 
 ```powershell
 cd ai_dispatch
-npm test                 # 21 套单元测试共 933 项（含单实例锁、Gemini 配置、模型供应商实时面板、分档路由与 agy 直派）
+npm test                 # 22 套单元测试共 944 项（2026-12-28 实测；含单实例锁、Gemini 配置、模型供应商实时面板、分档路由与 agy 直派）
 npm start -- --remote-debugging-port=19230               # 另开终端后（需先安装依赖）：
-npm run test:regression  # 128 项（CDP 19230，2026-12-28 基线）
-npm run test:responsive  # 17 项（2026-12-28 基线，需开发实例）
+npm run test:regression  # 128 项（CDP 19230，2026-12-28 实测）
+npm run test:responsive  # 17 项（2026-12-28 实测，需开发实例）
 npm run build            # electron-builder：NSIS 安装包 + 便携版
 cd ..; node ios/tools/check_swift.js          # Swift 静态检查（30 文件 / 132 类型 / 0 错误 0 警告）
 cd ..; node ios/tools/api_contract_check.js   # iOS 数据契约校验（44/44，需监控服务运行；PR #38 修复客户端帧掩码后全过）

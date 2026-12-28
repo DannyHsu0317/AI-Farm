@@ -7,20 +7,21 @@
 
 ---
 
-## [Unreleased · v1.13.0 准备中] · 2026-12-28（`main` @ `21d2ff8`）
+## v1.13.0 · 2026-12-28（`release/1.13.0`，基于 `main` @ `dedb76a`）
 
-**主题：PR #33、#35–#47 已合入 main 的六项新能力与文档基线同步（版本号准备 1.13.0，尚未发布）**
+**主题：桌面端 v1.13.0 正式发布（汇总 PR #33–#47）**
 
 - **奶蛙悬浮窗（PR #36、#41、#43）**：奶蛙迁至独立透明悬浮窗口，支持四边停靠与 4 张专属探头 WebP（`peek_left / peek_right / hang / sit_edge`）；Electron 主进程单实例锁加固，防止重复主实例与重复奶蛙悬浮窗。
 - **高密度桌面 UI（PR #37）**：紧凑高密度布局，图标栏、可折叠分组、右侧检查器与更多菜单。
 - **同 Wi-Fi 只读监看（PR #39）**：iPad 局域网只读监看，默认关闭、GET-only、需显式确认，非只读操作一律拒绝。
 - **分档任务路由（PR #40）**：可配置轻活/重活分档路由与 dry-run 覆盖，联动对应模型与思考强度。
-- **实时模型供应商面板与加密 Gemini 配置（PR #42）**：6 张程序卡片、Gemini 加密 API Key 配置（默认月上限 HK$78、1-token 最小测试）、`agy` 模型/额度同步、档位联动；无公开 API 程序恒标 `UNMEASURED`，绝不伪造通过。
+- **实时模型供应商面板与加密 Gemini 配置（PR #42 / PR #44）**：6 张程序卡片、Gemini 加密 API Key 配置（默认月上限 HK$78、1-token 最小测试）、`agy` 模型/额度同步、档位联动；无公开 API 程序恒标 `UNMEASURED`，绝不伪造通过。
 - **agy 只读直派（PR #45）**：安全只读 `agy -p` 直派通道，前后额度采样计算 delta；非法思考强度/空提示词拒绝，额度缺失标 `UNMEASURED`，CLI 异常返回 FAIL。
-- **稳定性与部署（PR #38、#46、#47）**：`api_contract_check.js` 客户端发送 RFC6455 掩码帧后 44/44 全过；新增云端升级预检脚本与 Caddy MCP 路由；目录统一建议 `AI-Farm`、README 版本与 About 卡片同步、备份清单指南。
-- **此前的诚实门禁（PR #35）与奶蛙抠图版（PR #33）** 均已合入 `main`。
-- **测试基线（2026-12-28）**：单元 **21 套 933 项**（含 PR #45 `agy-direct.test.js` 后当前 22 套实测 940 项）；CDP `regression.test.js` **128** / `responsive.test.js` **17**；`ios/tools/api_contract_check.js` **44/44**；`ios/tools/check_swift.js` **30 个 Swift 文件 / 132 个类型 / 0 错误 / 0 警告**。
-- **未执行**：`ai_dispatch/package.json` 版本号切换至 1.13.0、打包与覆盖安装、iOS 云构建首跑与真机验证。
+- **稳定性、部署与文档（PR #34、#38、#46、#47）**：`api_contract_check.js` 客户端发送 RFC6455 掩码帧后 44/44 全过；新增云端升级预检脚本与 Caddy MCP 路由；目录统一建议 `AI-Farm`、README 版本与 About 卡片同步、备份清单指南、全量文档基线同步。
+- **此前的诚实门禁（PR #35）与奶蛙抠图版（PR #33）** 均已包含于本版本。
+- **测试验证（2026-12-28 实测）**：22 套纯 Node 单元测试 **944** 通过 / 0 失败（含 `executor.test.js` 21/21 与 `agy-direct.test.js` 9/9）；CDP `regression.test.js` **128** 通过 / 0 失败、`responsive.test.js` **17** 通过 / 0 失败（34 张图 0 破图）；`ios/tools/api_contract_check.js` **44/44**；`ios/tools/check_swift.js` **30 个 Swift 文件 / 132 个类型 / 0 错误 / 0 警告**；`ai-bootstrap.js check` 通过。
+- **打包与安装验证**：`electron-builder --win` 产出 NSIS 安装包 `AI 调度台-1.13.0-x64.exe`（`124,788,174` B，SHA-256 `fd13522da7f5d253b33451058d7a98b1266802439c8c2603802c1a9ae8fb52c6`）与便携版 `AI调度台-便携版.exe`（`113,347,382` B，SHA-256 `ab75faf7cb2e96149c5b5ace7834dd4ad99c8184f58e8b4946417598e01e730c`）；备份用户数据后静默覆盖安装并启动只读核验：`app.asar` 与注册表版本为 `1.13.0`，数据 `6/1/9` 完整，核心面板（首页/云端/画面/告警/成员/模型供应商 6 卡/设置 About `1.13.0`）与奶蛙独立悬浮窗（`peek_right.webp` 512×512）正常。
+- **已知限制**：iOS Xcode 云构建首跑与真机签名验证尚未执行；其余真实模型 Key 与 `agy` 登录态额度采样仍待各自凭据配置后验证。
 
 ---
 
