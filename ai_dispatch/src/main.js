@@ -159,18 +159,29 @@ let naiwaState = {
   celebrating: false,
   idleNap: false,
   action: '',
-  peeked: false
+  hovered: false,
+  standPose: 'front',
+  draggingFree: false
 };
 let naiwaPrefs = naiwaFloatCore.defaultFloatState();
-let naiwaRetractTimer = null;
 let naiwaCelebrateTimer = null;
 let naiwaDrag = null;
 let naiwaIdleTimer = null;
 
 function clearNaiwaTimers() {
-  if (naiwaRetractTimer) { clearTimeout(naiwaRetractTimer); naiwaRetractTimer = null; }
   if (naiwaCelebrateTimer) { clearTimeout(naiwaCelebrateTimer); naiwaCelebrateTimer = null; }
   if (naiwaIdleTimer) { clearTimeout(naiwaIdleTimer); naiwaIdleTimer = null; }
+}
+
+function keepNaiwaOnTop() {
+  if (!naiwaWin || naiwaWin.isDestroyed()) return;
+  try {
+    naiwaWin.setAlwaysOnTop(true, 'screen-saver', 1);
+    if (typeof naiwaWin.setVisibleOnAllWorkspaces === 'function') {
+      naiwaWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    }
+    if (typeof naiwaWin.moveTop === 'function') naiwaWin.moveTop();
+  } catch (e) { /* ignore */ }
 }
 
 function resetNaiwaIdleTimer() {
@@ -184,25 +195,34 @@ function resetNaiwaIdleTimer() {
 }
 
 function getNaiwaPayload(extra) {
+  const effectiveEdge = naiwaState.draggingFree ? 'none' : naiwaPrefs.edge;
   const pose = naiwaFloatCore.resolveNaiwaPose({
     page: naiwaState.page,
     tone: naiwaState.tone,
     dark: naiwaState.dark,
     autoNightRobe: naiwaPrefs.autoNightRobe,
     celebrating: naiwaState.celebrating,
-    idleNap: naiwaState.idleNap
+    idleNap: naiwaState.idleNap,
+    standPose: naiwaState.standPose
   });
   const presentation = naiwaFloatCore.edgePresentation(
-    naiwaPrefs.edge,
-    naiwaState.peeked,
+    effectiveEdge,
+    false,
     naiwaState.idleNap
   );
+  const bounds = (naiwaWin && !naiwaWin.isDestroyed()) ? naiwaWin.getBounds() : null;
+  const alwaysOnTop = (naiwaWin && !naiwaWin.isDestroyed()) ? naiwaWin.isAlwaysOnTop() : false;
   return Object.assign({
     enabled: naiwaPrefs.enabled,
     size: naiwaPrefs.size,
     autoNightRobe: naiwaPrefs.autoNightRobe,
-    edge: naiwaPrefs.edge,
-    peeked: naiwaState.peeked,
+    edge: effectiveEdge,
+    savedEdge: naiwaPrefs.edge,
+    hovered: naiwaState.hovered,
+    standPose: naiwaState.standPose,
+    dragging: naiwaState.draggingFree,
+    bounds,
+    alwaysOnTop,
     dark: naiwaState.dark,
     page: naiwaState.page,
     tone: naiwaState.tone,
@@ -227,10 +247,10 @@ function pushNaiwaState(extra) {
   } catch (e) { /* ignore */ }
 }
 
-function applyNaiwaDockPosition(peeked) {
+function applyNaiwaDockPosition() {
   if (!naiwaWin || naiwaWin.isDestroyed()) return;
-  naiwaState.peeked = peeked === true;
-  const dims = naiwaFloatCore.windowDimensionsForSize(naiwaPrefs.size);
+  naiwaState.draggingFree = false;
+  const dims = naiwaFloatCore.windowDimensionsForEdge(naiwaPrefs.size, naiwaPrefs.edge);
   const cur = naiwaWin.getBounds();
   const displays = screen.getAllDisplays();
   const clamped = naiwaFloatCore.clampBoundsToDisplays(
@@ -241,15 +261,17 @@ function applyNaiwaDockPosition(peeked) {
     naiwaPrefs.edge,
     { x: clamped.x, y: clamped.y, width: dims.width, height: dims.height },
     clamped.workArea,
-    naiwaState.peeked
+    false,
+    clamped.displayBounds
   );
   naiwaWin.setBounds(target);
+  keepNaiwaOnTop();
   pushNaiwaState({ animateTurn: false });
 }
 
 function reclampNaiwaToDisplays() {
   if (!naiwaWin || naiwaWin.isDestroyed()) return;
-  const dims = naiwaFloatCore.windowDimensionsForSize(naiwaPrefs.size);
+  const dims = naiwaFloatCore.windowDimensionsForEdge(naiwaPrefs.size, naiwaPrefs.edge);
   const displays = screen.getAllDisplays();
   const cur = naiwaWin.getBounds();
   const clamped = naiwaFloatCore.clampBoundsToDisplays(
@@ -265,7 +287,7 @@ function reclampNaiwaToDisplays() {
   naiwaPrefs.y = clamped.y;
   naiwaPrefs.displayId = clamped.displayId;
   try { naiwaFloatCore.saveFloatState(USER_DIR, naiwaPrefs); } catch (e) { /* ignore */ }
-  applyNaiwaDockPosition(naiwaState.peeked);
+  applyNaiwaDockPosition();
 }
 
 function createNaiwaWindow() {
@@ -273,17 +295,19 @@ function createNaiwaWindow() {
   if (!naiwaPrefs.enabled) return null;
   if (naiwaWin && !naiwaWin.isDestroyed()) {
     naiwaWin.showInactive();
+    keepNaiwaOnTop();
     return naiwaWin;
   }
   const existingNaiwa = singleInstance.findExistingNaiwaWindow(BrowserWindow.getAllWindows());
   if (existingNaiwa) {
     naiwaWin = existingNaiwa;
     naiwaWin.showInactive();
+    keepNaiwaOnTop();
     return naiwaWin;
   }
   const floatHtmlPath = path.join(ROOT, 'naiwa-float.html');
   const floatFileUrl = pathToFileURL(floatHtmlPath).href.toLowerCase();
-  const dims = naiwaFloatCore.windowDimensionsForSize(naiwaPrefs.size);
+  const dims = naiwaFloatCore.windowDimensionsForEdge(naiwaPrefs.size, naiwaPrefs.edge);
   const displays = screen.getAllDisplays();
   const initial = naiwaFloatCore.clampBoundsToDisplays(
     { x: naiwaPrefs.x, y: naiwaPrefs.y, width: dims.width, height: dims.height },
@@ -293,13 +317,14 @@ function createNaiwaWindow() {
     naiwaPrefs.edge,
     { x: initial.x, y: initial.y, width: dims.width, height: dims.height },
     initial.workArea,
-    false
+    false,
+    initial.displayBounds
   );
   naiwaWin = new BrowserWindow({
     x: startBounds.x,
     y: startBounds.y,
-    width: dims.width,
-    height: dims.height,
+    width: startBounds.width,
+    height: startBounds.height,
     transparent: true,
     frame: false,
     alwaysOnTop: true,
@@ -318,7 +343,7 @@ function createNaiwaWindow() {
       webviewTag: false
     }
   });
-  naiwaWin.setAlwaysOnTop(true, 'screen-saver');
+  keepNaiwaOnTop();
   naiwaWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   naiwaWin.webContents.on('will-navigate', (e, url) => {
     const norm = String(url || '').split('#')[0].split('?')[0].toLowerCase();
@@ -326,6 +351,8 @@ function createNaiwaWindow() {
   });
   naiwaWin.loadFile(floatHtmlPath);
   naiwaWin.webContents.once('did-finish-load', () => {
+    naiwaWin.setBounds(startBounds);
+    keepNaiwaOnTop();
     pushNaiwaState({ animateTurn: false });
   });
   naiwaWin.on('closed', () => {
@@ -339,6 +366,8 @@ function createNaiwaWindow() {
 function destroyNaiwaWindow() {
   clearNaiwaTimers();
   naiwaDrag = null;
+  naiwaState.draggingFree = false;
+  naiwaState.hovered = false;
   if (naiwaWin && !naiwaWin.isDestroyed()) {
     try { naiwaWin.destroy(); } catch (e) { /* ignore */ }
   }
@@ -348,27 +377,31 @@ function destroyNaiwaWindow() {
 function toggleMainWindowVisibility() {
   if (!win || win.isDestroyed()) {
     createWindow();
+    keepNaiwaOnTop();
     return { ok: true, visible: true };
   }
   if (win.isVisible() && !win.isMinimized()) {
     win.hide();
+    keepNaiwaOnTop();
     return { ok: true, visible: false };
   }
   win.restore();
   win.show();
   win.focus();
+  keepNaiwaOnTop();
   return { ok: true, visible: true };
 }
 
 function handleNaiwaPointerDown(screenX, screenY) {
   if (!naiwaWin || naiwaWin.isDestroyed()) return;
-  if (naiwaRetractTimer) { clearTimeout(naiwaRetractTimer); naiwaRetractTimer = null; }
   const b = naiwaWin.getBounds();
   naiwaDrag = {
     startX: Number(screenX) || 0,
     startY: Number(screenY) || 0,
     winX: b.x,
     winY: b.y,
+    winW: b.width,
+    winH: b.height,
     moved: false
   };
 }
@@ -379,7 +412,27 @@ function handleNaiwaPointerMove(screenX, screenY) {
   const dy = (Number(screenY) || 0) - naiwaDrag.startY;
   if (!naiwaDrag.moved && Math.hypot(dx, dy) >= naiwaFloatCore.DRAG_THRESHOLD_PX) {
     naiwaDrag.moved = true;
-    naiwaState.peeked = true;
+    // Dragging off an edge immediately switches to free-floating standing pose (belly exposed / section outfit)
+    if (!naiwaState.draggingFree) {
+      naiwaState.draggingFree = true;
+      const freeDims = naiwaFloatCore.windowDimensionsForEdge(naiwaPrefs.size, 'none');
+      // Center resized window around prior window center so the frog stays under the cursor smoothly
+      const cx = naiwaDrag.winX + naiwaDrag.winW / 2;
+      const cy = naiwaDrag.winY + naiwaDrag.winH / 2;
+      naiwaDrag.winX = Math.round(cx - freeDims.width / 2);
+      naiwaDrag.winY = Math.round(cy - freeDims.height / 2);
+      naiwaDrag.winW = freeDims.width;
+      naiwaDrag.winH = freeDims.height;
+      naiwaWin.setBounds({
+        x: Math.round(naiwaDrag.winX + dx),
+        y: Math.round(naiwaDrag.winY + dy),
+        width: freeDims.width,
+        height: freeDims.height
+      });
+      keepNaiwaOnTop();
+      pushNaiwaState({ animateTurn: false });
+      return;
+    }
   }
   if (naiwaDrag.moved) {
     naiwaWin.setPosition(Math.round(naiwaDrag.winX + dx), Math.round(naiwaDrag.winY + dy));
@@ -403,37 +456,42 @@ function handleNaiwaPointerUp() {
   const cur = naiwaWin.getBounds();
   const displays = screen.getAllDisplays();
   const clamped = naiwaFloatCore.clampBoundsToDisplays(cur, displays);
-  const edge = naiwaFloatCore.detectDockEdge(clamped, clamped.workArea, naiwaFloatCore.EDGE_SNAP_MARGIN_PX);
+  const edge = naiwaFloatCore.detectDockEdge(
+    cur,
+    clamped.workArea,
+    naiwaFloatCore.EDGE_SNAP_MARGIN_PX,
+    clamped.displayBounds
+  );
   naiwaPrefs.edge = edge;
   naiwaPrefs.x = clamped.x;
   naiwaPrefs.y = clamped.y;
   naiwaPrefs.displayId = clamped.displayId;
   try { naiwaFloatCore.saveFloatState(USER_DIR, naiwaPrefs); } catch (e) { /* ignore */ }
-  applyNaiwaDockPosition(false);
+  applyNaiwaDockPosition();
 }
 
 function handleNaiwaHover(entering) {
   if (!naiwaWin || naiwaWin.isDestroyed()) return;
   if (naiwaDrag && naiwaDrag.moved) return;
-  if (naiwaRetractTimer) { clearTimeout(naiwaRetractTimer); naiwaRetractTimer = null; }
-  if (entering) {
-    if (naiwaPrefs.edge !== 'none') applyNaiwaDockPosition(true);
-    return;
-  }
-  if (naiwaPrefs.edge !== 'none') {
-    naiwaRetractTimer = setTimeout(() => {
-      naiwaRetractTimer = null;
-      applyNaiwaDockPosition(false);
-    }, naiwaFloatCore.DOCK_RETRACT_MS);
-    if (naiwaRetractTimer.unref) naiwaRetractTimer.unref();
-  }
+  const next = entering === true;
+  if (naiwaState.hovered === next) return;
+  naiwaState.hovered = next;
+  // Hover ONLY highlights — never moves window, never shrinks, never switches pose/outfit
+  pushNaiwaState({ animateTurn: false });
 }
 
-function setNaiwaDockEdge(edge, peeked) {
+function setNaiwaDockEdge(edge) {
   const norm = naiwaFloatCore.normalizeEdge(edge);
   naiwaPrefs.edge = norm;
+  naiwaState.draggingFree = false;
   try { naiwaFloatCore.saveFloatState(USER_DIR, naiwaPrefs); } catch (e) { /* ignore */ }
-  applyNaiwaDockPosition(peeked === true);
+  applyNaiwaDockPosition();
+  return getNaiwaPayload();
+}
+
+function setNaiwaStandPose(stance) {
+  naiwaState.standPose = String(stance || 'front').toLowerCase() === 'side' ? 'side' : 'front';
+  pushNaiwaState({ animateTurn: true });
   return getNaiwaPayload();
 }
 
@@ -447,11 +505,7 @@ function updateNaiwaPrefs(patch) {
   if (!naiwaWin || naiwaWin.isDestroyed()) {
     createNaiwaWindow();
   } else {
-    const dims = naiwaFloatCore.windowDimensionsForSize(naiwaPrefs.size);
-    const cur = naiwaWin.getBounds();
-    naiwaWin.setBounds({ x: cur.x, y: cur.y, width: dims.width, height: dims.height });
-    applyNaiwaDockPosition(naiwaState.peeked);
-    pushNaiwaState({ animateTurn: false });
+    applyNaiwaDockPosition();
   }
   return getNaiwaPayload();
 }
@@ -466,6 +520,7 @@ function syncNaiwaState(patch) {
   if (p.bubbleTone !== undefined) naiwaState.bubbleTone = String(p.bubbleTone || naiwaState.tone);
   if (p.bubbleHoldMs !== undefined) naiwaState.bubbleHoldMs = Number(p.bubbleHoldMs) || 0;
   if (p.dark !== undefined) naiwaState.dark = p.dark === true;
+  if (p.standPose === 'front' || p.standPose === 'side') naiwaState.standPose = p.standPose;
   if (p.idleNap !== undefined) naiwaState.idleNap = p.idleNap === true;
   else if (p.page !== undefined) {
     naiwaState.idleNap = false;
@@ -501,11 +556,18 @@ function showNaiwaContextMenu() {
     {
       label: '贴边停靠',
       submenu: [
-        { label: '左侧贴边', type: 'radio', checked: naiwaPrefs.edge === 'left', click: () => setNaiwaDockEdge('left', false) },
-        { label: '右侧贴边', type: 'radio', checked: naiwaPrefs.edge === 'right', click: () => setNaiwaDockEdge('right', false) },
-        { label: '上边吊挂', type: 'radio', checked: naiwaPrefs.edge === 'top', click: () => setNaiwaDockEdge('top', false) },
-        { label: '下边趴边', type: 'radio', checked: naiwaPrefs.edge === 'bottom', click: () => setNaiwaDockEdge('bottom', false) },
-        { label: '取消贴边', type: 'radio', checked: naiwaPrefs.edge === 'none', click: () => setNaiwaDockEdge('none', true) }
+        { label: '左侧贴边', type: 'radio', checked: naiwaPrefs.edge === 'left', click: () => setNaiwaDockEdge('left') },
+        { label: '右侧贴边', type: 'radio', checked: naiwaPrefs.edge === 'right', click: () => setNaiwaDockEdge('right') },
+        { label: '上边吊挂', type: 'radio', checked: naiwaPrefs.edge === 'top', click: () => setNaiwaDockEdge('top') },
+        { label: '下边坐边', type: 'radio', checked: naiwaPrefs.edge === 'bottom', click: () => setNaiwaDockEdge('bottom') },
+        { label: '取消贴边（站立）', type: 'radio', checked: naiwaPrefs.edge === 'none', click: () => setNaiwaDockEdge('none') }
+      ]
+    },
+    {
+      label: '站立姿态',
+      submenu: [
+        { label: '正对捧腹', type: 'radio', checked: naiwaState.standPose === 'front', click: () => setNaiwaStandPose('front') },
+        { label: '侧站扭头', type: 'radio', checked: naiwaState.standPose === 'side', click: () => setNaiwaStandPose('side') }
       ]
     },
     {
@@ -550,6 +612,8 @@ function createWindow() {
     if (norm !== indexFileUrl) e.preventDefault();
   });
   win.loadFile(indexHtmlPath);
+  win.on('focus', () => keepNaiwaOnTop());
+  win.on('show', () => keepNaiwaOnTop());
   // 关闭按钮 = 隐藏到托盘，不退出
   win.on('close', e => { if (!isQuitting) { e.preventDefault(); win.hide(); } });
   win.on('closed', () => { win = null; });

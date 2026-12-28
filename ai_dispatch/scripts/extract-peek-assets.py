@@ -197,7 +197,58 @@ def extract_frog_rgba(quad_rgb):
     return rgba
 
 
-def place_on_canvas(rgba, mode, pad=18):
+def clean_peek_wall_shadow(rgba, side):
+    """Remove thin neutral-gray/beige wall-edge cast shadow slivers along the cut side."""
+    out = rgba.copy()
+    r = out[:, :, 0].astype(np.int16)
+    g = out[:, :, 1].astype(np.int16)
+    b = out[:, :, 2].astype(np.int16)
+    a = out[:, :, 3]
+    mx = np.maximum(np.maximum(r, g), b)
+    mn = np.minimum(np.minimum(r, g), b)
+    sat = mx - mn
+    # Pale gray/beige wall slice pixels (much lower saturation than yellow frog skin or olive hand)
+    is_pale_wall = (a > 0) & (mn >= 120) & (sat <= 42)
+    h, w = a.shape
+    ys, xs = np.where(a > 0)
+    if len(xs) == 0:
+        return out
+    if side == "left":
+        x_cut = int(xs.min())
+        # Only inspect narrow band near the vertical wall cut, skipping the dark olive fingers
+        band = slice(max(0, x_cut), min(w, x_cut + 38))
+        sub_mask = is_pale_wall[:, band] & (r[:, band] > 155) & ((r[:, band] - b[:, band]) < 48)
+        out[:, band, 3][sub_mask] = 0
+    else:
+        x_cut = int(xs.max())
+        band = slice(max(0, x_cut - 38), min(w, x_cut + 1))
+        sub_mask = is_pale_wall[:, band] & (r[:, band] > 155) & ((r[:, band] - b[:, band]) < 48)
+        out[:, band, 3][sub_mask] = 0
+    fg = keep_largest_cc(out[:, :, 3] > 0)
+    out[:, :, 3] = fg.astype(np.uint8) * 255
+    return decontaminate_edges(out, iters=4)
+
+
+def clean_sit_ledge_shadow(rgba, raw_rgb):
+    """Remove faint pale-gray ledge contact shadow slivers beneath palms and between thighs."""
+    out = rgba.copy()
+    r = raw_rgb[:, :, 0].astype(np.int16)
+    g = raw_rgb[:, :, 1].astype(np.int16)
+    b = raw_rgb[:, :, 2].astype(np.int16)
+    mx = np.maximum(np.maximum(r, g), b)
+    mn = np.minimum(np.minimum(r, g), b)
+    sat = mx - mn
+    # Ledge top sits around y=495..530 in the 800x800 bottom-right quadrant.
+    # Remove bright low-saturation shadow wisps there without touching cream belly or olive hands.
+    y0, y1 = 485, 555
+    sub_shadow = (out[y0:y1, :, 3] > 0) & (mn[y0:y1, :] >= 150) & (sat[y0:y1, :] <= 36) & ((r[y0:y1, :] - b[y0:y1, :]) <= 40)
+    out[y0:y1, :, 3][sub_shadow] = 0
+    fg = keep_largest_cc(out[:, :, 3] > 0)
+    out[:, :, 3] = fg.astype(np.uint8) * 255
+    return decontaminate_edges(out, iters=4)
+
+
+def place_on_canvas(rgba, mode, pad=6):
     """Crop tightly to alpha bbox and place cleanly on a 512x512 transparent canvas."""
     ys, xs = np.where(rgba[:, :, 3] > 0)
     y0, y1 = int(ys.min()), int(ys.max()) + 1
@@ -220,19 +271,19 @@ def place_on_canvas(rgba, mode, pad=18):
         canvas = Image.new("RGBA", (CANVAS_SIZE, CANVAS_SIZE), (0, 0, 0, 0))
         canvas.alpha_composite(crop_s, (CANVAS_SIZE - nw, (CANVAS_SIZE - nh) // 2))
     elif mode == "hang":
-        # Anchor hands flush to top canvas edge so frog hangs cleanly from top edge
+        # Anchor fingertips flush to top canvas edge (y=0) so frog hangs cleanly from top border
         scale = min((CANVAS_SIZE - pad * 2) / cw, (CANVAS_SIZE - pad) / ch)
         nw, nh = max(1, int(round(cw * scale))), max(1, int(round(ch * scale)))
         crop_s = crop.resize((nw, nh), Image.Resampling.LANCZOS)
         canvas = Image.new("RGBA", (CANVAS_SIZE, CANVAS_SIZE), (0, 0, 0, 0))
         canvas.alpha_composite(crop_s, ((CANVAS_SIZE - nw) // 2, 0))
     else:  # sit_edge
-        # Center horizontally, slight bottom margin so dangling legs read cleanly
+        # Anchor bottom tightly so dangling legs sit right below the taskbar top edge
         scale = min((CANVAS_SIZE - pad * 2) / cw, (CANVAS_SIZE - pad * 2) / ch)
         nw, nh = max(1, int(round(cw * scale))), max(1, int(round(ch * scale)))
         crop_s = crop.resize((nw, nh), Image.Resampling.LANCZOS)
         canvas = Image.new("RGBA", (CANVAS_SIZE, CANVAS_SIZE), (0, 0, 0, 0))
-        canvas.alpha_composite(crop_s, ((CANVAS_SIZE - nw) // 2, (CANVAS_SIZE - nh) // 2))
+        canvas.alpha_composite(crop_s, ((CANVAS_SIZE - nw) // 2, CANVAS_SIZE - nh))
 
     # Light decontamination after LANCZOS resize to avoid dark/light fringe
     arr = np.array(canvas)
@@ -264,7 +315,7 @@ def save_qa_sheets(results, qa_dir):
 
 
 def clean_hang_bar_sliver(rgba, raw_rgb):
-    """Remove the thin warm-lit horizontal bar underside between the two wrists above the head."""
+    """Remove the thin warm-lit horizontal bar underside between the two wrists above the head and outer stubs."""
     r = raw_rgb[:, :, 0].astype(np.int16)
     g = raw_rgb[:, :, 1].astype(np.int16)
     b = raw_rgb[:, :, 2].astype(np.int16)
@@ -272,10 +323,10 @@ def clean_hang_bar_sliver(rgba, raw_rgb):
     sub_r, sub_g, sub_b = r[:150, 295:505], g[:150, 295:505], b[:150, 295:505]
     is_bar = ((sub_r - sub_b) < 60) | ((sub_g - sub_b) < 40)
     out[:150, 295:505, 3][is_bar] = 0
-    for x0, x1 in ((0, 235), (565, out.shape[1])):
-        sr, sg, sb = r[:150, x0:x1], g[:150, x0:x1], b[:150, x0:x1]
-        stub = ((sr - sb) < 45) & ((sg - sb) < 40)
-        out[:150, x0:x1, 3][stub] = 0
+    for x0, x1 in ((0, 260), (540, out.shape[1])):
+        sr, sg, sb = r[:160, x0:x1], g[:160, x0:x1], b[:160, x0:x1]
+        stub = ((sr - sb) < 48) & ((sg - sb) < 44)
+        out[:160, x0:x1, 3][stub] = 0
     fg = keep_largest_cc(out[:, :, 3] > 0)
     out[:, :, 3] = fg.astype(np.uint8) * 255
     return decontaminate_edges(out, iters=4)
@@ -302,11 +353,27 @@ def main():
         rgba = extract_frog_rgba(q)
         if name == "hang":
             rgba = clean_hang_bar_sliver(rgba, q)
+        elif name == "peek_left":
+            rgba = clean_peek_wall_shadow(rgba, "left")
+        elif name == "peek_right":
+            rgba = clean_peek_wall_shadow(rgba, "right")
+        elif name == "sit_edge":
+            rgba = clean_sit_ledge_shadow(rgba, q)
         final_im = place_on_canvas(rgba, name)
         out_path = os.path.join(MASCOT_OUT, f"{name}.webp")
         final_im.save(out_path, format="WEBP", quality=88, alpha_quality=95, method=6)
         results[name] = final_im
-        print(f"WROTE {out_path} ({os.path.getsize(out_path)} B, {final_im.size} {final_im.mode})")
+        arr = np.array(final_im)
+        ys, xs = np.where(arr[:, :, 3] > 10)
+        print(f"WROTE {out_path} ({os.path.getsize(out_path)} B, bbox=x[{xs.min()}..{xs.max()}] y[{ys.min()}..{ys.max()}])")
+        if name == "sit_edge":
+            # Measure palm bottom line ratio (outer sides x<170 or x>340 where hands rest flat on ledge)
+            palm_mask = (arr[:, :, 3] > 10)
+            palm_mask[:, 175:337] = False
+            pys, _ = np.where(palm_mask)
+            if len(pys):
+                seat_y = int(pys.max())
+                print(f"SIT_EDGE_SEAT_Y={seat_y} / 512 | LEG_OVERHANG_RATIO={(512 - seat_y)/512:.3f}")
 
     if args.qa_dir:
         save_qa_sheets(results, args.qa_dir)

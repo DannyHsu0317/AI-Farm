@@ -13,11 +13,16 @@ const crypto = require('crypto');
 
 const FLOAT_STATE_FILE = 'naiwa-float.json';
 const DRAG_THRESHOLD_PX = 6;
-const EDGE_SNAP_MARGIN_PX = 24;
+const EDGE_SNAP_MARGIN_PX = 32;
 const DOCK_RETRACT_MS = 1000;
 const IDLE_NAP_MS = 10 * 60 * 1000;
-const VISIBLE_PEEK_RATIO = 0.65;
 const WORKAREA_INSET_PX = 8;
+// Measured from docs/mascot/peek-hang-sheet.webp cutouts (512x512):
+// - peek_left / peek_right: straight torso cut sits 37/512 (~0.0723) inside the fingertips so
+//   tucking the image by this ratio aligns the cut head/belly flush (0px gap) to the screen border.
+// - sit_edge: palms rest flat at y=372/512, leaving 140/512 (~0.2734) of legs dangling below the seat line.
+const PEEK_WALL_CUT_RATIO = 0.0723;
+const SIT_LEG_OVERHANG_RATIO = 0.2734;
 
 const FLOAT_SIZES = Object.freeze({
   sm: 92,
@@ -88,6 +93,24 @@ function windowDimensionsForSize(sizeKey) {
   };
 }
 
+/**
+ * 按停靠边返回紧凑无缝窗口尺寸（figurePx 始终不变，绝不缩小角色）。
+ */
+function windowDimensionsForEdge(sizeKey, edge) {
+  const fig = FLOAT_SIZES[normalizeSize(sizeKey)];
+  const e = normalizeEdge(edge);
+  if (e === 'left' || e === 'right') {
+    return { figurePx: fig, width: Math.round(fig * 0.62), height: fig };
+  }
+  if (e === 'top') {
+    return { figurePx: fig, width: Math.round(fig * 0.72), height: fig };
+  }
+  if (e === 'bottom') {
+    return { figurePx: fig, width: Math.round(fig * 0.88), height: fig };
+  }
+  return { figurePx: fig, width: fig + 56, height: fig + 40 };
+}
+
 function isNightClock(date) {
   const d = date instanceof Date ? date : new Date();
   const h = d.getHours();
@@ -95,10 +118,12 @@ function isNightClock(date) {
 }
 
 /**
- * 依据当前页面、状态与主题解析奶蛙姿态与素材。
+ * 解析自由站立（非贴边）姿态：支持正对捧腹（base.webp）与侧站扭头（base_side.webp），
+ * 有板块主题时穿对应衣服并保留奶油圆肚子露出。
  */
-function resolveNaiwaPose(input) {
+function resolveStandingPose(input) {
   const o = input || {};
+  const stance = String(o.standPose || 'front').trim().toLowerCase();
   if (o.idleNap === true) {
     return { pose: 'melancholic', src: NAIWA_ASSETS.melancholic, label: POSE_LABELS.melancholic };
   }
@@ -135,19 +160,29 @@ function resolveNaiwaPose(input) {
     case 'library':
     case 'base':
     default:
+      if (stance === 'side') {
+        return { pose: 'side', src: NAIWA_ASSETS.side, label: '侧站·扭头' };
+      }
       return { pose: 'base', src: NAIWA_ASSETS.base, label: POSE_LABELS.base };
   }
 }
 
 /**
- * 贴边视觉呈现（使用四张专用透明抠图：peek_left / peek_right / hang / sit_edge，无 CSS 翻转/旋转复用）。
+ * 依据当前页面、状态与主题解析奶蛙姿态与素材。
  */
-function edgePresentation(edge, peeked, idleNap) {
+function resolveNaiwaPose(input) {
+  return resolveStandingPose(input);
+}
+
+/**
+ * 贴边视觉呈现（使用四张专用透明抠图：peek_left / peek_right / hang / sit_edge）。
+ * 规则：悬停绝不换装、不缩小、不切回站立衣服；只要停靠在边缘就始终保持对应贴边姿势。
+ */
+function edgePresentation(edge, _peeked, idleNap) {
   const e = normalizeEdge(edge);
-  const isRetracted = e !== 'none' && !peeked;
-  if (!isRetracted) {
+  if (e === 'none') {
     return {
-      edge: e,
+      edge: 'none',
       retracted: false,
       className: 'edge-open',
       overrideSrc: idleNap ? NAIWA_ASSETS.melancholic : '',
@@ -196,17 +231,31 @@ function edgePresentation(edge, peeked, idleNap) {
 }
 
 /**
- * 根据窗口与屏幕工作区判断应吸附哪条边。
+ * 根据窗口与屏幕工作区/物理边界判断应吸附哪条边。
+ * 当用户拖到边缘或略微拖过边缘时，均准确吸附（避免 Math.abs 因超出边界而失吸附）。
  */
-function detectDockEdge(bounds, workArea, margin) {
+function detectDockEdge(bounds, workArea, margin, displayBounds) {
   const b = bounds || { x: 0, y: 0, width: 180, height: 160 };
   const wa = workArea || { x: 0, y: 0, width: 1920, height: 1080 };
+  const fb = displayBounds || wa;
   const m = Number.isFinite(Number(margin)) ? Number(margin) : EDGE_SNAP_MARGIN_PX;
 
-  const distLeft = Math.abs(b.x - wa.x);
-  const distRight = Math.abs((wa.x + wa.width) - (b.x + b.width));
-  const distTop = Math.abs(b.y - wa.y);
-  const distBottom = Math.abs((wa.y + wa.height) - (b.y + b.height));
+  const leftEdge = Math.min(wa.x, fb.x);
+  const rightEdge = Math.max(wa.x + wa.width, fb.x + fb.width);
+  const topEdge = Math.min(wa.y, fb.y);
+  const bottomTaskbarTop = wa.y + wa.height;
+  const bottomFull = fb.y + fb.height;
+
+  // 若已贴到/越过边缘，距离记为 0；否则为到边缘的正距离
+  const distLeft = Math.max(0, b.x - leftEdge);
+  const distRight = Math.max(0, rightEdge - (b.x + b.width));
+  const distTop = Math.max(0, b.y - topEdge);
+  const legOverhang = Math.round(b.height * SIT_LEG_OVERHANG_RATIO);
+  const distBottom = Math.min(
+    Math.max(0, bottomTaskbarTop - (b.y + b.height)),
+    Math.max(0, bottomTaskbarTop - (b.y + b.height - legOverhang)),
+    Math.max(0, bottomFull - (b.y + b.height))
+  );
 
   const candidates = [
     { edge: 'left', dist: distLeft },
@@ -274,18 +323,25 @@ function clampBoundsToDisplays(bounds, displays) {
     width: w,
     height: h,
     displayId: disp && disp.id !== undefined ? disp.id : null,
-    workArea: wa
+    workArea: wa,
+    displayBounds: (disp && disp.bounds) || wa
   };
 }
 
 /**
- * 计算贴边隐藏（peeked=false）与鼠标靠近探出（peeked=true）的窗口坐标。
+ * 计算四边无缝贴边坐标。
+ * - left / right：窗口严格贴齐显示器物理边缘（0px 缝隙，躯干切线由 CSS 内移对齐边框）。
+ * - top：窗口严格贴齐显示器顶边（y = fb.y，双手紧抓顶边不裁切）。
+ * - bottom：存在底边任务栏时，双掌与坐线精确落在任务栏顶边（wa.y + wa.height），双腿垂挂在任务栏前方且不超出显示器底边；
+ *           无底边任务栏时贴齐底边。
+ * - 悬停（peeked）不改变窗口位置与尺寸，只做高亮。
  */
-function computeDockBounds(edge, bounds, workArea, peeked) {
+function computeDockBounds(edge, bounds, workArea, _peeked, displayBounds) {
   const e = normalizeEdge(edge);
   const w = Math.round(Number(bounds && bounds.width) || 180);
   const h = Math.round(Number(bounds && bounds.height) || 160);
   const wa = workArea || { x: 0, y: 0, width: 1280, height: 720 };
+  const fb = displayBounds || wa;
 
   const clampedX = Math.round(Math.max(wa.x, Math.min(wa.x + wa.width - w, Number(bounds && bounds.x) || wa.x)));
   const clampedY = Math.round(Math.max(wa.y, Math.min(wa.y + wa.height - h, Number(bounds && bounds.y) || wa.y)));
@@ -293,41 +349,24 @@ function computeDockBounds(edge, bounds, workArea, peeked) {
   if (e === 'none') {
     return { x: clampedX, y: clampedY, width: w, height: h };
   }
-
-  const visibleW = Math.round(w * VISIBLE_PEEK_RATIO);
-  const visibleH = Math.round(h * VISIBLE_PEEK_RATIO);
-
   if (e === 'left') {
-    return {
-      x: peeked ? wa.x + WORKAREA_INSET_PX : wa.x - (w - visibleW),
-      y: clampedY,
-      width: w,
-      height: h
-    };
+    return { x: fb.x, y: clampedY, width: w, height: h };
   }
   if (e === 'right') {
-    return {
-      x: peeked ? wa.x + wa.width - w - WORKAREA_INSET_PX : wa.x + wa.width - visibleW,
-      y: clampedY,
-      width: w,
-      height: h
-    };
+    return { x: fb.x + fb.width - w, y: clampedY, width: w, height: h };
   }
   if (e === 'top') {
-    return {
-      x: clampedX,
-      y: peeked ? wa.y + WORKAREA_INSET_PX : wa.y - (h - visibleH),
-      width: w,
-      height: h
-    };
+    return { x: clampedX, y: fb.y, width: w, height: h };
   }
-  // bottom
-  return {
-    x: clampedX,
-    y: peeked ? wa.y + wa.height - h - WORKAREA_INSET_PX : wa.y + wa.height - visibleH,
-    width: w,
-    height: h
-  };
+  // bottom: sit palms flush on taskbar top edge with legs dangling over taskbar
+  const taskbarBottomH = Math.max(0, (fb.y + fb.height) - (wa.y + wa.height));
+  if (taskbarBottomH > 0) {
+    const legOverhang = Math.round(h * SIT_LEG_OVERHANG_RATIO);
+    const desiredY = (wa.y + wa.height) - (h - legOverhang);
+    const maxBottomY = fb.y + fb.height - h;
+    return { x: clampedX, y: Math.round(Math.min(desiredY, maxBottomY)), width: w, height: h };
+  }
+  return { x: clampedX, y: fb.y + fb.height - h, width: w, height: h };
 }
 
 function stateFilePath(userDataDir) {
@@ -390,6 +429,8 @@ module.exports = {
   EDGE_SNAP_MARGIN_PX,
   DOCK_RETRACT_MS,
   IDLE_NAP_MS,
+  PEEK_WALL_CUT_RATIO,
+  SIT_LEG_OVERHANG_RATIO,
   FLOAT_SIZES,
   NAIWA_ASSETS,
   POSE_LABELS,
@@ -397,6 +438,8 @@ module.exports = {
   normalizeSize,
   normalizeEdge,
   windowDimensionsForSize,
+  windowDimensionsForEdge,
+  resolveStandingPose,
   resolveNaiwaPose,
   edgePresentation,
   detectDockEdge,
