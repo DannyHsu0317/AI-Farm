@@ -16,7 +16,7 @@ const DRAG_THRESHOLD_PX = 6;
 const EDGE_SNAP_MARGIN_PX = 24;
 const DOCK_RETRACT_MS = 1000;
 const IDLE_NAP_MS = 10 * 60 * 1000;
-const VISIBLE_PEEK_RATIO = 0.44;
+const VISIBLE_PEEK_RATIO = 0.65;
 const WORKAREA_INSET_PX = 8;
 
 const FLOAT_SIZES = Object.freeze({
@@ -30,6 +30,10 @@ const VALID_EDGES = new Set(['none', 'left', 'right', 'top', 'bottom']);
 const NAIWA_ASSETS = Object.freeze({
   base: 'assets/naiwa/mascot/base.webp',
   side: 'assets/naiwa/mascot/base_side.webp',
+  peekLeft: 'assets/naiwa/mascot/peek_left.webp',
+  peekRight: 'assets/naiwa/mascot/peek_right.webp',
+  hang: 'assets/naiwa/mascot/hang.webp',
+  sitEdge: 'assets/naiwa/mascot/sit_edge.webp',
   home: 'assets/naiwa/mascot/home.webp',
   cloud: 'assets/naiwa/mascot/cloud.webp',
   screen: 'assets/naiwa/mascot/screen.webp',
@@ -136,7 +140,7 @@ function resolveNaiwaPose(input) {
 }
 
 /**
- * 贴边视觉呈现（只用现有透明抠图与 CSS 裁切/旋转/镜像）。
+ * 贴边视觉呈现（使用四张专用透明抠图：peek_left / peek_right / hang / sit_edge，无 CSS 翻转/旋转复用）。
  */
 function edgePresentation(edge, peeked, idleNap) {
   const e = normalizeEdge(edge);
@@ -156,9 +160,9 @@ function edgePresentation(edge, peeked, idleNap) {
       edge: 'left',
       retracted: true,
       className: 'edge-left-peek',
-      overrideSrc: NAIWA_ASSETS.side,
+      overrideSrc: NAIWA_ASSETS.peekLeft,
       mirrorX: false,
-      rotateDeg: 10
+      rotateDeg: 0
     };
   }
   if (e === 'right') {
@@ -166,9 +170,9 @@ function edgePresentation(edge, peeked, idleNap) {
       edge: 'right',
       retracted: true,
       className: 'edge-right-peek',
-      overrideSrc: NAIWA_ASSETS.side,
-      mirrorX: true,
-      rotateDeg: -10
+      overrideSrc: NAIWA_ASSETS.peekRight,
+      mirrorX: false,
+      rotateDeg: 0
     };
   }
   if (e === 'bottom') {
@@ -176,7 +180,7 @@ function edgePresentation(edge, peeked, idleNap) {
       edge: 'bottom',
       retracted: true,
       className: 'edge-bottom-peek',
-      overrideSrc: idleNap ? NAIWA_ASSETS.melancholic : '',
+      overrideSrc: idleNap ? NAIWA_ASSETS.melancholic : NAIWA_ASSETS.sitEdge,
       mirrorX: false,
       rotateDeg: 0
     };
@@ -185,9 +189,9 @@ function edgePresentation(edge, peeked, idleNap) {
     edge: 'top',
     retracted: true,
     className: 'edge-top-hang',
-    overrideSrc: '',
+    overrideSrc: NAIWA_ASSETS.hang,
     mirrorX: false,
-    rotateDeg: 180
+    rotateDeg: 0
   };
 }
 

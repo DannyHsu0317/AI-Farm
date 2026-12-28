@@ -73,15 +73,15 @@
   body.dark .naiwa-img{
     filter:drop-shadow(0 0 2px rgba(255,244,210,.55)) drop-shadow(0 0 8px rgba(244,200,74,.24)) drop-shadow(0 6px 14px rgba(0,0,0,.55));
   }
-  /* 贴边形态：仅通过现有抠图 CSS 裁切/旋转/镜像实现 */
-  .float-root.edge-left-peek{align-items:flex-end;justify-content:center}
-  .float-root.edge-left-peek .naiwa-img{transform:rotate(10deg) translateX(6px)}
-  .float-root.edge-right-peek{align-items:flex-start;justify-content:center}
-  .float-root.edge-right-peek .naiwa-img{transform:scaleX(-1) rotate(10deg) translateX(6px)}
-  .float-root.edge-bottom-peek{justify-content:flex-start;padding-top:8px}
-  .float-root.edge-bottom-peek .naiwa-img{transform:translateY(6px)}
-  .float-root.edge-top-hang{justify-content:flex-start;padding-top:2px}
-  .float-root.edge-top-hang .naiwa-img{transform:rotate(180deg) translateY(8px)}
+  /* 贴边形态：使用专用透明抠图（peek_left / peek_right / hang / sit_edge），无需旋转或镜像 */
+  .float-root.edge-left-peek{align-items:flex-end;justify-content:center;padding:0}
+  .float-root.edge-left-peek .naiwa-img{transform:none}
+  .float-root.edge-right-peek{align-items:flex-start;justify-content:center;padding:0}
+  .float-root.edge-right-peek .naiwa-img{transform:none}
+  .float-root.edge-bottom-peek{align-items:center;justify-content:flex-start;padding:0}
+  .float-root.edge-bottom-peek .naiwa-img{transform:none}
+  .float-root.edge-top-hang{align-items:center;justify-content:flex-end;padding:0}
+  .float-root.edge-top-hang .naiwa-img{transform:none}
   .float-root.edge-left-peek .bubble,
   .float-root.edge-right-peek .bubble,
   .float-root.edge-top-hang .bubble{display:none}
