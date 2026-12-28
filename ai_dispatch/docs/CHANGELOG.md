@@ -7,7 +7,24 @@
 
 ---
 
-## [Unreleased · feat/honest-gates] · 2026-12-28
+## [Unreleased · v1.13.0 准备中] · 2026-12-28（`main` @ `21d2ff8`）
+
+**主题：PR #33、#35–#47 已合入 main 的六项新能力与文档基线同步（版本号准备 1.13.0，尚未发布）**
+
+- **奶蛙悬浮窗（PR #36、#41、#43）**：奶蛙迁至独立透明悬浮窗口，支持四边停靠与 4 张专属探头 WebP（`peek_left / peek_right / hang / sit_edge`）；Electron 主进程单实例锁加固，防止重复主实例与重复奶蛙悬浮窗。
+- **高密度桌面 UI（PR #37）**：紧凑高密度布局，图标栏、可折叠分组、右侧检查器与更多菜单。
+- **同 Wi-Fi 只读监看（PR #39）**：iPad 局域网只读监看，默认关闭、GET-only、需显式确认，非只读操作一律拒绝。
+- **分档任务路由（PR #40）**：可配置轻活/重活分档路由与 dry-run 覆盖，联动对应模型与思考强度。
+- **实时模型供应商面板与加密 Gemini 配置（PR #42）**：6 张程序卡片、Gemini 加密 API Key 配置（默认月上限 HK$78、1-token 最小测试）、`agy` 模型/额度同步、档位联动；无公开 API 程序恒标 `UNMEASURED`，绝不伪造通过。
+- **agy 只读直派（PR #45）**：安全只读 `agy -p` 直派通道，前后额度采样计算 delta；非法思考强度/空提示词拒绝，额度缺失标 `UNMEASURED`，CLI 异常返回 FAIL。
+- **稳定性与部署（PR #38、#46、#47）**：`api_contract_check.js` 客户端发送 RFC6455 掩码帧后 44/44 全过；新增云端升级预检脚本与 Caddy MCP 路由；目录统一建议 `AI-Farm`、README 版本与 About 卡片同步、备份清单指南。
+- **此前的诚实门禁（PR #35）与奶蛙抠图版（PR #33）** 均已合入 `main`。
+- **测试基线（2026-12-28）**：单元 **21 套 933 项**（含 PR #45 `agy-direct.test.js` 后当前 22 套实测 940 项）；CDP `regression.test.js` **128** / `responsive.test.js` **17**；`ios/tools/api_contract_check.js` **44/44**；`ios/tools/check_swift.js` **30 个 Swift 文件 / 132 个类型 / 0 错误 / 0 警告**。
+- **未执行**：`ai_dispatch/package.json` 版本号切换至 1.13.0、打包与覆盖安装、iOS 云构建首跑与真机验证。
+
+---
+
+## [已合入 main · PR #35] · 2026-12-28（`a8a661e` 合并）
 
 **主题：落地四项诚实门禁设计（`done_unverified → verified`、默认 dry-run 派工、`UNMEASURED` 黄标优先级、Watchdog 故障注入自测）**
 
@@ -19,7 +36,7 @@
 
 ---
 
-## [Unreleased · feat/mascot-3d] · 2026-12-27
+## [已合入 main · PR #33] · 2026-12-27（`39ade8d` 合并）
 
 **主题：停用 Blender 建模，改用 `docs/mascot/` 生成图抠透明底（`base` + 7 套服装 + `melancholic` 忧郁云端 + `base_side`），无表情系统，CSS `transform`/`opacity` 事件动画**
 

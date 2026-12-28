@@ -128,3 +128,20 @@
 | 10 | 真实模型 API 调用（探针/调用/Token 限额/自动拆解/双模型赛马真实调用） | BLOCKED | 无真实 API Key；无密钥路径已测且如实报错 |
 | 11 | GitHub Actions 实际运行记录（Windows `desktop-ci.yml`） | 待确认 | 需在 GitHub Actions 页面核对 |
 | 12 | LICENSE、奶蛙素材授权、署名/appId、Git 历史重写、`v1.10.0` 标签 | OPEN（待用户确认） | 见 `docs/OPEN_SOURCE_CHECKLIST.md` |
+
+---
+
+## 十一、2026-12-28 文档最后同步状态（优先于上文旧条目）
+
+> 基于 `main` @ `21d2ff8`（PR #1–#16、#18–#25、#27–#30、#33、#35–#47 已合入；v1.13.0 准备中）。上文"api_contract_check 未重跑"等 2026-12-25 口径已被本节取代。
+
+| # | 事项 | 状态 | 说明 |
+|---|---|---|---|
+| 1 | 单元测试基线 | VERIFIED | 21 套 933 项（2026-12-28 基线）；PR #45 新增 `agy-direct.test.js` 后当前 `main` 共 22 套实测 940 项，其中 `executor.test.js` 在负载下偶发 4 项租约时序波动，需空闲环境复跑 |
+| 2 | CDP 回归 / 响应式 | VERIFIED | `regression.test.js` 128 / `responsive.test.js` 17（2026-12-28 基线，需开发实例 CDP 19230） |
+| 3 | `api_contract_check.js` | VERIFIED | PR #38 修复客户端 RFC6455 帧掩码后 **44/44 全过**（含 ping→pong、resync、周期 heartbeat），不再是未完成项 |
+| 4 | Swift 静态自检 | VERIFIED | 30 个 Swift 文件 / 132 个类型 / 0 错误 0 警告 |
+| 5 | v1.13.0 版本号切换、打包与覆盖安装 | OPEN | `ai_dispatch/package.json` 仍为 1.12.0；PR #36/#37/#39/#40/#41/#42/#43/#45 能力已合入 `main`，但版本切换、打包安装与 `v1.13.0` 标签尚未执行 |
+| 6 | iOS 云构建首跑 / 真机 / TestFlight | OPEN / BLOCKED | `ios-build.yml` 未首跑、无 Apple Secrets；本机无 macOS |
+| 7 | 真实模型 API 调用与 `agy` 直派额度 delta | BLOCKED | Gemini 加密 Key 配置与 1-token 最小测试路径已实现，其余真实模型调用与 `agy` 登录态额度采样仍待用户密钥/授权验证 |
+| 8 | LICENSE、奶蛙素材授权、署名/appId、Git 历史重写 | OPEN（待用户确认） | 见 `docs/OPEN_SOURCE_CHECKLIST.md`；仓库已公开，安全审计报告与漏洞细节不入仓 |
