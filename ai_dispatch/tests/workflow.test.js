@@ -166,8 +166,8 @@ async function main() {
       cAccGuard.ok && hpAcc.ok && hpAcc.prompt.includes('【通用护栏规则（不可违反）】') && hpAcc.prompt.includes('所有关键数据必须可追溯到原始文件位置'),
       hpAcc);
 
-    const mk1 = await handlers.get('handoff:mark')(trustedEvent, { taskId: cEng.task.id, member: 'MemberA', execMode: '手动交接', viewer: engViewer });
-    const mk2 = await handlers.get('handoff:mark')(trustedEvent, { taskId: cEng.task.id, member: 'MemberA', execMode: '手动交接', viewer: engViewer });
+    const mk1 = await handlers.get('handoff:mark')(trustedEvent, { taskId: cEng.task.id, member: 'MemberA', execMode: '手动交接', viewer: engViewer, confirm: true });
+    const mk2 = await handlers.get('handoff:mark')(trustedEvent, { taskId: cEng.task.id, member: 'MemberA', execMode: '手动交接', viewer: engViewer, confirm: true });
     ok('重复派发幂等返回 alreadyDispatched=true 且不累加轮次',
       mk1.ok && !mk1.alreadyDispatched && mk1.attempt === 1 &&
       mk2.ok && mk2.alreadyDispatched === true && mk2.attempt === 1, { mk1, mk2 });
@@ -188,7 +188,7 @@ async function main() {
     ok('审核退回记录 returnReason 并关闭在途台账', rvRet.ok && rvRet.status === '等待交接' && rvRet.returnReason === '需补充第2页引用', rvRet);
 
     const hp2 = await handlers.get('handoff:prompt')(trustedEvent, { taskId: cEng.task.id, member: 'MemberA', viewer: engViewer });
-    const mk3 = await handlers.get('handoff:mark')(trustedEvent, { taskId: cEng.task.id, member: 'MemberA', execMode: '手动交接', viewer: engViewer });
+    const mk3 = await handlers.get('handoff:mark')(trustedEvent, { taskId: cEng.task.id, member: 'MemberA', execMode: '手动交接', viewer: engViewer, confirm: true });
     ok('退回后可再次派发（attempt=2）且提示词携带退回原因与上轮结果',
       hp2.ok && hp2.prompt.includes('需补充第2页引用') && hp2.prompt.includes('第1轮初稿') &&
       mk3.ok && !mk3.alreadyDispatched && mk3.attempt === 2, { mk3 });
@@ -296,7 +296,7 @@ async function main() {
     });
     ok('从未派发的空闲任务拒绝 import 与 review', !impIdle.ok && !revIdle.ok, { impIdle, revIdle });
 
-    await h3.get('handoff:mark')(trustedEvent, { taskId: cGate.task.id, member: 'MemberA', viewer: engViewer });
+    await h3.get('handoff:mark')(trustedEvent, { taskId: cGate.task.id, member: 'MemberA', viewer: engViewer, confirm: true });
     const revHandoff = await h3.get('result:review')(trustedEvent, {
       taskId: cGate.task.id, verdict: '已确认', viewer: engViewer
     });
@@ -352,7 +352,7 @@ async function main() {
     const statusAfterReopen = reopenOk.task && reopenOk.task.status;
     const reviewAfterReopen = reopenOk.task && reopenOk.task.review;
     const markAfterReopen = await h3.get('handoff:mark')(trustedEvent, {
-      taskId: cGate.task.id, member: 'MemberA', viewer: engViewer
+      taskId: cGate.task.id, member: 'MemberA', viewer: engViewer, confirm: true
     });
     ok('终态不可重复审核反转或 mark/import 复活，task:reopen 后可重派',
       revApprove.ok && !revAgain.ok && !markDone.ok && !impDone.ok &&
@@ -408,7 +408,7 @@ async function main() {
       title: '改派测试', owner: 'MemberA', workspace: 'engineering', expect: '交付', basis: '依据'
     });
     const updIdleOwner = await h3.get('task:update')(trustedEvent, { taskId: cOwner.task.id, patch: { owner: 'MemberB' } });
-    await h3.get('handoff:mark')(trustedEvent, { taskId: cOwner.task.id, member: 'MemberB', viewer: engViewer });
+    await h3.get('handoff:mark')(trustedEvent, { taskId: cOwner.task.id, member: 'MemberB', viewer: engViewer, confirm: true });
     const updActiveOwner = await h3.get('task:update')(trustedEvent, { taskId: cOwner.task.id, patch: { owner: 'MemberA' } });
     const trOk = await h3.get('task:transfer')(trustedEvent, { taskId: cOwner.task.id, to: 'MemberA', reason: '改派闭环' });
     const ledAfterTr = wfMod.loadLedger(path.join(tmpDir, 'dispatch-ledger.json'));
@@ -433,7 +433,7 @@ async function main() {
       const cDel = await h3.get('task:create')(trustedEvent, {
         title: '派发中删除', owner: 'MemberApi', workspace: 'engineering', expect: '交付', basis: '依据'
       });
-      const pDel = h3.get('member:dispatch')(trustedEvent, { taskId: cDel.task.id, member: 'MemberApi', viewer: engViewer });
+      const pDel = h3.get('member:dispatch')(trustedEvent, { taskId: cDel.task.id, member: 'MemberApi', viewer: engViewer, confirm: true });
       await new Promise(r => setImmediate(r));
       const delMid = await h3.get('task:delete')(trustedEvent, cDel.task.id);
       dDel.resolve('迟到的结果内容');
@@ -449,7 +449,7 @@ async function main() {
       const cDelErr = await h3.get('task:create')(trustedEvent, {
         title: '派发中删除报错', owner: 'MemberApi', workspace: 'engineering', expect: '交付', basis: '依据'
       });
-      const pDelErr = h3.get('member:dispatch')(trustedEvent, { taskId: cDelErr.task.id, member: 'MemberApi', viewer: engViewer });
+      const pDelErr = h3.get('member:dispatch')(trustedEvent, { taskId: cDelErr.task.id, member: 'MemberApi', viewer: engViewer, confirm: true });
       await new Promise(r => setImmediate(r));
       await h3.get('task:delete')(trustedEvent, cDelErr.task.id);
       dDelErr.reject(new Error('late boom'));
@@ -465,12 +465,12 @@ async function main() {
       const cSwap = await h3.get('task:create')(trustedEvent, {
         title: '派发中改派', owner: 'MemberApi', workspace: 'engineering', expect: '交付', basis: '依据'
       });
-      const pSwap = h3.get('member:dispatch')(trustedEvent, { taskId: cSwap.task.id, member: 'MemberApi', viewer: engViewer });
+      const pSwap = h3.get('member:dispatch')(trustedEvent, { taskId: cSwap.task.id, member: 'MemberApi', viewer: engViewer, confirm: true });
       await new Promise(r => setImmediate(r));
       const oldAct = wfMod.activeEntry(wfMod.loadLedger(path.join(tmpDir, 'dispatch-ledger.json')), 'proj-wf', cSwap.task.id);
       const oldAttempt = oldAct && oldAct.attempt;
       const trMid = await h3.get('task:transfer')(trustedEvent, { taskId: cSwap.task.id, to: 'MemberA', reason: '并发改派' });
-      const mkNew = await h3.get('handoff:mark')(trustedEvent, { taskId: cSwap.task.id, member: 'MemberA', execMode: '手动交接', viewer: engViewer });
+      const mkNew = await h3.get('handoff:mark')(trustedEvent, { taskId: cSwap.task.id, member: 'MemberA', execMode: '手动交接', viewer: engViewer, confirm: true });
       dSwap.resolve('过期 attempt 的结果');
       const rSwap = await pSwap;
       const ledAfterSwap = wfMod.loadLedger(path.join(tmpDir, 'dispatch-ledger.json'));
@@ -488,7 +488,7 @@ async function main() {
     const cRevBypass = await h3.get('task:create')(trustedEvent, {
       title: '终态复核绕过回归', owner: 'MemberA', workspace: 'engineering', expect: '交付', basis: '依据'
     });
-    await h3.get('handoff:mark')(trustedEvent, { taskId: cRevBypass.task.id, member: 'MemberA', viewer: engViewer });
+    await h3.get('handoff:mark')(trustedEvent, { taskId: cRevBypass.task.id, member: 'MemberA', viewer: engViewer, confirm: true });
     await h3.get('result:import')(trustedEvent, { taskId: cRevBypass.task.id, member: 'MemberA', content: '首轮结果', viewer: engViewer });
     const done1 = await h3.get('result:review')(trustedEvent, { taskId: cRevBypass.task.id, verdict: '已确认', viewer: engViewer });
     const backToHandoff = await h3.get('task:update')(trustedEvent, { taskId: cRevBypass.task.id, patch: { status: '等待交接' } });
@@ -512,7 +512,7 @@ async function main() {
       title: '高编号待删任务', owner: 'MemberA', workspace: 'engineering', expect: '交付', basis: '依据'
     });
     const monoSeq1 = require('../src/core/tasks').parseTaskSeq(cMono1.task.id);
-    await h3.get('handoff:mark')(trustedEvent, { taskId: cMono1.task.id, member: 'MemberA', viewer: engViewer });
+    await h3.get('handoff:mark')(trustedEvent, { taskId: cMono1.task.id, member: 'MemberA', viewer: engViewer, confirm: true });
     await h3.get('task:delete')(trustedEvent, cMono1.task.id);
     const cMono2 = await h3.get('task:create')(trustedEvent, {
       title: '删后新建任务', owner: 'MemberA', workspace: 'engineering', expect: '交付', basis: '依据'

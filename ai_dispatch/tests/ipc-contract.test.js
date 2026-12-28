@@ -540,7 +540,7 @@ async function main() {
       for (let i = 0; i < 40; i++) {
         await new Promise(r => setTimeout(r, 100));
         const cur = cloudSrv.queue.get(createdTask.id);
-        if (cur && cur.status === 'done') { doneTask = cur; break; }
+        if (cur && cur.status === 'done_unverified') { doneTask = cur; break; }
       }
       const exSt = await handlers.get('cloud:executorStatus')(trustedEvent);
       const exStop = await handlers.get('cloud:executorStop')(trustedEvent);
@@ -819,6 +819,33 @@ async function main() {
       restRes.ok && diskProj.currentProjectId === p2Id,
       { renRes: renRes.ok, archRes: archRes.ok, archWrite, restRes: restRes.ok, diskCur: diskProj.currentProjectId });
     await handlers.get('project:select')(trustedEvent, 'p1');
+
+    console.log('\n--- 9. Honest Gates IPC 契约与默认 dry-run ---');
+    ok('preload 暴露 dispatchPreview / cloudTaskVerify / cloudWatchdogSelfTest / cloudWatchdogSelfTestRun / cloudDispatch',
+      typeof exposedApi.dispatchPreview === 'function' &&
+      typeof exposedApi.cloudTaskVerify === 'function' &&
+      typeof exposedApi.cloudWatchdogSelfTest === 'function' &&
+      typeof exposedApi.cloudWatchdogSelfTestRun === 'function' &&
+      typeof exposedApi.cloudDispatch === 'function');
+    const hgTask = await handlers.get('task:create')(trustedEvent, {
+      owner: 'GPT', title: 'dry-run 预览契约', workspace: 'engineering', expect: '交付', basis: '依据'
+    });
+    const hgPrev = await handlers.get('handoff:preview')(trustedEvent, {
+      taskId: hgTask.task.id, member: 'GPT', channel: 'handoff'
+    });
+    ok('handoff:preview 返回预览且不修改任务状态',
+      hgPrev.ok && hgPrev.dryRun === true && hgPrev.dispatched === false &&
+      hgPrev.preview && hgPrev.preview.task && hgPrev.preview.executor && hgPrev.preview.quota &&
+      hgPrev.preview.quota.gateStatus === 'UNMEASURED', hgPrev);
+    const hgDryMark = await handlers.get('handoff:mark')(trustedEvent, {
+      taskId: hgTask.task.id, member: 'GPT', execMode: '手动交接'
+    });
+    const hgLoadAfter = await handlers.get('data:load')(trustedEvent);
+    const hgAfterTask = hgLoadAfter.projects.projects.find(x => x.id === 'p1').tasks.find(t => t.id === hgTask.task.id);
+    ok('handoff:mark 未传 confirm:true 默认 dry-run 且不置等待交接',
+      hgDryMark.ok && hgDryMark.dryRun === true && hgDryMark.dispatched === false &&
+      hgAfterTask && hgAfterTask.status === '空闲', { hgDryMark, st: hgAfterTask && hgAfterTask.status });
+    await handlers.get('task:delete')(trustedEvent, hgTask.task.id);
   } finally {
     Module._load = origLoad;
     void mainStubPath;

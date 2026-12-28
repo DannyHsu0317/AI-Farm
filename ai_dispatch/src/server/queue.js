@@ -37,12 +37,15 @@ const QUEUE_STATUS = Object.freeze({
   PENDING: 'pending',
   CLAIMED: 'claimed',
   RUNNING: 'running',
-  DONE: 'done',
+  DONE_UNVERIFIED: 'done_unverified',
+  VERIFIED: 'verified',
+  DONE: 'done', // 仅保留兼容历史 queue.json 读取，新完成任务统一进 done_unverified
   FAILED: 'failed',
   CANCELLED: 'cancelled'
 });
 
 const TERMINAL_STATUSES = new Set([
+  QUEUE_STATUS.VERIFIED,
   QUEUE_STATUS.DONE,
   QUEUE_STATUS.FAILED,
   QUEUE_STATUS.CANCELLED
@@ -776,7 +779,10 @@ class TaskQueue {
         updatedAt: now,
         claimedAt: null,
         startedAt: null,
-        finishedAt: null
+        finishedAt: null,
+        verifiedAt: null,
+        verifiedBy: '',
+        verificationNote: ''
       };
       const routing = evaluateRoute(task, {
         dispatchMode: this.dispatchMode,
@@ -1027,10 +1033,14 @@ class TaskQueue {
     if (!check.ok) return check;
 
     const requested = o.status ? String(o.status).trim().toLowerCase() : '';
-    let targetStatus = QUEUE_STATUS.DONE;
+    if (requested === QUEUE_STATUS.VERIFIED) {
+      return { ok: false, code: 403, error: '执行者无权直接标记 verified，完成结果必须先进入 done_unverified 待人工复核' };
+    }
+    let targetStatus = QUEUE_STATUS.DONE_UNVERIFIED;
     if (requested === QUEUE_STATUS.FAILED) targetStatus = QUEUE_STATUS.FAILED;
-    else if (requested === QUEUE_STATUS.DONE) targetStatus = QUEUE_STATUS.DONE;
-    else if (requested) return { ok: false, code: 400, error: `不支持的结果状态：${requested}` };
+    else if (requested === QUEUE_STATUS.DONE || requested === QUEUE_STATUS.DONE_UNVERIFIED) {
+      targetStatus = QUEUE_STATUS.DONE_UNVERIFIED;
+    } else if (requested) return { ok: false, code: 400, error: `不支持的结果状态：${requested}` };
     else if (o.error) targetStatus = QUEUE_STATUS.FAILED;
 
     if (o.result !== undefined) {
@@ -1090,10 +1100,274 @@ class TaskQueue {
         workerId: prevWorker,
         ticketId,
         sessionId,
-        reason: targetStatus === QUEUE_STATUS.FAILED ? task.error : 'completed'
+        reason: targetStatus === QUEUE_STATUS.FAILED ? task.error : 'done_unverified'
       });
       return { ok: true, task: this._clone(task) };
     });
+  }
+
+  /**
+   * 复核确认 done_unverified 任务：
+   *   - approve -> verified（唯一进入 verified 的合法入口）
+   *   - reject  -> pending（清空结果等待重新派发，保留历史记录）
+   */
+  verify(id, options) {
+    const now = this.now();
+    this.reclaimExpired(now);
+    const task = this._find(id);
+    if (!task) return { ok: false, code: 404, error: `任务不存在：${id}` };
+    if (task.status !== QUEUE_STATUS.DONE_UNVERIFIED) {
+      return { ok: false, code: 409, error: `任务当前状态为 ${task.status}，仅 done_unverified 可执行复核` };
+    }
+    const o = options || {};
+    const verdict = String(o.verdict || '').trim().toLowerCase();
+    if (verdict !== 'approve' && verdict !== 'reject') {
+      return { ok: false, code: 400, error: 'verdict 无效，仅允许 approve 或 reject' };
+    }
+    const verifiedBy = String(o.verifiedBy || '').trim();
+    const note = String(o.note || '').trim().slice(0, 500);
+    return this._mutate(() => {
+      const prevStatus = task.status;
+      if (verdict === 'approve') {
+        task.status = QUEUE_STATUS.VERIFIED;
+        task.verifiedAt = now;
+        task.verifiedBy = verifiedBy;
+        task.verificationNote = note;
+        task.updatedAt = now;
+        this._enqueueLog(task.id, {
+          at: now,
+          from: prevStatus,
+          to: QUEUE_STATUS.VERIFIED,
+          reason: note || 'verified_by_reviewer',
+          workerId: verifiedBy,
+          ticketId: (task.ticket && task.ticket.ticketId) || ''
+        });
+      } else {
+        task.status = QUEUE_STATUS.PENDING;
+        task.verifiedAt = null;
+        task.verifiedBy = verifiedBy;
+        task.verificationNote = note;
+        task.error = note || 'verification_rejected';
+        task.workerId = null;
+        task.leaseToken = null;
+        task.leaseTokenHash = null;
+        task.leaseExpiresAt = null;
+        task.lastHeartbeatAt = null;
+        task.claimedAt = null;
+        task.startedAt = null;
+        task.finishedAt = null;
+        task.updatedAt = now;
+        this._enqueueLog(task.id, {
+          at: now,
+          from: prevStatus,
+          to: QUEUE_STATUS.PENDING,
+          reason: note || 'verification_rejected',
+          workerId: verifiedBy,
+          ticketId: (task.ticket && task.ticket.ticketId) || ''
+        });
+      }
+      return { ok: true, task: this._clone(task) };
+    });
+  }
+
+  /**
+   * 派工 dry-run 预览（只读、不落盘、不自增 seq）。
+   */
+  previewDispatch(data) {
+    const d = data || {};
+    const title = String(d.title || '').trim();
+    if (!title) return { ok: false, code: 400, error: 'title 不能为空' };
+    if (title.length > MAX_TITLE_CHARS) {
+      return { ok: false, code: 400, error: `title 超过字符上限（${MAX_TITLE_CHARS}）` };
+    }
+    const workspace = normalizeWorkspace(d.workspace);
+    const tier = normalizeTier(d.tier || d.modelTier);
+    const priority = clampPriority(d.priority);
+    const now = this.now();
+    const fakeTask = {
+      id: 'DRY-RUN',
+      title,
+      priority,
+      tier,
+      important: d.important === true,
+      workspace,
+      owner: String(d.owner || '').trim(),
+      createdBy: String(d.createdBy || '').trim(),
+      createdByRole: String(d.createdByRole || '').trim(),
+      templateId: String(d.templateId || '').trim(),
+      payload: d.payload || null
+    };
+    const routing = evaluateRoute(fakeTask, {
+      dispatchMode: this.dispatchMode,
+      allowlist: this.allowlist,
+      executors: this.executors,
+      allowAutoDispatch: d.allowAutoDispatch,
+      ticketSeq: 1,
+      now
+    });
+    const tierEstimate = tier === 'review' ? 'high' : (tier === 'main' ? 'medium' : 'low');
+    return {
+      ok: true,
+      dryRun: true,
+      dispatched: false,
+      requiresConfirm: true,
+      preview: {
+        task: {
+          title,
+          workspace,
+          tier,
+          priority,
+          important: fakeTask.important,
+          templateId: fakeTask.templateId,
+          owner: fakeTask.owner
+        },
+        executor: {
+          target: routing.targetExecutor || '(待领取)',
+          dispatchMode: routing.mode,
+          routeStatus: routing.status,
+          dispatchEligible: routing.dispatchEligible === true,
+          blockReason: routing.blockReason || ''
+        },
+        quota: {
+          tier,
+          estimatedLevel: tierEstimate,
+          estimatedTokens: null,
+          priceKnown: false,
+          gateStatus: 'UNMEASURED',
+          reason: '云端队列未配置单价与输入长度基线，无法精确估算 Token 与费用'
+        },
+        routing
+      }
+    };
+  }
+
+  /**
+   * 运行隔离的 Watchdog 故障注入自测，证明四类关键告警都会触发并落盘后才启用守卫。
+   */
+  runWatchdogSelfTest(options) {
+    const o = options || {};
+    const baseNow = this.now();
+    return this.watchdog.runSelfTest({
+      simulateFault: o.simulateFault,
+      runQueueProbes: ({ tmpDir, recordCheck }) => {
+        // 1. 租约过期（非幂等任务必须转 failed 并生成 lease_expired 告警）
+        recordCheck('lease_expired', '租约过期告警', () => {
+          let clock = baseNow;
+          const q = new TaskQueue({
+            file: path.join(tmpDir, 'lease-queue.json'),
+            defaultLeaseMs: 1000,
+            heartbeatFlushMs: 0,
+            dispatchMode: DISPATCH_MODES.AUTO,
+            autoDispatchAllowlist: ['selftest'],
+            now: () => clock
+          });
+          const created = q.create({
+            title: 'selftest-lease',
+            workspace: 'shared',
+            createdBy: 'selftest',
+            createdByRole: 'admin',
+            allowAutoDispatch: true,
+            payload: { idempotent: false }
+          });
+          if (!created.ok) throw new Error('创建测试任务失败');
+          const claimed = q.claim({ taskId: created.task.id, workerId: 'selftest-w', leaseMs: 1000 });
+          if (!claimed.ok) throw new Error('领取测试任务失败');
+          clock += 2000;
+          const reclaimed = q.reclaimExpired(clock);
+          if (!reclaimed.includes(created.task.id)) throw new Error('租约过期未回收');
+          const alerts = q.listAlerts({ taskId: created.task.id });
+          if (!alerts.some(a => a.kind === ALERT_KIND.LEASE_EXPIRED)) throw new Error('未生成 lease_expired 告警');
+          q.close();
+          return 'reclaimed+alerted';
+        });
+
+        // 2. 心跳超时（running 状态超 heartbeatTimeoutMs 必须生成 heartbeat_timeout 告警）
+        recordCheck('heartbeat_timeout', '心跳超时告警', () => {
+          let clock = baseNow;
+          const q = new TaskQueue({
+            file: path.join(tmpDir, 'hb-queue.json'),
+            defaultLeaseMs: 60000,
+            heartbeatTimeoutMs: 1000,
+            heartbeatFlushMs: 0,
+            dispatchMode: DISPATCH_MODES.AUTO,
+            autoDispatchAllowlist: ['selftest'],
+            now: () => clock
+          });
+          const created = q.create({
+            title: 'selftest-hb',
+            workspace: 'shared',
+            createdBy: 'selftest',
+            createdByRole: 'admin',
+            allowAutoDispatch: true,
+            payload: { idempotent: false }
+          });
+          const claimed = q.claim({ taskId: created.task.id, workerId: 'selftest-w', leaseMs: 60000 });
+          const started = q.start(created.task.id, { workerId: 'selftest-w', leaseToken: claimed.task.leaseToken });
+          if (!started.ok) throw new Error('启动测试任务失败');
+          clock += 2000;
+          q.reclaimExpired(clock);
+          const alerts = q.listAlerts({ taskId: created.task.id });
+          if (!alerts.some(a => a.kind === ALERT_KIND.HEARTBEAT_TIMEOUT)) throw new Error('未生成 heartbeat_timeout 告警');
+          q.close();
+          return 'hb_timeout+alerted';
+        });
+
+        // 3. worker 异常退出（abnormalExit=true 必须生成 worker_abnormal_exit 告警）
+        recordCheck('worker_abnormal_exit', 'Worker 异常退出告警', () => {
+          const q = new TaskQueue({
+            file: path.join(tmpDir, 'exit-queue.json'),
+            defaultLeaseMs: 60000,
+            heartbeatFlushMs: 0,
+            dispatchMode: DISPATCH_MODES.AUTO,
+            autoDispatchAllowlist: ['selftest'],
+            now: () => baseNow
+          });
+          const created = q.create({
+            title: 'selftest-exit',
+            workspace: 'shared',
+            createdBy: 'selftest',
+            createdByRole: 'admin',
+            allowAutoDispatch: true,
+            payload: { idempotent: false }
+          });
+          const claimed = q.claim({ taskId: created.task.id, workerId: 'selftest-w', leaseMs: 60000 });
+          const failed = q.complete(created.task.id, {
+            workerId: 'selftest-w',
+            leaseToken: claimed.task.leaseToken,
+            status: 'failed',
+            error: 'executor_shutdown',
+            abnormalExit: true
+          });
+          if (!failed.ok) throw new Error('回传异常退出失败');
+          const alerts = q.listAlerts({ taskId: created.task.id });
+          if (!alerts.some(a => a.kind === ALERT_KIND.WORKER_ABNORMAL_EXIT)) throw new Error('未生成 worker_abnormal_exit 告警');
+          q.close();
+          return 'abnormal_exit+alerted';
+        });
+
+        // 4. 告警落盘与确认闭环
+        recordCheck('alert_persistence_ack', '告警持久化与确认', () => {
+          const probeFile = path.join(tmpDir, 'probe-alerts.json');
+          const store = new WatchdogStore({ file: probeFile, now: () => baseNow });
+          const created = store.recordAlert({
+            kind: ALERT_KIND.LEASE_EXPIRED,
+            taskId: 'Q-0000',
+            workspace: 'shared',
+            reason: 'selftest_probe',
+            message: 'selftest'
+          });
+          const reloaded = new WatchdogStore({ file: probeFile, now: () => baseNow });
+          if (reloaded.countOpen() !== 1) throw new Error('重读后未见 open 告警');
+          const ack = reloaded.acknowledge(created.id, { acknowledgedBy: 'selftest' });
+          if (!ack.ok || reloaded.countOpen() !== 0) throw new Error('确认告警后 countOpen 未归零');
+          return 'persist+reload+ack verified';
+        });
+      }
+    });
+  }
+
+  getWatchdogSelfTest() {
+    return this.watchdog.getSelfTestStatus();
   }
 
   cancel(id, options) {
@@ -1101,7 +1375,7 @@ class TaskQueue {
     this.reclaimExpired(now);
     const task = this._find(id);
     if (!task) return { ok: false, code: 404, error: `任务不存在：${id}` };
-    if (TERMINAL_STATUSES.has(task.status)) {
+    if (TERMINAL_STATUSES.has(task.status) || task.status === QUEUE_STATUS.DONE_UNVERIFIED) {
       return { ok: false, code: 409, error: `任务当前状态为 ${task.status}，不可取消` };
     }
     const o = options || {};
@@ -1368,6 +1642,8 @@ class TaskQueue {
       pending: 0,
       claimed: 0,
       running: 0,
+      done_unverified: 0,
+      verified: 0,
       done: 0,
       failed: 0,
       cancelled: 0

@@ -378,3 +378,12 @@ docs/18 存在一处与实际配置不符的描述）。
 - **停用 Blender 建模并切换生成图抠图**：删除 `ai_dispatch/assets/naiwa/3d/`（代码拼球体无法还原圆润感）与旧 `base_front.webp`；新增纯 Pillow + NumPy 抠图脚本 `ai_dispatch/scripts/extract-mascot-assets.py`，从 `docs/mascot/` 抠出 10 张 512×512 透明底 WebP（`base`、`base_side`、`home`、`cloud`、`screen`、`alerts`、`settings`、`celebrate`、`night`、`melancholic`，共 `205,898 B` / `201.1 KB` `< 2 MB`），对称补全被相邻合影遮挡的外臂并做边缘去白边，同步刷新 12 张透明 UI PNG 图标。
 - **无表情系统 + 事件驱动 CSS 动画**：`mascot.js` / `styles.css` / `pages.js` 移除全部表情代码；平时静止托肚子（`animationName === 'none'`），仅在事件触发播放 `transform`/`opacity` 动画（换装 420ms 转身闪切侧面、点击参考 `idle.mp4` 轻呼吸 3.2s、告警轻颤、完成西装庆祝 2s、10 分钟空闲切换 `melancholic`）；深色模式配暖色柔光描边；关闭零 DOM/定时器/监听/缓存。
 - **测试同步**：`ipc-contract.test.js` 校验 `docs/mascot/` 原材料、旧 3D 目录已删、10 张 WebP 有效且无表情文件；`regression.test.js` §32 校验 7 套服装切换、`base_side`、`celebrate`、`melancholic`、无表情系统、静止待机、深色柔光与关闭零 DOM。
+
+## feat/honest-gates（2026-12-28，基于 `main` @ `39ade8d`）
+
+- **落地四项诚实门禁**（不改动任何吉祥物文件）：
+  1. **`done_unverified → verified`**：`src/server/queue.js` / `server.js` / `src/executor/executor.js` / `src/server/mcp.js` 与 `ios/AIFarmMonitor/AIFarmMonitor/Models/CloudConsoleModels.swift`；执行者报告完成统一进入 `done_unverified`（禁止直达 `verified`），仅 `POST /api/tasks/:id/verify` 可转 `verified` 或退回 `pending`；兼容历史 `queue.json` `status: 'done'`。
+  2. **默认 dry-run 派工**：`POST /api/dispatch` 与 `POST /api/tasks`（`dryRun: true`）复用 `validateTaskCreateRequest()` 保证鉴权一致；桌面端 `src/core/dispatch-preview.js`、`handoff:preview`、`handoff:mark` 与 `member:dispatch` 默认 dry-run，UI 弹窗确认后才真正派发。
+  3. **`UNMEASURED` 黄标优先级**：`src/core/honest-status.js` 统一实现 `FAIL > UNMEASURED > PASS`；`models.js` 附加 `gateStatus`；`GET /healthz` 返回 `honestGate`（OCR 未就绪即标 `UNMEASURED`）；桌面端状态栏未查询时显示黄点 `UNMEASURED`。
+  4. **Watchdog 故障注入自测**：`src/server/watchdog.js` 默认 `enabled=false`、`status=UNMEASURED`；启动在隔离临时目录验证 `lease_expired`、`heartbeat_timeout`、`worker_abnormal_exit`、`alert_persistence_ack` 四项探针，结果写 `*-selftest.log`（mode `0600`），失败时保持禁用；`POST /api/watchdog/selftest` 默认忽略请求中的 `simulateFault`。
+- **验证基线（2026-12-28 实测）**：15 套单元测试 **839** 通过 / 0 失败（core 231 / monitor 152 / server 110 / routing 20 / workspaces 40 / advanced 10 / executor 21 / ipc-contract 76 / e2e 8 / onboarding 27 / workflow 40 / superagent-gui 39 / mcp 17 / screen-monitor 16 / honest-gates 32）；CDP `regression.test.js` **126** 通过 / 0 失败、`responsive.test.js` **17** 通过 / 0 失败（40 张图 0 破图）；`check_swift.js` **30 个 Swift 文件 / 132 个类型 / 0 错误 / 0 警告**。

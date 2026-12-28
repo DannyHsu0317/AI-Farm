@@ -382,7 +382,7 @@ async function main() {
     await failAgent.stop(500);
     const isoDone = srv.queue.get(isoTask.task.id);
     ok('截图异常被完全隔离，不影响执行器正常完成主任务',
-      worked === true && isoDone && isoDone.status === 'done' && failAgent.getState().failCount >= 1,
+      worked === true && isoDone && isoDone.status === 'done_unverified' && failAgent.getState().failCount >= 1,
       { status: isoDone && isoDone.status, failCount: failAgent.getState().failCount });
 
     console.log('\n--- 8. 桌面端 core/cloud.js 读取与脱敏 ---');

@@ -204,7 +204,7 @@ function renderDispatch() {
   </div>
   <div class="card">
     <div class="sec-title"><img src="${A}running.png" alt=""><h2>交接提示词预览</h2></div>
-    <div class="workspace" id="promptView">选择任务后点击「手动交接」生成提示词</div>
+    <div class="workspace" id="promptView">派工默认 dry-run 预览（展示任务、执行者与预计额度），确认后才会正式派发并记录台账</div>
   </div>`;
 }
 
@@ -743,7 +743,7 @@ function renderModels() {
     const key = p.apiKeyPresent;
     return `<div class="card">
       <div class="sec-title"><img src="${A}mcp.png" alt=""><h2>${esc(p.name)}（${esc(p.id)}）</h2>
-        <span style="margin-left:auto">${statusTag(p.modelStatus || (key ? '未探测' : '未配置密钥'))}
+        <span style="margin-left:auto">${statusTag(p.modelStatus || (key ? '未探测' : '未配置密钥'))} ${(!p.modelStatus || p.modelStatus === '未探测' || p.modelStatus === '未配置密钥') ? honestGateTag('UNMEASURED', '未完成真实探针测量') : ''}
         ${p.enabled ? statusTag('已启用') : statusTag('未启用')}</span></div>
       <div class="kv">
         <span class="k">接口地址</span><span class="v mono">${esc(p.baseUrl)}</span>
@@ -1001,6 +1001,10 @@ function renderCloud() {
   const canSwitchMode = Boolean(st && st.canSwitchDispatchMode);
   const items = (tasksData && Array.isArray(tasksData.items)) ? tasksData.items : [];
   const pendingApprovals = items.filter(t => t && t.status === 'pending' && t.routing && t.routing.status === 'pending_approval');
+  const unverifiedTasks = items.filter(t => t && t.status === 'done_unverified');
+  const wdSelf = (h && h.watchdog) || null;
+  const gateInfo = (h && h.honestGate) || null;
+  const overallGate = gateInfo && gateInfo.status ? gateInfo.status : (h && h.ok ? 'PASS' : 'UNMEASURED');
   const openAlerts = (alertsData && Array.isArray(alertsData.items)) ? alertsData.items : [];
   const openAlertCount = alertsData && alertsData.ok ? alertsData.openCount : 0;
   const byProv = (usageData && usageData.byProvider) || {};
@@ -1041,6 +1045,17 @@ function renderCloud() {
       <button type="button" class="btn sm" data-reject-task="${esc(t.id)}" aria-label="拒绝任务 ${esc(t.id)}" ${canSwitchMode ? '' : 'disabled'}>拒绝</button>
     </td>
   </tr>`).join('');
+  const verifyRows = unverifiedTasks.map(t => `<tr>
+    <td class="mono">${esc(t.id)}</td>
+    <td class="wrap">${esc(t.title || '—')}</td>
+    <td>${esc(t.workspace || 'shared')}</td>
+    <td>${esc(t.owner || '—')}</td>
+    <td>${statusTag(t.status)}</td>
+    <td style="white-space:nowrap">
+      <button type="button" class="btn sm primary" data-verify-task="${esc(t.id)}" aria-label="复核通过 ${esc(t.id)}">通过（verified）</button>
+      <button type="button" class="btn sm" data-verify-reject="${esc(t.id)}" aria-label="退回重做 ${esc(t.id)}">退回（pending）</button>
+    </td>
+  </tr>`).join('');
   const logsHtml = (ex.logs && ex.logs.length)
     ? ex.logs.slice(-40).map(l => `[${fmtTime(l.ts)}] [${l.stream}] ${l.text}`).join('\n')
     : '暂无执行器日志';
@@ -1053,7 +1068,7 @@ function renderCloud() {
   <div class="grid g3" style="margin-bottom:16px">
     <div class="stat"><div class="lbl">执行器在线状态</div><div class="val" style="font-size:16px;margin-top:8px">${cloudExecTag(ex.state)} ${ex.pid ? `<span class="mono hint">PID ${esc(ex.pid)}</span>` : ''}</div></div>
     <div class="stat"><div class="lbl">本月用量 / 估算额度</div><div class="val" style="font-size:18px;margin-top:8px">${usageData && usageData.ok ? `${esc(usageData.totalTokens)} tok · $${esc(Number(usageData.estimatedCostUsd || 0).toFixed(4))}` : '—'}</div></div>
-    <div class="stat"><div class="lbl">连接与调度状态</div><div class="val" style="font-size:16px;margin-top:8px">${h && h.ok ? '<span class="tag green">云端在线</span>' : '<span class="tag gray">未连接</span>'} ${currentMode ? `<span class="tag ${isAuto ? 'green' : 'orange'}">${esc(currentMode)}</span>` : ''}</div></div>
+    <div class="stat"><div class="lbl">连接与诚实门禁状态</div><div class="val" style="font-size:16px;margin-top:8px">${h && h.ok ? '<span class="tag green">云端在线</span>' : honestGateTag('UNMEASURED', '未连接或未查询')} ${honestGateTag(overallGate, 'FAIL > UNMEASURED > PASS')} ${currentMode ? `<span class="tag ${isAuto ? 'green' : 'orange'}">${esc(currentMode)}</span>` : ''}</div></div>
   </div>
 
   <div class="card">
@@ -1066,7 +1081,8 @@ function renderCloud() {
     <div class="kv">
       <span class="k">服务器地址</span><span class="v mono">${esc(cfg.serverUrl || '（未配置）')}</span>
       <span class="k">管理员令牌</span><span class="v">${cfg.adminTokenConfigured ? '<span class="tag green">已配置</span>' : '<span class="tag gray">未配置</span>'}${h && h.accessRole ? ` <span class="tag blue">${esc(h.accessRole)}</span>` : ''}</span>
-      <span class="k">健康状态</span><span class="v">${h ? (h.ok ? '<span class="tag green">在线</span>' : `<span class="tag red">异常（${esc(h.error || '不可达')}）</span>`) : (st && st.error ? `<span class="tag red">${esc(st.error)}</span>` : '<span class="tag gray">未查询</span>')}</span>
+      <span class="k">健康状态</span><span class="v">${h ? (h.ok ? '<span class="tag green">在线</span>' : `<span class="tag red">异常（${esc(h.error || '不可达')}）</span>`) : (st && st.error ? `<span class="tag red">${esc(st.error)}</span>` : honestGateTag('UNMEASURED', '尚未查询云端健康接口'))}</span>
+      <span class="k">Watchdog 守卫自测</span><span class="v">${wdSelf ? `${honestGateTag(wdSelf.status, wdSelf.error || '')} <span class="hint">${wdSelf.enabled ? '已启用' : '未启用'}</span>${wdSelf.logFile ? ` <span class="mono hint">${esc(wdSelf.logFile)}</span>` : ''}` : honestGateTag('UNMEASURED', '尚未查询自测状态')}${canSwitchMode ? ' <button type="button" class="btn sm" id="btnWatchdogSelfTest" style="margin-left:8px">重跑自测</button>' : ''}</span>
       <span class="k">运行时间 / 刷新时间</span><span class="v">${h && h.ok ? esc(h.uptimeSec + 's') : '—'} / ${st && st.fetchedAt ? fmtTime(st.fetchedAt) : '—'}</span>
       <span class="k">队列概况</span><span class="v">${h && h.queue ? esc(Object.entries(h.queue).map(([k, v]) => `${k}:${v}`).join(' · ')) : '—'}</span>
       <span class="k">调度模式</span><span class="v">
@@ -1100,6 +1116,17 @@ function renderCloud() {
         <thead><tr><th scope="col">ID</th><th scope="col">标题</th><th scope="col">工作区</th><th scope="col">创建者</th><th scope="col">目标执行器</th><th scope="col">拦截原因</th><th scope="col">操作</th></tr></thead>
         <tbody>${approvalRows}</tbody></table></div>`
       : '<div class="hint">暂无待审批任务</div>'}
+  </div>
+
+  <div class="card" id="cloudVerifyCard">
+    <div class="sec-title"><img src="${A}review.png" alt=""><h2>待人工复核任务（done_unverified → verified）</h2>
+      <span class="tag ${unverifiedTasks.length > 0 ? 'yellow' : 'gray'}" style="margin-left:6px">${esc(unverifiedTasks.length)} 条</span>
+    </div>
+    ${unverifiedTasks.length ? `<div class="tablewrap"><table>
+        <caption>执行者报告完成仅进入 done_unverified，必须人工复核通过才转 verified</caption>
+        <thead><tr><th scope="col">ID</th><th scope="col">标题</th><th scope="col">工作区</th><th scope="col">负责人</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
+        <tbody>${verifyRows}</tbody></table></div>`
+      : '<div class="hint">暂无待复核任务</div>'}
   </div>
 
   ${renderScreenMonitorCardHtml()}

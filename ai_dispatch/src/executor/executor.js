@@ -176,12 +176,12 @@ class TaskExecutor {
         await this.client.reportResult(task.id, {
           workerId: effectiveWorkerId || undefined,
           leaseToken,
-          status: 'done',
+          status: 'done_unverified',
           result: out && out.result !== undefined ? out.result : out,
           modelUsage: out && out.modelUsage !== undefined ? out.modelUsage : null
         });
         this.stats.done += 1;
-        this.logger.info(`任务完成：${task.id}`);
+        this.logger.info(`任务已回传待验（done_unverified）：${task.id}`);
       }
       return true;
     } catch (err) {

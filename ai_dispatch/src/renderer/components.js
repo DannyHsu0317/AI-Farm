@@ -49,8 +49,10 @@ const TAG_COLOR = {
   '未连接': 'gray', '在线': 'green', '执行中': 'blue', '等待授权': 'purple',
   '执行失败': 'red', '异常': 'red', '已停用': 'gray',
   '待确认': 'orange', '已确认': 'green', '退回': 'red',
-  // 三态状态 / 模型服务
-  '平台内建': 'gray', '未探测': 'gray', '未配置密钥': 'gray', '密钥无效': 'red',
+  // 三态状态 / 模型服务 / 诚实门禁
+  '平台内建': 'gray', '未探测': 'yellow', '未配置密钥': 'yellow', '密钥无效': 'red',
+  'UNMEASURED': 'yellow', 'PASS': 'green', 'FAIL': 'red',
+  'done_unverified': 'yellow', 'verified': 'green', 'done': 'green',
   '限流': 'orange', '模型接口': 'blue', '本机客户端': 'blue', '外部平台': 'purple',
   '人工交接': 'orange', '未接入': 'gray', '未启用': 'gray',
   'READ': 'blue', 'ANALYZE': 'purple', 'EXECUTE': 'orange', 'APPROVE': 'red'
@@ -74,6 +76,15 @@ function statusTag(s, source) {
   const ic = STATUS_ICON[s] ? `<img src="${A}${STATUS_ICON[s]}" alt="">` : '';
   const src = source ? `<span class="srcbadge">${esc(source)}</span>` : '';
   return `<span class="tag ${color}">${ic}${esc(s || '—')}${src}</span>`;
+}
+
+/** 诚实门禁标签：UNMEASURED 始终标黄，严禁静默显示为通过 */
+function honestGateTag(status, reason) {
+  const norm = String(status || '').trim().toUpperCase();
+  const s = (norm === 'PASS' || norm === 'FAIL' || norm === 'UNMEASURED') ? norm : 'UNMEASURED';
+  const color = s === 'PASS' ? 'green' : (s === 'FAIL' ? 'red' : 'yellow');
+  const titleAttr = reason ? ` title="${esc(reason)}"` : '';
+  return `<span class="tag ${color}"${titleAttr}>${esc(s)}</span>`;
 }
 
 /** 空态块 */

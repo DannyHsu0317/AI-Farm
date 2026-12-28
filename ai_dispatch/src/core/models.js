@@ -19,6 +19,7 @@ const fs = require('fs');
 const path = require('path');
 const { readJSON, writeJSON } = require('./config');
 const { validateApiUrl, validateApiKeyEnv, validateProviderHost, isLoopbackHost } = require('./net-guard');
+const { classifyModelProbe } = require('./honest-status');
 
 function isLocalNoAuthAllowed(p) {
   if (!p || p.allowLocalHttp !== true) return false;
@@ -355,22 +356,22 @@ async function probeProvider(provider, userDataDir) {
   const at = Date.now();
   const ev = validateApiKeyEnv(p.apiKeyEnv, p.id);
   if (!ev.ok) {
-    return { status: '配置不安全', detail: ev.error, at, latencyMs: 0 };
+    return { status: '配置不安全', gateStatus: 'FAIL', detail: ev.error, at, latencyMs: 0 };
   }
   const uv = validateApiUrl(p.baseUrl, { allowLocalHttp: p.allowLocalHttp === true, requireLocalOptIn: true });
   if (!uv.ok) {
-    return { status: '配置不安全', detail: uv.error, at, latencyMs: 0 };
+    return { status: '配置不安全', gateStatus: 'FAIL', detail: uv.error, at, latencyMs: 0 };
   }
   const hv = validateProviderHost(p.baseUrl, p.id, p.apiKeyEnv, { allowCustomHost: p.allowCustomHost === true });
   if (!hv.ok) {
-    return { status: '配置不安全', detail: hv.error, at, latencyMs: 0 };
+    return { status: '配置不安全', gateStatus: 'FAIL', detail: hv.error, at, latencyMs: 0 };
   }
   const key = apiKeyOf(p);
   const noAuthLocal = !key.present && isLocalNoAuthAllowed(p);
   if (!key.present && !noAuthLocal) {
     // 无密钥也留下审计记录（不发起网络请求）
     appendUsage(userDataDir, { ts: at, providerId: p.id, model: (p.defaultModel || '') + '（探针）', ok: false, latencyMs: 0, error: '未配置密钥' });
-    return { status: '未配置密钥', detail: key.env ? ('请设置环境变量 ' + key.env) : '缺少 apiKeyEnv 配置', at, latencyMs: 0 };
+    return { status: '未配置密钥', gateStatus: 'UNMEASURED', detail: key.env ? ('请设置环境变量 ' + key.env) : '缺少 apiKeyEnv 配置', at, latencyMs: 0 };
   }
   const headers = noAuthLocal ? {} : { Authorization: 'Bearer ' + key.value };
   const t0 = Date.now();
@@ -384,11 +385,12 @@ async function probeProvider(provider, userDataDir) {
     const latencyMs = Date.now() - t0;
     const ok = r.status >= 200 && r.status < 300;
     const status = ok ? '可用' : statusFromHttp(r.status);
+    const gateStatus = ok ? 'PASS' : (r.status === 429 ? 'UNMEASURED' : 'FAIL');
     appendUsage(userDataDir, { ts: at, providerId: p.id, model: p.defaultModel + '（探针）', ok: ok, latencyMs: latencyMs, error: ok ? '' : status });
-    return { status: status, detail: ok ? '' : String((r.json && r.json.error && r.json.error.message) || r.text || '').slice(0, 200), at: at, latencyMs: latencyMs };
+    return { status: status, gateStatus: gateStatus, detail: ok ? '' : String((r.json && r.json.error && r.json.error.message) || r.text || '').slice(0, 200), at: at, latencyMs: latencyMs };
   } catch (e) {
     appendUsage(userDataDir, { ts: at, providerId: p.id, model: p.defaultModel + '（探针）', ok: false, latencyMs: Date.now() - t0, error: '连接失败' });
-    return { status: '连接失败', detail: String(e.message || e).slice(0, 200), at: at, latencyMs: Date.now() - t0 };
+    return { status: '连接失败', gateStatus: 'FAIL', detail: String(e.message || e).slice(0, 200), at: at, latencyMs: Date.now() - t0 };
   }
 }
 
@@ -504,6 +506,7 @@ function providerView(p, probe) {
     usageTracking: p.usageTracking,
     enabled: p.enabled,
     modelStatus: probe ? probe.status : ((key.present || isLocalNoAuthAllowed(p)) ? '未探测' : '未配置密钥'),
+    gateStatus: probe ? (probe.gateStatus || classifyModelProbe(probe).status) : 'UNMEASURED',
     probeAt: probe ? probe.at : null,
     probeDetail: probe ? probe.detail : '',
     note: p.note

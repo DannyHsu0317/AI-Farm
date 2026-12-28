@@ -70,8 +70,15 @@ function updateGlobalStatusBarAndBadges() {
   const execOnline = Boolean((ex && ex.running) || (st && st.health && st.health.ok));
   const gsExec = $('gsExecutor');
   if (gsExec) {
-    const dotCls = ex && ex.state === 'crashed' ? 'red' : (execOnline ? 'green' : 'gray');
-    const lbl = ex && ex.state === 'crashed' ? '执行器：已崩溃' : (ex && ex.running ? '执行器：运行中' : (st && st.health && st.health.ok ? '执行器：云端在线' : '执行器：未启动'));
+    const unqueried = !st && !(ex && (ex.running || ex.state === 'crashed'));
+    const dotCls = ex && ex.state === 'crashed' ? 'red' : (execOnline ? 'green' : (unqueried ? 'yellow' : 'gray'));
+    const lbl = ex && ex.state === 'crashed'
+      ? '执行器：已崩溃'
+      : (ex && ex.running
+        ? '执行器：运行中'
+        : (st && st.health && st.health.ok
+          ? '执行器：云端在线'
+          : (unqueried ? '云端：UNMEASURED（未查询）' : '执行器：未启动')));
     gsExec.innerHTML = `<span class="status-dot ${dotCls}" aria-hidden="true"></span><span>${esc(lbl)}</span>`;
   }
   const gsRun = $('gsRunning');
@@ -798,6 +805,44 @@ function bindCloud() {
         });
       });
     });
+
+    document.querySelectorAll('[data-verify-task]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const taskId = btn.dataset.verifyTask;
+        if (!taskId) return;
+        btn.disabled = true;
+        const r = await window.api.cloudTaskVerify({ taskId, verdict: 'approve' });
+        const msg = r && r.ok ? `已复核通过 ${taskId}（verified）` : ((r && r.error) || '复核失败');
+        toast(msg);
+        announceCloud(msg);
+        await refreshCloudStatus(true);
+      });
+    });
+
+    document.querySelectorAll('[data-verify-reject]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const taskId = btn.dataset.verifyReject;
+        if (!taskId) return;
+        btn.disabled = true;
+        const r = await window.api.cloudTaskVerify({ taskId, verdict: 'reject', note: '人工复核退回' });
+        const msg = r && r.ok ? `已退回任务 ${taskId}（pending）` : ((r && r.error) || '退回失败');
+        toast(msg);
+        announceCloud(msg);
+        await refreshCloudStatus(true);
+      });
+    });
+
+    const wdBtn = $('btnWatchdogSelfTest');
+    if (wdBtn) {
+      wdBtn.addEventListener('click', async () => {
+        wdBtn.disabled = true;
+        const r = await window.api.cloudWatchdogSelfTestRun({});
+        const msg = r && r.ok ? 'Watchdog 守卫自测通过，已启用' : ((r && r.error) || 'Watchdog 守卫自测未通过，保持禁用');
+        toast(msg);
+        announceCloud(msg);
+        await refreshCloudStatus(true);
+      });
+    }
   } else {
     stopCloudAutoRefresh();
   }
@@ -1439,76 +1484,95 @@ async function doHandoff(taskId, preferredMode) {
   if (!r.ok) { toast(r.error || '生成失败'); return; }
   const pv = $('promptView');
   if (pv) pv.textContent = r.prompt;
-  // 派发瞬间置「等待交接」，不是「运行中」；重复派发由服务端台账拦截
-  const mh = await window.api.markHandoff(proj().id, taskId, t.owner, execMode);
-  if (!mh.ok) { toast(mh.error || '派发失败'); return; }
-  if (mh.alreadyDispatched) {
-    toast('该任务已有未回收的派发记录，已复用原交接（不重复派发）');
-  }
-  const ext = !!(m && m.type === '外部 AI Agent');
-  const webOnly = !!(m && !m.client && m.webUrl);
-  const extHint = ext
-    ? '<div class="note" style="margin-bottom:8px">' + esc(t.owner) +
-      ' 是外部 AI Agent（' + esc(webOnly ? '网页端 / 客户端' : '手动交接') +
-      '）：调度台无法自动派单或验证登录状态，连接状态以实际探测为准。' +
-      '请复制提示词，打开入口后在对方应用内粘贴执行，再把结果带回导入。<br>' +
-      '敏感操作（发送邮件、下单、提交重要表单、付款等）必须由本人在 ' + esc(t.owner) + ' 端逐次批准，并在此登记授权记录。</div>'
+  // 派工默认 dry-run：先预览任务/执行者/预计额度，确认后才传 confirm:true 真实派发
+  const previewRes = await window.api.dispatchPreview(proj().id, taskId, t.owner, 'handoff', r.prompt);
+  if (!previewRes || !previewRes.ok) { toast((previewRes && previewRes.error) || '预览失败'); return; }
+  const pvData = previewRes.preview || {};
+  const qData = pvData.quota || {};
+  const warnHtml = Array.isArray(pvData.warnings) && pvData.warnings.length
+    ? `<div class="note" style="margin:8px 0">${pvData.warnings.map(w => esc(w)).join('<br>')}</div>`
     : '';
-  showModal(execMode + ' · ' + t.id,
-    extHint +
-    '<div class="hint" style="margin-bottom:8px">执行方式：<b>' + esc(execMode) +
-    '</b>。提示词（含任务目标、上下文、已有成果、验收标准）仅落盘到本机交接记录目录，不会自动外发敏感文件。' +
-    '复制后粘贴到 ' + esc(t.owner) + '，把结果带回导入并等待人工审核。</div>' +
-    '<textarea id="mPrompt" rows="10" class="mono">' + esc(r.prompt) + '</textarea>' +
-    '<label class="field">导入结果（粘贴 ' + esc(t.owner) + ' 的回复）</label>' +
-    '<textarea id="mResult" rows="6"></textarea>' +
-    '<label class="field">结果文件路径（可选，写入输出目录）</label>' +
-    '<input type="text" id="mOutput" placeholder="02_输出_可写/xxx.pdf">' +
-    '<label class="field">授权记录（可选：敏感操作的确认情况，如「已确认在 Muse 端发送邮件」「未涉及敏感操作」）</label>' +
-    '<input type="text" id="mAuth" placeholder="未涉及敏感操作">',
-    '复制提示词 · 打开 ' + esc(t.owner) + ' · 导入结果',
-    async () => {
-      const prompt = $('mPrompt').value;
-      const content = $('mResult').value;
-      const output = $('mOutput').value.trim();
-      const auth = $('mAuth') ? $('mAuth').value.trim() : '';
-      const imp = await window.api.importResult(proj().id, taskId, t.owner, content, output, auth);
-      if (!imp.ok) { toast(imp.error || '导入失败'); return false; }
-      await reload();
-      toast('结果已导入，任务进入等待人工确认');
-      return true;
-    },
-    modal => {
-      const copyBtn = modal.querySelector('.mcopy');
-      if (copyBtn) copyBtn.addEventListener('click', () => {
-        const txt = modal.querySelector('#mPrompt').value;
-        navigator.clipboard.writeText(txt)
-          .then(() => toast('提示词已复制'))
-          .catch(() => {
-            const ta = modal.querySelector('#mPrompt');
-            ta.select();
-            document.execCommand('copy');
-            toast('提示词已复制');
-          });
-      });
-      const openBtn = modal.querySelector('.mopen');
-      if (openBtn) {
-        if (m && m.client) {
-          openBtn.addEventListener('click', async () => {
-            const res = await window.api.openClient(m.client);
-            toast(res.ok ? '已启动客户端（连接状态需另行验证）' : (res.error || '启动失败'));
-          });
-        } else if (m && m.webUrl) {
-          openBtn.textContent = '打开网页入口';
-          openBtn.addEventListener('click', async () => {
-            const res = await window.api.openWeb(m.webUrl);
-            toast(res.ok ? '已打开网页入口（调度台无法验证登录状态）' : (res.error || '打开失败'));
-          });
-        } else {
-          openBtn.style.display = 'none';
+  const openHandoffModal = async () => {
+    const mh = await window.api.markHandoff(proj().id, taskId, t.owner, execMode, undefined, { confirm: true });
+    if (!mh.ok) { toast(mh.error || '派发失败'); return false; }
+    if (mh.alreadyDispatched) {
+      toast('该任务已有未回收的派发记录，已复用原交接（不重复派发）');
+    }
+    const ext = !!(m && m.type === '外部 AI Agent');
+    const webOnly = !!(m && !m.client && m.webUrl);
+    const extHint = ext
+      ? '<div class="note" style="margin-bottom:8px">' + esc(t.owner) +
+        ' 是外部 AI Agent（' + esc(webOnly ? '网页端 / 客户端' : '手动交接') +
+        '）：调度台无法自动派单或验证登录状态，连接状态以实际探测为准。' +
+        '请复制提示词，打开入口后在对方应用内粘贴执行，再把结果带回导入。<br>' +
+        '敏感操作（发送邮件、下单、提交重要表单、付款等）必须由本人在 ' + esc(t.owner) + ' 端逐次批准，并在此登记授权记录。</div>'
+      : '';
+    showModal(execMode + ' · ' + t.id,
+      extHint +
+      '<div class="hint" style="margin-bottom:8px">执行方式：<b>' + esc(execMode) +
+      '</b>。提示词（含任务目标、上下文、已有成果、验收标准）仅落盘到本机交接记录目录，不会自动外发敏感文件。' +
+      '复制后粘贴到 ' + esc(t.owner) + '，把结果带回导入并等待人工审核。</div>' +
+      '<textarea id="mPrompt" rows="10" class="mono">' + esc(r.prompt) + '</textarea>' +
+      '<label class="field">导入结果（粘贴 ' + esc(t.owner) + ' 的回复）</label>' +
+      '<textarea id="mResult" rows="6"></textarea>' +
+      '<label class="field">结果文件路径（可选，写入输出目录）</label>' +
+      '<input type="text" id="mOutput" placeholder="02_输出_可写/xxx.pdf">' +
+      '<label class="field">授权记录（可选：敏感操作的确认情况，如「已确认在 Muse 端发送邮件」「未涉及敏感操作」）</label>' +
+      '<input type="text" id="mAuth" placeholder="未涉及敏感操作">',
+      '复制提示词 · 打开 ' + esc(t.owner) + ' · 导入结果',
+      async () => {
+        const prompt = $('mPrompt').value;
+        const content = $('mResult').value;
+        const output = $('mOutput').value.trim();
+        const auth = $('mAuth') ? $('mAuth').value.trim() : '';
+        const imp = await window.api.importResult(proj().id, taskId, t.owner, content, output, auth);
+        if (!imp.ok) { toast(imp.error || '导入失败'); return false; }
+        await reload();
+        toast('结果已导入，任务进入等待人工确认');
+        return true;
+      },
+      modal => {
+        const copyBtn = modal.querySelector('.mcopy');
+        if (copyBtn) copyBtn.addEventListener('click', () => {
+          const txt = modal.querySelector('#mPrompt').value;
+          navigator.clipboard.writeText(txt)
+            .then(() => toast('提示词已复制'))
+            .catch(() => {
+              const ta = modal.querySelector('#mPrompt');
+              ta.select();
+              document.execCommand('copy');
+              toast('提示词已复制');
+            });
+        });
+        const openBtn = modal.querySelector('.mopen');
+        if (openBtn) {
+          if (m && m.client) {
+            openBtn.addEventListener('click', async () => {
+              const res = await window.api.openClient(m.client);
+              toast(res.ok ? '已启动客户端（连接状态需另行验证）' : (res.error || '启动失败'));
+            });
+          } else if (m && m.webUrl) {
+            openBtn.textContent = '打开网页入口';
+            openBtn.addEventListener('click', async () => {
+              const res = await window.api.openWeb(m.webUrl);
+              toast(res.ok ? '已打开网页入口（调度台无法验证登录状态）' : (res.error || '打开失败'));
+            });
+          } else {
+            openBtn.style.display = 'none';
+          }
         }
-      }
-    });
+      });
+    return true;
+  };
+  showModal('派工 dry-run 预览 · ' + t.id,
+    `<div class="hint" style="margin-bottom:8px">默认处于 <b>dry-run</b> 预览模式：确认前不会写入台账、不会修改任务状态。</div>` +
+    `<div class="kv">` +
+    `<span class="k">任务</span><span class="v">${esc(t.id)} · ${esc(t.title)}</span>` +
+    `<span class="k">执行者</span><span class="v">${esc(t.owner)}（${esc(execMode)}）</span>` +
+    `<span class="k">档位 / 预计额度</span><span class="v">${esc(qData.tier || 'cheap')} · ${qData.estimatedTokens != null ? esc(qData.estimatedTokens + ' tok（粗估）') : '—'} ${honestGateTag(qData.gateStatus || 'UNMEASURED', qData.reason || '')}</span>` +
+    `</div>${warnHtml}`,
+    '确认派发',
+    async () => !(await openHandoffModal()));
 }
 
 // ---------- 官方接口派发 ----------
@@ -1539,11 +1603,26 @@ async function doApiDispatch(taskId) {
       '在此之前请使用「手动交接」。</div>', '知道了', null);
     return;
   }
-  toast('正在派发给 ' + t.owner + '…');
-  const r = await window.api.dispatch(proj().id, taskId, t.owner, '');
-  await reload();
-  if (r.ok) toast(t.owner + ' 已返回结果，需人工审核后才能标记完成');
-  else toast('派发失败：' + (r.error || '未知错误'));
+  const dry = await window.api.dispatch(proj().id, taskId, t.owner, '', undefined, undefined, { confirm: false });
+  if (!dry || !dry.ok) { toast((dry && dry.error) || '预览失败'); return; }
+  const pv = dry.preview || {};
+  const qData = pv.quota || {};
+  showModal('派工 dry-run 预览 · ' + t.id,
+    `<div class="hint" style="margin-bottom:8px">默认处于 <b>dry-run</b> 预览模式：确认后才会调用官方接口并记录台账。</div>` +
+    `<div class="kv">` +
+    `<span class="k">任务</span><span class="v">${esc(t.id)} · ${esc(t.title)}</span>` +
+    `<span class="k">执行者</span><span class="v">${esc(t.owner)}（官方接口）</span>` +
+    `<span class="k">档位 / 预计额度</span><span class="v">${esc(qData.tier || 'cheap')} · ${qData.estimatedTokens != null ? esc(qData.estimatedTokens + ' tok（粗估）') : '—'} ${honestGateTag(qData.gateStatus || 'UNMEASURED', qData.reason || '')}</span>` +
+    `</div>`,
+    '确认派发',
+    async () => {
+      toast('正在派发给 ' + t.owner + '…');
+      const r = await window.api.dispatch(proj().id, taskId, t.owner, '', undefined, undefined, { confirm: true });
+      await reload();
+      if (r.ok) toast(t.owner + ' 已返回结果，需人工审核后才能标记完成');
+      else toast(r.error || '派发失败');
+      return true;
+    });
 }
 
 // ---------- 任务拆解 / 转交 / 重试 / 结果汇总 ----------

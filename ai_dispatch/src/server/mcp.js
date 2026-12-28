@@ -55,7 +55,7 @@ const MCP_TOOLS = Object.freeze([
     inputSchema: {
       type: 'object',
       properties: {
-        status: { type: 'string', enum: ['pending', 'claimed', 'running', 'done', 'failed', 'cancelled'], description: 'Filter by task status.' },
+        status: { type: 'string', enum: ['pending', 'claimed', 'running', 'done_unverified', 'verified', 'done', 'failed', 'cancelled'], description: 'Filter by task status.' },
         workspace: { type: 'string', enum: ['engineering', 'accounting', 'shared'], description: 'Filter by workspace.' },
         tier: { type: 'string', enum: ['cheap', 'main', 'review'], description: 'Filter by model tier.' },
         limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Maximum tasks to return (default 20, max 100).' },
@@ -115,7 +115,9 @@ function summarizeTask(task) {
     attempts: task.attempts || 0,
     createdAt: task.createdAt || null,
     updatedAt: task.updatedAt || null,
-    finishedAt: task.finishedAt || null
+    finishedAt: task.finishedAt || null,
+    verifiedAt: task.verifiedAt || null,
+    verifiedBy: task.verifiedBy || ''
   };
 }
 

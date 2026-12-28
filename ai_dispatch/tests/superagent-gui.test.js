@@ -214,7 +214,7 @@ async function main() {
       !!seenTicketId && seenTicketId.startsWith('TKT-') &&
       !!seenWorkdir && seenWorkdir.root.startsWith(execWorkdirBase) &&
       fs.existsSync(seenWorkdir.input) && fs.existsSync(seenWorkdir.output) &&
-      afterDone.json.task.status === 'done' &&
+      afterDone.json.task.status === 'done_unverified' &&
       afterDone.json.task.result.handledWorkdir === true,
       { seenTicketId, seenWorkdir, status: afterDone.json.task.status });
 
