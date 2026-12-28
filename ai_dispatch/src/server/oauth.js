@@ -10,6 +10,8 @@
 //   - Strictly rejects tokens in URL query parameters (400) and never logs/echoes tokens
 'use strict';
 
+const fs = require('fs');
+const path = require('path');
 const crypto = require('crypto');
 const querystring = require('querystring');
 
@@ -20,8 +22,14 @@ const MAX_CODES = 500;
 const MAX_CSRF = 500;
 const MAX_TOKENS = 1000;
 const MAX_OAUTH_BODY_BYTES = 64 * 1024;
-const CODE_TTL_MS = 120 * 1000;
-const CSRF_TTL_MS = 300 * 1000;
+const DEFAULT_CODE_TTL_SEC = 300;
+const MIN_CODE_TTL_SEC = 30;
+const MAX_CODE_TTL_SEC = 600;
+const DEFAULT_CSRF_TTL_SEC = 900;
+const MIN_CSRF_TTL_SEC = 60;
+const MAX_CSRF_TTL_SEC = 3600;
+const CODE_TTL_MS = DEFAULT_CODE_TTL_SEC * 1000;
+const CSRF_TTL_MS = DEFAULT_CSRF_TTL_SEC * 1000;
 const DEFAULT_ACCESS_TOKEN_TTL_SEC = 3600;
 const MIN_ACCESS_TOKEN_TTL_SEC = 60;
 const MAX_ACCESS_TOKEN_TTL_SEC = 86400;
@@ -43,7 +51,9 @@ const HTML_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'no-referrer',
-  'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'"
+  // Chromium applies form-action to 302 redirects resulting from form POST submissions;
+  // allow https: and loopback http: callbacks so OAuth redirect to MCP clients succeeds.
+  'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https: http://localhost:* http://127.0.0.1:*; frame-ancestors 'none'"
 };
 
 function sha256Hex(value) {
@@ -133,10 +143,35 @@ function sendRedirect(res, location) {
   res.end();
 }
 
-function clampTtlSec(val) {
+function clampRangeSec(val, fallback, minVal, maxVal) {
   const n = Number(val);
-  if (!Number.isFinite(n) || n <= 0) return DEFAULT_ACCESS_TOKEN_TTL_SEC;
-  return Math.max(MIN_ACCESS_TOKEN_TTL_SEC, Math.min(MAX_ACCESS_TOKEN_TTL_SEC, Math.floor(n)));
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  return Math.max(minVal, Math.min(maxVal, Math.floor(n)));
+}
+
+function clampTtlSec(val) {
+  return clampRangeSec(val, DEFAULT_ACCESS_TOKEN_TTL_SEC, MIN_ACCESS_TOKEN_TTL_SEC, MAX_ACCESS_TOKEN_TTL_SEC);
+}
+
+function parseBasicClientAuth(req) {
+  const hdr = String((req && req.headers && req.headers.authorization) || '').trim();
+  const m = /^Basic\s+([A-Za-z0-9+/=]+)$/i.exec(hdr);
+  if (!m) return null;
+  let decoded;
+  try { decoded = Buffer.from(m[1], 'base64').toString('utf8'); } catch (e) { return null; }
+  const idx = decoded.indexOf(':');
+  if (idx < 0) return null;
+  try {
+    return {
+      clientId: decodeURIComponent(decoded.slice(0, idx)),
+      clientSecret: decodeURIComponent(decoded.slice(idx + 1))
+    };
+  } catch (e) {
+    return {
+      clientId: decoded.slice(0, idx),
+      clientSecret: decoded.slice(idx + 1)
+    };
+  }
 }
 
 function parseBodyByType(contentType, rawText) {
@@ -172,12 +207,93 @@ class OAuthServer {
     this.accessTokenTtlSec = clampTtlSec(
       o.accessTokenTtlSec !== undefined ? o.accessTokenTtlSec : process.env.AI_FARM_MCP_TOKEN_TTL_SEC
     );
+    const csrfTtlSec = clampRangeSec(
+      o.sessionTtlSec !== undefined ? o.sessionTtlSec : process.env.AI_FARM_OAUTH_SESSION_TTL_SEC,
+      DEFAULT_CSRF_TTL_SEC,
+      MIN_CSRF_TTL_SEC,
+      MAX_CSRF_TTL_SEC
+    );
+    const codeTtlSec = clampRangeSec(
+      o.codeTtlSec !== undefined ? o.codeTtlSec : process.env.AI_FARM_OAUTH_CODE_TTL_SEC,
+      DEFAULT_CODE_TTL_SEC,
+      MIN_CODE_TTL_SEC,
+      MAX_CODE_TTL_SEC
+    );
+    this.csrfTtlMs = csrfTtlSec * 1000;
+    this.codeTtlMs = codeTtlSec * 1000;
     this.now = typeof o.now === 'function' ? o.now : () => Date.now();
+    this.stateFile = o.stateFile ? path.resolve(String(o.stateFile)) : '';
+    this.onOAuthLog = typeof o.onOAuthLog === 'function' ? o.onOAuthLog : null;
 
     this.clients = new Map(); // clientId -> { clientId, clientName, redirectUris, authMethod, secretHash, createdAt }
-    this.csrfTokens = new Map(); // csrfHex -> { clientId, redirectUri, codeChallenge, state, scope, expiresAt }
+    this.csrfTokens = new Map(); // csrfHash -> { clientId, redirectUri, codeChallenge, state, scope, expiresAt }
     this.codes = new Map(); // codeHash -> { clientId, redirectUri, codeChallenge, scope, principal, expiresAt }
     this.accessTokens = new Map(); // tokenHash -> { principal, clientId, scope, issuedAt, expiresAt }
+
+    if (this.stateFile) this._loadState();
+  }
+
+  _logEvent(meta) {
+    if (!this.onOAuthLog) return;
+    try {
+      const m = meta || {};
+      this.onOAuthLog({
+        at: this.now(),
+        method: String(m.method || ''),
+        path: String(m.path || ''),
+        status: Number(m.status) || 0,
+        event: String(m.event || ''),
+        clientId: m.clientId ? String(m.clientId).slice(0, 16) : ''
+      });
+    } catch (e) { /* logging error must not break OAuth requests */ }
+  }
+
+  _loadState() {
+    if (!this.stateFile || !fs.existsSync(this.stateFile)) return;
+    let parsed;
+    try {
+      parsed = JSON.parse(fs.readFileSync(this.stateFile, 'utf8'));
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('oauth state root must be object');
+      }
+    } catch (err) {
+      const backup = `${this.stateFile}.corrupt-${this.now()}`;
+      try { fs.renameSync(this.stateFile, backup); } catch (e) { /* ignore */ }
+      this._logEvent({ method: 'INIT', path: 'oauth-state', status: 0, event: 'corrupt_state_backed_up' });
+      return;
+    }
+    const loadMap = (src, target) => {
+      if (!src || typeof src !== 'object' || Array.isArray(src)) return;
+      for (const [k, v] of Object.entries(src)) {
+        if (k && v && typeof v === 'object' && !Array.isArray(v)) target.set(k, v);
+      }
+    };
+    loadMap(parsed.clients, this.clients);
+    loadMap(parsed.csrfTokens, this.csrfTokens);
+    loadMap(parsed.codes, this.codes);
+    loadMap(parsed.accessTokens, this.accessTokens);
+    const pruned = this.pruneExpired();
+    if (pruned) this._saveState();
+  }
+
+  _saveState() {
+    if (!this.stateFile) return;
+    const obj = {
+      schemaVersion: 1,
+      clients: Object.fromEntries(this.clients),
+      csrfTokens: Object.fromEntries(this.csrfTokens),
+      codes: Object.fromEntries(this.codes),
+      accessTokens: Object.fromEntries(this.accessTokens)
+    };
+    const dir = path.dirname(this.stateFile);
+    fs.mkdirSync(dir, { recursive: true });
+    const tmp = `${this.stateFile}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
+    try {
+      fs.writeFileSync(tmp, JSON.stringify(obj), { encoding: 'utf8', mode: 0o600 });
+      fs.renameSync(tmp, this.stateFile);
+    } catch (err) {
+      try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch (e) { /* ignore */ }
+    }
   }
 
   resolveIssuer(req) {
@@ -195,15 +311,17 @@ class OAuthServer {
 
   pruneExpired(ts) {
     const now = Number.isFinite(ts) ? ts : this.now();
+    let removed = false;
     for (const [k, v] of this.csrfTokens.entries()) {
-      if (!v || v.expiresAt <= now) this.csrfTokens.delete(k);
+      if (!v || v.expiresAt <= now) { this.csrfTokens.delete(k); removed = true; }
     }
     for (const [k, v] of this.codes.entries()) {
-      if (!v || v.expiresAt <= now) this.codes.delete(k);
+      if (!v || v.expiresAt <= now) { this.codes.delete(k); removed = true; }
     }
     for (const [k, v] of this.accessTokens.entries()) {
-      if (!v || v.expiresAt <= now) this.accessTokens.delete(k);
+      if (!v || v.expiresAt <= now) { this.accessTokens.delete(k); removed = true; }
     }
+    return removed;
   }
 
   buildWwwAuthenticate(req) {
@@ -305,6 +423,30 @@ button.primary{background:#0a84ff;border-color:#0a84ff;color:#fff}
 </html>`;
   }
 
+  _renderSessionExpiredPage(message) {
+    const msg = message || 'Invalid or expired authorization session';
+    return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Authorization Session Expired | AI Farm</title>
+<style>
+body{font-family:system-ui,-apple-system,sans-serif;background:#f7f4ec;color:#2b2a26;margin:0;padding:32px}
+main{max-width:440px;margin:0 auto;background:#fff;border:1px solid #e2ddd0;border-radius:12px;padding:24px;box-shadow:0 4px 16px rgba(0,0,0,.06)}
+h1{font-size:20px;margin:0 0 12px;color:#b42318}
+p{font-size:14px;line-height:1.5;color:#57534a;margin:8px 0}
+</style>
+</head>
+<body>
+<main>
+  <h1>${escHtml(msg)}</h1>
+  <p>This authorization form has already been used or has expired. Please return to your MCP client and start the authorization flow again.</p>
+</main>
+</body>
+</html>`;
+  }
+
   _buildErrorRedirect(redirectUri, error, state) {
     const u = new URL(redirectUri);
     u.searchParams.set('error', error);
@@ -317,8 +459,8 @@ button.primary{background:#0a84ff;border-color:#0a84ff;color:#fff}
     const method = String(req.method || 'GET').toUpperCase();
     const { readRawBody, authFailLimiter, clientIp } = helpers || {};
 
-    // RFC 9728 Protected Resource Metadata
-    if (pathname === '/.well-known/oauth-protected-resource') {
+    // RFC 9728 Protected Resource Metadata (root and path-suffixed /mcp)
+    if (pathname === '/.well-known/oauth-protected-resource' || pathname === '/.well-known/oauth-protected-resource/mcp') {
       if (method !== 'GET') return sendJson(res, 405, { error: 'method_not_allowed' }), true;
       const issuer = this.resolveIssuer(req);
       sendJson(res, 200, {
@@ -343,7 +485,7 @@ button.primary{background:#0a84ff;border-color:#0a84ff;color:#fff}
         response_types_supported: ['code'],
         grant_types_supported: ['authorization_code'],
         code_challenge_methods_supported: ['S256'],
-        token_endpoint_auth_methods_supported: ['none', 'client_secret_post'],
+        token_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'],
         scopes_supported: [SCOPE_DEFAULT]
       });
       return true;
@@ -352,7 +494,7 @@ button.primary{background:#0a84ff;border-color:#0a84ff;color:#fff}
     // RFC 7591 Dynamic Client Registration
     if (pathname === '/oauth/register') {
       if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' }), true;
-      this.pruneExpired();
+      if (this.pruneExpired()) this._saveState();
       if (this.clients.size >= MAX_CLIENTS) {
         return sendJson(res, 429, { error: 'too_many_clients', error_description: 'Client registration limit reached' }), true;
       }
@@ -373,17 +515,17 @@ button.primary{background:#0a84ff;border-color:#0a84ff;color:#fff}
       const cleanUris = redirectUris.map(u => String(u).trim());
       const clientName = String(body.client_name || 'MCP Client').replace(/[\r\n\u0000-\u001f]+/g, ' ').trim().slice(0, 120) || 'MCP Client';
       const rawAuthMethod = String(body.token_endpoint_auth_method || 'none').trim();
-      if (rawAuthMethod !== 'none' && rawAuthMethod !== 'client_secret_post') {
+      if (rawAuthMethod !== 'none' && rawAuthMethod !== 'client_secret_post' && rawAuthMethod !== 'client_secret_basic') {
         return sendJson(res, 400, {
           error: 'invalid_client_metadata',
-          error_description: 'token_endpoint_auth_method must be none or client_secret_post'
+          error_description: 'token_endpoint_auth_method must be none, client_secret_post, or client_secret_basic'
         }), true;
       }
       const now = this.now();
       const clientId = 'mcp_cli_' + crypto.randomBytes(12).toString('hex');
       let clientSecret = '';
       let secretHash = '';
-      if (rawAuthMethod === 'client_secret_post') {
+      if (rawAuthMethod === 'client_secret_post' || rawAuthMethod === 'client_secret_basic') {
         clientSecret = 'mcp_sec_' + crypto.randomBytes(24).toString('hex');
         secretHash = sha256Hex(clientSecret);
       }
@@ -395,6 +537,8 @@ button.primary{background:#0a84ff;border-color:#0a84ff;color:#fff}
         secretHash,
         createdAt: now
       });
+      this._saveState();
+      this._logEvent({ method, path: pathname, status: 201, event: 'client_registered', clientId });
       const resp = {
         client_id: clientId,
         client_id_issued_at: Math.floor(now / 1000),
@@ -422,7 +566,7 @@ button.primary{background:#0a84ff;border-color:#0a84ff;color:#fff}
       }
 
       if (method === 'GET') {
-        this.pruneExpired();
+        if (this.pruneExpired()) this._saveState();
         const q = url.searchParams;
         const responseType = String(q.get('response_type') || '').trim();
         const clientId = String(q.get('client_id') || '').trim();
@@ -434,9 +578,11 @@ button.primary{background:#0a84ff;border-color:#0a84ff;color:#fff}
 
         const client = this.clients.get(clientId);
         if (!client) {
+          this._logEvent({ method, path: pathname, status: 400, event: 'unknown_client', clientId });
           return sendJson(res, 400, { error: 'invalid_client', error_description: 'Unknown client_id' }), true;
         }
         if (!redirectUri || !client.redirectUris.includes(redirectUri)) {
+          this._logEvent({ method, path: pathname, status: 400, event: 'redirect_uri_mismatch', clientId });
           return sendJson(res, 400, { error: 'invalid_redirect_uri', error_description: 'redirect_uri mismatch' }), true;
         }
         if (responseType !== 'code') {
@@ -449,14 +595,16 @@ button.primary{background:#0a84ff;border-color:#0a84ff;color:#fff}
           return sendJson(res, 429, { error: 'temporarily_unavailable', error_description: 'Too many pending authorization requests' }), true;
         }
         const csrfToken = crypto.randomBytes(24).toString('hex');
-        this.csrfTokens.set(csrfToken, {
+        this.csrfTokens.set(sha256Hex(csrfToken), {
           clientId,
           redirectUri,
           codeChallenge,
           state,
           scope,
-          expiresAt: this.now() + CSRF_TTL_MS
+          expiresAt: this.now() + this.csrfTtlMs
         });
+        this._saveState();
+        this._logEvent({ method, path: pathname, status: 200, event: 'authorize_form_rendered', clientId });
         sendHtml(res, 200, this._renderAuthorizePage({
           csrfToken,
           clientName: client.clientName,
@@ -468,25 +616,40 @@ button.primary{background:#0a84ff;border-color:#0a84ff;color:#fff}
       }
 
       if (method === 'POST') {
-        this.pruneExpired();
+        const pruned = this.pruneExpired();
         let body;
         try {
           const raw = await readRawBody(req, MAX_OAUTH_BODY_BYTES);
           body = parseBodyByType(req.headers['content-type'], raw);
         } catch (err) {
+          if (pruned) this._saveState();
           return sendJson(res, err.status || 400, { error: 'invalid_request', error_description: err.message }), true;
         }
         const csrfToken = String(body.csrf_token || '').trim();
-        const pending = this.csrfTokens.get(csrfToken);
-        if (csrfToken) this.csrfTokens.delete(csrfToken); // Single-use CSRF token
+        const csrfHash = csrfToken ? sha256Hex(csrfToken) : '';
+        const pending = csrfHash ? this.csrfTokens.get(csrfHash) : null;
         if (!pending || pending.expiresAt <= this.now()) {
+          if (csrfHash && this.csrfTokens.delete(csrfHash)) this._saveState();
+          else if (pruned) this._saveState();
+          this._logEvent({ method, path: pathname, status: 400, event: 'expired_or_invalid_session' });
+          const accept = String((req.headers && req.headers.accept) || '').toLowerCase();
+          if (accept.includes('text/html')) {
+            sendHtml(res, 400, this._renderSessionExpiredPage('Invalid or expired authorization session'));
+            return true;
+          }
           return sendJson(res, 400, { error: 'invalid_request', error_description: 'Invalid or expired authorization session' }), true;
         }
         const client = this.clients.get(pending.clientId);
         if (!client) {
+          this.csrfTokens.delete(csrfHash);
+          this._saveState();
+          this._logEvent({ method, path: pathname, status: 400, event: 'unknown_client', clientId: pending.clientId });
           return sendJson(res, 400, { error: 'invalid_client', error_description: 'Unknown client_id' }), true;
         }
         if (String(body.decision || '').trim().toLowerCase() === 'deny') {
+          this.csrfTokens.delete(csrfHash);
+          this._saveState();
+          this._logEvent({ method, path: pathname, status: 302, event: 'denied', clientId: pending.clientId });
           sendRedirect(res, this._buildErrorRedirect(pending.redirectUri, 'access_denied', pending.state));
           return true;
         }
@@ -495,10 +658,16 @@ button.primary{background:#0a84ff;border-color:#0a84ff;color:#fff}
         if (!auth.ok) {
           const ip = typeof clientIp === 'function' ? clientIp(req) : 'unknown';
           if (authFailLimiter && !authFailLimiter.consume(ip)) {
+            this.csrfTokens.delete(csrfHash);
+            this._saveState();
+            this._logEvent({ method, path: pathname, status: 429, event: 'auth_rate_limited', clientId: pending.clientId });
             return sendJson(res, 429, { error: 'too_many_requests', error_description: 'Too many failed authorization attempts' }, { 'Retry-After': '60' }), true;
           }
+          this.csrfTokens.delete(csrfHash);
           const newCsrf = crypto.randomBytes(24).toString('hex');
-          this.csrfTokens.set(newCsrf, Object.assign({}, pending, { expiresAt: this.now() + CSRF_TTL_MS }));
+          this.csrfTokens.set(sha256Hex(newCsrf), Object.assign({}, pending, { expiresAt: this.now() + this.csrfTtlMs }));
+          this._saveState();
+          this._logEvent({ method, path: pathname, status: 401, event: 'invalid_member_token', clientId: pending.clientId });
           sendHtml(res, 401, this._renderAuthorizePage({
             csrfToken: newCsrf,
             clientName: client.clientName,
@@ -509,18 +678,25 @@ button.primary{background:#0a84ff;border-color:#0a84ff;color:#fff}
           return true;
         }
         if (auth.principal.accessRole === 'executor') {
+          this.csrfTokens.delete(csrfHash);
+          const newCsrf = crypto.randomBytes(24).toString('hex');
+          this.csrfTokens.set(sha256Hex(newCsrf), Object.assign({}, pending, { expiresAt: this.now() + this.csrfTtlMs }));
+          this._saveState();
+          this._logEvent({ method, path: pathname, status: 403, event: 'executor_forbidden', clientId: pending.clientId });
           sendHtml(res, 403, this._renderAuthorizePage({
-            csrfToken: '',
+            csrfToken: newCsrf,
             clientName: client.clientName,
             redirectUri: pending.redirectUri,
             scope: pending.scope,
-            errorMsg: 'Executor tokens are not permitted to authorize MCP access.'
+            errorMsg: 'Executor tokens are not permitted to authorize MCP access. Please enter a valid member or admin Bearer token.'
           }));
           return true;
         }
         if (this.codes.size >= MAX_CODES) {
+          this._saveState();
           return sendJson(res, 429, { error: 'temporarily_unavailable', error_description: 'Too many active authorization codes' }), true;
         }
+        this.csrfTokens.delete(csrfHash); // Single-use CSRF consumed on successful authorization
         const code = 'mcp_code_' + crypto.randomBytes(24).toString('hex');
         const codeHash = sha256Hex(code);
         this.codes.set(codeHash, {
@@ -529,8 +705,10 @@ button.primary{background:#0a84ff;border-color:#0a84ff;color:#fff}
           codeChallenge: pending.codeChallenge,
           scope: pending.scope,
           principal: auth.principal,
-          expiresAt: this.now() + CODE_TTL_MS
+          expiresAt: this.now() + this.codeTtlMs
         });
+        this._saveState();
+        this._logEvent({ method, path: pathname, status: 302, event: 'authorized', clientId: pending.clientId });
         const redir = new URL(pending.redirectUri);
         redir.searchParams.set('code', code);
         if (pending.state) redir.searchParams.set('state', pending.state);
@@ -544,23 +722,28 @@ button.primary{background:#0a84ff;border-color:#0a84ff;color:#fff}
     // Token Endpoint (Authorization Code + PKCE S256)
     if (pathname === '/oauth/token') {
       if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' }), true;
-      this.pruneExpired();
+      const pruned = this.pruneExpired();
       let body;
       try {
         const raw = await readRawBody(req, MAX_OAUTH_BODY_BYTES);
         body = parseBodyByType(req.headers['content-type'], raw);
       } catch (err) {
+        if (pruned) this._saveState();
         return sendJson(res, err.status || 400, { error: 'invalid_request', error_description: err.message }), true;
       }
       const grantType = String(body.grant_type || '').trim();
       if (grantType !== 'authorization_code') {
+        if (pruned) this._saveState();
         return sendJson(res, 400, { error: 'unsupported_grant_type', error_description: 'Only authorization_code is supported' }), true;
       }
+      const basicAuth = parseBasicClientAuth(req);
       const code = String(body.code || '').trim();
       const redirectUri = String(body.redirect_uri || '').trim();
-      const clientId = String(body.client_id || '').trim();
+      const clientId = String(body.client_id || (basicAuth && basicAuth.clientId) || '').trim();
+      const providedSecret = String(body.client_secret || (basicAuth && basicAuth.clientSecret) || '').trim();
       const codeVerifier = String(body.code_verifier || '').trim();
       if (!code || !redirectUri || !clientId || !codeVerifier) {
+        if (pruned) this._saveState();
         return sendJson(res, 400, { error: 'invalid_request', error_description: 'Missing required token parameters' }), true;
       }
 
@@ -569,32 +752,45 @@ button.primary{background:#0a84ff;border-color:#0a84ff;color:#fff}
       const codeRec = this.codes.get(codeHash);
       if (codeRec) this.codes.delete(codeHash);
       if (!codeRec || codeRec.expiresAt <= this.now()) {
+        this._saveState();
+        this._logEvent({ method, path: pathname, status: 400, event: 'invalid_or_expired_code', clientId });
         return sendJson(res, 400, { error: 'invalid_grant', error_description: 'Invalid or expired authorization code' }), true;
       }
       const client = this.clients.get(clientId);
       if (!client || codeRec.clientId !== clientId) {
+        this._saveState();
+        this._logEvent({ method, path: pathname, status: 400, event: 'client_mismatch', clientId });
         return sendJson(res, 400, { error: 'invalid_grant', error_description: 'Client mismatch' }), true;
       }
-      if (client.authMethod === 'client_secret_post') {
-        const providedSecret = String(body.client_secret || '').trim();
+      if (client.authMethod === 'client_secret_post' || client.authMethod === 'client_secret_basic') {
         if (!providedSecret || !timingSafeHexEqual(sha256Hex(providedSecret), client.secretHash)) {
+          this._saveState();
+          this._logEvent({ method, path: pathname, status: 401, event: 'invalid_client_secret', clientId });
           return sendJson(res, 401, { error: 'invalid_client', error_description: 'Invalid client credentials' }), true;
         }
       }
       if (codeRec.redirectUri !== redirectUri) {
+        this._saveState();
+        this._logEvent({ method, path: pathname, status: 400, event: 'redirect_uri_mismatch', clientId });
         return sendJson(res, 400, { error: 'invalid_grant', error_description: 'redirect_uri mismatch' }), true;
       }
       if (!PKCE_VERIFIER_RE.test(codeVerifier)) {
+        this._saveState();
+        this._logEvent({ method, path: pathname, status: 400, event: 'invalid_pkce_format', clientId });
         return sendJson(res, 400, { error: 'invalid_grant', error_description: 'Invalid PKCE code_verifier format' }), true;
       }
       const computedChallenge = sha256Base64Url(codeVerifier);
       if (!timingSafeBase64UrlEqual(computedChallenge, codeRec.codeChallenge)) {
+        this._saveState();
+        this._logEvent({ method, path: pathname, status: 400, event: 'pkce_mismatch', clientId });
         return sendJson(res, 400, { error: 'invalid_grant', error_description: 'PKCE verification failed' }), true;
       }
       if (codeRec.principal.accessRole === 'executor') {
+        this._saveState();
         return sendJson(res, 403, { error: 'access_denied', error_description: 'Executor tokens cannot obtain MCP tokens' }), true;
       }
       if (this.accessTokens.size >= MAX_TOKENS) {
+        this._saveState();
         return sendJson(res, 429, { error: 'temporarily_unavailable', error_description: 'Active token limit reached' }), true;
       }
 
@@ -607,6 +803,8 @@ button.primary{background:#0a84ff;border-color:#0a84ff;color:#fff}
         issuedAt: now,
         expiresAt: now + this.accessTokenTtlSec * 1000
       });
+      this._saveState();
+      this._logEvent({ method, path: pathname, status: 200, event: 'token_issued', clientId });
 
       sendJson(res, 200, {
         access_token: accessToken,
@@ -628,9 +826,10 @@ button.primary{background:#0a84ff;border-color:#0a84ff;color:#fff}
         return sendJson(res, err.status || 400, { error: 'invalid_request', error_description: err.message }), true;
       }
       const token = String(body.token || '').trim();
-      if (token) {
-        this.accessTokens.delete(sha256Hex(token));
+      if (token && this.accessTokens.delete(sha256Hex(token))) {
+        this._saveState();
       }
+      this._logEvent({ method, path: pathname, status: 200, event: 'token_revoked' });
       sendJson(res, 200, { ok: true });
       return true;
     }
@@ -645,7 +844,11 @@ module.exports = {
   MAX_CODES,
   MAX_TOKENS,
   MAX_OAUTH_BODY_BYTES,
+  CODE_TTL_MS,
+  CSRF_TTL_MS,
   DEFAULT_ACCESS_TOKEN_TTL_SEC,
+  DEFAULT_CSRF_TTL_SEC,
+  DEFAULT_CODE_TTL_SEC,
   isValidRedirectUri,
   hasUrlTokenParam,
   sha256Base64Url

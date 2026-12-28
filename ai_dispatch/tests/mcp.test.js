@@ -428,6 +428,163 @@ async function main() {
       !auditText.includes(engATok) &&
       !auditText.includes(engAAuth.tokRes.json.access_token) &&
       !auditText.includes(secretPayloadText));
+
+    console.log('\n--- 7. CSP 302 重定向、RFC 9728 /mcp、Basic 鉴权、TTL/重试与重启持久化 ---');
+    // 7.1 RFC 9728 path-suffixed metadata
+    const prMcpMeta = await httpReq(base + '/.well-known/oauth-protected-resource/mcp');
+    ok('RFC 9728 路径后缀端点 /.well-known/oauth-protected-resource/mcp 返回 200',
+      prMcpMeta.status === 200 && prMcpMeta.json && prMcpMeta.json.resource.endsWith('/mcp'),
+      { status: prMcpMeta.status, json: prMcpMeta.json });
+
+    // 7.2 CSP form-action allows https: & loopback http: redirects
+    const cspPkce = makePkce();
+    const cspAuthUrl = new URL(base + '/oauth/authorize');
+    cspAuthUrl.searchParams.set('response_type', 'code');
+    cspAuthUrl.searchParams.set('client_id', clientId);
+    cspAuthUrl.searchParams.set('redirect_uri', redirectUri);
+    cspAuthUrl.searchParams.set('code_challenge', cspPkce.challenge);
+    cspAuthUrl.searchParams.set('code_challenge_method', 'S256');
+    const cspFormRes = await httpReq(cspAuthUrl.toString());
+    const cspHdr = String(cspFormRes.headers['content-security-policy'] || '');
+    ok('authorize 页面 CSP form-action 允许 self/https/loopback（不拦截 Chromium 302 回调）',
+      cspHdr.includes("form-action 'self' https: http://localhost:* http://127.0.0.1:*"),
+      cspHdr);
+
+    // 7.3 executor 403 rotates CSRF token so admin retry succeeds immediately
+    const execCsrf = extractCsrf(cspFormRes.text);
+    const execDeny = await httpReq(base + '/oauth/authorize', {
+      method: 'POST',
+      form: { csrf_token: execCsrf, member_token: execTok, decision: 'approve' }
+    });
+    const retryCsrf = extractCsrf(execDeny.text);
+    const retryApprove = await httpReq(base + '/oauth/authorize', {
+      method: 'POST',
+      form: { csrf_token: retryCsrf, member_token: admTok, decision: 'approve' }
+    });
+    ok('executor 403 轮换新 csrf_token，随后填管理员令牌可直接 302 成功',
+      execDeny.status === 403 && !!retryCsrf && retryCsrf !== execCsrf && retryApprove.status === 302,
+      { execStatus: execDeny.status, hasRetryCsrf: !!retryCsrf, retryStatus: retryApprove.status });
+
+    // 7.4 client_secret_basic registration & token exchange
+    const basicReg = await httpReq(base + '/oauth/register', {
+      method: 'POST',
+      body: { client_name: 'Basic Auth Client', redirect_uris: [redirectUri], token_endpoint_auth_method: 'client_secret_basic' }
+    });
+    const basicPkce = makePkce();
+    const basicAuthUrl = new URL(base + '/oauth/authorize');
+    basicAuthUrl.searchParams.set('response_type', 'code');
+    basicAuthUrl.searchParams.set('client_id', basicReg.json.client_id);
+    basicAuthUrl.searchParams.set('redirect_uri', redirectUri);
+    basicAuthUrl.searchParams.set('code_challenge', basicPkce.challenge);
+    basicAuthUrl.searchParams.set('code_challenge_method', 'S256');
+    const basicForm = await httpReq(basicAuthUrl.toString());
+    const basicPost = await httpReq(base + '/oauth/authorize', {
+      method: 'POST',
+      form: { csrf_token: extractCsrf(basicForm.text), member_token: admTok, decision: 'approve' }
+    });
+    const basicCode = new URL(basicPost.headers.location).searchParams.get('code');
+    const basicHdr = 'Basic ' + Buffer.from(`${encodeURIComponent(basicReg.json.client_id)}:${encodeURIComponent(basicReg.json.client_secret)}`).toString('base64');
+    const basicTok = await httpReq(base + '/oauth/token', {
+      method: 'POST',
+      headers: { Authorization: basicHdr },
+      form: { grant_type: 'authorization_code', code: basicCode, redirect_uri: redirectUri, code_verifier: basicPkce.verifier }
+    });
+    ok('client_secret_basic 注册与 Authorization: Basic 换取令牌成功',
+      basicReg.status === 201 && !!basicReg.json.client_secret &&
+      basicTok.status === 200 && !!basicTok.json.access_token,
+      { regStatus: basicReg.status, tokStatus: basicTok.status });
+
+    // 7.5 Session TTL 15 min & HTML error for browser Accept: text/html
+    const ttlPkce = makePkce();
+    const ttlAuthUrl = new URL(base + '/oauth/authorize');
+    ttlAuthUrl.searchParams.set('response_type', 'code');
+    ttlAuthUrl.searchParams.set('client_id', clientId);
+    ttlAuthUrl.searchParams.set('redirect_uri', redirectUri);
+    ttlAuthUrl.searchParams.set('code_challenge', ttlPkce.challenge);
+    ttlAuthUrl.searchParams.set('code_challenge_method', 'S256');
+    const ttlForm = await httpReq(ttlAuthUrl.toString());
+    const ttlCsrf = extractCsrf(ttlForm.text);
+    clock += 6 * 60 * 1000; // +6 min (> old 5 min TTL, < new 15 min TTL)
+    const expHtml = await httpReq(base + '/oauth/authorize', {
+      method: 'POST',
+      headers: { Accept: 'text/html' },
+      form: { csrf_token: 'nonexistent-csrf-value', member_token: admTok, decision: 'approve' }
+    });
+    const expJson = await httpReq(base + '/oauth/authorize', {
+      method: 'POST',
+      form: { csrf_token: 'nonexistent-csrf-value', member_token: admTok, decision: 'approve' }
+    });
+    ok('过期/无效会话按 Accept 返回 HTML 或 JSON 400（含提示文案）',
+      expHtml.status === 400 && String(expHtml.headers['content-type'] || '').includes('text/html') &&
+      expHtml.text.includes('Invalid or expired authorization session') &&
+      expJson.status === 400 && expJson.json && expJson.json.error === 'invalid_request');
+
+    // 7.6 Restart persistence: pending CSRF (at +6 min) and issued access token survive restart; disk stores hashes only
+    const persistTok = basicTok.json.access_token;
+    await srv.close();
+    srv = null;
+
+    const stateFilePath = path.join(tmpDir, 'oauth-state.json');
+    const stateRaw = fs.existsSync(stateFilePath) ? fs.readFileSync(stateFilePath, 'utf8') : '';
+    ok('oauth-state.json 落盘且不含明文 token/csrf/secret/memberToken',
+      stateRaw.length > 10 &&
+      !stateRaw.includes(ttlCsrf) &&
+      !stateRaw.includes(persistTok) &&
+      !stateRaw.includes(admTok) &&
+      !stateRaw.includes(basicReg.json.client_secret));
+
+    srv = await createCloudServer({
+      memberTokens,
+      dataDir: tmpDir,
+      host: '127.0.0.1',
+      port: 0,
+      dispatchMode: 'auto',
+      autoDispatchAllowlist: '*',
+      mcpTokenTtlSec: 3600,
+      now: () => clock,
+      sweepMs: 60000
+    });
+    const base2 = srv.url;
+    // Wait: access token from basicTok was issued with mcpTokenTtlSec=120 before clock+=6min,
+    // so test fresh token persistence separately while verifying pending CSRF (+6 min) survives restart!
+    const afterRestartPost = await httpReq(base2 + '/oauth/authorize', {
+      method: 'POST',
+      form: { csrf_token: ttlCsrf, member_token: admTok, decision: 'approve' }
+    });
+    const rCode = afterRestartPost.status === 302 ? new URL(afterRestartPost.headers.location).searchParams.get('code') : '';
+    const rTok = rCode ? await httpReq(base2 + '/oauth/token', {
+      method: 'POST',
+      form: { grant_type: 'authorization_code', code: rCode, redirect_uri: redirectUri, client_id: clientId, code_verifier: ttlPkce.verifier }
+    }) : { status: 0, json: {} };
+    const rMcp = rTok.status === 200 ? await httpReq(base2 + '/mcp', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + rTok.json.access_token },
+      body: { jsonrpc: '2.0', id: 99, method: 'tools/call', params: { name: 'farm_health', arguments: {} } }
+    }) : { status: 0 };
+    ok('服务重启后 +6min 的 pending csrf_token 仍可完成 302 → token → MCP farm_health',
+      afterRestartPost.status === 302 && rTok.status === 200 && rMcp.status === 200 && !rMcp.json.result.isError,
+      { postStatus: afterRestartPost.status, tokStatus: rTok.status, mcpStatus: rMcp.status });
+
+    // Confirm newly issued long-lived access token also survives restart
+    const survivingTok = rTok.json.access_token;
+    await srv.close();
+    srv = await createCloudServer({
+      memberTokens,
+      dataDir: tmpDir,
+      host: '127.0.0.1',
+      port: 0,
+      dispatchMode: 'auto',
+      autoDispatchAllowlist: '*',
+      mcpTokenTtlSec: 3600,
+      now: () => clock,
+      sweepMs: 60000
+    });
+    const rMcpAfter = await httpReq(srv.url + '/mcp', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + survivingTok },
+      body: { jsonrpc: '2.0', id: 100, method: 'ping' }
+    });
+    ok('已签发 access_token 在服务重启后仍可访问 /mcp', rMcpAfter.status === 200);
   } finally {
     if (srv) await srv.close();
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
