@@ -1,19 +1,23 @@
 'use strict';
 
 /**
- * 执行器 Gemini API 配置与月度费用硬上限管理（默认 HK$78 / 月 ≈ US$10.00）。
+ * 执行器 Gemini API 配置、实时模型拉取与月度费用硬上限管理（默认 HK$78 / 月 ≈ US$10.00）。
  *
  * 安全边界：
  *   1. API Key 仅经 Electron safeStorage 加密写入 userData/executor-gemini.json（mode 0600）；
  *   2. safeStorage 不可用时拒绝保存 Key，绝不明文落盘；
  *   3. 对渲染进程只返回配置状态（keyConfigured / budget / model / monthlyCapHkd），绝不返回 Key 或密文；
  *   4. models.json 只保存环境变量名（GEMINI_API_KEY），绝不写入 Key 值；
- *   5. 最小连通测试与执行器默认处理器在调用前强制校验本月 HK$ 上限，超额拒绝发起网络请求。
+ *   5. 模型列表实时从 GET /v1beta/models 拉取并只保留支持 generateContent 的条目，禁止写死旧模型名；
+ *   6. Key 仅经请求头（x-goog-api-key / Authorization）传递，绝不放进 URL；
+ *   7. 最小连通测试与执行器默认处理器在调用前强制校验本月 HK$ 上限，超额拒绝发起网络请求。
  */
 
 const fs = require('fs');
 const path = require('path');
+const http = require('http');
 const https = require('https');
+const tls = require('tls');
 const crypto = require('crypto');
 const modelsMod = require('./models');
 const netGuard = require('./net-guard');
@@ -24,11 +28,12 @@ const DEFAULT_MONTHLY_CAP_HKD = 78;
 const MIN_MONTHLY_CAP_HKD = 1;
 const MAX_MONTHLY_CAP_HKD = 5000;
 const HKD_PER_USD = 7.8;
-const DEFAULT_MODEL = 'gemini-2.0-flash';
-const ALLOWED_MODELS = Object.freeze(['gemini-2.0-flash', 'gemini-2.5-flash']);
 const DEFAULT_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
+const GEMINI_MODELS_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models';
 const DEFAULT_PRICING = Object.freeze({ inputPer1M: 0.15, outputPer1M: 0.60 });
 const MINIMAL_TEST_TIMEOUT_MS = 15000;
+const MODELS_TIMEOUT_MS = 15000;
+const DEPRECATED_RE = /\b(deprecated|discontinued|legacy|shut\s*down|sunset)\b/i;
 
 function configPathOf(userDataDir) {
   return path.join(String(userDataDir || ''), CONFIG_FILE);
@@ -54,16 +59,71 @@ function clampCapHkd(val) {
   return Math.round(clamped * 100) / 100;
 }
 
-function normalizeModel(model) {
-  const m = String(model || '').trim();
-  return ALLOWED_MODELS.includes(m) ? m : DEFAULT_MODEL;
+/** 归一化 Gemini 模型 ID（允许空串表示待实时拉取；剥离可选 models/ 前缀） */
+function normalizeModelId(raw) {
+  const s = String(raw || '').trim().replace(/^models\//i, '');
+  if (!s) return '';
+  return /^[a-z0-9][a-z0-9._-]{1,80}$/i.test(s) ? s : '';
+}
+
+/**
+ * 从实时模型列表中选择当前推荐的 Flash 模型（不写死版本号）。
+ * 优先级：
+ *   1. 稳定版 ^gemini-(\d+(?:\.\d+)?)-flash$ 按版本号降序
+ *   2. ^gemini-[\d.]+-flash-latest$ 或非 lite/image/tts/audio/exp/preview 的 flash
+ *   3. 任意其他在架 flash 模型
+ *   4. 首个在架支持 generateContent 的模型
+ */
+function pickDefaultFlashModel(models) {
+  const list = (Array.isArray(models) ? models : []).filter(m => {
+    if (!m || typeof m !== 'object') return false;
+    if (m.deprecated === true || m.status === 'deprecated') return false;
+    const methods = Array.isArray(m.supportedGenerationMethods) ? m.supportedGenerationMethods : ['generateContent'];
+    return methods.includes('generateContent');
+  });
+  if (!list.length) return '';
+
+  const stableFlash = [];
+  const otherCleanFlash = [];
+  const anyFlash = [];
+  for (const m of list) {
+    const id = normalizeModelId(m.id || m.name);
+    if (!id) continue;
+    const lower = id.toLowerCase();
+    const match = lower.match(/^gemini-(\d+(?:\.\d+)?)-flash$/);
+    if (match) {
+      stableFlash.push({ id, ver: parseFloat(match[1]) || 0 });
+      continue;
+    }
+    if (lower.includes('flash')) {
+      const noisy = /(lite|image|tts|audio|live|exp|preview|thinking|embedding|robotics|computer)/i.test(lower);
+      if (!noisy) {
+        otherCleanFlash.push(id);
+      } else {
+        anyFlash.push(id);
+      }
+    }
+  }
+  if (stableFlash.length) {
+    stableFlash.sort((a, b) => b.ver - a.ver || a.id.localeCompare(b.id));
+    return stableFlash[0].id;
+  }
+  if (otherCleanFlash.length) {
+    otherCleanFlash.sort((a, b) => b.localeCompare(a));
+    return otherCleanFlash[0];
+  }
+  if (anyFlash.length) {
+    anyFlash.sort((a, b) => b.localeCompare(a));
+    return anyFlash[0];
+  }
+  return normalizeModelId(list[0].id || list[0].name);
 }
 
 function defaultRawConfig() {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     enabled: true,
-    model: DEFAULT_MODEL,
+    model: '',
     monthlyCapHkd: DEFAULT_MONTHLY_CAP_HKD,
     apiKeyEnc: ''
   };
@@ -77,9 +137,9 @@ function readRawConfig(userDataDir) {
     const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return defaultRawConfig();
     return {
-      schemaVersion: 1,
+      schemaVersion: 2,
       enabled: raw.enabled !== false,
-      model: normalizeModel(raw.model),
+      model: normalizeModelId(raw.model),
       monthlyCapHkd: clampCapHkd(raw.monthlyCapHkd),
       apiKeyEnc: typeof raw.apiKeyEnc === 'string' ? raw.apiKeyEnc : ''
     };
@@ -143,13 +203,13 @@ function getPublicConfig(userDataDir, safeStorage, nowOverride) {
   return {
     enabled: raw.enabled !== false,
     model: raw.model,
-    allowedModels: ALLOWED_MODELS.slice(),
     monthlyCapHkd: raw.monthlyCapHkd,
     monthlyCapUsd: budget.monthlyCapUsd,
     hkdPerUsd: HKD_PER_USD,
     keyConfigured: Boolean(raw.apiKeyEnc),
     envKeyPresent: Boolean(process.env.GEMINI_API_KEY && String(process.env.GEMINI_API_KEY).trim()),
     endpoint: DEFAULT_ENDPOINT,
+    modelsEndpoint: GEMINI_MODELS_ENDPOINT,
     encryptionAvailable: isEncryptionAvailable(safeStorage),
     budget
   };
@@ -180,17 +240,21 @@ function getDecryptedKey(userDataDir, safeStorage) {
   };
 }
 
-function syncModelsRegistry(userDataDir, appDir, nextRaw) {
+function syncModelsRegistry(userDataDir, appDir, nextRaw, discoveredModels) {
   if (!userDataDir) return;
   try {
     const loaded = modelsMod.loadModels(userDataDir, appDir);
     const reg = loaded.registry || { schemaVersion: 1, tiers: { cheap: [], main: [], review: [] }, providers: [] };
+    const activeIds = Array.isArray(discoveredModels)
+      ? discoveredModels.filter(m => m && m.deprecated !== true && m.id).map(m => m.id)
+      : null;
     const idx = reg.providers.findIndex(p => p.id === 'gemini');
     if (idx >= 0) {
       const cur = reg.providers[idx];
       reg.providers[idx] = Object.assign({}, cur, {
         apiKeyEnv: 'GEMINI_API_KEY',
-        defaultModel: nextRaw.model,
+        defaultModel: nextRaw.model !== undefined ? nextRaw.model : cur.defaultModel,
+        models: activeIds !== null ? activeIds : (Array.isArray(cur.models) ? cur.models : []),
         enabled: nextRaw.enabled !== false,
         pricing: (cur.pricing && (cur.pricing.inputPer1M > 0 || cur.pricing.outputPer1M > 0))
           ? cur.pricing
@@ -202,8 +266,8 @@ function syncModelsRegistry(userDataDir, appDir, nextRaw) {
         name: 'Google Gemini',
         baseUrl: DEFAULT_ENDPOINT,
         apiKeyEnv: 'GEMINI_API_KEY',
-        defaultModel: nextRaw.model,
-        models: ALLOWED_MODELS.slice(),
+        defaultModel: nextRaw.model || '',
+        models: activeIds !== null ? activeIds : [],
         capabilities: ['chat', 'function-calling', 'json-output', 'vision', 'long-context'],
         timeoutMs: 60000,
         retry: { maxAttempts: 2, backoffMs: 1000 },
@@ -219,10 +283,10 @@ function syncModelsRegistry(userDataDir, appDir, nextRaw) {
 function saveConfig(userDataDir, patch, safeStorage, appDir) {
   const p = (patch && typeof patch === 'object') ? patch : {};
   const cur = readRawConfig(userDataDir);
-  const next = Object.assign({}, cur, { schemaVersion: 1 });
+  const next = Object.assign({}, cur, { schemaVersion: 2 });
 
   if (p.enabled !== undefined) next.enabled = p.enabled !== false;
-  if (p.model !== undefined) next.model = normalizeModel(p.model);
+  if (p.model !== undefined) next.model = normalizeModelId(p.model);
   if (p.monthlyCapHkd !== undefined) next.monthlyCapHkd = clampCapHkd(p.monthlyCapHkd);
 
   if (p.clearKey === true) {
@@ -239,44 +303,228 @@ function saveConfig(userDataDir, patch, safeStorage, appDir) {
   return { ok: true, config: getPublicConfig(userDataDir, safeStorage) };
 }
 
-function defaultHttpsPost(url, apiKey, bodyObj, timeoutMs) {
+function getProxyUrl() {
+  const raw = String(process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy || '').trim();
+  if (!raw) return null;
+  try {
+    const u = new URL(raw);
+    if (u.protocol === 'http:' || u.protocol === 'https:') return u;
+    return null;
+  } catch (e) {
+    return null;
+  }
+}
+
+/**
+ * 纯 Node HTTPS 请求，若环境变量设置 HTTPS_PROXY / HTTP_PROXY 则经 HTTP CONNECT 隧道转发。
+ * 仅在调用方完成 netGuard 域名/URL 校验后使用。
+ */
+function httpsRequestWithProxy(opts) {
+  const o = opts || {};
+  const urlObj = new URL(o.url);
+  const method = o.method || 'GET';
+  const headers = Object.assign({}, o.headers || {});
+  const bodyBuf = o.body !== undefined ? Buffer.from(typeof o.body === 'string' ? o.body : JSON.stringify(o.body), 'utf8') : null;
+  if (bodyBuf && headers['Content-Length'] === undefined) {
+    headers['Content-Length'] = bodyBuf.length;
+  }
+  const timeoutMs = o.timeoutMs || MINIMAL_TEST_TIMEOUT_MS;
+  const maxBytes = o.maxBytes || (2 * 1024 * 1024);
+  const proxyUrl = o.proxyUrl !== undefined ? o.proxyUrl : getProxyUrl();
+
+  function sendOnReqOptions(reqOpts, tunnelSocket) {
+    return new Promise((resolve, reject) => {
+      const req = https.request(reqOpts, res => {
+        const chunks = [];
+        let total = 0;
+        res.on('data', ch => {
+          total += ch.length;
+          if (total <= maxBytes) chunks.push(ch);
+        });
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          let json = null;
+          try { json = JSON.parse(text); } catch (e) { /* non-JSON */ }
+          resolve({ status: res.statusCode || 0, json, text });
+        });
+      });
+      req.setTimeout(timeoutMs, () => {
+        req.destroy(new Error('请求超时'));
+      });
+      req.on('error', err => {
+        if (tunnelSocket) { try { tunnelSocket.destroy(); } catch (e) { /* ignore */ } }
+        reject(err);
+      });
+      if (bodyBuf) req.write(bodyBuf);
+      req.end();
+    });
+  }
+
+  if (!proxyUrl) {
+    return sendOnReqOptions({
+      hostname: urlObj.hostname,
+      port: urlObj.port || 443,
+      path: urlObj.pathname + urlObj.search,
+      method,
+      headers
+    });
+  }
+
   return new Promise((resolve, reject) => {
-    const u = new URL(url);
-    const data = Buffer.from(JSON.stringify(bodyObj), 'utf8');
-    const req = https.request({
-      hostname: u.hostname,
-      port: u.port || 443,
-      path: u.pathname + u.search,
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Content-Length': data.length,
-        Authorization: 'Bearer ' + apiKey
+    const targetPort = Number(urlObj.port) || 443;
+    const proxyClient = proxyUrl.protocol === 'https:' ? https : http;
+    const proxyReq = proxyClient.request({
+      host: proxyUrl.hostname,
+      port: Number(proxyUrl.port) || (proxyUrl.protocol === 'https:' ? 443 : 80),
+      method: 'CONNECT',
+      path: `${urlObj.hostname}:${targetPort}`,
+      headers: { Host: `${urlObj.hostname}:${targetPort}` }
+    });
+    let settled = false;
+    const failOnce = err => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+    proxyReq.setTimeout(timeoutMs, () => {
+      proxyReq.destroy(new Error('代理连接超时'));
+    });
+    proxyReq.on('error', failOnce);
+    proxyReq.on('connect', (res, socket) => {
+      if (res.statusCode !== 200) {
+        socket.destroy();
+        failOnce(new Error(`代理 CONNECT 失败：HTTP ${res.statusCode}`));
+        return;
       }
-    }, res => {
-      const chunks = [];
-      let total = 0;
-      res.on('data', ch => {
-        total += ch.length;
-        if (total <= 1024 * 1024) chunks.push(ch);
+      const tlsSocket = tls.connect({
+        socket,
+        servername: urlObj.hostname
       });
-      res.on('end', () => {
-        const text = Buffer.concat(chunks).toString('utf8');
-        let json = null;
-        try { json = JSON.parse(text); } catch (e) { /* non-JSON */ }
-        resolve({ status: res.statusCode || 0, json, text });
-      });
+      tlsSocket.once('error', failOnce);
+      const agent = new https.Agent({ keepAlive: false });
+      agent.createConnection = () => tlsSocket;
+      sendOnReqOptions({
+        hostname: urlObj.hostname,
+        port: targetPort,
+        path: urlObj.pathname + urlObj.search,
+        method,
+        headers,
+        agent
+      }, tlsSocket).then(r => {
+        if (!settled) { settled = true; resolve(r); }
+      }, failOnce);
     });
-    req.setTimeout(timeoutMs || MINIMAL_TEST_TIMEOUT_MS, () => {
-      req.destroy(new Error('请求超时'));
-    });
-    req.on('error', reject);
-    req.write(data);
-    req.end();
+    proxyReq.end();
   });
 }
 
-/** 最小连通测试（1 token ping），先检查月上限再发起请求 */
+function defaultHttpsPost(url, apiKey, bodyObj, timeoutMs) {
+  return httpsRequestWithProxy({
+    url,
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer ' + apiKey
+    },
+    body: bodyObj,
+    timeoutMs: timeoutMs || MINIMAL_TEST_TIMEOUT_MS
+  });
+}
+
+function parseGeminiModelsResponse(json) {
+  const list = (json && Array.isArray(json.models)) ? json.models : [];
+  const out = [];
+  const seen = new Set();
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const methods = Array.isArray(item.supportedGenerationMethods)
+      ? item.supportedGenerationMethods.map(x => String(x || '').trim()).filter(Boolean)
+      : [];
+    if (!methods.includes('generateContent')) continue;
+    const id = normalizeModelId(item.name || item.id);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const description = String(item.description || '').trim();
+    const displayName = String(item.displayName || id).trim();
+    const deprecated = item.deprecated === true ||
+      DEPRECATED_RE.test(description) ||
+      DEPRECATED_RE.test(displayName);
+    out.push({
+      id,
+      name: String(item.name || ('models/' + id)),
+      displayName,
+      description: description.slice(0, 240),
+      inputTokenLimit: Number.isFinite(Number(item.inputTokenLimit)) ? Number(item.inputTokenLimit) : null,
+      outputTokenLimit: Number.isFinite(Number(item.outputTokenLimit)) ? Number(item.outputTokenLimit) : null,
+      supportedGenerationMethods: methods,
+      deprecated,
+      status: deprecated ? 'deprecated' : 'active'
+    });
+  }
+  return out;
+}
+
+/**
+ * 实时拉取 Gemini /v1beta/models 并过滤出支持 generateContent 的模型。
+ * API Key 通过 x-goog-api-key 请求头发送，绝不写入 URL。
+ */
+async function fetchGeminiModels(options) {
+  const o = options || {};
+  const apiKey = String(o.apiKey || '').trim();
+  if (!apiKey) {
+    return {
+      ok: false,
+      status: '未配置密钥',
+      gateStatus: 'UNMEASURED',
+      models: [],
+      error: '尚未配置 Gemini API Key，无法实时拉取模型列表'
+    };
+  }
+  const endpoint = GEMINI_MODELS_ENDPOINT + '?pageSize=200';
+  const uv = netGuard.validateApiUrl(endpoint, { allowLocalHttp: false, requireLocalOptIn: true });
+  if (!uv.ok) return { ok: false, status: '配置不安全', gateStatus: 'FAIL', models: [], error: uv.error };
+  const hv = netGuard.validateProviderHost(endpoint, 'gemini', 'GEMINI_API_KEY', { allowCustomHost: false });
+  if (!hv.ok) return { ok: false, status: '配置不安全', gateStatus: 'FAIL', models: [], error: hv.error };
+
+  const fetchFn = typeof o.fetchFn === 'function'
+    ? o.fetchFn
+    : (url, headers, timeoutMs) => httpsRequestWithProxy({ url, method: 'GET', headers, timeoutMs });
+
+  try {
+    const resp = await fetchFn(endpoint, { 'x-goog-api-key': apiKey }, o.timeoutMs || MODELS_TIMEOUT_MS);
+    const statusCode = Number(resp && resp.status) || 0;
+    if (statusCode >= 200 && statusCode < 300) {
+      const models = parseGeminiModelsResponse(resp.json);
+      return {
+        ok: true,
+        status: models.length ? '可用' : '空列表',
+        gateStatus: models.length ? 'PASS' : 'UNMEASURED',
+        models,
+        defaultFlash: pickDefaultFlashModel(models),
+        fetchedAt: Date.now()
+      };
+    }
+    const statusLabel = modelsMod.statusFromHttp(statusCode);
+    const rawMsg = (resp && resp.json && resp.json.error && resp.json.error.message) || (resp && resp.text) || statusLabel;
+    return {
+      ok: false,
+      status: statusLabel,
+      gateStatus: statusCode === 429 ? 'UNMEASURED' : 'FAIL',
+      models: [],
+      error: scrubSecrets(String(rawMsg), [apiKey]).slice(0, 240)
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      status: '连接失败',
+      gateStatus: 'FAIL',
+      models: [],
+      error: scrubSecrets(String((err && err.message) || err), [apiKey]).slice(0, 240)
+    };
+  }
+}
+
+/** 最小连通测试（1 token ping），先检查月上限再发起请求；模型未指定时动态选择当前 Flash */
 async function runMinimalTest(options) {
   const o = options || {};
   const userDataDir = o.userDataDir || '';
@@ -284,7 +532,6 @@ async function runMinimalTest(options) {
   const requestFn = typeof o.requestFn === 'function' ? o.requestFn : defaultHttpsPost;
   const dec = getDecryptedKey(userDataDir, safeStorage);
   const apiKey = dec.apiKey || String(process.env.GEMINI_API_KEY || '').trim();
-  const model = normalizeModel(o.modelOverride || dec.model);
   const budgetBefore = checkMonthlyBudget(userDataDir, dec.monthlyCapHkd, o.nowOverride);
 
   if (!apiKey) {
@@ -305,6 +552,29 @@ async function runMinimalTest(options) {
       error: `已达到本月 Gemini 费用上限（HK$${budgetBefore.monthlyCapHkd}），已阻止调用`,
       budget: budgetBefore
     };
+  }
+
+  let model = normalizeModelId(o.modelOverride || dec.model);
+  if (!model && Array.isArray(o.cachedModels)) {
+    model = pickDefaultFlashModel(o.cachedModels);
+  }
+  if (!model) {
+    const discovered = await fetchGeminiModels({
+      apiKey,
+      fetchFn: o.fetchModelsFn,
+      timeoutMs: MODELS_TIMEOUT_MS
+    });
+    if (discovered.ok && discovered.defaultFlash) {
+      model = discovered.defaultFlash;
+    } else {
+      return {
+        ok: false,
+        status: discovered.status || '未获取模型列表',
+        gateStatus: discovered.gateStatus || 'UNMEASURED',
+        error: discovered.error || '未能从 /v1beta/models 自动选择当前 Flash 模型，请先刷新模型列表',
+        budget: budgetBefore
+      };
+    }
   }
 
   const uv = netGuard.validateApiUrl(DEFAULT_ENDPOINT, { allowLocalHttp: false, requireLocalOptIn: true });
@@ -403,11 +673,16 @@ module.exports = {
   CONFIG_FILE,
   DEFAULT_MONTHLY_CAP_HKD,
   HKD_PER_USD,
-  DEFAULT_MODEL,
-  ALLOWED_MODELS,
   DEFAULT_ENDPOINT,
+  GEMINI_MODELS_ENDPOINT,
   DEFAULT_PRICING,
   clampCapHkd,
+  normalizeModelId,
+  pickDefaultFlashModel,
+  httpsRequestWithProxy,
+  parseGeminiModelsResponse,
+  fetchGeminiModels,
+  syncModelsRegistry,
   checkMonthlyBudget,
   getPublicConfig,
   getDecryptedKey,

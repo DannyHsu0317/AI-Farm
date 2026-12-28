@@ -15,16 +15,22 @@ const crypto = require('crypto');
 const RULES_FILE = 'task-tier-rules.json';
 
 const DEFAULT_TIER_RULES = Object.freeze({
-  schemaVersion: 1,
+  schemaVersion: 2,
   enabled: true,
   lightTarget: Object.freeze({
     member: 'Gemini',
+    providerId: 'gemini',
+    model: '',
+    thinkingEffort: 'low',
     quotaBucket: 'gemini-desktop-quota',
     label: '轻活（Gemini 桌面额度）',
     modelTier: 'cheap'
   }),
   heavyTarget: Object.freeze({
     member: 'Antigravity',
+    providerId: 'antigravity',
+    model: '',
+    thinkingEffort: 'high',
     quotaBucket: 'antigravity-agent',
     label: '重活（Antigravity）',
     modelTier: 'main'
@@ -51,6 +57,25 @@ function normList(val, fallback) {
   return Array.isArray(fallback) ? fallback.slice() : [];
 }
 
+function inferProviderIdForMember(memberName, explicitProviderId) {
+  const exp = String(explicitProviderId || '').trim().toLowerCase();
+  if (exp) return exp;
+  const s = String(memberName || '').trim().toLowerCase();
+  if (s.includes('gemini')) return 'gemini';
+  if (s.includes('antigravity') || s === 'agy') return 'antigravity';
+  if (s.includes('豆包') || s.includes('doubao')) return 'doubao';
+  if (s.includes('workbuddy')) return 'workbuddy';
+  if (s.includes('meta') || s.includes('muse')) return 'metamuse';
+  if (s.includes('gpt') || s.includes('openai') || s.includes('chatgpt')) return 'gpt';
+  return '';
+}
+
+function normalizeEffort(raw, fallback) {
+  const s = String(raw || '').trim().toLowerCase();
+  return ['auto', 'none', 'low', 'medium', 'high', 'xhigh', 'max'].includes(s)
+    ? s : (fallback || 'auto');
+}
+
 function normalizeTierRules(raw, base) {
   const b = base || DEFAULT_TIER_RULES;
   const r = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
@@ -60,16 +85,22 @@ function normalizeTierRules(raw, base) {
   const heavyMember = String(ht.member || r.heavyMember || b.heavyTarget.member || 'Antigravity').trim();
   const threshold = Number(r.heavyDescLengthThreshold);
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     enabled: r.enabled !== undefined ? r.enabled !== false : b.enabled !== false,
     lightTarget: {
       member: lightMember,
+      providerId: inferProviderIdForMember(lightMember, lt.providerId || r.lightProviderId || b.lightTarget.providerId),
+      model: String(lt.model !== undefined ? lt.model : (r.lightModel !== undefined ? r.lightModel : (b.lightTarget.model || ''))).trim(),
+      thinkingEffort: normalizeEffort(lt.thinkingEffort || r.lightEffort, b.lightTarget.thinkingEffort || 'low'),
       quotaBucket: String(lt.quotaBucket || b.lightTarget.quotaBucket || 'gemini-desktop-quota').trim(),
       label: String(lt.label || `轻活（${lightMember} 桌面额度）`).trim(),
       modelTier: String(lt.modelTier || b.lightTarget.modelTier || 'cheap').trim()
     },
     heavyTarget: {
       member: heavyMember,
+      providerId: inferProviderIdForMember(heavyMember, ht.providerId || r.heavyProviderId || b.heavyTarget.providerId),
+      model: String(ht.model !== undefined ? ht.model : (r.heavyModel !== undefined ? r.heavyModel : (b.heavyTarget.model || ''))).trim(),
+      thinkingEffort: normalizeEffort(ht.thinkingEffort || r.heavyEffort, b.heavyTarget.thinkingEffort || 'high'),
       quotaBucket: String(ht.quotaBucket || b.heavyTarget.quotaBucket || 'antigravity-agent').trim(),
       label: String(ht.label || `重活（${heavyMember}）`).trim(),
       modelTier: String(ht.modelTier || b.heavyTarget.modelTier || 'main').trim()
@@ -107,6 +138,7 @@ function saveTierRules(userDataDir, patch) {
     const lm = String(p.lightMember).trim();
     merged.lightTarget = Object.assign({}, cur.lightTarget, {
       member: lm,
+      providerId: inferProviderIdForMember(lm, p.lightProviderId),
       label: (p.lightTarget && p.lightTarget.label) ? p.lightTarget.label : `轻活（${lm} 桌面额度）`
     });
   }
@@ -114,7 +146,18 @@ function saveTierRules(userDataDir, patch) {
     const hm = String(p.heavyMember).trim();
     merged.heavyTarget = Object.assign({}, cur.heavyTarget, {
       member: hm,
+      providerId: inferProviderIdForMember(hm, p.heavyProviderId),
       label: (p.heavyTarget && p.heavyTarget.label) ? p.heavyTarget.label : `重活（${hm}）`
+    });
+  }
+  if (p.lightEffort !== undefined) {
+    merged.lightTarget = Object.assign({}, merged.lightTarget || cur.lightTarget, {
+      thinkingEffort: normalizeEffort(p.lightEffort, cur.lightTarget.thinkingEffort || 'low')
+    });
+  }
+  if (p.heavyEffort !== undefined) {
+    merged.heavyTarget = Object.assign({}, merged.heavyTarget || cur.heavyTarget, {
+      thinkingEffort: normalizeEffort(p.heavyEffort, cur.heavyTarget.thinkingEffort || 'high')
     });
   }
   const next = normalizeTierRules(merged, cur);
@@ -132,17 +175,44 @@ function saveTierRules(userDataDir, patch) {
   return next;
 }
 
+function enrichWithProviderPanel(target, options) {
+  const o = options || {};
+  const providerId = inferProviderIdForMember(target.member, target.providerId);
+  const panel = o.providerPanel || null;
+  const cards = (panel && Array.isArray(panel.cards)) ? panel.cards : [];
+  const card = providerId ? cards.find(c => c && c.id === providerId) : null;
+  const model = String(target.model || (card && card.model) || '').trim();
+  const thinkingEffort = normalizeEffort(target.thinkingEffort || (card && card.thinkingEffort), 'auto');
+  const contextLength = (card && card.contextLength) || null;
+  const quotaGateStatus = (card && card.quotaGateStatus) || 'UNMEASURED';
+  let quotaSummary = 'UNMEASURED';
+  if (card && card.id === 'gemini' && card.budget) {
+    quotaSummary = `本地记账 HK$${Number(card.budget.monthlySpentHkd || 0).toFixed(2)} / HK$${Number(card.budget.monthlyCapHkd || 78).toFixed(2)}`;
+  } else if (card && card.quota && Array.isArray(card.quota.buckets) && card.quota.buckets.length) {
+    quotaSummary = card.quota.buckets.slice(0, 2).map(b => `${b.window || b.name}:${b.remainingPct}%`).join(' · ');
+  }
+  return {
+    providerId,
+    model,
+    thinkingEffort,
+    contextLength,
+    quotaGateStatus,
+    quotaSummary
+  };
+}
+
 /**
- * 判断任务属于轻活或重活，并给出推荐执行者与额度池。
+ * 判断任务属于轻活或重活，并给出推荐执行者、联动模型、思考强度与额度池。
  */
-function classifyTaskTier(task, rules, override) {
+function classifyTaskTier(task, rules, override, options) {
   const t = (task && typeof task === 'object') ? task : {};
   const cfg = normalizeTierRules(rules, DEFAULT_TIER_RULES);
   const ov = String(override || '').trim().toLowerCase();
 
   if (ov === 'light' || ov === 'heavy') {
     const target = ov === 'heavy' ? cfg.heavyTarget : cfg.lightTarget;
-    return {
+    const ext = enrichWithProviderPanel(target, options);
+    return Object.assign({
       enabled: cfg.enabled,
       tier: ov,
       label: target.label,
@@ -151,12 +221,13 @@ function classifyTaskTier(task, rules, override) {
       modelTier: target.modelTier,
       reasons: [`手动覆盖为${ov === 'heavy' ? '重活' : '轻活'}`],
       overridden: true,
-      gateStatus: 'UNMEASURED'
-    };
+      gateStatus: ext.quotaGateStatus === 'PASS' ? 'PASS' : 'UNMEASURED'
+    }, ext);
   }
 
   if (!cfg.enabled) {
-    return {
+    const ext = enrichWithProviderPanel({ member: t.owner || '', providerId: '', model: '', thinkingEffort: 'auto' }, options);
+    return Object.assign({
       enabled: false,
       tier: null,
       label: '分档规则已关闭',
@@ -166,7 +237,7 @@ function classifyTaskTier(task, rules, override) {
       reasons: ['分档路由已关闭，沿用原负责人'],
       overridden: false,
       gateStatus: 'UNMEASURED'
-    };
+    }, ext);
   }
 
   const reasons = [];
@@ -218,7 +289,8 @@ function classifyTaskTier(task, rules, override) {
 
   if (reasons.length === 0) reasons.push(`无明显关键词，采用默认档位（${tier === 'heavy' ? '重活' : '轻活'}）`);
   const target = tier === 'heavy' ? cfg.heavyTarget : cfg.lightTarget;
-  return {
+  const ext = enrichWithProviderPanel(target, options);
+  return Object.assign({
     enabled: true,
     tier,
     label: target.label,
@@ -227,13 +299,14 @@ function classifyTaskTier(task, rules, override) {
     modelTier: target.modelTier,
     reasons,
     overridden: false,
-    gateStatus: 'UNMEASURED'
-  };
+    gateStatus: ext.quotaGateStatus === 'PASS' ? 'PASS' : 'UNMEASURED'
+  }, ext);
 }
 
 module.exports = {
   RULES_FILE,
   DEFAULT_TIER_RULES,
+  inferProviderIdForMember,
   normalizeTierRules,
   loadTierRules,
   saveTierRules,

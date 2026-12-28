@@ -887,6 +887,18 @@ async function main() {
     ok('executorGemini:get 拒绝未授权来源且默认月上限 HK$78 不泄漏密钥',
       !gemDeny.ok && gemGet.ok && gemGet.config.monthlyCapHkd === 78 &&
       !('apiKey' in gemGet.config) && !('apiKeyEnc' in gemGet.config));
+
+    console.log('\n--- 14. 模型供应商实时管理面板 IPC ---');
+    ok('preload 暴露 providerPanelGet / Save / Refresh / Ping',
+      typeof exposedApi.providerPanelGet === 'function' &&
+      typeof exposedApi.providerPanelSave === 'function' &&
+      typeof exposedApi.providerPanelRefresh === 'function' &&
+      typeof exposedApi.providerPanelPing === 'function');
+    const ppDeny = await handlers.get('providerPanel:get')({ senderFrame: { url: 'https://evil.example/' } });
+    const ppGet = await handlers.get('providerPanel:get')(trustedEvent);
+    ok('providerPanel:get 拒绝未授权来源并返回 6 张程序卡片且无明文密钥',
+      !ppDeny.ok && ppGet.ok && Array.isArray(ppGet.snapshot.cards) && ppGet.snapshot.cards.length === 6 &&
+      !JSON.stringify(ppGet.snapshot).includes('apiKeyEnc'));
   } finally {
     Module._load = origLoad;
     void mainStubPath;

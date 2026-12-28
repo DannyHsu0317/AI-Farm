@@ -148,6 +148,12 @@ contextBridge.exposeInMainWorld('api', {
   executorGeminiSave: patch => ipcRenderer.invoke('executorGemini:save', patch),
   executorGeminiTest: opts => ipcRenderer.invoke('executorGemini:test', opts),
 
+  // 模型供应商实时管理面板
+  providerPanelGet: () => ipcRenderer.invoke('providerPanel:get'),
+  providerPanelSave: patch => ipcRenderer.invoke('providerPanel:save', patch),
+  providerPanelRefresh: opts => ipcRenderer.invoke('providerPanel:refresh', opts),
+  providerPanelPing: opts => ipcRenderer.invoke('providerPanel:ping', opts),
+
   // 系统
   systemInfo: () => ipcRenderer.invoke('system:info'),
 

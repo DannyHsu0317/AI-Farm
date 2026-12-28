@@ -38,6 +38,8 @@ const { ReadonlyLanMonitor } = require('./core/readonly-monitor');
 const readonlyMonitor = new ReadonlyLanMonitor();
 const tierRoutingMod = require('./core/task-tier-routing');
 const executorGeminiMod = require('./core/executor-gemini');
+const providerPanelMod = require('./core/provider-panel');
+let providerRefreshHandle = null;
 const { ExecutorManager } = require('./core/executor-manager');
 const ai = require('./core/ai');
 const project = require('./project');
@@ -452,6 +454,17 @@ async function probeAll() {
   broadcast('probe:done', null);
   logger.record('接入探测', '已完成启用成员的通道探测',
     { level: logger.LEVEL.INFO });
+  // 启动时及每 6 小时异步刷新模型供应商实时缓存（不阻塞界面）
+  if (!providerRefreshHandle && paths.context().userDataDir) {
+    try {
+      providerRefreshHandle = providerPanelMod.startPeriodicRefresh({
+        userDataDir: paths.context().userDataDir,
+        safeStorage,
+        appDir: appMain.ROOT,
+        onRefreshed: () => broadcast('providerPanel:updated', null)
+      });
+    } catch (e) { /* 刷新失败仅记录在面板状态内 */ }
+  }
   return true;
 }
 
@@ -1426,6 +1439,12 @@ ipc.handle('handoff:prompt', (e, payload) => {
   if (!lr.ok) return fail(lr.error);
   const ledger = lr.ledger;
   const opts = handoffOptionsOf(proj, task, memberName, ms, ledger, p.execMode);
+  try {
+    const ctx = paths.context();
+    const rules = tierRoutingMod.loadTierRules(ctx.userDataDir);
+    const snap = providerPanelMod.getPublicSnapshot(ctx.userDataDir, safeStorage, ctx.appDir || appMain.ROOT);
+    opts.tierRouting = tierRoutingMod.classifyTaskTier(task, rules, p.tierOverride, { providerPanel: snap });
+  } catch (e) { /* 分档或面板读取失败时仍正常生成提示词 */ }
   const prompt = tasks.buildPrompt(task, memberName, proj, opts);
 
   // 交接内容只落盘到本机已校验的 03_交接记录（净化文件名组件 + 目录越界/空值硬拦截 + 独占创建），绝不自动外发
@@ -1484,7 +1503,8 @@ function buildDesktopDispatchPreview(proj, task, memberName, om, channel, prompt
       provider = modelsMod.findProvider(reg, om.providerId) || null;
     }
     const rules = tierRoutingMod.loadTierRules(userDataDir);
-    tierRouting = tierRoutingMod.classifyTaskTier(task, rules, tierOverride);
+    const snap = providerPanelMod.getPublicSnapshot(userDataDir, safeStorage, appMain.ROOT);
+    tierRouting = tierRoutingMod.classifyTaskTier(task, rules, tierOverride, { providerPanel: snap });
   } catch (e) { /* 无法读取用量或模型登记时保持 0 / null，由 preview 标 UNMEASURED */ }
   return buildDispatchPreview({
     task: Object.assign({}, task, { projectId: proj.id }),
@@ -2931,7 +2951,53 @@ ipc.handle('tierRouting:classify', (e, payload) => {
   const ctx = paths.context();
   const p = payload || {};
   const rules = tierRoutingMod.loadTierRules(ctx.userDataDir);
-  return { ok: true, result: tierRoutingMod.classifyTaskTier(p.task || {}, rules, p.override) };
+  const snap = providerPanelMod.getPublicSnapshot(ctx.userDataDir, safeStorage, ctx.appDir || appMain.ROOT);
+  return { ok: true, result: tierRoutingMod.classifyTaskTier(p.task || {}, rules, p.override, { providerPanel: snap }) };
+});
+
+// ============ 模型供应商实时管理面板 ============
+
+ipc.handle('providerPanel:get', () => {
+  const ctx = paths.context();
+  return { ok: true, snapshot: providerPanelMod.getPublicSnapshot(ctx.userDataDir, safeStorage, ctx.appDir || appMain.ROOT) };
+});
+
+ipc.handle('providerPanel:save', (e, payload) => {
+  const ctx = paths.context();
+  const r = providerPanelMod.saveProviderCard(ctx.userDataDir, payload || {}, safeStorage, ctx.appDir || appMain.ROOT);
+  if (r.ok && r.card) {
+    logger.record('保存模型供应商卡片',
+      `id=${r.card.id} · model=${r.card.model || '—'} · effort=${r.card.thinkingEffort} · key=${r.card.keyConfigured ? 'configured' : 'empty'}`,
+      { level: logger.LEVEL.ACTION });
+  }
+  return r;
+});
+
+ipc.handle('providerPanel:refresh', async (e, payload) => {
+  const ctx = paths.context();
+  const p = payload || {};
+  const r = await providerPanelMod.refreshAll({
+    userDataDir: ctx.userDataDir,
+    safeStorage,
+    appDir: ctx.appDir || appMain.ROOT,
+    providerId: p.id || ''
+  });
+  logger.record('刷新模型供应商状态', `target=${p.id || 'all'} · ok=${r.ok}`, { level: logger.LEVEL.ACTION });
+  return r;
+});
+
+ipc.handle('providerPanel:ping', async (e, payload) => {
+  const ctx = paths.context();
+  const p = payload || {};
+  const r = await providerPanelMod.pingProvider({
+    userDataDir: ctx.userDataDir,
+    safeStorage,
+    appDir: ctx.appDir || appMain.ROOT,
+    providerId: p.id || '',
+    modelOverride: p.model
+  });
+  logger.record('模型供应商 Ping 测试', `id=${p.id || ''} · ok=${r.ok} · status=${r.status}`, { level: logger.LEVEL.ACTION });
+  return r;
 });
 
 // ============ 执行器 Gemini API 配置与月上限 ============
@@ -2969,7 +3035,10 @@ module.exports = {
   probeAll,
   broadcast,
   currentProject,
-  stopExecutor: () => executorManager.stop(3000),
+  stopExecutor: () => {
+    if (providerRefreshHandle) { try { providerRefreshHandle.stop(); } catch (e) { /* ignore */ } providerRefreshHandle = null; }
+    return executorManager.stop(3000);
+  },
   stopReadonlyMonitor: () => readonlyMonitor.stop(),
   _executorManager: executorManager
 };
