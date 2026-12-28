@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none';">
+<title>奶蛙悬浮窗</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{
+    width:100%;height:100%;overflow:hidden;
+    background:transparent;
+    font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI","PingFang SC","Microsoft YaHei UI",sans-serif;
+    user-select:none;
+  }
+  .float-root{
+    width:100%;height:100%;
+    display:flex;flex-direction:column;
+    align-items:center;justify-content:flex-end;
+    padding:4px 8px 6px;
+    position:relative;
+    background:transparent;
+  }
+  .bubble{
+    max-width:168px;
+    padding:3px 9px;
+    margin-bottom:4px;
+    border-radius:999px;
+    border:1px solid rgba(90,84,66,.18);
+    background:rgba(255,253,248,.96);
+    color:#2B2A26;
+    font-size:11px;
+    font-weight:500;
+    line-height:1.3;
+    white-space:nowrap;
+    overflow:hidden;
+    text-overflow:ellipsis;
+    box-shadow:0 2px 8px rgba(45,38,24,.16);
+    opacity:.92;
+    pointer-events:none;
+    transition:opacity .18s ease,border-color .18s ease;
+  }
+  .bubble[data-tone="alert"]{border-color:#FF3B30;color:#B42318}
+  .bubble[data-tone="pending"]{border-color:#FF9F0A;color:#9A6B00}
+  .bubble[data-tone="done"]{border-color:#34C759;color:#177237}
+  .bubble[data-tone="running"]{border-color:#0A84FF;color:#0057B8}
+  .bubble.hidden{opacity:0;visibility:hidden}
+  body.dark .bubble{
+    background:rgba(40,39,34,.95);
+    color:#F4F1E8;
+    border-color:rgba(255,244,210,.22);
+    box-shadow:0 2px 10px rgba(0,0,0,.45);
+  }
+  body.dark .bubble[data-tone="alert"]{border-color:#FF6961;color:#FFB4AE}
+  body.dark .bubble[data-tone="pending"]{border-color:#F5C542;color:#F5C542}
+  body.dark .bubble[data-tone="done"]{border-color:#4CD964;color:#8CE99A}
+  .stage{
+    display:flex;align-items:center;justify-content:center;
+    cursor:grab;
+    outline:none;
+  }
+  .stage:active{cursor:grabbing}
+  .naiwa-img{
+    display:block;
+    width:116px;
+    height:116px;
+    object-fit:contain;
+    background:transparent;
+    pointer-events:none;
+    filter:drop-shadow(0 4px 10px rgba(45,38,24,.24));
+    transform-origin:50% 60%;
+  }
+  body.dark .naiwa-img{
+    filter:drop-shadow(0 0 2px rgba(255,244,210,.55)) drop-shadow(0 0 8px rgba(244,200,74,.24)) drop-shadow(0 6px 14px rgba(0,0,0,.55));
+  }
+  /* 贴边形态：仅通过现有抠图 CSS 裁切/旋转/镜像实现 */
+  .float-root.edge-left-peek{align-items:flex-end;justify-content:center}
+  .float-root.edge-left-peek .naiwa-img{transform:rotate(10deg) translateX(6px)}
+  .float-root.edge-right-peek{align-items:flex-start;justify-content:center}
+  .float-root.edge-right-peek .naiwa-img{transform:scaleX(-1) rotate(10deg) translateX(6px)}
+  .float-root.edge-bottom-peek{justify-content:flex-start;padding-top:8px}
+  .float-root.edge-bottom-peek .naiwa-img{transform:translateY(6px)}
+  .float-root.edge-top-hang{justify-content:flex-start;padding-top:2px}
+  .float-root.edge-top-hang .naiwa-img{transform:rotate(180deg) translateY(8px)}
+  .float-root.edge-left-peek .bubble,
+  .float-root.edge-right-peek .bubble,
+  .float-root.edge-top-hang .bubble{display:none}
+  @media (prefers-reduced-motion: no-preference){
+    .float-root.act-alert .naiwa-img{animation:naiwaAlert 650ms cubic-bezier(.22,1,.36,1) 1}
+    .float-root.act-celebrate .naiwa-img{animation:naiwaCelebrate 800ms cubic-bezier(.22,1,.36,1) 1}
+    .float-root.act-turn .naiwa-img{animation:naiwaTurn 360ms cubic-bezier(.45,0,.55,1) 1}
+  }
+  @keyframes naiwaAlert{
+    0%,100%{transform:translateY(0) rotate(0)}
+    25%{transform:translateY(-4px) rotate(5deg)}
+    60%{transform:translateY(-2px) rotate(-4deg)}
+  }
+  @keyframes naiwaCelebrate{
+    0%,100%{transform:translateY(0) scale(1)}
+    35%{transform:translateY(-8px) scale(1.04)}
+  }
+  @keyframes naiwaTurn{
+    0%{transform:scaleX(1);opacity:1}
+    45%{transform:scaleX(.12);opacity:.78}
+    100%{transform:scaleX(1);opacity:1}
+  }
+</style>
+</head>
+<body>
+<div class="float-root edge-open" id="floatRoot">
+  <div class="bubble hidden" id="floatBubble" role="status" aria-live="polite">待机</div>
+  <div class="stage" id="floatStage" tabindex="0" aria-label="奶蛙悬浮窗（单击呼出或隐藏主界面，拖动可贴边，右键菜单）">
+    <img class="naiwa-img" id="naiwaImg" src="assets/naiwa/mascot/base.webp" alt="奶蛙">
+  </div>
+</div>
+<script src="src/renderer/naiwa-float.js"></script>
+</body>
+</html>

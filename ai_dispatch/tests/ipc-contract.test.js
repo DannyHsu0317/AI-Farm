@@ -846,6 +846,17 @@ async function main() {
       hgDryMark.ok && hgDryMark.dryRun === true && hgDryMark.dispatched === false &&
       hgAfterTask && hgAfterTask.status === '空闲', { hgDryMark, st: hgAfterTask && hgAfterTask.status });
     await handlers.get('task:delete')(trustedEvent, hgTask.task.id);
+
+    console.log('\n--- 10. 奶蛙独立悬浮窗 IPC 与安全边界 ---');
+    ok('preload 暴露 naiwaGetState / naiwaSync / naiwaSetPrefs / naiwaSetDockEdge / naiwaToggleMain',
+      typeof exposedApi.naiwaGetState === 'function' &&
+      typeof exposedApi.naiwaSync === 'function' &&
+      typeof exposedApi.naiwaSetPrefs === 'function' &&
+      typeof exposedApi.naiwaSetDockEdge === 'function' &&
+      typeof exposedApi.naiwaToggleMain === 'function');
+    const floatHtml = fs.readFileSync(path.join(appRoot, 'naiwa-float.html'), 'utf8');
+    ok('naiwa-float.html 包含 CSP 且无手绘 SVG',
+      floatHtml.includes('Content-Security-Policy') && !/<svg/i.test(floatHtml));
   } finally {
     Module._load = origLoad;
     void mainStubPath;

@@ -126,6 +126,13 @@ contextBridge.exposeInMainWorld('api', {
   cloudExecutorStart: opts => ipcRenderer.invoke('cloud:executorStart', opts),
   cloudExecutorStop: () => ipcRenderer.invoke('cloud:executorStop'),
 
+  // 奶蛙桌面悬浮窗
+  naiwaGetState: () => ipcRenderer.invoke('naiwa:getState'),
+  naiwaSync: patch => ipcRenderer.invoke('naiwa:sync', patch),
+  naiwaSetPrefs: patch => ipcRenderer.invoke('naiwa:setPrefs', patch),
+  naiwaSetDockEdge: (edge, peeked) => ipcRenderer.invoke('naiwa:setDockEdge', { edge, peeked }),
+  naiwaToggleMain: () => ipcRenderer.invoke('naiwa:toggleMain'),
+
   // 系统
   systemInfo: () => ipcRenderer.invoke('system:info'),
 
