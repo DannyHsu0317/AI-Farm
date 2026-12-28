@@ -57,7 +57,8 @@
       "timeoutMs": 60000,
       "retry": { "maxAttempts": 2, "backoffMs": 1000 },
       "usageTracking": true,
-      "enabled": false
+      "enabled": false,
+      "pricing": { "inputPer1M": 0.15, "outputPer1M": 0.60 }
     }
   ]
 }

@@ -508,6 +508,7 @@ function bindCloud() {
 
   if (page === 'settings') bindReadonlyMonitorCard();
   if (page === 'settings') bindTierRoutingCard();
+  if (page === 'settings') bindExecutorGeminiCard();
 
   if (isCloudLikePage(page)) {
     if (!DATA.cloudLoaded && window.api && typeof window.api.cloudConfigGet === 'function') {
@@ -2602,6 +2603,87 @@ function bindTierRoutingCard() {
         toast('已保存轻活/重活分档路由规则');
       } else {
         toast((r && r.error) || '保存失败');
+      }
+    };
+  }
+}
+
+// ---------- 执行器 Gemini API 配置卡片 ----------
+function applyExecutorGeminiCard(cfg) {
+  if (!cfg) return;
+  const keyTag = $('geminiKeyStatusTag');
+  const budgetTag = $('geminiBudgetTag');
+  const modelSel = $('geminiModelSel');
+  const capInput = $('geminiMonthlyCapHkd');
+  const enChk = $('geminiExecEnabled');
+  const hasKey = Boolean(cfg.keyConfigured || cfg.envKeyPresent);
+  if (keyTag) {
+    keyTag.className = 'tag ' + (hasKey ? 'green' : 'gray');
+    keyTag.textContent = cfg.keyConfigured ? '已配置（加密）' : (cfg.envKeyPresent ? '环境变量已配置' : '未配置');
+  }
+  const b = cfg.budget || {};
+  const spent = Number(b.monthlySpentHkd || 0).toFixed(2);
+  const cap = Number(cfg.monthlyCapHkd || 78).toFixed(2);
+  if (budgetTag) {
+    budgetTag.className = 'tag ' + (b.capReached ? 'red' : 'yellow');
+    budgetTag.textContent = `本月 HK$${spent} / HK$${cap}${b.capReached ? '（已达上限）' : ''}`;
+  }
+  if (modelSel && cfg.model) modelSel.value = cfg.model;
+  if (capInput && cfg.monthlyCapHkd !== undefined) capInput.value = cfg.monthlyCapHkd;
+  if (enChk && cfg.enabled !== undefined) enChk.checked = cfg.enabled !== false;
+}
+function bindExecutorGeminiCard() {
+  if (!window.api || typeof window.api.executorGeminiGet !== 'function') return;
+  window.api.executorGeminiGet().then(r => { if (r && r.ok) applyExecutorGeminiCard(r.config); }).catch(() => {});
+  const saveBtn = $('btnSaveGeminiConfig');
+  const testBtn = $('btnTestGeminiMinimal');
+  const resEl = $('geminiTestResult');
+  if (saveBtn) {
+    saveBtn.onclick = async () => {
+      const keyInput = $('geminiApiKeyInput');
+      const clearChk = $('geminiClearKey');
+      const patch = {
+        enabled: Boolean($('geminiExecEnabled') && $('geminiExecEnabled').checked),
+        model: ($('geminiModelSel') && $('geminiModelSel').value) || 'gemini-2.0-flash',
+        monthlyCapHkd: Number(($('geminiMonthlyCapHkd') && $('geminiMonthlyCapHkd').value) || 78),
+        clearKey: Boolean(clearChk && clearChk.checked)
+      };
+      const rawKey = keyInput ? keyInput.value.trim() : '';
+      if (rawKey) patch.apiKey = rawKey;
+      const r = await window.api.executorGeminiSave(patch);
+      if (!r || !r.ok) {
+        toast((r && r.error) || '保存 Gemini 配置失败');
+        if (resEl) resEl.textContent = '保存失败：' + ((r && r.error) || '未知错误');
+        return;
+      }
+      if (keyInput) keyInput.value = '';
+      if (clearChk) clearChk.checked = false;
+      applyExecutorGeminiCard(r.config);
+      toast('已保存执行器 Gemini 配置（Key 加密落盘）');
+      if (resEl) resEl.textContent = r.config.keyConfigured
+        ? `已保存（月上限 HK$${r.config.monthlyCapHkd}），可点击「最小连通测试（1 token）」。`
+        : '已保存配置（当前未存储 Key）。';
+    };
+  }
+  if (testBtn) {
+    testBtn.onclick = async () => {
+      if (resEl) resEl.textContent = '正在执行最小连通测试（1 token ping）…';
+      const r = await window.api.executorGeminiTest({
+        model: ($('geminiModelSel') && $('geminiModelSel').value) || undefined
+      });
+      if (r && r.budget) {
+        const curTag = $('geminiBudgetTag');
+        if (curTag) {
+          curTag.className = 'tag ' + (r.budget.capReached ? 'red' : 'yellow');
+          curTag.textContent = `本月 HK$${Number(r.budget.monthlySpentHkd || 0).toFixed(2)} / HK$${Number(r.budget.monthlyCapHkd || 78).toFixed(2)}`;
+        }
+      }
+      if (r && r.ok) {
+        toast(`Gemini 连通成功（${r.latencyMs}ms）`);
+        if (resEl) resEl.textContent = `连通成功 · ${r.model} · ${r.latencyMs}ms · tokens=${(r.usage && r.usage.totalTokens) || 0} · 估算 US$${Number(r.estimatedCostUsd || 0).toFixed(6)}`;
+      } else {
+        toast((r && r.error) || '连通测试失败');
+        if (resEl) resEl.textContent = `未通过（${(r && r.status) || '失败'}）：${(r && r.error) || '未知错误'}`;
       }
     };
   }

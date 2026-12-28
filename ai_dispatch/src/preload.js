@@ -143,6 +143,11 @@ contextBridge.exposeInMainWorld('api', {
   tierRoutingSave: patch => ipcRenderer.invoke('tierRouting:save', patch),
   tierRoutingClassify: payload => ipcRenderer.invoke('tierRouting:classify', payload),
 
+  // 执行器 Gemini API 配置与月上限
+  executorGeminiGet: () => ipcRenderer.invoke('executorGemini:get'),
+  executorGeminiSave: patch => ipcRenderer.invoke('executorGemini:save', patch),
+  executorGeminiTest: opts => ipcRenderer.invoke('executorGemini:test', opts),
+
   // 系统
   systemInfo: () => ipcRenderer.invoke('system:info'),
 

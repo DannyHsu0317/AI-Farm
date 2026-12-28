@@ -37,6 +37,7 @@ const { buildDispatchPreview } = require('./core/dispatch-preview');
 const { ReadonlyLanMonitor } = require('./core/readonly-monitor');
 const readonlyMonitor = new ReadonlyLanMonitor();
 const tierRoutingMod = require('./core/task-tier-routing');
+const executorGeminiMod = require('./core/executor-gemini');
 const { ExecutorManager } = require('./core/executor-manager');
 const ai = require('./core/ai');
 const project = require('./project');
@@ -2802,6 +2803,7 @@ ipc.handle('cloud:executorStart', (e, opts) => {
   if (!secrets.executorToken) return fail('尚未配置执行器令牌');
   const handlerMode = (o.handlerMode === 'echo' || o.handlerMode === 'default')
     ? o.handlerMode : secrets.handlerMode;
+  const gem = executorGeminiMod.getDecryptedKey(ctx.userDataDir, safeStorage);
   const r = executorManager.start({
     appDir: ctx.appDir || appMain.ROOT,
     resourcesPath: process.resourcesPath,
@@ -2809,6 +2811,8 @@ ipc.handle('cloud:executorStart', (e, opts) => {
     serverUrl: secrets.serverUrl,
     executorToken: secrets.executorToken,
     adminToken: secrets.adminToken,
+    geminiApiKey: (gem.enabled && gem.apiKey) ? gem.apiKey : '',
+    geminiMonthlyCapHkd: gem.monthlyCapHkd,
     handlerMode,
     onStatus: st => broadcast('executor:status', st)
   });
@@ -2928,6 +2932,37 @@ ipc.handle('tierRouting:classify', (e, payload) => {
   const p = payload || {};
   const rules = tierRoutingMod.loadTierRules(ctx.userDataDir);
   return { ok: true, result: tierRoutingMod.classifyTaskTier(p.task || {}, rules, p.override) };
+});
+
+// ============ 执行器 Gemini API 配置与月上限 ============
+
+ipc.handle('executorGemini:get', () => {
+  const ctx = paths.context();
+  return { ok: true, config: executorGeminiMod.getPublicConfig(ctx.userDataDir, safeStorage) };
+});
+
+ipc.handle('executorGemini:save', (e, payload) => {
+  const ctx = paths.context();
+  const r = executorGeminiMod.saveConfig(ctx.userDataDir, payload || {}, safeStorage, ctx.appDir || appMain.ROOT);
+  if (r.ok) {
+    logger.record('保存执行器 Gemini 配置',
+      `enabled=${r.config.enabled} · model=${r.config.model} · cap=HK$${r.config.monthlyCapHkd} · key=${r.config.keyConfigured ? 'configured' : 'empty'}`,
+      { level: logger.LEVEL.ACTION });
+  }
+  return r;
+});
+
+ipc.handle('executorGemini:test', async (e, payload) => {
+  const ctx = paths.context();
+  const p = payload || {};
+  const r = await executorGeminiMod.runMinimalTest({
+    userDataDir: ctx.userDataDir,
+    safeStorage,
+    appDir: ctx.appDir || appMain.ROOT,
+    modelOverride: p.model
+  });
+  logger.record('执行器 Gemini 最小连通测试', `ok=${r.ok} · status=${r.status}`, { level: logger.LEVEL.ACTION });
+  return r;
 });
 
 module.exports = {
