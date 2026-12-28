@@ -195,6 +195,15 @@ function assemblePrompt(task, memberName, project, options) {
   lines.push('【设备编号】' + (t.device || '待补'));
   lines.push('【负责人】' + memberName);
   if (o.execMode) lines.push('【执行方式】' + o.execMode + '（结果需人工回收并审核）');
+  const tr = o.tierRouting || null;
+  const briefModel = (tr && tr.model) || o.recommendedModel || '';
+  const briefEffort = (tr && tr.thinkingEffort) || o.thinkingEffort || '';
+  if (tr || briefModel || briefEffort) {
+    lines.push('【模型与思考强度】' +
+      ((tr && tr.label) ? tr.label + ' · ' : '') +
+      '模型：' + (briefModel || '未指定（UNMEASURED）') +
+      ' · 思考强度：' + (briefEffort || 'auto'));
+  }
   lines.push('【预期交付物】' + (ctx.goal.expect || ''));
   if ((t.input || []).length) lines.push('【输入文件】\n- ' + t.input.join('\n- '));
   if (t.basis) lines.push('【依据要求】' + t.basis);

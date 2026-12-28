@@ -467,8 +467,18 @@ function renderSettings() {
       </label>
       <label class="hint" for="tierLightMember">轻活成员</label>
       <input id="tierLightMember" type="text" style="width:130px" value="Gemini">
+      <label class="hint" for="tierLightEffort">轻活思考强度</label>
+      <select id="tierLightEffort" style="width:auto;min-width:92px">
+        <option value="auto">auto</option><option value="none">none</option><option value="low" selected>low</option>
+        <option value="medium">medium</option><option value="high">high</option><option value="xhigh">xhigh</option><option value="max">max</option>
+      </select>
       <label class="hint" for="tierHeavyMember">重活成员</label>
       <input id="tierHeavyMember" type="text" style="width:130px" value="Antigravity">
+      <label class="hint" for="tierHeavyEffort">重活思考强度</label>
+      <select id="tierHeavyEffort" style="width:auto;min-width:92px">
+        <option value="auto">auto</option><option value="none">none</option><option value="low">low</option>
+        <option value="medium">medium</option><option value="high" selected>high</option><option value="xhigh">xhigh</option><option value="max">max</option>
+      </select>
     </div>
     <div class="row wrap" style="align-items:center;gap:8px;margin-bottom:8px">
       <label class="hint" for="tierLightKw" style="min-width:68px">轻活关键词</label>
@@ -479,6 +489,36 @@ function renderSettings() {
       <input id="tierHeavyKw" type="text" style="flex:1;min-width:220px" placeholder="逗号分隔">
       <button type="button" class="btn sm primary" id="btnTierRuleSave">保存分档规则</button>
     </div>
+  </div>
+
+  <div class="card" id="executorGeminiCard"><div class="sec-title"><img src="${A}mcp.png" alt=""><h2>执行器 Gemini API 配置</h2>
+      <span class="tag gray" id="geminiKeyStatusTag" style="margin-left:6px">未配置</span>
+      <span class="tag yellow" id="geminiBudgetTag" style="margin-left:6px">本月 HK$0.00 / HK$78.00</span>
+    </div>
+    <div class="hint" style="margin-bottom:8px">API Key 仅经系统 <code>safeStorage</code> 加密落盘（<code>executor-gemini.json</code>，mode 0600），绝不写入 <code>models.json</code>、日志或回传渲染层；留空表示保持原有已保存 Key。月上限默认 <b>HK$78</b>（≈ US$10.00），超额自动阻止调用。</div>
+    <div class="row wrap" style="align-items:flex-end;gap:12px">
+      <div style="min-width:280px;flex:1">
+        <label class="field" for="geminiApiKeyInput">Gemini API Key（OpenAI 兼容端点）</label>
+        <input type="password" id="geminiApiKeyInput" class="mono" style="width:100%" placeholder="粘贴 Gemini API Key（AIza...），留空不修改" autocomplete="off">
+      </div>
+      <label class="field" style="margin-bottom:6px"><input type="checkbox" id="geminiClearKey"> 清除已存 Key</label>
+    </div>
+    <div class="row wrap" style="align-items:flex-end;gap:12px;margin-top:8px">
+      <div>
+        <label class="field" for="geminiModelSel">模型</label>
+        <select id="geminiModelSel" style="min-width:190px">
+          <option value="">待实时拉取（Flash）</option>
+        </select>
+      </div>
+      <div>
+        <label class="field" for="geminiMonthlyCapHkd">月上限（HK$）</label>
+        <input type="number" id="geminiMonthlyCapHkd" min="1" max="5000" step="1" value="78" style="width:110px">
+      </div>
+      <label class="field" style="margin-bottom:6px"><input type="checkbox" id="geminiExecEnabled" checked> 启用执行器 Gemini 通道</label>
+      <button type="button" class="btn sm primary" id="btnSaveGeminiConfig">保存 Gemini 配置</button>
+      <button type="button" class="btn sm" id="btnTestGeminiMinimal">最小连通测试（1 token）</button>
+    </div>
+    <div class="hint" id="geminiTestResult" style="margin-top:8px">尚未运行连通测试。填入 Key 并保存后可点击「最小连通测试（1 token）」。</div>
   </div>
 
   <div class="card"><div class="sec-title"><img src="${A}dispatch.png" alt=""><h2>云端队列与执行器配置</h2></div>
@@ -768,21 +808,180 @@ function renderWorkbench() {
 
 // ============ 模型服务（AI Farm 2.0） ============
 
+function fmtTokenCount(n) {
+  const v = Number(n);
+  if (!Number.isFinite(v) || v <= 0) return '';
+  if (v >= 1000000) return (v / 1000000).toFixed(v % 1000000 === 0 ? 0 : 1) + 'M';
+  if (v >= 1000) return Math.round(v / 1000) + 'K';
+  return String(Math.round(v));
+}
+
+function renderProviderQuotaHtml(c) {
+  if (c.id === 'gemini') {
+    const b = c.budget || {};
+    const spent = Number(b.monthlySpentHkd || 0).toFixed(2);
+    const cap = Number(c.monthlyCapHkd || 78).toFixed(2);
+    return `<div class="pp-quota-line">${honestGateTag('UNMEASURED', 'Gemini API 无公开额度 API')} <span class="hint">本地记账：本月 HK$${esc(spent)} / HK$${esc(cap)}${b.capReached ? '（已超额硬阻止）' : ''}</span></div>`;
+  }
+  if (c.id === 'antigravity') {
+    const buckets = (c.quota && Array.isArray(c.quota.buckets)) ? c.quota.buckets : [];
+    if (!buckets.length) {
+      return `<div class="pp-quota-line">${honestGateTag('UNMEASURED', c.quotaGateReason || '未读取或解析失败')}</div>`;
+    }
+    return `<div class="pp-quota-list">${buckets.map(b => {
+      const pct = b.remainingPct != null ? b.remainingPct : null;
+      const cls = pct != null && pct <= 15 ? 'low' : (pct != null && pct <= 40 ? 'mid' : 'ok');
+      const rst = b.resetTime ? fmtTime(b.resetTime) : '—';
+      return `<div class="pp-quota-item">
+        <div class="pp-quota-meta"><span class="pp-quota-name">${esc(b.group)} · ${esc(b.window || b.name)}</span><span class="mono">${pct != null ? esc(pct + '%') : 'UNMEASURED'}</span></div>
+        <div class="pp-quota-bar"><span class="pp-quota-fill ${cls}" style="width:${pct != null ? Math.max(2, Math.min(100, pct)) : 0}%"></span></div>
+        <div class="hint">重置：${esc(rst)}</div>
+      </div>`;
+    }).join('')}</div>`;
+  }
+  return `<div class="pp-quota-line">${honestGateTag('UNMEASURED', '无公开额度 API（禁止猜额度）')}</div>`;
+}
+
+function renderProviderPanelSection() {
+  const snap = DATA.providerPanel || null;
+  if (!snap || !Array.isArray(snap.cards)) {
+    return `<section class="card" id="providerPanelSection">
+      <div class="sec-title"><img src="${A}mcp.png" alt=""><h2>模型供应商实时管理面板</h2></div>
+      <div class="hint">正在加载实时模型与额度状态…</div>
+    </section>`;
+  }
+  const efforts = Array.isArray(snap.thinkingEfforts) && snap.thinkingEfforts.length
+    ? snap.thinkingEfforts : ['auto', 'none', 'low', 'medium', 'high', 'xhigh', 'max'];
+  const cardsHtml = snap.cards.map(c => {
+    const id = esc(c.id);
+    const gate = c.gate || { status: 'UNMEASURED', label: '未实测' };
+    const isSelect = c.id === 'gemini' || c.id === 'antigravity';
+    const models = Array.isArray(c.models) ? c.models : [];
+    const modelControl = isSelect
+      ? `<select id="ppModel-${id}" name="model-${id}" class="mono">
+          ${!models.length ? `<option value="${esc(c.model || '')}">${esc(c.model || '尚未拉取（点击刷新）')}</option>` : ''}
+          ${models.map(m => {
+            const label = m.deprecated
+              ? `${m.displayName || m.id} [已下线]`
+              : `${m.displayName || m.id}${m.inputTokenLimit ? ` (${fmtTokenCount(m.inputTokenLimit)})` : ''}`;
+            return `<option value="${esc(m.id)}" ${m.id === c.model ? 'selected' : ''} class="${m.deprecated ? 'pp-deprecated' : ''}">${esc(label)}</option>`;
+          }).join('')}
+        </select>`
+      : `<input type="text" id="ppModel-${id}" name="model-${id}" class="mono" value="${esc(c.model || '')}" placeholder="手动填写模型名">`;
+
+    const ctxDisplay = (c.id === 'gemini' && c.contextLength)
+      ? `<span class="mono">${esc(fmtTokenCount(c.contextLength))} 输入${c.outputTokenLimit ? ' / ' + esc(fmtTokenCount(c.outputTokenLimit)) + ' 输出' : ''}</span>`
+      : `<input type="number" id="ppCtx-${id}" name="ctx-${id}" min="1000" step="1000" value="${c.contextLength ? esc(c.contextLength) : ''}" placeholder="未测（可手动填）" style="width:140px">`;
+
+    const effortOpts = efforts.map(ef => `<option value="${esc(ef)}" ${c.thinkingEffort === ef ? 'selected' : ''}>${esc(ef)}</option>`).join('');
+    const creditsHtml = c.id === 'gemini' && c.budget
+      ? `<span class="mono">HK$${Number(c.budget.monthlySpentHkd || 0).toFixed(2)} · ${esc(c.budget.monthlyTokens || 0)} tok · ${esc(c.budget.monthlyCalls || 0)} 次</span>`
+      : honestGateTag('UNMEASURED', '未实测');
+
+    const lastPing = c.lastPing;
+    const pingText = lastPing
+      ? `${lastPing.ok ? '成功' : (lastPing.status || '未通过')} · ${lastPing.latencyMs || 0}ms${lastPing.model ? ' · ' + lastPing.model : ''}${lastPing.error ? ' · ' + lastPing.error : ''}（${fmtTime(lastPing.at)}）`
+      : (c.lastError || '尚未执行 ping 测试');
+
+    const keyTag = c.keyConfigured
+      ? '<span class="tag green">已配置（加密）</span>'
+      : (c.envKeyPresent ? '<span class="tag blue">环境变量已配置</span>' : '<span class="tag gray">未配置</span>');
+
+    const selectedModelObj = models.find(m => m && m.id === c.model) || null;
+    const deprecatedHint = (c.id === 'gemini' && selectedModelObj && selectedModelObj.deprecated)
+      ? `<div class="hint pp-deprecated">当前所选模型已下线，建议切换为在架 Flash 模型</div>`
+      : '';
+    return `<article class="card provider-card" data-provider-card="${id}" data-gate="${esc(gate.status)}">
+      <header class="pp-head">
+        <div>
+          <h3>${esc(c.name)}</h3>
+          <span class="tag gray">${esc(c.modeLabel || c.kind)}</span>
+        </div>
+        <div class="pp-badges">
+          ${honestGateTag(gate.status, (gate.checks || []).map(x => `${x.label}:${x.status}`).join(' · '))}
+        </div>
+      </header>
+      <div class="pp-fields">
+        <div class="pp-field">
+          <label for="ppModel-${id}">模型</label>
+          ${modelControl}${deprecatedHint}
+        </div>
+        <div class="pp-field">
+          <label for="${c.id === 'gemini' && c.contextLength ? 'ppEffort-' + id : 'ppCtx-' + id}">上下文长度</label>
+          <div>${ctxDisplay}</div>
+        </div>
+        <div class="pp-field">
+          <label for="ppEffort-${id}">思考强度</label>
+          <select id="ppEffort-${id}" name="effort-${id}">${effortOpts}</select>
+        </div>
+        <div class="pp-field pp-full">
+          <span class="pp-lbl">额度剩余 / 重置</span>
+          ${renderProviderQuotaHtml(c)}
+        </div>
+        <div class="pp-field">
+          <span class="pp-lbl">积分 / 本月已用</span>
+          <div>${creditsHtml}</div>
+        </div>
+        <div class="pp-field">
+          <label for="ppCap-${id}">月上限（HK$）</label>
+          <input type="number" id="ppCap-${id}" name="cap-${id}" min="1" max="50000" step="1" value="${c.monthlyCapHkd != null ? esc(c.monthlyCapHkd) : ''}" placeholder="${c.id === 'gemini' ? '78' : '可选'}">
+        </div>
+        <div class="pp-field pp-full">
+          <label for="ppKey-${id}">API Key（safeStorage 加密） ${keyTag}</label>
+          <div class="row wrap" style="gap:8px;align-items:center">
+            <input type="password" id="ppKey-${id}" name="key-${id}" class="mono" style="flex:1;min-width:180px" placeholder="留空保持不变" autocomplete="new-password" autocorrect="off" autocapitalize="none" spellcheck="false">
+            <label class="pp-inline-chk"><input type="checkbox" id="ppClearKey-${id}"> 清除</label>
+          </div>
+        </div>
+        <div class="pp-field pp-full">
+          <label for="ppNote-${id}">备注</label>
+          <input type="text" id="ppNote-${id}" name="note-${id}" value="${esc(c.note || '')}" placeholder="${esc(c.notePlaceholder || '')}">
+        </div>
+        <div class="pp-field pp-full">
+          <span class="pp-lbl">最后刷新：${c.lastRefreshedAt ? fmtTime(c.lastRefreshedAt) : '尚未刷新'}</span>
+          <div class="hint pp-status" id="ppStatus-${id}" role="status" aria-live="polite">${esc(pingText)}</div>
+        </div>
+      </div>
+      <footer class="pp-footer">
+        <button type="button" class="btn sm primary" data-pp="save" data-id="${id}">保存</button>
+        <button type="button" class="btn sm" data-pp="ping" data-id="${id}">Ping 测试</button>
+        ${c.supportsLiveRefresh ? `<button type="button" class="btn sm" data-pp="refresh" data-id="${id}">刷新</button>` : ''}
+      </footer>
+    </article>`;
+  }).join('');
+
+  return `<section id="providerPanelSection" style="margin-bottom:16px">
+    <div class="card" style="margin-bottom:12px">
+      <div class="sec-title"><img src="${A}mcp.png" alt=""><h2>模型供应商实时管理面板</h2>
+        <span class="tag yellow" style="margin-left:6px">FAIL &gt; UNMEASURED &gt; PASS</span>
+        <div class="spacer"></div>
+        <span class="hint" style="margin-right:8px">每 6 小时自动刷新 · 最后刷新：${snap.lastRefreshedAt ? fmtTime(snap.lastRefreshedAt) : '尚未刷新'}</span>
+        <button type="button" class="btn sm primary" id="btnPpRefreshAll">刷新全部实时状态</button>
+      </div>
+      <div class="hint">Gemini API 从 <code>/v1beta/models</code> 动态拉取（下线模型自动标灰，无公开额度 API 走本地记账 HK$78/月）；Antigravity 从 <code>agy models / agy usage</code> 实测；其余无公开额度 API 的程序一律标黄 <b>UNMEASURED</b>，严禁猜额度。</div>
+    </div>
+    <div class="provider-panel-grid">${cardsHtml}</div>
+  </section>`;
+}
+
 function renderModels() {
   const md = DATA.models;
   if (!md) {
     return `<div class="page-head"><img src="${A}mcp.png" alt=""><div><h1>模型服务</h1>
       <div class="desc">Model Provider 适配层</div></div></div>
+      ${renderProviderPanelSection()}
       <div class="card"><div class="hint">正在加载模型服务商配置…</div></div>`;
   }
   const usage = md.usage || {};
   const byProvider = usage.byProvider || {};
   return `
   <div class="page-head"><img src="${A}mcp.png" alt=""><div><h1>模型服务</h1>
-    <div class="desc">统一 Model Provider 适配层：业务只传 providerId，模型名不写死；密钥只存环境变量名，绝不落盘；支持自定义服务商</div></div>
+    <div class="desc">实时管理各程序模型与额度（UNMEASURED 优先于绿灯） · 统一 Model Provider 适配层</div></div>
     <button class="btn primary sm" data-mp="add" style="margin-left:auto">新增模型服务商</button>
     <button class="btn sm" data-mp="probe" style="margin-left:8px">探测全部</button>
     <button class="btn sm" data-mp="refresh" style="margin-left:8px">刷新</button></div>
+
+  ${renderProviderPanelSection()}
 
   ${(md.providers || []).length === 0 ? `<div class="card">${emptyBlock('mcp.png', '还没有模型服务商', '点击右上角「新增模型服务商」配置自定义 OpenAI 兼容接口')}</div>` : ''}
   ${(md.providers || []).map(p => {

@@ -508,6 +508,7 @@ function bindCloud() {
 
   if (page === 'settings') bindReadonlyMonitorCard();
   if (page === 'settings') bindTierRoutingCard();
+  if (page === 'settings') bindExecutorGeminiCard();
 
   if (isCloudLikePage(page)) {
     if (!DATA.cloudLoaded && window.api && typeof window.api.cloudConfigGet === 'function') {
@@ -1189,11 +1190,16 @@ function wbNewTask(owner) {
 function bindModels() {
   if (page === 'models' && !DATA.modelsLoaded) {
     DATA.modelsLoaded = true;
-    window.api.modelsList().then(md => {
+    Promise.all([
+      window.api.modelsList(),
+      (window.api.providerPanelGet ? window.api.providerPanelGet() : Promise.resolve(null))
+    ]).then(([md, pp]) => {
       DATA.models = md;
+      if (pp && pp.ok) DATA.providerPanel = pp.snapshot;
       if (page === 'models') render();
     }).catch(() => { DATA.modelsLoaded = false; });
   }
+  if (page === 'models') bindProviderPanel();
 
   document.querySelectorAll('[data-mp]').forEach(b => b.addEventListener('click', async () => {
     const act = b.dataset.mp;
@@ -1575,7 +1581,8 @@ async function doHandoff(taskId, preferredMode) {
       `<option value="">自动建议</option>` +
       `<option value="light">强制轻活（Gemini）</option>` +
       `<option value="heavy">强制重活（Antigravity）</option>` +
-      `</select></span>`
+      `</select></span>` +
+      `<span class="k">模型 / 思考强度</span><span class="v" id="dryTierModelEffort">${esc(trData.model || '未指定（UNMEASURED）')} · 思考强度：<b>${esc(trData.thinkingEffort || 'auto')}</b></span>`
     : '';
   showModal('派工 dry-run 预览 · ' + t.id,
     `<div class="hint" style="margin-bottom:8px">默认处于 <b>dry-run</b> 预览模式：确认前不会写入台账、不会修改任务状态。</div>` +
@@ -1596,6 +1603,10 @@ async function doHandoff(taskId, preferredMode) {
           if (r2 && r2.ok && r2.result) {
             const el = modal.querySelector('#dryTierText');
             if (el) el.textContent = `${r2.result.label} · 建议 ${r2.result.recommendedMember}${r2.result.overridden ? '（已手动覆盖）' : ''}`;
+            const meEl = modal.querySelector('#dryTierModelEffort');
+            if (meEl) {
+              meEl.innerHTML = `${esc(r2.result.model || '未指定（UNMEASURED）')} · 思考强度：<b>${esc(r2.result.thinkingEffort || 'auto')}</b>`;
+            }
           }
         });
       }
@@ -1634,12 +1645,17 @@ async function doApiDispatch(taskId) {
   if (!dry || !dry.ok) { toast((dry && dry.error) || '预览失败'); return; }
   const pv = dry.preview || {};
   const qData = pv.quota || {};
+  const trDataApi = pv.tierRouting || null;
+  const tierHtmlApi = trDataApi
+    ? `<span class="k">模型 / 思考强度</span><span class="v" id="dryTierModelEffort">${esc(trDataApi.model || '未指定（UNMEASURED）')} · 思考强度：<b>${esc(trDataApi.thinkingEffort || 'auto')}</b></span>`
+    : '';
   showModal('派工 dry-run 预览 · ' + t.id,
     `<div class="hint" style="margin-bottom:8px">默认处于 <b>dry-run</b> 预览模式：确认后才会调用官方接口并记录台账。</div>` +
     `<div class="kv">` +
     `<span class="k">任务</span><span class="v">${esc(t.id)} · ${esc(t.title)}</span>` +
     `<span class="k">执行者</span><span class="v">${esc(t.owner)}（官方接口）</span>` +
     `<span class="k">档位 / 预计额度</span><span class="v">${esc(qData.tier || 'cheap')} · ${qData.estimatedTokens != null ? esc(qData.estimatedTokens + ' tok（粗估）') : '—'} ${honestGateTag(qData.gateStatus || 'UNMEASURED', qData.reason || '')}</span>` +
+    tierHtmlApi +
     `</div>`,
     '确认派发',
     async () => {
@@ -2565,12 +2581,89 @@ function bindReadonlyMonitorCard() {
   }
 }
 
+// ---------- 模型供应商实时管理面板 ----------
+function bindProviderPanel() {
+  if (!window.api || typeof window.api.providerPanelGet !== 'function') return;
+  const refreshAllBtn = $('btnPpRefreshAll');
+  if (refreshAllBtn) {
+    refreshAllBtn.onclick = async () => {
+      refreshAllBtn.disabled = true;
+      toast('正在刷新 Gemini 模型列表与 Antigravity 状态…');
+      const r = await window.api.providerPanelRefresh({});
+      refreshAllBtn.disabled = false;
+      if (r && r.snapshot) DATA.providerPanel = r.snapshot;
+      toast('模型供应商实时状态已刷新');
+      render();
+    };
+  }
+  document.querySelectorAll('[data-pp]').forEach(btn => {
+    btn.onclick = async () => {
+      const act = btn.dataset.pp;
+      const id = btn.dataset.id;
+      if (!id) return;
+      if (act === 'save') {
+        const modelEl = $('ppModel-' + id);
+        const ctxEl = $('ppCtx-' + id);
+        const effEl = $('ppEffort-' + id);
+        const capEl = $('ppCap-' + id);
+        const keyEl = $('ppKey-' + id);
+        const clrEl = $('ppClearKey-' + id);
+        const noteEl = $('ppNote-' + id);
+        const patch = {
+          id,
+          model: modelEl ? modelEl.value.trim() : undefined,
+          thinkingEffort: effEl ? effEl.value : undefined,
+          monthlyCapHkd: capEl && capEl.value !== '' ? Number(capEl.value) : (id === 'gemini' ? 78 : null),
+          note: noteEl ? noteEl.value.trim() : undefined,
+          clearKey: Boolean(clrEl && clrEl.checked)
+        };
+        if (ctxEl && ctxEl.value !== '') patch.contextLength = Number(ctxEl.value);
+        const rawKey = keyEl ? keyEl.value.trim() : '';
+        if (rawKey) patch.apiKey = rawKey;
+        const r = await window.api.providerPanelSave(patch);
+        if (!r || !r.ok) {
+          toast((r && r.error) || '保存失败');
+          return;
+        }
+        if (keyEl) keyEl.value = '';
+        if (clrEl) clrEl.checked = false;
+        DATA.providerPanel = r.snapshot;
+        toast('已保存 ' + (r.card ? r.card.name : id) + '（Key 仅加密存储）');
+        render();
+      } else if (act === 'refresh') {
+        btn.disabled = true;
+        const r = await window.api.providerPanelRefresh({ id });
+        btn.disabled = false;
+        if (r && r.snapshot) DATA.providerPanel = r.snapshot;
+        toast((r && r.results && r.results[id] && r.results[id].status) || '刷新完成');
+        render();
+      } else if (act === 'ping') {
+        const stEl = $('ppStatus-' + id);
+        if (stEl) stEl.textContent = '正在执行 Ping 测试…';
+        btn.disabled = true;
+        const modelEl = $('ppModel-' + id);
+        const r = await window.api.providerPanelPing({
+          id,
+          model: modelEl ? modelEl.value.trim() || undefined : undefined
+        });
+        btn.disabled = false;
+        if (r && r.snapshot) DATA.providerPanel = r.snapshot;
+        if (r && r.ok) toast(`${id} Ping 成功（${r.latencyMs || 0}ms）`);
+        else toast((r && r.error) || (r && r.status) || '未通过 / UNMEASURED');
+        render();
+      }
+    };
+  });
+}
+
 // ---------- 轻活 / 重活分档路由设置卡片 ----------
 function applyTierRuleCard(rules) {
   const tag = $('tierRuleStatusTag');
   const en = $('tierRuleEnabled');
   const lm = $('tierLightMember');
   const hm = $('tierHeavyMember');
+  const le = $('tierLightEffort');
+  const he = $('tierHeavyEffort');
   const lk = $('tierLightKw');
   const hk = $('tierHeavyKw');
   if (!rules) return;
@@ -2581,6 +2674,8 @@ function applyTierRuleCard(rules) {
   if (en) en.checked = rules.enabled !== false;
   if (lm) lm.value = (rules.lightTarget && rules.lightTarget.member) || 'Gemini';
   if (hm) hm.value = (rules.heavyTarget && rules.heavyTarget.member) || 'Antigravity';
+  if (le) le.value = (rules.lightTarget && rules.lightTarget.thinkingEffort) || 'low';
+  if (he) he.value = (rules.heavyTarget && rules.heavyTarget.thinkingEffort) || 'high';
   if (lk) lk.value = (rules.lightKeywords || []).join(', ');
   if (hk) hk.value = (rules.heavyKeywords || []).join(', ');
 }
@@ -2594,6 +2689,8 @@ function bindTierRoutingCard() {
         enabled: Boolean($('tierRuleEnabled') && $('tierRuleEnabled').checked),
         lightMember: ($('tierLightMember') && $('tierLightMember').value.trim()) || 'Gemini',
         heavyMember: ($('tierHeavyMember') && $('tierHeavyMember').value.trim()) || 'Antigravity',
+        lightEffort: ($('tierLightEffort') && $('tierLightEffort').value) || 'low',
+        heavyEffort: ($('tierHeavyEffort') && $('tierHeavyEffort').value) || 'high',
         lightKeywords: ($('tierLightKw') && $('tierLightKw').value) || '',
         heavyKeywords: ($('tierHeavyKw') && $('tierHeavyKw').value) || ''
       });
@@ -2602,6 +2699,106 @@ function bindTierRoutingCard() {
         toast('已保存轻活/重活分档路由规则');
       } else {
         toast((r && r.error) || '保存失败');
+      }
+    };
+  }
+}
+
+// ---------- 执行器 Gemini API 配置卡片 ----------
+function applyExecutorGeminiCard(cfg, cachedModels) {
+  if (!cfg) return;
+  const keyTag = $('geminiKeyStatusTag');
+  const budgetTag = $('geminiBudgetTag');
+  const modelSel = $('geminiModelSel');
+  const capInput = $('geminiMonthlyCapHkd');
+  const enChk = $('geminiExecEnabled');
+  const hasKey = Boolean(cfg.keyConfigured || cfg.envKeyPresent);
+  if (keyTag) {
+    keyTag.className = 'tag ' + (hasKey ? 'green' : 'gray');
+    keyTag.textContent = cfg.keyConfigured ? '已配置（加密）' : (cfg.envKeyPresent ? '环境变量已配置' : '未配置');
+  }
+  const b = cfg.budget || {};
+  const spent = Number(b.monthlySpentHkd || 0).toFixed(2);
+  const cap = Number(cfg.monthlyCapHkd || 78).toFixed(2);
+  if (budgetTag) {
+    budgetTag.className = 'tag ' + (b.capReached ? 'red' : 'yellow');
+    budgetTag.textContent = `本月 HK$${spent} / HK$${cap}${b.capReached ? '（已达上限）' : ''}`;
+  }
+  if (modelSel) {
+    const list = Array.isArray(cachedModels) ? cachedModels : [];
+    if (list.length) {
+      modelSel.innerHTML = list.map(m => {
+        const label = m.deprecated ? `${m.displayName || m.id} [已下线]` : (m.displayName || m.id);
+        return `<option value="${esc(m.id)}" ${m.id === cfg.model ? 'selected' : ''} class="${m.deprecated ? 'pp-deprecated' : ''}">${esc(label)}</option>`;
+      }).join('');
+    } else if (cfg.model) {
+      modelSel.innerHTML = `<option value="${esc(cfg.model)}" selected>${esc(cfg.model)}</option>`;
+    } else {
+      modelSel.innerHTML = '<option value="">待实时拉取（Flash）</option>';
+    }
+  }
+  if (capInput && cfg.monthlyCapHkd !== undefined) capInput.value = cfg.monthlyCapHkd;
+  if (enChk && cfg.enabled !== undefined) enChk.checked = cfg.enabled !== false;
+}
+function bindExecutorGeminiCard() {
+  if (!window.api || typeof window.api.executorGeminiGet !== 'function') return;
+  Promise.all([
+    window.api.executorGeminiGet(),
+    (window.api.providerPanelGet ? window.api.providerPanelGet() : Promise.resolve(null))
+  ]).then(([r, pp]) => {
+    const gemCard = (pp && pp.ok && pp.snapshot && Array.isArray(pp.snapshot.cards))
+      ? pp.snapshot.cards.find(c => c.id === 'gemini') : null;
+    if (r && r.ok) applyExecutorGeminiCard(r.config, gemCard && gemCard.models);
+  }).catch(() => {});
+  const saveBtn = $('btnSaveGeminiConfig');
+  const testBtn = $('btnTestGeminiMinimal');
+  const resEl = $('geminiTestResult');
+  if (saveBtn) {
+    saveBtn.onclick = async () => {
+      const keyInput = $('geminiApiKeyInput');
+      const clearChk = $('geminiClearKey');
+      const patch = {
+        enabled: Boolean($('geminiExecEnabled') && $('geminiExecEnabled').checked),
+        model: ($('geminiModelSel') && $('geminiModelSel').value) || '',
+        monthlyCapHkd: Number(($('geminiMonthlyCapHkd') && $('geminiMonthlyCapHkd').value) || 78),
+        clearKey: Boolean(clearChk && clearChk.checked)
+      };
+      const rawKey = keyInput ? keyInput.value.trim() : '';
+      if (rawKey) patch.apiKey = rawKey;
+      const r = await window.api.executorGeminiSave(patch);
+      if (!r || !r.ok) {
+        toast((r && r.error) || '保存 Gemini 配置失败');
+        if (resEl) resEl.textContent = '保存失败：' + ((r && r.error) || '未知错误');
+        return;
+      }
+      if (keyInput) keyInput.value = '';
+      if (clearChk) clearChk.checked = false;
+      applyExecutorGeminiCard(r.config);
+      toast('已保存执行器 Gemini 配置（Key 加密落盘）');
+      if (resEl) resEl.textContent = r.config.keyConfigured
+        ? `已保存（月上限 HK$${r.config.monthlyCapHkd}），可点击「最小连通测试（1 token）」。`
+        : '已保存配置（当前未存储 Key）。';
+    };
+  }
+  if (testBtn) {
+    testBtn.onclick = async () => {
+      if (resEl) resEl.textContent = '正在执行最小连通测试（1 token ping）…';
+      const r = await window.api.executorGeminiTest({
+        model: ($('geminiModelSel') && $('geminiModelSel').value) || undefined
+      });
+      if (r && r.budget) {
+        const curTag = $('geminiBudgetTag');
+        if (curTag) {
+          curTag.className = 'tag ' + (r.budget.capReached ? 'red' : 'yellow');
+          curTag.textContent = `本月 HK$${Number(r.budget.monthlySpentHkd || 0).toFixed(2)} / HK$${Number(r.budget.monthlyCapHkd || 78).toFixed(2)}`;
+        }
+      }
+      if (r && r.ok) {
+        toast(`Gemini 连通成功（${r.latencyMs}ms）`);
+        if (resEl) resEl.textContent = `连通成功 · ${r.model} · ${r.latencyMs}ms · tokens=${(r.usage && r.usage.totalTokens) || 0} · 估算 US$${Number(r.estimatedCostUsd || 0).toFixed(6)}`;
+      } else {
+        toast((r && r.error) || '连通测试失败');
+        if (resEl) resEl.textContent = `未通过（${(r && r.status) || '失败'}）：${(r && r.error) || '未知错误'}`;
       }
     };
   }
