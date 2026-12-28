@@ -506,6 +506,8 @@ function bindCloud() {
     if (mNt) mNt.addEventListener('change', () => window.NaiwaMascot.setPrefs({ autoNightRobe: mNt.checked }));
   }
 
+  if (page === 'settings') bindReadonlyMonitorCard();
+
   if (isCloudLikePage(page)) {
     if (!DATA.cloudLoaded && window.api && typeof window.api.cloudConfigGet === 'function') {
       DATA.cloudLoaded = true;
@@ -2483,6 +2485,60 @@ if (window.api.onExecutorStatus) {
       }
     }
   });
+}
+
+// ---------- iPad 同 Wi-Fi 只读监看设置卡片 ----------
+let lastRoAccessToken = '';
+function renderRoMonUi(st) {
+  const tag = $('roMonStatusTag');
+  const startBtn = $('btnRoMonStart');
+  const stopBtn = $('btnRoMonStop');
+  const info = $('roMonInfo');
+  const urlsEl = $('roMonUrls');
+  if (!tag || !startBtn || !stopBtn || !info) return;
+  const running = Boolean(st && st.running);
+  tag.className = 'tag ' + (running ? 'green' : 'gray');
+  tag.textContent = running ? '运行中（只读）' : '已关闭';
+  startBtn.style.display = running ? 'none' : '';
+  stopBtn.style.display = running ? '' : 'none';
+  info.style.display = running ? 'grid' : 'none';
+  if (running && urlsEl) urlsEl.textContent = (st.urls || []).join('  |  ') || '—';
+}
+function bindReadonlyMonitorCard() {
+  if (!window.api || typeof window.api.readonlyMonitorStatus !== 'function') return;
+  window.api.readonlyMonitorStatus().then(renderRoMonUi).catch(() => {});
+  const startBtn = $('btnRoMonStart');
+  const stopBtn = $('btnRoMonStop');
+  const copyBtn = $('btnRoMonCopy');
+  if (startBtn) {
+    startBtn.onclick = () => {
+      showModal('确认开启 iPad 同 Wi-Fi 只读监看',
+        '<div class="hint">开启后将在本机与同 Wi-Fi 局域网地址上启动严格只读 HTTP 服务（仅允许 GET，禁止一切写入操作），并生成一次性随机访问码。确认开启吗？</div>',
+        '确认开启',
+        async () => {
+          const r = await window.api.readonlyMonitorStart({ confirmed: true });
+          if (!r || !r.ok) { toast((r && r.error) || '开启失败'); return true; }
+          lastRoAccessToken = r.accessToken || '';
+          renderRoMonUi(r);
+          toast('已开启只读监看，请点击「复制访问码」');
+          return true;
+        });
+    };
+  }
+  if (stopBtn) {
+    stopBtn.onclick = async () => {
+      const r = await window.api.readonlyMonitorStop();
+      lastRoAccessToken = '';
+      renderRoMonUi(r);
+      toast('已关闭只读监看并清空访问码');
+    };
+  }
+  if (copyBtn) {
+    copyBtn.onclick = () => {
+      if (!lastRoAccessToken) { toast('无可用访问码，请重新开启'); return; }
+      navigator.clipboard.writeText(lastRoAccessToken).then(() => toast('已复制访问码')).catch(() => toast('复制失败'));
+    };
+  }
 }
 
 // ---------- 主题覆盖（变量定义统一在 styles.css） ----------

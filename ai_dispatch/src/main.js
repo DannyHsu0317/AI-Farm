@@ -646,6 +646,7 @@ app.on('before-quit', () => {
   destroyNaiwaWindow();
   if (monitorBeat) { try { monitorBeat.stop(); } catch (e) { /* 忽略 */ } monitorBeat = null; }
   try { require('./ipc').stopExecutor(); } catch (e) { /* 忽略 */ }
+  try { require('./ipc').stopReadonlyMonitor(); } catch (e) { /* 忽略 */ }
 });
 
 module.exports = {
