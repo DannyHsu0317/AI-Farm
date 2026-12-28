@@ -17,11 +17,31 @@
   </div>
   <div class="brand"><img src="assets/naiwa/app_icon.png" alt="">AI 调度台</div>
   <div class="spacer"></div>
-  <button class="tb-btn" id="themeBtn">外观：跟随系统</button>
-  <button class="tb-btn" id="foldBtn">收起到奶蛙</button>
+  <div class="theme-pills" id="themePills" role="group" aria-label="外观模式">
+    <button type="button" class="tp-btn" data-theme-pill="system">跟随</button>
+    <button type="button" class="tp-btn" data-theme-pill="light">浅色</button>
+    <button type="button" class="tp-btn" data-theme-pill="dark">深色</button>
+  </div>
+  <button class="tb-btn" id="themeBtn" style="display:none" aria-hidden="true">外观：跟随系统</button>
+  <button class="tb-btn" id="foldBtn" title="隐藏或显示奶蛙">隐藏奶蛙</button>
 </div>
 
 <div class="app">
+  <nav class="icon-rail" id="iconRail" aria-label="一级分组导航">
+    <button type="button" class="rail-btn active" data-rail-group="work" title="干活">
+      <img src="assets/naiwa/dashboard.png" alt="干活"><span>干活</span>
+    </button>
+    <button type="button" class="rail-btn" data-rail-group="watch" title="监看">
+      <img src="assets/naiwa/running.png" alt="监看"><span>监看</span>
+    </button>
+    <button type="button" class="rail-btn" data-rail-group="config" title="配置">
+      <img src="assets/naiwa/settings.png" alt="配置"><span>配置</span>
+    </button>
+    <div class="rail-spacer"></div>
+    <button type="button" class="rail-btn" id="railToggleRight" title="展开/收起右侧栏">
+      <span class="rail-glyph">▤</span><span>右栏</span>
+    </button>
+  </nav>
   <aside class="sidebar">
     <div class="side-user project-switcher-wrap" id="projectSwitcherWrap" style="position:relative;cursor:pointer">
       <div class="avatar"><img src="assets/naiwa/compact.png" alt=""></div>
@@ -31,22 +51,45 @@
       </div>
       <div id="projectDropdown" style="display:none;position:absolute;left:0;right:-24px;top:calc(100% + 4px);z-index:200;background:var(--card,#fff);border:1px solid var(--line,#e2e5ea);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,0.12);padding:8px;max-height:360px;overflow:auto"></div>
     </div>
-    <div class="nav-label"><img src="assets/naiwa/dashboard.png" alt="">核心视图</div>
-    <div class="nav-item active" data-page="home"><img class="navic" src="assets/naiwa/dashboard.png" alt="">任务<span class="badge alert" id="navPendingBadge" style="display:none">0</span><span class="badge" id="navTaskCount">0</span></div>
-    <div class="nav-item" data-page="cloud"><img class="navic" src="assets/naiwa/dispatch.png" alt="">云端<span class="badge-dot" id="navCloudDot" style="display:none" aria-label="云端状态"></span></div>
-    <div class="nav-item" data-page="screen"><img class="navic" src="assets/naiwa/running.png" alt="">画面监测<span class="badge-dot alert" id="navScreenDot" style="display:none" aria-label="画面异常"></span></div>
-    <div class="nav-item" data-page="alerts"><img class="navic" src="assets/naiwa/review.png" alt="">告警<span class="badge alert" id="navAlertBadge" style="display:none">0</span></div>
-    <div class="nav-item" data-page="settings"><img class="navic" src="assets/naiwa/settings.png" alt="">设置</div>
-    <div class="nav-label"><img src="assets/naiwa/members.png" alt="">协作与资源</div>
-    <div class="nav-item" data-page="dispatch"><img class="navic" src="assets/naiwa/dispatch.png" alt="">派发区</div>
-    <div class="nav-item" data-page="running"><img class="navic" src="assets/naiwa/running.png" alt="">运行区</div>
-    <div class="nav-item" data-page="members"><img class="navic" src="assets/naiwa/members.png" alt="">成员管理<span class="badge" id="navMemberCount">0</span></div>
-    <div class="nav-item" data-page="workbench"><img class="navic" src="assets/naiwa/review.png" alt="">成员工作台</div>
-    <div class="nav-item" data-page="review"><img class="navic" src="assets/naiwa/review.png" alt="">审核区</div>
-    <div class="nav-item" data-page="history"><img class="navic" src="assets/naiwa/history.png" alt="">历史记录</div>
-    <div class="nav-item" data-page="mcp"><img class="navic" src="assets/naiwa/mcp.png" alt="">MCP 工具</div>
-    <div class="nav-item" data-page="models"><img class="navic" src="assets/naiwa/mcp.png" alt="">模型服务</div>
-    <div class="nav-item" data-page="library"><img class="navic" src="assets/naiwa/library.png" alt="">项目资料库</div>
+
+    <div class="nav-group open" data-group="work">
+      <button type="button" class="nav-group-head" data-toggle-group="work" aria-expanded="true">
+        <span class="ng-arrow">▾</span><span>干活</span>
+      </button>
+      <div class="nav-group-items">
+        <div class="nav-item active" data-page="home"><img class="navic" src="assets/naiwa/dashboard.png" alt="">任务<span class="badge alert" id="navPendingBadge" style="display:none">0</span><span class="badge" id="navTaskCount">0</span></div>
+        <div class="nav-item" data-page="dispatch"><img class="navic" src="assets/naiwa/dispatch.png" alt="">派发区</div>
+        <div class="nav-item" data-page="running"><img class="navic" src="assets/naiwa/running.png" alt="">运行区</div>
+        <div class="nav-item" data-page="review"><img class="navic" src="assets/naiwa/review.png" alt="">审核区</div>
+      </div>
+    </div>
+
+    <div class="nav-group open" data-group="watch">
+      <button type="button" class="nav-group-head" data-toggle-group="watch" aria-expanded="true">
+        <span class="ng-arrow">▾</span><span>监看</span>
+      </button>
+      <div class="nav-group-items">
+        <div class="nav-item" data-page="cloud"><img class="navic" src="assets/naiwa/dispatch.png" alt="">云端<span class="badge-dot" id="navCloudDot" style="display:none" aria-label="云端状态"></span></div>
+        <div class="nav-item" data-page="screen"><img class="navic" src="assets/naiwa/running.png" alt="">画面监测<span class="badge-dot alert" id="navScreenDot" style="display:none" aria-label="画面异常"></span></div>
+        <div class="nav-item" data-page="alerts"><img class="navic" src="assets/naiwa/review.png" alt="">告警<span class="badge alert" id="navAlertBadge" style="display:none">0</span></div>
+        <div class="nav-item" data-page="history"><img class="navic" src="assets/naiwa/history.png" alt="">历史记录</div>
+      </div>
+    </div>
+
+    <div class="nav-group open" data-group="config">
+      <button type="button" class="nav-group-head" data-toggle-group="config" aria-expanded="true">
+        <span class="ng-arrow">▾</span><span>配置</span>
+      </button>
+      <div class="nav-group-items">
+        <div class="nav-item" data-page="members"><img class="navic" src="assets/naiwa/members.png" alt="">成员管理<span class="badge" id="navMemberCount">0</span></div>
+        <div class="nav-item" data-page="workbench"><img class="navic" src="assets/naiwa/review.png" alt="">成员工作台</div>
+        <div class="nav-item" data-page="models"><img class="navic" src="assets/naiwa/mcp.png" alt="">模型服务</div>
+        <div class="nav-item" data-page="mcp"><img class="navic" src="assets/naiwa/mcp.png" alt="">MCP 工具</div>
+        <div class="nav-item" data-page="library"><img class="navic" src="assets/naiwa/library.png" alt="">项目资料库</div>
+        <div class="nav-item" data-page="settings"><img class="navic" src="assets/naiwa/settings.png" alt="">设置</div>
+      </div>
+    </div>
+
     <div class="foot"><span class="dotst" style="background:var(--olive)"></span><span id="sideStatus">就绪 · 本地运行</span></div>
   </aside>
 
@@ -54,16 +97,28 @@
     <div class="topbar">
       <div class="crumb" id="crumb">工作台 / <b>首页任务清单</b></div>
       <div class="spacer"></div>
-      <button class="btn ghost sm" id="btnProbe">重新探测接入</button>
+      <div class="global-status-bar inline-status" id="globalStatusBar" role="status" aria-label="全局运行状态摘要">
+        <button type="button" class="status-pill" id="gsExecutor" data-jump="cloud"><span class="status-dot gray" aria-hidden="true"></span><span>执行器：未启动</span></button>
+        <button type="button" class="status-pill" id="gsRunning" data-jump="home"><span class="status-dot blue" aria-hidden="true"></span><span>运行中：0</span></button>
+        <button type="button" class="status-pill" id="gsPending" data-jump="home"><span class="status-dot amber" aria-hidden="true"></span><span>待确认：0</span></button>
+        <button type="button" class="status-pill gs-alert" id="gsAlert" data-jump="alerts"><span class="status-dot green" aria-hidden="true"></span><span>告警：无未确认告警</span></button>
+      </div>
+      <button class="btn ghost sm" id="btnProbe">探测</button>
+      <button class="btn ghost sm" id="btnToggleRightPanel" title="展开/收起右侧信息栏">右栏</button>
       <button class="btn primary sm" id="btnNewTask">新建任务</button>
     </div>
-    <div class="global-status-bar" id="globalStatusBar" role="status" aria-label="全局运行状态摘要">
-      <button type="button" class="status-pill" id="gsExecutor" data-jump="cloud"><span class="status-dot gray" aria-hidden="true"></span><span>执行器：未启动</span></button>
-      <button type="button" class="status-pill" id="gsRunning" data-jump="home"><span class="status-dot blue" aria-hidden="true"></span><span>运行中：0</span></button>
-      <button type="button" class="status-pill" id="gsPending" data-jump="home"><span class="status-dot amber" aria-hidden="true"></span><span>待确认：0</span></button>
-      <button type="button" class="status-pill gs-alert" id="gsAlert" data-jump="alerts"><span class="status-dot green" aria-hidden="true"></span><span>告警：无未确认告警</span></button>
+    <div class="workspace-split">
+      <div class="content" id="content"></div>
+      <aside class="right-inspector" id="rightInspector" aria-label="右侧状态与详情栏">
+        <div class="ri-head">
+          <span>状态与详情</span>
+          <button type="button" class="btn ghost sm" id="btnCloseRightPanel" title="收起">×</button>
+        </div>
+        <div class="ri-body" id="rightInspectorBody">
+          <div class="hint">点击任务卡片查看详情，或查看当前待处理事项。</div>
+        </div>
+      </aside>
     </div>
-    <div class="content" id="content"></div>
   </div>
 </div>
 
