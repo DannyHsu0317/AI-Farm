@@ -831,6 +831,25 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   ok('模型供应商实时管理面板：6 张卡片/手动卡 UNMEASURED 黄标/dry-run 联动模型与思考强度',
     ppUi.hasSection && ppUi.cardCount === 6 && ppUi.manualUnm && ppUi.dryEffortOk && ppUi.overrideUpdated, ppUi);
 
+  console.log('--- 35. 设置页关于与运行环境卡片 ---');
+  const aboutUi = JSON.parse(await evalJS(`(async()=>{
+    document.querySelector('.nav-item[data-page="settings"]').click();
+    await new Promise(function(r){ setTimeout(r, 250); });
+    var card = document.getElementById('aboutCard');
+    var sys = await window.api.systemInfo();
+    var info = (sys && sys.info) || {};
+    var txt = card ? card.textContent : '';
+    document.querySelector('.nav-item[data-page="home"]').click();
+    return JSON.stringify({
+      hasCard: !!card,
+      hasVersion: !!info.version && txt.indexOf(info.version) >= 0,
+      hasRuntime: !!(info.electronVersion && info.nodeVersion),
+      hasDecoupleNote: txt.indexOf('AI-Farm') >= 0
+    });
+  })()`));
+  ok('设置页关于与运行环境卡片展示版本、Electron/Node 运行时与目录解耦说明',
+    aboutUi.hasCard && aboutUi.hasVersion && aboutUi.hasRuntime && aboutUi.hasDecoupleNote, aboutUi);
+
   console.log('');
   console.log('回归结果: '+pass+' 通过, '+fail+' 失败');
   process.exit(fail?1:0);

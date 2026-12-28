@@ -2203,7 +2203,9 @@ async function loadSystemInfo() {
   const el = $('sysInfo');
   if (!el) return;
   const rows = [
-    ['软件版本', i.version + (i.isPackaged ? '（安装版）' : '（开发版）')],
+    ['产品名称', i.productName || 'AI Farm · AI 调度台'],
+    ['软件版本', 'v' + i.version + (i.isPackaged ? '（安装版）' : '（开发版）')],
+    ['运行时', [i.electronVersion ? 'Electron ' + i.electronVersion : '', i.nodeVersion ? 'Node ' + i.nodeVersion : '', i.chromeVersion ? 'Chromium ' + i.chromeVersion : ''].filter(Boolean).join(' · ') || '—'],
     ['操作系统', i.platform + ' ' + i.arch + ' / ' + i.release],
     ['主机名', i.hostname],
     ['内存', i.freeMemMB + ' MB 可用 / ' + i.totalMemMB + ' MB'],

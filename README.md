@@ -2,7 +2,7 @@
 
 开放式、可由任何用户自行安装与扩展的多 AI 协作平台：**云端队列 24 小时排队派发，Windows 桌面端与执行器负责执行，iPhone 只读监督**。支持动态 Agent、可插拔模型服务商、开放式平台适配器、多成员工作区隔离与三档模型路由；默认保留 6 个成员作为示例，成员数量不固定。
 
-> 当前版本：**v1.12.0**（2026-12-27，基于 `main` @ `14a44ad`；PR #1–#16、#18–#25、#27–#30 已全部合并，#17 已 revert）。仓库地址：`https://github.com/DannyHsu0317/AI-Farm`。开源与隐私事项见 [docs/OPEN_SOURCE_CHECKLIST.md](docs/OPEN_SOURCE_CHECKLIST.md)。
+> 当前版本：**v1.12.0**（2026-12-28，基于 `main` @ `e8f54ce`；PR #1–#16、#18–#25、#27–#30、#33、#35–#44 已合入，#17 已 revert）。本地仓库目录统一建议使用不带版本号的 **`AI-Farm`**（版本号只在 `ai_dispatch/package.json`、`README.md` 与桌面端「设置 → 关于与运行环境」维护；用户数据独立保存在 `%APPDATA%\AI 调度台\`，改名仓库目录不影响任何数据）。仓库地址：`https://github.com/DannyHsu0317/AI-Farm`。开源与隐私事项见 [docs/OPEN_SOURCE_CHECKLIST.md](docs/OPEN_SOURCE_CHECKLIST.md)。
 
 ## 功能概览
 
@@ -79,12 +79,12 @@ AI-Farm/
 
 ```powershell
 cd ai_dispatch
-npm test                 # 11 套单元测试共 725 项（core/monitor/server/routing/workspaces/advanced/executor/ipc-contract/e2e/onboarding/workflow）
+npm test                 # 21 套单元测试共 933 项（含单实例锁、Gemini 配置、模型供应商实时面板与分档联动）
 npm start -- --remote-debugging-port=19230               # 另开终端后（需先安装依赖）：
-npm run test:regression  # 122 项（2026-12-25 实测）
-npm run test:responsive  # 17 项（2026-12-25 实测，需开发实例）
+npm run test:regression  # 127 项（2026-12-28 实测）
+npm run test:responsive  # 17 项（2026-12-28 实测，需开发实例）
 npm run build            # electron-builder：NSIS 安装包 + 便携版
-cd ..; node ios/tools/check_swift.js   # Swift 静态检查
+cd ..; node ios/tools/check_swift.js   # Swift 静态检查（0 错误 0 警告）
 ```
 
 详细命令、监控服务、iOS 打包与签名见 [docs/handover/BUILD_GUIDE.md](docs/handover/BUILD_GUIDE.md) 与 [ios/AIFarmMonitor/CI.md](ios/AIFarmMonitor/CI.md)。

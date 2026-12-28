@@ -584,7 +584,8 @@ function renderSettings() {
     <table><tbody>${dirRows(p)}</tbody></table>
   </div>
 
-  <div class="card"><div class="sec-title"><img src="${A}settings.png" alt=""><h2>运行环境</h2></div>
+  <div class="card" id="aboutCard"><div class="sec-title"><img src="${A}settings.png" alt=""><h2>关于与运行环境</h2></div>
+    <div class="hint" style="margin-bottom:8px">版本号以 <code>package.json</code> 为唯一真值源；本地仓库目录建议统一命名为无版本号的 <code>AI-Farm</code>，用户数据独立存放在 <code>%APPDATA%\AI 调度台\</code>，改名或重装不会影响业务数据。</div>
     <div class="kv" id="sysInfo"><span class="k">加载中</span><span class="v">—</span></div>
   </div>`;
 }
