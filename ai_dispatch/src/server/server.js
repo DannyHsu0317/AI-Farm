@@ -421,6 +421,8 @@ async function createCloudServer(options) {
     tokenEntries,
     publicBaseUrl: o.publicBaseUrl,
     accessTokenTtlSec: o.mcpTokenTtlSec,
+    stateFile: o.oauthStateFile !== undefined ? o.oauthStateFile : path.join(dataDir, 'oauth-state.json'),
+    onOAuthLog: o.onOAuthLog,
     now: o.now
   });
   const handleMcp = createMcpHandler({

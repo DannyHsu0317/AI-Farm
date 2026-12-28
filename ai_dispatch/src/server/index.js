@@ -7,7 +7,12 @@
 const { createCloudServer } = require('./server');
 
 async function main() {
-  const srv = await createCloudServer();
+  const srv = await createCloudServer({
+    onOAuthLog: evt => {
+      const cid = evt.clientId ? ` client=${evt.clientId}` : '';
+      process.stdout.write(`[oauth] ${evt.method} ${evt.path} -> ${evt.status} (${evt.event})${cid}\n`);
+    }
+  });
   const wdStatus = srv.queue.watchdog.getSelfTestStatus();
   process.stdout.write([
     'AI Farm Cloud Queue Server 已启动',

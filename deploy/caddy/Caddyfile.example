@@ -19,7 +19,7 @@ farm.example.com {
     handle /.well-known/oauth-authorization-server {
         reverse_proxy 127.0.0.1:8787
     }
-    handle /.well-known/oauth-protected-resource {
+    handle /.well-known/oauth-protected-resource* {
         reverse_proxy 127.0.0.1:8787
     }
     handle /oauth/* {
