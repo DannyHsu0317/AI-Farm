@@ -2181,6 +2181,10 @@ ipc.handle('system:info', () => {
     baseDir: paths.context().baseDir
   };
   info.version = require(path.join(appMain.ROOT, 'package.json')).version;
+  info.productName = 'AI Farm · AI 调度台';
+  info.electronVersion = (process.versions && process.versions.electron) || '';
+  info.nodeVersion = (process.versions && process.versions.node) || '';
+  info.chromeVersion = (process.versions && process.versions.chrome) || '';
   info.isPackaged = require('electron').app.isPackaged;
   return { ok: true, info };
 });
