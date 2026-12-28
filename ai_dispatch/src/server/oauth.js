@@ -22,6 +22,7 @@ const MAX_CODES = 500;
 const MAX_CSRF = 500;
 const MAX_TOKENS = 1000;
 const MAX_OAUTH_BODY_BYTES = 64 * 1024;
+const MAX_STATE_LENGTH = 8192;
 const DEFAULT_CODE_TTL_SEC = 300;
 const MIN_CODE_TTL_SEC = 30;
 const MAX_CODE_TTL_SEC = 600;
@@ -81,10 +82,58 @@ function hasUrlTokenParam(searchParams) {
   return false;
 }
 
+function extractRawQueryParam(rawUrl, paramName) {
+  const s = String(rawUrl || '');
+  const qIdx = s.indexOf('?');
+  if (qIdx < 0) return { present: false, raw: '' };
+  const hashIdx = s.indexOf('#', qIdx + 1);
+  const qs = hashIdx >= 0 ? s.slice(qIdx + 1, hashIdx) : s.slice(qIdx + 1);
+  if (!qs) return { present: false, raw: '' };
+  const parts = qs.split('&');
+  for (const part of parts) {
+    if (!part) continue;
+    const eqIdx = part.indexOf('=');
+    const rawKey = eqIdx >= 0 ? part.slice(0, eqIdx) : part;
+    const rawVal = eqIdx >= 0 ? part.slice(eqIdx + 1) : '';
+    let keyMatch = rawKey === paramName;
+    if (!keyMatch && rawKey.includes('%')) {
+      try { keyMatch = decodeURIComponent(rawKey) === paramName; } catch (e) { keyMatch = false; }
+    }
+    if (keyMatch) return { present: true, raw: rawVal };
+  }
+  return { present: false, raw: '' };
+}
+
+function isValidRawState(raw) {
+  if (typeof raw !== 'string') return false;
+  if (!raw) return true;
+  if (raw.includes('#')) return false;
+  return /^[\x21-\x7e]*$/.test(raw);
+}
+
+function buildRedirectWithRawState(redirectUri, params, rawState, legacyState) {
+  const u = new URL(redirectUri);
+  u.hash = '';
+  u.searchParams.delete('state');
+  if (params && typeof params === 'object') {
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined && v !== null) u.searchParams.set(k, String(v));
+    }
+  }
+  let out = u.toString();
+  if (typeof rawState === 'string' && rawState.length > 0) {
+    out += (out.includes('?') ? '&' : '?') + 'state=' + rawState;
+  } else if (rawState === undefined && typeof legacyState === 'string' && legacyState.length > 0) {
+    u.searchParams.set('state', legacyState);
+    out = u.toString();
+  }
+  return out;
+}
+
 function isValidRedirectUri(raw) {
   if (typeof raw !== 'string') return false;
   const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 1024) return false;
+  if (!trimmed || trimmed.length > 2048) return false;
   let u;
   try { u = new URL(trimmed); } catch (e) { return false; }
   if (u.hash || u.username || u.password) return false;
@@ -447,11 +496,8 @@ p{font-size:14px;line-height:1.5;color:#57534a;margin:8px 0}
 </html>`;
   }
 
-  _buildErrorRedirect(redirectUri, error, state) {
-    const u = new URL(redirectUri);
-    u.searchParams.set('error', error);
-    if (state) u.searchParams.set('state', state);
-    return u.toString();
+  _buildErrorRedirect(redirectUri, error, rawState, legacyState) {
+    return buildRedirectWithRawState(redirectUri, { error }, rawState, legacyState);
   }
 
   async handleRequest(req, res, url, helpers) {
@@ -573,7 +619,11 @@ p{font-size:14px;line-height:1.5;color:#57534a;margin:8px 0}
         const redirectUri = String(q.get('redirect_uri') || '').trim();
         const codeChallenge = String(q.get('code_challenge') || '').trim();
         const codeChallengeMethod = String(q.get('code_challenge_method') || '').trim();
-        const state = String(q.get('state') || '').slice(0, 256);
+        const rawSourceUrl = (req && typeof req.url === 'string' && req.url.includes('?'))
+          ? req.url
+          : (url ? `${url.pathname}${url.search}` : '');
+        const extractedState = extractRawQueryParam(rawSourceUrl, 'state');
+        const rawState = extractedState.present ? extractedState.raw : '';
         const scope = String(q.get('scope') || SCOPE_DEFAULT).trim().slice(0, 128) || SCOPE_DEFAULT;
 
         const client = this.clients.get(clientId);
@@ -591,6 +641,20 @@ p{font-size:14px;line-height:1.5;color:#57534a;margin:8px 0}
         if (!codeChallenge || codeChallengeMethod !== 'S256') {
           return sendJson(res, 400, { error: 'invalid_request', error_description: 'PKCE code_challenge with method S256 is required' }), true;
         }
+        if (rawState.length > MAX_STATE_LENGTH) {
+          this._logEvent({ method, path: pathname, status: 400, event: 'state_too_long', clientId });
+          return sendJson(res, 400, {
+            error: 'invalid_request',
+            error_description: `state exceeds maximum length of ${MAX_STATE_LENGTH} characters`
+          }), true;
+        }
+        if (rawState && !isValidRawState(rawState)) {
+          this._logEvent({ method, path: pathname, status: 400, event: 'invalid_state', clientId });
+          return sendJson(res, 400, {
+            error: 'invalid_request',
+            error_description: 'state contains invalid characters'
+          }), true;
+        }
         if (this.csrfTokens.size >= MAX_CSRF) {
           return sendJson(res, 429, { error: 'temporarily_unavailable', error_description: 'Too many pending authorization requests' }), true;
         }
@@ -599,7 +663,7 @@ p{font-size:14px;line-height:1.5;color:#57534a;margin:8px 0}
           clientId,
           redirectUri,
           codeChallenge,
-          state,
+          rawState,
           scope,
           expiresAt: this.now() + this.csrfTtlMs
         });
@@ -650,7 +714,7 @@ p{font-size:14px;line-height:1.5;color:#57534a;margin:8px 0}
           this.csrfTokens.delete(csrfHash);
           this._saveState();
           this._logEvent({ method, path: pathname, status: 302, event: 'denied', clientId: pending.clientId });
-          sendRedirect(res, this._buildErrorRedirect(pending.redirectUri, 'access_denied', pending.state));
+          sendRedirect(res, this._buildErrorRedirect(pending.redirectUri, 'access_denied', pending.rawState, pending.state));
           return true;
         }
         const rawMemberToken = String(body.member_token || '').trim();
@@ -709,10 +773,7 @@ p{font-size:14px;line-height:1.5;color:#57534a;margin:8px 0}
         });
         this._saveState();
         this._logEvent({ method, path: pathname, status: 302, event: 'authorized', clientId: pending.clientId });
-        const redir = new URL(pending.redirectUri);
-        redir.searchParams.set('code', code);
-        if (pending.state) redir.searchParams.set('state', pending.state);
-        sendRedirect(res, redir.toString());
+        sendRedirect(res, buildRedirectWithRawState(pending.redirectUri, { code }, pending.rawState, pending.state));
         return true;
       }
 
@@ -844,6 +905,7 @@ module.exports = {
   MAX_CODES,
   MAX_TOKENS,
   MAX_OAUTH_BODY_BYTES,
+  MAX_STATE_LENGTH,
   CODE_TTL_MS,
   CSRF_TTL_MS,
   DEFAULT_ACCESS_TOKEN_TTL_SEC,
@@ -851,5 +913,7 @@ module.exports = {
   DEFAULT_CODE_TTL_SEC,
   isValidRedirectUri,
   hasUrlTokenParam,
+  extractRawQueryParam,
+  buildRedirectWithRawState,
   sha256Base64Url
 };

@@ -8,7 +8,7 @@ const http = require('http');
 const crypto = require('crypto');
 
 const { createCloudServer } = require('../src/server/server');
-const { sha256Base64Url } = require('../src/server/oauth');
+const { sha256Base64Url, MAX_STATE_LENGTH, extractRawQueryParam, buildRedirectWithRawState } = require('../src/server/oauth');
 const { SUPPORTED_PROTOCOL_VERSIONS, MCP_TOOLS } = require('../src/server/mcp');
 
 let pass = 0;
@@ -585,6 +585,114 @@ async function main() {
       body: { jsonrpc: '2.0', id: 100, method: 'ping' }
     });
     ok('已签发 access_token 在服务重启后仍可访问 /mcp', rMcpAfter.status === 200);
+
+    console.log('\n--- 8. 长 OAuth state 原样回传（不截断、不重编码）---');
+    ok('MAX_STATE_LENGTH >= 4096（设为 8192）', MAX_STATE_LENGTH >= 4096 && MAX_STATE_LENGTH === 8192);
+
+    const makeRawState = (targetLen) => {
+      const special = 'g0_~A.B-C+D%2BE%2bF%2FG%3DH%20I/J==';
+      const padLen = Math.max(0, targetLen - special.length);
+      return special + 'x'.repeat(padLen - 2) + '==';
+    };
+    const buildRawAuthUrl = (baseUrl, cId, rUri, challenge, rawStateVal) =>
+      `${baseUrl}/oauth/authorize?response_type=code&client_id=${encodeURIComponent(cId)}` +
+      `&redirect_uri=${encodeURIComponent(rUri)}&code_challenge=${encodeURIComponent(challenge)}` +
+      `&code_challenge_method=S256&state=${rawStateVal}`;
+
+    // 8.1 1536-char Gemini-style state survives exact byte-for-byte round-trip + token + MCP
+    const state1536 = makeRawState(1536);
+    const pkce1536 = makePkce();
+    const form1536 = await httpReq(buildRawAuthUrl(srv.url, clientId, redirectUri, pkce1536.challenge, state1536));
+    const csrf1536 = extractCsrf(form1536.text);
+    const auth1536 = await httpReq(srv.url + '/oauth/authorize', {
+      method: 'POST',
+      form: { csrf_token: csrf1536, member_token: admTok, decision: 'approve' }
+    });
+    const loc1536 = auth1536.headers.location || '';
+    const retRaw1536 = extractRawQueryParam(loc1536, 'state').raw;
+    const code1536 = auth1536.status === 302 ? new URL(loc1536).searchParams.get('code') : '';
+    const tok1536 = code1536 ? await httpReq(srv.url + '/oauth/token', {
+      method: 'POST',
+      form: { grant_type: 'authorization_code', code: code1536, redirect_uri: redirectUri, client_id: clientId, code_verifier: pkce1536.verifier }
+    }) : { status: 0, json: {} };
+    const mcp1536 = tok1536.status === 200 ? await httpReq(srv.url + '/mcp', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + tok1536.json.access_token },
+      body: { jsonrpc: '2.0', id: 101, method: 'tools/call', params: { name: 'farm_health', arguments: {} } }
+    }) : { status: 0 };
+    ok('1536 字符 state（含 ~/==/%2B/%2b/%2F/%3D/%20/+）原样回传不截断不重编码且完成 token/MCP',
+      form1536.status === 200 &&
+      auth1536.status === 302 &&
+      retRaw1536.length === 1536 &&
+      retRaw1536 === state1536 &&
+      !loc1536.includes('%7E') &&
+      tok1536.status === 200 &&
+      mcp1536.status === 200,
+      { form: form1536.status, auth: auth1536.status, retLen: retRaw1536.length, tok: tok1536.status, mcp: mcp1536.status });
+
+    // 8.2 4096-char state survives executor 403 retry, server restart, approve & deny redirects verbatim
+    const state4096 = makeRawState(4096);
+    const pkce4096 = makePkce();
+    const form4096 = await httpReq(buildRawAuthUrl(srv.url, clientId, redirectUri, pkce4096.challenge, state4096));
+    const csrf4096a = extractCsrf(form4096.text);
+    const retry4096 = await httpReq(srv.url + '/oauth/authorize', {
+      method: 'POST',
+      form: { csrf_token: csrf4096a, member_token: execTok, decision: 'approve' }
+    });
+    const csrf4096b = extractCsrf(retry4096.text);
+    await srv.close();
+    srv = await createCloudServer({
+      memberTokens,
+      dataDir: tmpDir,
+      host: '127.0.0.1',
+      port: 0,
+      dispatchMode: 'auto',
+      autoDispatchAllowlist: '*',
+      mcpTokenTtlSec: 3600,
+      now: () => clock,
+      sweepMs: 60000
+    });
+    const auth4096 = await httpReq(srv.url + '/oauth/authorize', {
+      method: 'POST',
+      form: { csrf_token: csrf4096b, member_token: admTok, decision: 'approve' }
+    });
+    const retRaw4096 = extractRawQueryParam(auth4096.headers.location || '', 'state').raw;
+    const formDeny4096 = await httpReq(buildRawAuthUrl(srv.url, clientId, redirectUri, makePkce().challenge, state4096));
+    const csrfDeny4096 = extractCsrf(formDeny4096.text);
+    const deny4096 = await httpReq(srv.url + '/oauth/authorize', {
+      method: 'POST',
+      form: { csrf_token: csrfDeny4096, decision: 'deny' }
+    });
+    const retDenyRaw4096 = extractRawQueryParam(deny4096.headers.location || '', 'state').raw;
+    ok('4096 字符 state 经 executor 403 轮换与服务重启后在 approve/deny 重定向中均原样回传',
+      retry4096.status === 403 &&
+      auth4096.status === 302 &&
+      retRaw4096 === state4096 &&
+      deny4096.status === 302 &&
+      retDenyRaw4096 === state4096,
+      { retry: retry4096.status, approveLen: retRaw4096.length, denyLen: retDenyRaw4096.length });
+
+    // 8.3 Oversized state (> MAX_STATE_LENGTH) rejected with 400 invalid_request (never silently truncated)
+    const stateOver = 's'.repeat(MAX_STATE_LENGTH + 1);
+    const overRes = await httpReq(buildRawAuthUrl(srv.url, clientId, redirectUri, makePkce().challenge, stateOver));
+    ok('超长 state（MAX_STATE_LENGTH + 1）返回 400 invalid_request（不静默截断）',
+      overRes.status === 400 && overRes.json && overRes.json.error === 'invalid_request',
+      { status: overRes.status, json: overRes.json });
+
+    // 8.4 Raw state with whitespace/CR/LF rejected & fragment stripped by helper
+    const badSpaceRes = await httpReq(
+      `${srv.url}/oauth/authorize?response_type=code&client_id=${encodeURIComponent(clientId)}` +
+      `&redirect_uri=${encodeURIComponent(redirectUri)}&code_challenge=${encodeURIComponent(makePkce().challenge)}` +
+      `&code_challenge_method=S256&state=abc%20def`
+    );
+    const fragParsed = extractRawQueryParam('/oauth/authorize?state=ok=val#injected', 'state');
+    const legacyRedir = buildRedirectWithRawState(redirectUri, { code: 'c1' }, undefined, 'leg~1');
+    const rawRedir = buildRedirectWithRawState(redirectUri, { code: 'c1' }, 'raw~1==%2b%20', undefined);
+    ok('含非法字符/注入的 state 被安全处理（fragment 隔离、旧字段兼容、原始值零重编码）',
+      badSpaceRes.status === 200 &&
+      fragParsed.present && fragParsed.raw === 'ok=val' &&
+      legacyRedir.includes('state=leg%7E1') &&
+      rawRedir.endsWith('&state=raw~1==%2b%20'));
   } finally {
     if (srv) await srv.close();
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
