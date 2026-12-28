@@ -899,6 +899,13 @@ async function main() {
     ok('providerPanel:get 拒绝未授权来源并返回 6 张程序卡片且无明文密钥',
       !ppDeny.ok && ppGet.ok && Array.isArray(ppGet.snapshot.cards) && ppGet.snapshot.cards.length === 6 &&
       !JSON.stringify(ppGet.snapshot).includes('apiKeyEnc'));
+
+    console.log('\n--- 15. Antigravity（agy CLI）直派 IPC ---');
+    ok('preload 暴露 agyDirectRun', typeof exposedApi.agyDirectRun === 'function');
+    const agyDenySender = await handlers.get('agyDirect:run')({ senderFrame: { url: 'https://evil.example/' } }, { prompt: 'hi' });
+    const agyDenyWrite = await handlers.get('agyDirect:run')(trustedEvent, { prompt: 'hi', readonly: false });
+    ok('agyDirect:run 拒绝未授权来源与未确认非只读调用',
+      !agyDenySender.ok && !agyDenyWrite.ok && String(agyDenyWrite.error || '').includes('confirm:true'));
   } finally {
     Module._load = origLoad;
     void mainStubPath;
