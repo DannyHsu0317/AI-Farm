@@ -7,6 +7,31 @@
 
 ---
 
+## v1.14.0 · 2026-12-29（`release/1.14.0`，基于 `main` @ `907deea`）
+
+**主题：Codex / Gemini MCP OAuth 2.1 全兼容、火山方舟 20 语言模型与自动路由、奶蛙贴边与跨模式单实例加固（汇总 PR #49–#55）**
+
+- **MCP OAuth 2.1 持久化与 Codex / Gemini 兼容（PR #49、#52）**：
+  - 授权页 CSP `form-action` 放宽以允许 `https:` 与 loopback `http:` `302` 回调；`oauth-state.json` 原子持久化（`0600`、仅存 SHA-256 哈希）；提升会话/授权码 TTL（`900s` / `300s`）；`401`/`403` 自动轮换 `csrf_token`；补齐 RFC 9728 `/.well-known/oauth-protected-resource/mcp` 与 `client_secret_basic`。
+  - 合入 `state` 原样回传（`MAX_STATE_LENGTH = 8192`，超长拒绝 `400 invalid_request`，零截断零重编码，Node `maxHeaderSize = 32KB`）。
+  - 新增 RFC 8707 `resource` 参数全流程校验与绑定（省略 `resource` 时不强行锁动态端口，保持兼容 Gemini 与重启持久化）以及 RFC 8252 §7.3 回环 `http:` 动态端口匹配，支持 Codex CLI 远程 MCP 登录。
+- **火山方舟 API 与 20 语言模型目录（PR #51、#53）**：
+  - 豆包卡升级为 `豆包（火山方舟）`（`kind: 'ark-api'`），新增 `executor-ark.js` 与 `net-guard.js` 方舟域名/环境变量白名单，支持 `safeStorage` 加密 Key 与真实 Ping（官方剩余免费额度恒标 `UNMEASURED`）。
+  - 内置 20 个语言模型默认目录（Doubao / DeepSeek / GLM / Kimi，各标称 50 万免费 tokens 与用途说明），支持总控按任务自动选模型（**日常任务优先 `Doubao-Seed-Evolving`**）以及卡片锁定与派工 dry-run 单次人工覆盖，支持绑定推理接入点 `ep-...`。
+  - 修复 `normalizeTierRules` 在切换成员名时错误继承默认 `providerId` 的问题。
+- **奶蛙四边无缝贴边与悬浮窗体验（PR #50）**：
+  - 基于 `docs/mascot/peek-hang-sheet.webp` 重新抠出 4 张边缘姿态素材；四边窗口精确无缝贴齐、底边坐工作区底边且双腿垂下、全局置顶保活防任务栏遮挡。
+  - 悬停仅做零裁切高亮（不缩小、不位移、不换装）；拖离边框切自由站立/换装露奶肚，修复拖过屏幕边界（overshoot）不吸附的 `detectDockEdge` 问题。
+- **跨开发版/正式版单实例锁与单奶蛙守卫（PR #54）**：
+  - 新增基于 OS 命名管道 / Unix socket 的 `acquireCrossModeLock` 与 `acquireNaiwaSingletonLock`，消除开发版与正式版双开弹出两个奶蛙悬浮窗的问题（仅显式调试参数允许双开主窗）。
+- **Gemini 默认模型升级（PR #55）**：
+  - `executor-gemini.js`、`provider-panel.js`、`config/models.default.json` 默认模型统一改为 `gemini-flash-latest`，不硬编码下线模型；实时拉取优先 `gemini-flash-latest`，缺失时回退最高稳定版 Flash。
+- **测试验证（2026-12-29 实测）**：22 套纯 Node 单元测试 **976** 通过 / 0 失败（`mcp` 34/34、`provider-panel` 32/32、`task-tier-routing` 10/10、`single-instance` 11/11、`executor-gemini` 13/13、`naiwa-float` 18/18）；CDP `regression.test.js` **128/0**、`responsive.test.js` **17/0**（34 图 0 破图）；`api_contract_check.js` **44/44**；`check_swift.js` **30 个 Swift 文件 / 132 个类型 / 0 错误 / 0 警告**；`ai-bootstrap.js check` 通过。
+- **云端验证**：VPS `/opt/ai-farm` 已切回 `main` 部署并完成 HTTPS 全链路实测（`/healthz`、`dispatch`、Codex MCP OAuth 全流程、8193B `state` / 外部 `resource` 拒绝、Gemini OAuth 回归全通过）。
+- **已知限制 / 未验项**：火山方舟与 Gemini 真实线上 API 调用仍待用户手动粘贴 Key 实测；本机 Codex CLI 真实登录待用户验证；iOS Xcode 云构建/真机签名尚未执行；VPS 未安装 `tesseract`（OCR 标 `UNMEASURED`）。
+
+---
+
 ## v1.13.0 · 2026-12-28（`release/1.13.0`，基于 `main` @ `dedb76a`）
 
 **主题：桌面端 v1.13.0 正式发布（汇总 PR #33–#47）**
