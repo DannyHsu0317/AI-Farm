@@ -28,7 +28,7 @@ actor CloudConsoleClient {
         comps.path = basePath + path
         var items: [URLQueryItem] = []
         for key in query.keys.sorted() {
-            if let v = query[key], !v.isEmpty {
+            if let v = query[key] ?? nil, !v.isEmpty {
                 items.append(URLQueryItem(name: key, value: v))
             }
         }
