@@ -167,6 +167,7 @@ contextBridge.exposeInMainWorld('api', {
   pin: () => ipcRenderer.invoke('win:pin'),
   hide: () => ipcRenderer.invoke('win:hide'),
   maximize: () => ipcRenderer.invoke('win:maximize'),
+  setTitleBarTheme: isDark => ipcRenderer.invoke('win:setTitleBarTheme', { isDark: isDark === true }),
   quit: () => ipcRenderer.invoke('win:quit'),
   winState: () => ipcRenderer.invoke('win:state'),
 

@@ -2235,6 +2235,14 @@ ipc.handle('win:maximize', () => {
   if (w.isMaximized()) w.unmaximize(); else w.maximize();
   return { ok: true };
 });
+ipc.handle('win:setTitleBarTheme', (_e, opts) => {
+  const isDark = Boolean(opts && opts.isDark);
+  if (typeof appMain.updateTitleBarOverlay === 'function') {
+    appMain.updateTitleBarOverlay(isDark);
+    return { ok: true, isDark };
+  }
+  return { ok: false };
+});
 ipc.handle('win:quit', () => {
   require('electron').app.quit();
   return { ok: true };

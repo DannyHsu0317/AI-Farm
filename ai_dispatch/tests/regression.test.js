@@ -723,12 +723,15 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   const hgUi = JSON.parse(await evalJS(`(async()=>{
     var origCloudStatus = DATA.cloudStatus;
     var origCloudExec = DATA.cloudExecutor;
-    // 1. 未查询云端时顶部状态栏显示黄点与 UNMEASURED
+    var origCloudCfg = DATA.cloudConfig;
+    // 1. 未查询云端时顶部云端信号独立显示黄点与 UNMEASURED；本地执行器信号独立
     DATA.cloudStatus = null;
+    DATA.cloudConfig = null;
     DATA.cloudExecutor = { state: 'idle', running: false, logs: [] };
-    updateGlobalStatusBarAndBadges();
-    var gsEl = document.getElementById('gsExecutor');
-    var gsUnmeasured = !!(gsEl && gsEl.querySelector('.status-dot.yellow') && gsEl.textContent.indexOf('UNMEASURED') >= 0);
+    updateGlobalStatusBarAndBadges({ forceImmediate: true });
+    var gsCloudEl = document.getElementById('gsCloud');
+    var gsExecEl = document.getElementById('gsExecutor');
+    var gsUnmeasured = !!(gsCloudEl && gsCloudEl.querySelector('.status-dot.yellow') && gsCloudEl.textContent.indexOf('UNMEASURED') >= 0 && gsExecEl && gsExecEl.textContent.indexOf('本地执行器') >= 0);
     // 2. statusTag 配色：UNMEASURED 与 done_unverified 标黄，verified 标绿
     var tagUnm = statusTag('UNMEASURED').indexOf('tag yellow') >= 0;
     var tagDu = statusTag('done_unverified').indexOf('tag yellow') >= 0;
@@ -754,8 +757,9 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
     var hasVerifyCard = !!(verifyCard && verifyCard.querySelector('[data-verify-task="Q-9001"]') && verifyCard.querySelector('[data-verify-reject="Q-9001"]'));
     // 4. 手动交接默认弹 dry-run 预览窗且不改变任务状态
     DATA.cloudStatus = origCloudStatus;
+    DATA.cloudConfig = origCloudCfg;
     DATA.cloudExecutor = origCloudExec;
-    updateGlobalStatusBarAndBadges();
+    updateGlobalStatusBarAndBadges({ forceImmediate: true });
     document.querySelector('.nav-item[data-page="dispatch"]').click();
     await new Promise(function(r){ setTimeout(r, 60); });
     var d0 = await window.api.load();
@@ -881,6 +885,46 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   ok('HIG UI：设置页一屏三块+自动领活开关+更多设置默认折叠+成员卡降密度+首页阶段视图4列',
     higUi.threeBlocks && higUi.hasAutoClaim && higUi.hasMoreCollapsed &&
     higUi.summaryNoHeading && higUi.compactCards === 6 && higUi.memberDetails === 6 && higUi.phaseCols === 4, higUi);
+
+  console.log('--- 37. P2 Windows 原生顶栏与单层 46px 异常优先抽屉 ---');
+  const p2Ui = JSON.parse(await evalJS(`(async()=>{
+    var noTraffic = !document.querySelector('.traffic');
+    var topbar = document.getElementById('appTopbar');
+    var tbH = topbar ? Math.round(topbar.getBoundingClientRect().height) : 0;
+    var hasSplit = !!(document.getElementById('gsExecutor') && document.getElementById('gsCloud'));
+    var origSt = DATA.cloudStatus;
+    var origEx = DATA.cloudExecutor;
+    DATA.cloudExecutor = { state: 'crashed', running: false, lastError: 'simulated crash' };
+    DATA.cloudStatus = {
+      ok: false, health: { ok: false, error: 'offline' },
+      alerts: { items: [{ id: 'A-1', kind: 'screen_stalled', message: 'stalled frame' }] }
+    };
+    updateGlobalStatusBarAndBadges({ forceImmediate: true });
+    var excBtn = document.getElementById('topbarExceptionBtn');
+    var drawer = document.getElementById('topbarExceptionDrawer');
+    if (excBtn) excBtn.click();
+    await new Promise(function(r){ setTimeout(r, 60); });
+    var drawerOpened = !!(drawer && !drawer.hidden);
+    var rows = Array.from(document.querySelectorAll('#topbarExceptionList .exc-row'));
+    var hasActions = rows.length >= 2 && !!rows[0].querySelector('[data-exc-locate]') && !!rows[0].querySelector('[data-exc-retry]') && !!rows[0].querySelector('[data-exc-dismiss]');
+    var firstIsCrashOrOffline = rows.length > 0 && rows[0].textContent.indexOf('P0') >= 0;
+    var closeBtn = document.getElementById('btnExcClose');
+    if (closeBtn) closeBtn.click();
+    DATA.cloudStatus = origSt;
+    DATA.cloudExecutor = origEx;
+    if (typeof topbarEngine !== 'undefined' && topbarEngine) topbarEngine.clearDismissed();
+    updateGlobalStatusBarAndBadges({ forceImmediate: true });
+    var noOverflow = document.documentElement.scrollWidth <= window.innerWidth + 1;
+    return JSON.stringify({
+      noTraffic: noTraffic, tbH: tbH, hasSplit: hasSplit,
+      drawerOpened: drawerOpened, rowCount: rows.length,
+      hasActions: hasActions, firstIsCrashOrOffline: firstIsCrashOrOffline,
+      noOverflow: noOverflow
+    });
+  })()`));
+  ok('P2 壳层顶栏：无 macOS 交通灯/单层 44-48px/本地云端信号拆分/异常抽屉优先级与定位重试忽略按钮/无水平溢出',
+    p2Ui.noTraffic && p2Ui.tbH >= 44 && p2Ui.tbH <= 48 && p2Ui.hasSplit &&
+    p2Ui.drawerOpened && p2Ui.rowCount >= 2 && p2Ui.hasActions && p2Ui.firstIsCrashOrOffline && p2Ui.noOverflow, p2Ui);
 
   console.log('');
   console.log('回归结果: '+pass+' 通过, '+fail+' 失败');
