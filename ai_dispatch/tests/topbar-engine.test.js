@@ -17,7 +17,7 @@ function ok(name, cond, detail) {
   else { fail += 1; console.error('  [FAIL] ' + name, detail !== undefined ? JSON.stringify(detail) : ''); }
 }
 
-function main() {
+async function main() {
   ok('防抖时间钳制在 5–10 秒区间',
     clampDebounce(100) === MIN_DEBOUNCE_MS &&
     clampDebounce(20000) === MAX_DEBOUNCE_MS &&
@@ -128,8 +128,10 @@ function main() {
     }
   }, { now: 1000, forceImmediate: true });
   const engGroup = rAgg.items.find(x => x.fingerprint === 'cloud:alert:screen_stalled:engineering');
-  ok('P5 故障指纹聚合：同 kind+workspace 合并 count=2 且保留独立 workspace',
-    rAgg.totalCount === 2 && engGroup && engGroup.count === 2 && engGroup.affectedIds.length === 2, rAgg.items);
+  ok('P5 故障指纹聚合：同 kind+workspace 合并 count=2 且保留独立 workspace 与完整 alertIds[]',
+    rAgg.totalCount === 2 && engGroup && engGroup.count === 2 &&
+    engGroup.affectedIds.length === 2 &&
+    Array.isArray(engGroup.alertIds) && engGroup.alertIds.join(',') === 'A-10,A-11', rAgg.items);
 
   // P5: 忽略后故障恢复自动解除，复发时可重新提醒
   engFp.dismiss('cloud:alert:screen_stalled:engineering', 2000);
@@ -159,6 +161,49 @@ function main() {
     members: [{ memberId: 'gpt', enabled: false, statusDimensions: { rootCause: { dimension: 'config', gate: 'UNMEASURED', kind: 'disabled', isFault: false, code: 'member_disabled' } } }]
   }, { now: 12000, forceImmediate: true });
   ok('P5 停用≠故障：主动停用的成员与模型通道不产生顶栏异常', rDisOnly.mode === 'healthy' && rDisOnly.totalCount === 0, rDisOnly);
+
+  // v1.16.1: 云端信号缺失/未查询时不误判为恢复，真实观测到恢复后才自动解除忽略
+  const engGuard = createTopbarExceptionEngine({ debounceMs: 6000 });
+  engGuard.evaluate({
+    executor: { state: 'running', running: true },
+    cloudStatus: {
+      health: { ok: false, error: 'offline' },
+      alerts: { items: [{ id: 'A-77', kind: 'screen_stalled', workspace: 'engineering', message: 'stalled' }] }
+    }
+  }, { now: 1000, forceImmediate: true });
+  engGuard.dismiss('cloud:offline', 1000);
+  engGuard.dismiss('cloud:alert:screen_stalled:engineering', 1000);
+  engGuard.evaluate({ executor: { state: 'running', running: true }, cloudStatus: null }, { now: 2000, forceImmediate: true });
+  const keptOnMissing = engGuard.dismissedIds(2000).slice().sort();
+  engGuard.evaluate({ executor: { state: 'running', running: true }, cloudStatus: { health: { ok: true }, alerts: { items: [] } } }, { now: 3000, forceImmediate: true });
+  const clearedOnObserved = engGuard.dismissedIds(3000);
+  const reAlert = engGuard.evaluate({
+    executor: { state: 'running', running: true },
+    cloudStatus: {
+      health: { ok: false, error: 'offline again' },
+      alerts: { items: [{ id: 'A-78', kind: 'screen_stalled', workspace: 'engineering', message: 'stalled again' }] }
+    }
+  }, { now: 4000, forceImmediate: true });
+  ok('v1.16.1 云端信号缺失不误判恢复，真实观测恢复后自动解除并可重提醒',
+    keptOnMissing.join(',') === 'cloud:alert:screen_stalled:engineering,cloud:offline' &&
+    clearedOnObserved.length === 0 &&
+    reAlert.totalCount === 2,
+    { keptOnMissing, clearedOnObserved, reAlert });
+
+  // v1.16.1: 真实 setTimeout trailing-edge 防抖集成测试（5000ms）
+  let realFlushed = null;
+  const engReal = createTopbarExceptionEngine({
+    debounceMs: 5000,
+    onFlush: s => { realFlushed = s; }
+  });
+  const t0 = Date.now();
+  engReal.evaluate({ executor: { state: 'crashed', lastError: 'boom' }, cloudStatus: { health: { ok: true }, alerts: { items: [] } } }, { now: t0 });
+  const mid = engReal.evaluate({ executor: { state: 'running', running: true }, cloudStatus: { health: { ok: true }, alerts: { items: [] } } }, { now: t0 + 50 });
+  const pendingBefore = mid.debounced === true && engReal.hasPending() === true;
+  await new Promise(r => setTimeout(r, 5250));
+  const okReal = pendingBefore && realFlushed && realFlushed.mode === 'healthy' && engReal.hasPending() === false;
+  engReal.dispose();
+  ok('v1.16.1 真实计时器 trailing-edge 防抖集成测试（5s 后自动触发 onFlush 落稳健康态）', okReal, { pendingBefore, realFlushed });
 
   console.log(`\n结果: ${pass} 通过, ${fail} 失败`);
   process.exit(fail ? 1 : 0);

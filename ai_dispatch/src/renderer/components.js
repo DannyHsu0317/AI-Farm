@@ -120,16 +120,20 @@ function status3DStrip(statusDimensions) {
   return `<div class="status-3d-strip" aria-label="三维状态：配置、连接、执行">${pills}</div>`;
 }
 
-/** 渲染层解析云端三维状态（优先复用主进程 evaluateCloud3DStatus 返回值，内存态模拟时执行同规则遮罩） */
+/** 渲染层解析云端三维状态（仅在输入全空时回退主进程缓存，防止 executor 启停后读到过期 statusDimensions） */
 function resolveCloud3DStatus(cloudConfig, cloudStatus, executorStatus) {
-  const cc = (cloudConfig && typeof cloudConfig === 'object') ? cloudConfig : {};
-  const cs = (cloudStatus && typeof cloudStatus === 'object') ? cloudStatus : null;
-  const ex = (executorStatus && typeof executorStatus === 'object') ? executorStatus : null;
-  if (cs && cs.statusDimensions && cs.statusDimensions.config && cs.statusDimensions.connection && cs.statusDimensions.execution) {
-    return cs.statusDimensions;
-  }
-  if (typeof DATA !== 'undefined' && DATA.cloudStatusDimensions && !cs && !ex) {
+  const hasCc = Boolean(cloudConfig && typeof cloudConfig === 'object');
+  const hasCs = Boolean(cloudStatus && typeof cloudStatus === 'object');
+  const hasEx = Boolean(executorStatus && typeof executorStatus === 'object');
+  const cc = hasCc ? cloudConfig : {};
+  const cs = hasCs ? cloudStatus : null;
+  const ex = hasEx ? executorStatus : null;
+  if (!hasCc && !hasCs && !hasEx && typeof DATA !== 'undefined' && DATA.cloudStatusDimensions) {
     return DATA.cloudStatusDimensions;
+  }
+  // 仅当未提供 executorStatus 与 cloudConfig 时才直接使用 cs.statusDimensions，避免执行器状态变化被旧缓存遮蔽
+  if (!hasCc && !hasEx && cs && cs.statusDimensions && cs.statusDimensions.config && cs.statusDimensions.connection && cs.statusDimensions.execution) {
+    return cs.statusDimensions;
   }
   // 与 src/core/status-dict.js evaluateCloud3DStatus 保持严格一致
   let cfg;

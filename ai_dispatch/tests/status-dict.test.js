@@ -119,6 +119,29 @@ function main() {
     mActive.execution.gate === 'FAIL' && mActive.execution.isFault === true && mActive.execution.code === 'task_failed',
     { mHist, mActive });
 
+  // 11. v1.16.1 历史失败恢复 + 改名复用迁移测试
+  const failedT404 = { id: 'T-404', title: '失败后恢复任务', owner: '旧工', status: '失败', failReason: 'net reset', finishedAt: 2000 };
+  const renamedOld = config.normalizeMember({
+    name: '新工', displayName: '新工', memberId: 'mem_legacy_worker', legacyNames: ['旧工'],
+    enabled: true, connection: { mode: 'manual', access: '手动交接', conn: '可用' }
+  }, '新工');
+  const reusedNew = config.normalizeMember({
+    name: '旧工', displayName: '旧工', memberId: 'mem_reused_worker',
+    enabled: true, connection: { mode: 'manual', access: '手动交接', conn: '可用' }
+  }, '旧工');
+  const migMap = { '新工': renamedOld, '旧工': reusedNew };
+  const avOldFailed = agents.buildAgentView('新工', renamedOld, { membersMap: migMap, tasks: [failedT404], runtime: { status: '失败', log: 'net reset' } });
+  const avOldRecovered = agents.buildAgentView('新工', renamedOld, { membersMap: migMap, tasks: [failedT404], runtime: { status: '空闲' } });
+  const avNewReused = agents.buildAgentView('旧工', reusedNew, { membersMap: migMap, tasks: [failedT404], runtime: { status: '空闲' } });
+  ok('v1.16.1 历史失败恢复迁移：改名复用后原成员保留历史失败 T-404、恢复后无活动故障，同名新成员不被污染',
+    avOldFailed.statusDimensions.execution.gate === 'FAIL' && avOldFailed.statusDimensions.execution.isFault === true &&
+    avOldRecovered.statusDimensions.execution.gate === 'PASS' && avOldRecovered.statusDimensions.execution.isFault === false &&
+    avOldRecovered.statusDimensions.rootCause === null &&
+    avOldRecovered.lastError && avOldRecovered.lastError.taskId === 'T-404' &&
+    avOldRecovered.statusDimensions.execution.hasHistoricalFailure === true &&
+    avNewReused.lastError === null && !avNewReused.statusDimensions.execution.hasHistoricalFailure,
+    { avOldFailed: avOldFailed.statusDimensions, avOldRecovered: avOldRecovered.statusDimensions, avNewReusedLastErr: avNewReused.lastError });
+
   console.log(`\n结果: ${pass} 通过, ${fail} 失败`);
   process.exit(fail ? 1 : 0);
 }
