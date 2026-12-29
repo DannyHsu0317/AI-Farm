@@ -10,7 +10,7 @@ on:
 
 jobs:
   build:
-    runs-on: macos-14        # Apple Silicon，自带 Xcode 15.x
+    runs-on: macos-latest    # Apple Silicon，自带最新稳定 Xcode（原 macos-14 已停用）
     timeout-minutes: 40
     # 把"是否配置了签名 Secrets"映射成 env（secrets 上下文不能直接用于步骤 if）
     env:
