@@ -391,9 +391,9 @@ async function main() {
     check('未知路径返回 404', r.status === 404, r.status);
 
     // 9b. v1 版本化 API（AI Farm 2.0：统一 Adapter / capabilities / 版本信息）
-    section('9b. /api/v1/monitor/*（统一 Agent Adapter，schemaVersion=2）');
+    section('9b. /api/v1/monitor/*（统一 Agent Adapter，schemaVersion=3，兼容全部 v2 字段）');
     r = await getJson(port, token, '/api/v1/monitor/overview');
-    check('v1 overview 200 且带版本信息', r.status === 200 && r.json.apiVersion === 'v1' && r.json.schemaVersion === 2 && isObj(r.json.featureFlags), r.status);
+    check('v1 overview 200 且带版本信息', r.status === 200 && r.json.apiVersion === 'v1' && r.json.schemaVersion === 3 && isObj(r.json.featureFlags), r.status);
     r = await getJson(port, token, '/api/v1/monitor/agents');
     check('v1 agents 200 且成员附带三态状态', r.status === 200 && r.json.items.length === 6
       && r.json.items.every(a => isStr(a.modelStatus) && isStr(a.executionEnvironmentStatus) && isStr(a.connectionType)),
@@ -421,7 +421,7 @@ async function main() {
     const hello = await ws.waitFor(m => m.type === 'hello');
     check('收到 hello（protocol=' + (hello && hello.protocol) + '，tls=' + (hello && hello.tls) + '）', !!hello && hello.protocol === 1 && isBool(hello.tls));
     check('hello 携带 schemaVersion / featureFlags / minimumClientVersion（iOS 兼容性协商）',
-      !!hello && hello.schemaVersion === 2 && isObj(hello.featureFlags) && hello.featureFlags.agentsAdapter === true && isStr(hello.minimumClientVersion),
+      !!hello && hello.schemaVersion === 3 && isObj(hello.featureFlags) && hello.featureFlags.agentsAdapter === true && isStr(hello.minimumClientVersion),
       hello && { sv: hello.schemaVersion, ff: hello.featureFlags && hello.featureFlags.agentsAdapter, mcv: hello.minimumClientVersion });
     const snapMsg = await ws.waitFor(m => m.type === 'snapshot');
     check('收到 snapshot', !!snapMsg && isObj(snapMsg.data));

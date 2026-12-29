@@ -1,0 +1,100 @@
+'use strict';
+
+// P1 三维状态字典与根因遮罩单元测试
+
+const sd = require('../src/core/status-dict');
+const agents = require('../src/core/agents');
+const config = require('../src/core/config');
+
+let pass = 0;
+let fail = 0;
+function ok(name, cond, detail) {
+  if (cond) { pass += 1; console.log('  [PASS] ' + name); }
+  else { fail += 1; console.error('  [FAIL] ' + name, detail !== undefined ? JSON.stringify(detail) : ''); }
+}
+
+function main() {
+  // 1. 配置维 FAIL 遮罩连接与执行（根因 = config）
+  const rCfgFail = sd.evaluate3DStatus({
+    config: { gate: 'FAIL', code: 'missing_model', label: '缺模型', reason: '未填模型 ID' },
+    connection: { gate: 'FAIL', code: 'conn_fail', label: '连接失败', reason: 'timeout' },
+    execution: { gate: 'FAIL', code: 'exec_fail', label: '执行失败', reason: 'boom' }
+  });
+  ok('配置 FAIL 遮罩连接与执行，下游 blocked=true/displayTone=muted/受阻',
+    rCfgFail.rootCause && rCfgFail.rootCause.dimension === 'config' &&
+    rCfgFail.connection.blocked === true && rCfgFail.connection.blockedBy === 'config' && rCfgFail.connection.displayTone === 'muted' &&
+    rCfgFail.execution.blocked === true && rCfgFail.execution.blockedBy === 'config' && rCfgFail.execution.displayTone === 'muted' &&
+    rCfgFail.overallGate === 'FAIL', rCfgFail);
+
+  // 2. 配置阻断型 UNMEASURED（如缺密钥/已停用）遮罩下游，不误报执行崩溃
+  const rCfgUnm = sd.evaluate3DStatus({
+    config: { gate: 'UNMEASURED', blocking: true, code: 'missing_key', label: '缺密钥', reason: '未配置 Key' },
+    connection: { gate: 'UNMEASURED', code: 'untested', label: '未探测' },
+    execution: { gate: 'FAIL', code: 'old_err', label: '旧执行错误' }
+  });
+  ok('配置阻断型 UNMEASURED 遮罩下游并保持 overallGate=UNMEASURED',
+    rCfgUnm.rootCause && rCfgUnm.rootCause.dimension === 'config' &&
+    rCfgUnm.connection.blocked === true && rCfgUnm.execution.blocked === true &&
+    rCfgUnm.overallGate === 'UNMEASURED', rCfgUnm);
+
+  // 3. 配置 PASS、连接 FAIL → 仅遮罩执行，根因 = connection
+  const rConFail = sd.evaluate3DStatus({
+    config: { gate: 'PASS', code: 'ok', label: '已配置' },
+    connection: { gate: 'FAIL', code: 'offline', label: '云端断连', reason: 'ECONNREFUSED' },
+    execution: { gate: 'PASS', code: 'idle', label: '空闲' }
+  });
+  ok('配置正常、连接 FAIL 时仅遮罩执行，根因指向 connection',
+    rConFail.rootCause && rConFail.rootCause.dimension === 'connection' &&
+    rConFail.connection.blocked === false &&
+    rConFail.execution.blocked === true && rConFail.execution.blockedBy === 'connection' &&
+    rConFail.overallGate === 'FAIL', rConFail);
+
+  // 4. 配置与连接均 PASS，执行 FAIL → 暴露真实执行异常
+  const rExeFail = sd.evaluate3DStatus({
+    config: { gate: 'PASS', code: 'ok', label: '已配置' },
+    connection: { gate: 'PASS', code: 'ok', label: '已连通' },
+    execution: { gate: 'FAIL', code: 'crashed', label: '执行器崩溃', reason: 'exit 1' }
+  });
+  ok('配置与连接 PASS 时暴露执行 FAIL，根因指向 execution',
+    rExeFail.rootCause && rExeFail.rootCause.dimension === 'execution' &&
+    rExeFail.execution.blocked === false && rExeFail.overallGate === 'FAIL', rExeFail);
+
+  // 5. 全维 PASS → rootCause 为 null 且 overallGate=PASS
+  const rAllPass = sd.evaluate3DStatus({
+    config: { gate: 'PASS', label: '已配置' },
+    connection: { gate: 'PASS', label: '可用' },
+    execution: { gate: 'PASS', label: '运行中' }
+  });
+  ok('全维 PASS 时无根因且 overallGate=PASS',
+    rAllPass.rootCause === null && rAllPass.overallGate === 'PASS', rAllPass);
+
+  // 6. Provider 三维推导（缺 Key 遮罩下游）
+  const pNoKey = sd.evaluateProvider3DStatus({ id: 'doubao', kind: 'ark-api', model: 'doubao-seed-evolving', keyConfigured: false, envKeyPresent: false });
+  ok('Provider 缺 Key 时遮罩连接与执行',
+    pNoKey.config.gate === 'UNMEASURED' && pNoKey.connection.blocked === true && pNoKey.execution.blocked === true, pNoKey);
+
+  // 7. Cloud 三维推导（云端断连遮罩执行器）
+  const cOffline = sd.evaluateCloud3DStatus(
+    { serverUrl: 'https://farm.example.com', executorTokenConfigured: true },
+    { health: { ok: false, error: 'timeout' } },
+    { state: 'running', running: true }
+  );
+  ok('Cloud 断连时遮罩执行维度并标注根因 connection',
+    cOffline.rootCause && cOffline.rootCause.dimension === 'connection' && cOffline.execution.blocked === true, cOffline);
+
+  // 8. agents.js 升级 schemaVersion=3 并完整保留 v2 旧字段
+  const m = config.normalizeMember({ name: 'Meta Muse', id: 'meta_muse', type: '外部 AI Agent', connection: { mode: 'manual', url: 'https://muse.ai', access: '手动交接', conn: '未验证' } }, 'Meta Muse');
+  const av = agents.buildAgentView('Meta Muse', m, { runtime: { status: '空闲' } });
+  ok('agents.buildAgentView schemaVersion=3 且保留全部旧字段并附带 memberId/statusDimensions',
+    agents.SCHEMA_VERSION === 3 && av.schemaVersion === 3 &&
+    av.memberId === 'meta_muse' && av.agentId === 'meta_muse' &&
+    av.displayName === 'Meta Muse' && av.modelStatus === '平台内建' &&
+    av.connectionStatus === '未验证' && av.executionEnvironmentStatus === '外部平台' &&
+    av.statusDimensions && av.statusDimensions.schemaVersion === 3 &&
+    av.statusDimensions.config && av.statusDimensions.connection && av.statusDimensions.execution, av);
+
+  console.log(`\n结果: ${pass} 通过, ${fail} 失败`);
+  process.exit(fail ? 1 : 0);
+}
+
+main();

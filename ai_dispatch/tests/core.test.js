@@ -258,7 +258,7 @@ ok('统计包含已取消', tasks.summarize([{ status: '已取消' }, { status: 
 // ---------- AI Farm 2.0：统一 Agent Adapter（schemaVersion=2，三态状态分离） ----------
 section20('AI Farm 2.0 · 统一 Agent Adapter');
 const agents = require('../src/core/agents');
-ok('adapter 版本号为 2', agents.SCHEMA_VERSION === 2);
+ok('adapter 版本号为 3', agents.SCHEMA_VERSION === 3);
 ok('Provider 按 URL 主机名识别', agents.providerOf({ mode: 'api', url: 'https://api.openai.com/v1' }) === 'OpenAI'
   && agents.providerOf({ mode: 'api', url: 'https://open.bigmodel.cn/api/paas/v4' }) === '智谱 GLM');
 ok('未登记的 API 主机名返回主机名本身（不猜厂商）', agents.providerOf({ mode: 'api', url: 'https://api.example-ltd.com/v1' }) === 'api.example-ltd.com');
@@ -290,7 +290,7 @@ const av = agents.buildAgentView('Meta Muse', {
   stats: { 'Meta Muse': { lastRunAt: 9 } },
   runtime: { taskId: 'T-003', taskTitle: 'c', status: '等待交接', startedAt: 7 }
 });
-ok('adapter 标识字段', av.agentId === 'meta_muse' && av.displayName === 'Meta Muse' && av.schemaVersion === 2);
+ok('adapter 标识字段', av.agentId === 'meta_muse' && av.memberId === 'meta_muse' && av.displayName === 'Meta Muse' && av.schemaVersion === 3 && !!av.statusDimensions);
 ok('adapter 三态状态分离且如实标注', av.connectionStatus === '未验证' && av.modelStatus === '平台内建' && av.executionEnvironmentStatus === '外部平台');
 ok('adapter 运行态与最近错误', av.currentTask && av.currentTask.id === 'T-003' && av.lastError && av.lastError.failReason === '平台未授权');
 ok('adapter 使用统计来自任务记录', av.usageStatistics.total === 2 && av.usageStatistics.completed === 1 && av.usageStatistics.failed === 1);

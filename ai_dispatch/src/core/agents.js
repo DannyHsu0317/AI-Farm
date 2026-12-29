@@ -11,9 +11,11 @@
 'use strict';
 
 const { ACCESS, CONN, MEMBER_TYPE, PERMISSION, PERMISSION_SCOPE } = require('./config');
+const memberRegistry = require('./member-registry');
+const statusDict = require('./status-dict');
 
-/** Adapter 数据结构版本号：字段变更时递增 */
-const SCHEMA_VERSION = 2;
+/** Adapter 数据结构版本号：字段变更时递增（v3 增加不可变 memberId 与三维状态字典 statusDimensions，兼容全部 v2 字段） */
+const SCHEMA_VERSION = 3;
 
 /** Provider 识别表：按连接 URL 主机名推导（推导不出时如实返回空串） */
 const PROVIDER_HOSTS = [
@@ -139,10 +141,16 @@ function buildAgentView(name, member, opts) {
   const r = o.runtime || {};
   const now = o.now || Date.now();
 
+  const memberId = memberRegistry.deriveMemberId(m, name);
+  const legacyNames = memberRegistry.normalizeLegacyNames(m.legacyNames, name);
+  const statusDimensions = statusDict.evaluateMember3DStatus(m, r, o.modelProbe);
+
   return {
     // 标识
-    agentId: m.id || name,
+    memberId,
+    agentId: memberId,
     displayName: name,
+    legacyNames,
     type: m.type || MEMBER_TYPE.WORKER,
     role: m.role || '',
     description: m.duty || m.role || '',
@@ -162,7 +170,7 @@ function buildAgentView(name, member, opts) {
     maxConcurrency: m.maxConcurrency || 1,
     costLimit: m.costLimit || { monthlyTokens: 0, maxTokensPerCall: 0 },
 
-    // 连接与三态状态
+    // 连接与三态状态（保留 v2 旧字段，增量附加三维正交状态字典与根因遮罩）
     connectionType: connectionTypeOf(conn),
     connectionStatus: conn.access === ACCESS.NONE ? '未配置' : (conn.conn || CONN.UNVERIFIED),
     connectionSource: conn.source || '',
@@ -170,6 +178,7 @@ function buildAgentView(name, member, opts) {
     webUrl: /^https:\/\//i.test(conn.url || '') && conn.mode === 'manual' ? conn.url : '',
     modelStatus: modelStatusOf(conn, o.modelProbe),
     executionEnvironmentStatus: executionEnvironmentStatusOf(conn),
+    statusDimensions,
     provider: providerOf(conn),
     providerId: conn.providerId || '',
     apiUrl: conn.mode === 'api' ? (conn.url || '') : '',

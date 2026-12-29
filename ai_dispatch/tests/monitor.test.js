@@ -623,7 +623,7 @@ async function run() {
 
     section('14. 版本化 API /api/v1/monitor/*（AI Farm 2.0）');
     let vr = await req('GET', '/api/v1/monitor/overview', { token: token });
-    ok('v1 overview 返回 200 且带版本信息', vr.status === 200 && vr.json.apiVersion === 'v1' && vr.json.schemaVersion === 2, vr.status);
+    ok('v1 overview 返回 200 且带版本信息', vr.status === 200 && vr.json.apiVersion === 'v1' && vr.json.schemaVersion === 3, vr.status);
     ok('v1 overview featureFlags 齐备', vr.json.featureFlags && vr.json.featureFlags.agentsAdapter === true && vr.json.featureFlags.taskCancel === true, vr.json.featureFlags);
     vr = await req('GET', '/api/v1/monitor/agents', { token: token });
     ok('v1 agents 返回 6 名成员（旧字段保留）', vr.status === 200 && vr.json.items.length === 6 && vr.json.items[0].agentState !== undefined, vr.json.items.length);
@@ -631,7 +631,7 @@ async function run() {
     ok('v1 agents 附带三态状态字段', vMuse && vMuse.modelStatus === '平台内建' && vMuse.executionEnvironmentStatus === '外部平台' && vMuse.connectionType === 'manual-web', vMuse && { m: vMuse.modelStatus, e: vMuse.executionEnvironmentStatus, c: vMuse.connectionType });
     ok('v1 agents 附带 adapter 视图与权限范围', vMuse && vMuse.adapter && vMuse.adapter.agentId === 'meta_muse' && Array.isArray(vMuse.permissionScope), vMuse && vMuse.adapter && vMuse.adapter.agentId);
     vr = await req('GET', '/api/v1/monitor/agents/Meta%20Muse', { token: token });
-    ok('v1 agents/{name} 返回单个 adapter', vr.status === 200 && vr.json.displayName === 'Meta Muse' && vr.json.schemaVersion === 2, vr.status);
+    ok('v1 agents/{name} 返回单个 adapter', vr.status === 200 && vr.json.displayName === 'Meta Muse' && vr.json.schemaVersion === 3 && !!vr.json.statusDimensions, vr.status);
     vr = await req('GET', '/api/v1/monitor/agents/meta_muse/capabilities', { token: token });
     ok('v1 agents/{agentId}/capabilities 返回能力集合', vr.status === 200 && Array.isArray(vr.json.capabilities) && Array.isArray(vr.json.permissionScope), vr.status);
     vr = await req('GET', '/api/v1/monitor/agents/__nobody__', { token: token });

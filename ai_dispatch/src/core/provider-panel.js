@@ -23,6 +23,7 @@ const executorGeminiMod = require('./executor-gemini');
 const executorArkMod = require('./executor-ark');
 const modelsMod = require('./models');
 const { GATE_STATUS, summarizeGates } = require('./honest-status');
+const statusDict = require('./status-dict');
 const { scrubSecrets } = require('./cloud');
 
 const CONFIG_FILE = 'provider-panel.json';
@@ -566,7 +567,7 @@ function buildCardView(def, cfg, sec, cache, gemCfg, safeStorage, userDataDir, n
     lastPing
   });
 
-  return {
+  const cardObj = {
     id: def.id,
     name: def.name,
     kind: def.kind,
@@ -597,8 +598,12 @@ function buildCardView(def, cfg, sec, cache, gemCfg, safeStorage, userDataDir, n
     lastRefreshedAt: Number(cached.lastRefreshedAt) || 0,
     lastError: String(cached.lastError || ''),
     lastPing,
-    gate
+    gate,
+    modelsGateStatus,
+    modelsGateReason
   };
+  cardObj.statusDimensions = statusDict.evaluateProvider3DStatus(cardObj);
+  return cardObj;
 }
 
 /** 公开快照（绝不包含任何 API Key 或密文） */
