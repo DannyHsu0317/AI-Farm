@@ -30,7 +30,7 @@ const ARK_DEFAULT_MODELS = Object.freeze([
     id: 'doubao-seed-evolving',
     displayName: 'Doubao-Seed-Evolving',
     family: 'Doubao',
-    purpose: '日常首选：综合问答、任务拆解、协作草稿与通用主力',
+    purpose: '日常首选（公开协作奖励返还模型）：综合问答、任务拆解、协作草稿与通用主力',
     taskTags: Object.freeze(['daily', 'general', 'summary', 'plan', 'draft']),
     tier: 'main',
     freeQuotaTokens: 500000,

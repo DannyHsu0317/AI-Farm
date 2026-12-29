@@ -456,36 +456,47 @@ function renderSettings() {
     </div>
   </div>
 
-  <div class="card" id="tierRoutingCard"><div class="sec-title"><img src="${A}dispatch.png" alt=""><h2>轻活 / 重活分档路由</h2>
+  <div class="card" id="tierRoutingCard"><div class="sec-title"><img src="${A}dispatch.png" alt=""><h2>三路分工分档路由</h2>
       <span class="tag gray" id="tierRuleStatusTag" style="margin-left:6px">加载中</span>
     </div>
-    <div class="hint" style="margin-bottom:8px">默认规则：轻活走 Gemini 桌面额度，重活走 Antigravity。支持自定义成员、关键词与开关，派工 dry-run 预览支持手动覆盖。</div>
+    <div class="hint" style="margin-bottom:8px">默认规则：轻活走豆包（火山方舟 20 语言模型自动选，日常优先 Doubao-Seed-Evolving），设计审查走 Gemini（gemini-flash-latest），重活走 Antigravity。支持自定义成员、关键词、开关及人工手动覆盖。</div>
     <div class="row wrap" style="align-items:center;gap:12px;margin-bottom:8px">
       <label class="cloud-switch-label" for="tierRuleEnabled">
         <input id="tierRuleEnabled" type="checkbox" checked>
         <span>启用自动分档建议</span>
       </label>
       <label class="hint" for="tierLightMember">轻活成员</label>
-      <input id="tierLightMember" type="text" style="width:130px" value="Gemini">
-      <label class="hint" for="tierLightEffort">轻活思考强度</label>
-      <select id="tierLightEffort" style="width:auto;min-width:92px">
+      <input id="tierLightMember" type="text" style="width:110px" value="豆包">
+      <label class="hint" for="tierLightEffort">强度</label>
+      <select id="tierLightEffort" style="width:auto;min-width:84px">
         <option value="auto">auto</option><option value="none">none</option><option value="low" selected>low</option>
         <option value="medium">medium</option><option value="high">high</option><option value="xhigh">xhigh</option><option value="max">max</option>
       </select>
+      <label class="hint" for="tierReviewMember">设计审查</label>
+      <input id="tierReviewMember" type="text" style="width:110px" value="Gemini">
+      <label class="hint" for="tierReviewEffort">强度</label>
+      <select id="tierReviewEffort" style="width:auto;min-width:84px">
+        <option value="auto">auto</option><option value="none">none</option><option value="low">low</option>
+        <option value="medium" selected>medium</option><option value="high">high</option><option value="xhigh">xhigh</option><option value="max">max</option>
+      </select>
       <label class="hint" for="tierHeavyMember">重活成员</label>
-      <input id="tierHeavyMember" type="text" style="width:130px" value="Antigravity">
-      <label class="hint" for="tierHeavyEffort">重活思考强度</label>
-      <select id="tierHeavyEffort" style="width:auto;min-width:92px">
+      <input id="tierHeavyMember" type="text" style="width:115px" value="Antigravity">
+      <label class="hint" for="tierHeavyEffort">强度</label>
+      <select id="tierHeavyEffort" style="width:auto;min-width:84px">
         <option value="auto">auto</option><option value="none">none</option><option value="low">low</option>
         <option value="medium">medium</option><option value="high" selected>high</option><option value="xhigh">xhigh</option><option value="max">max</option>
       </select>
     </div>
     <div class="row wrap" style="align-items:center;gap:8px;margin-bottom:8px">
-      <label class="hint" for="tierLightKw" style="min-width:68px">轻活关键词</label>
+      <label class="hint" for="tierLightKw" style="min-width:84px">轻活关键词</label>
       <input id="tierLightKw" type="text" style="flex:1;min-width:220px" placeholder="逗号分隔">
     </div>
+    <div class="row wrap" style="align-items:center;gap:8px;margin-bottom:8px">
+      <label class="hint" for="tierReviewKw" style="min-width:84px">设计审查关键词</label>
+      <input id="tierReviewKw" type="text" style="flex:1;min-width:220px" placeholder="逗号分隔">
+    </div>
     <div class="row wrap" style="align-items:center;gap:8px">
-      <label class="hint" for="tierHeavyKw" style="min-width:68px">重活关键词</label>
+      <label class="hint" for="tierHeavyKw" style="min-width:84px">重活关键词</label>
       <input id="tierHeavyKw" type="text" style="flex:1;min-width:220px" placeholder="逗号分隔">
       <button type="button" class="btn sm primary" id="btnTierRuleSave">保存分档规则</button>
     </div>

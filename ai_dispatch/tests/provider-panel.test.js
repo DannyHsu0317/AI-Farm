@@ -360,14 +360,18 @@ async function main() {
       if (prevDbEnv === undefined) delete process.env.DOUBAO_API_KEY; else process.env.DOUBAO_API_KEY = prevDbEnv;
     }
 
-    // 5. 任务分档联动模型与思考强度 + dry-run + handoff brief
+    // 5. 任务三路分工联动模型与思考强度 + dry-run + handoff brief
     const snapFinal = pp.getPublicSnapshot(tmpDir, safe, appDir);
     const rules = tierMod.normalizeTierRules({}, tierMod.DEFAULT_TIER_RULES);
     const lightRes = tierMod.classifyTaskTier({ title: '文档翻译摘要' }, rules, '', { providerPanel: snapFinal });
-    const heavyRes = tierMod.classifyTaskTier({ title: '架构重构与安全审查' }, rules, '', { providerPanel: snapFinal });
-    ok('轻活联动 Gemini 最新 Flash 模型与 low 思考强度',
-      lightRes.providerId === 'gemini' && lightRes.model === 'gemini-3.0-flash' && lightRes.thinkingEffort === 'low',
+    const reviewRes = tierMod.classifyTaskTier({ title: '界面视觉设计审查' }, rules, '', { providerPanel: snapFinal });
+    const heavyRes = tierMod.classifyTaskTier({ title: '架构重构与代码开发' }, rules, '', { providerPanel: snapFinal });
+    ok('轻活联动豆包方舟自动选模型与 low 思考强度',
+      lightRes.providerId === 'doubao' && lightRes.model === 'doubao-seed-translation' && lightRes.thinkingEffort === 'low',
       JSON.stringify(lightRes));
+    ok('设计审查联动 Gemini 最新 Flash 模型与 medium 思考强度',
+      reviewRes.providerId === 'gemini' && reviewRes.model === 'gemini-3.0-flash' && reviewRes.thinkingEffort === 'medium',
+      JSON.stringify(reviewRes));
     ok('重活联动 Antigravity 模型与 high 思考强度',
       heavyRes.providerId === 'antigravity' && heavyRes.model === 'gemini-4-neon-high' && heavyRes.thinkingEffort === 'high',
       JSON.stringify(heavyRes));

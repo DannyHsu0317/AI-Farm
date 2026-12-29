@@ -874,8 +874,11 @@ async function main() {
       typeof exposedApi.tierRoutingClassify === 'function');
     const trGet = await handlers.get('tierRouting:get')(trustedEvent);
     const trCls = await handlers.get('tierRouting:classify')(trustedEvent, { task: { title: '文档翻译' } });
-    ok('tierRouting:get/classify 默认轻活→Gemini桌面额度',
-      trGet.ok && trGet.rules.enabled === true && trCls.ok && trCls.result.recommendedMember === 'Gemini');
+    const trRev = await handlers.get('tierRouting:classify')(trustedEvent, { task: { title: '界面设计审查' } });
+    ok('tierRouting:get/classify 默认三路分工（轻活→豆包，设计审查→Gemini）',
+      trGet.ok && trGet.rules.enabled === true &&
+      trCls.ok && trCls.result.recommendedMember === '豆包' &&
+      trRev.ok && trRev.result.recommendedMember === 'Gemini');
 
     console.log('\n--- 13. 执行器 Gemini API 配置与月上限 IPC ---');
     ok('preload 暴露 executorGeminiGet / Save / Test',

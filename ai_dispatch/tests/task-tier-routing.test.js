@@ -27,15 +27,27 @@ function main() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-farm-tier-routing-'));
   try {
     const def = tr.loadTierRules(tmpDir);
-    ok('默认规则启用，轻活→Gemini桌面额度，重活→Antigravity',
+    ok('默认规则启用（schemaVersion=3）：轻活→豆包，设计审查→Gemini，重活→Antigravity',
+      def.schemaVersion === 3 &&
       def.enabled === true &&
-      def.lightTarget.member === 'Gemini' &&
-      def.heavyTarget.member === 'Antigravity', def);
+      def.lightTarget.member === '豆包' &&
+      def.lightTarget.providerId === 'doubao' &&
+      def.reviewTarget.member === 'Gemini' &&
+      def.reviewTarget.providerId === 'gemini' &&
+      def.reviewTarget.model === '' &&
+      def.heavyTarget.member === 'Antigravity' &&
+      def.heavyTarget.providerId === 'antigravity', def);
 
     const lightRes = tr.classifyTaskTier({ title: '文档翻译与清单整理' }, def);
-    ok('轻活任务路由至 Gemini 桌面额度',
-      lightRes.tier === 'light' && lightRes.recommendedMember === 'Gemini' &&
-      lightRes.quotaBucket === 'gemini-desktop-quota' && !lightRes.overridden, lightRes);
+    ok('轻活任务路由至豆包方舟额度池',
+      lightRes.tier === 'light' && lightRes.recommendedMember === '豆包' &&
+      lightRes.quotaBucket === 'ark-free-pool' && !lightRes.overridden, lightRes);
+
+    const reviewRes = tr.classifyTaskTier({ title: '界面视觉设计与交互规范审查' }, def);
+    ok('设计审查任务路由至 Gemini（gemini-flash-latest）',
+      reviewRes.tier === 'review' && reviewRes.recommendedMember === 'Gemini' &&
+      reviewRes.providerId === 'gemini' && reviewRes.model === 'gemini-flash-latest' &&
+      !reviewRes.overridden, reviewRes);
 
     const heavyRes = tr.classifyTaskTier({ title: '核心模块架构重构与安全修复', important: true }, def);
     ok('重活任务路由至 Antigravity',
@@ -49,6 +61,29 @@ function main() {
     ok('手动覆盖重活生效且 overridden=true',
       ovRes.tier === 'heavy' && ovRes.recommendedMember === 'Antigravity' && ovRes.overridden === true, ovRes);
 
+    const ovRev = tr.classifyTaskTier({ title: '翻译与摘要' }, def, 'design_review');
+    ok('手动覆盖 design_review 归一化为 review→Gemini',
+      ovRev.tier === 'review' && ovRev.recommendedMember === 'Gemini' && ovRev.overridden === true, ovRev);
+
+    // 兼容旧版 schemaVersion=2 配置：保留用户自定义 lightMember，补齐默认 reviewTarget
+    const legacyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-farm-tier-v2-'));
+    try {
+      fs.writeFileSync(path.join(legacyDir, tr.RULES_FILE), JSON.stringify({
+        schemaVersion: 2,
+        enabled: true,
+        lightTarget: { member: 'CustomLight', providerId: '', thinkingEffort: 'low' },
+        heavyTarget: { member: 'Antigravity', providerId: 'antigravity', thinkingEffort: 'high' }
+      }), 'utf8');
+      const upgraded = tr.loadTierRules(legacyDir);
+      ok('旧版 schemaVersion=2 配置升级保留自定义 lightMember 并补齐 reviewTarget',
+        upgraded.schemaVersion === 3 &&
+        upgraded.lightTarget.member === 'CustomLight' &&
+        upgraded.reviewTarget.member === 'Gemini' &&
+        upgraded.heavyTarget.member === 'Antigravity', upgraded);
+    } finally {
+      try { fs.rmSync(legacyDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+    }
+
     const disabledRules = tr.saveTierRules(tmpDir, { enabled: false });
     const disRes = tr.classifyTaskTier({ title: '架构重构', owner: 'GPT' }, disabledRules);
     ok('关闭规则后沿用原负责人且 tier=null',
@@ -56,29 +91,33 @@ function main() {
 
     const ovWhenOff = tr.classifyTaskTier({ title: '一般任务', owner: 'GPT' }, disabledRules, 'light');
     ok('规则关闭时仍允许手动覆盖',
-      ovWhenOff.tier === 'light' && ovWhenOff.overridden === true && ovWhenOff.recommendedMember === 'Gemini', ovWhenOff);
+      ovWhenOff.tier === 'light' && ovWhenOff.overridden === true && ovWhenOff.recommendedMember === '豆包', ovWhenOff);
 
     tr.saveTierRules(tmpDir, {
       enabled: true,
-      lightMember: 'Doubao',
+      lightMember: '豆包',
+      reviewMember: 'Gemini',
       heavyMember: 'WorkBuddy',
-      lightKeywords: ['海报', '文案']
+      lightKeywords: ['海报', '文案'],
+      reviewKeywords: ['排版', '原型']
     });
     const reloaded = tr.loadTierRules(tmpDir);
     const customHit = tr.classifyTaskTier({ title: '编写海报文案' }, reloaded);
-    ok('自定义规则持久化与重读生效',
-      reloaded.enabled === true && customHit.recommendedMember === 'Doubao' && customHit.tier === 'light',
-      { reloaded, customHit });
+    const customRev = tr.classifyTaskTier({ title: '审核排版原型' }, reloaded);
+    ok('自定义三路规则持久化与重读生效',
+      reloaded.enabled === true && customHit.recommendedMember === '豆包' && customHit.tier === 'light' &&
+      customRev.recommendedMember === 'Gemini' && customRev.tier === 'review',
+      { reloaded, customHit, customRev });
 
     const preview = buildDispatchPreview({
       task: { id: 'T-001', title: '文档翻译', workspace: 'engineering', modelTier: 'cheap' },
-      member: { id: 'Gemini', name: 'Gemini', enabled: true },
+      member: { id: '豆包', name: '豆包', enabled: true },
       channel: 'handoff',
       promptText: '翻译这段说明',
       tierRouting: lightRes
     });
     ok('buildDispatchPreview 透传 tierRouting 信息',
-      preview.dryRun === true && preview.tierRouting && preview.tierRouting.recommendedMember === 'Gemini', preview);
+      preview.dryRun === true && preview.tierRouting && preview.tierRouting.recommendedMember === '豆包', preview);
 
     const arkPanel = {
       cards: [{
@@ -95,9 +134,10 @@ function main() {
     const arkRules = tr.normalizeTierRules({ lightMember: '豆包', heavyMember: '豆包' }, tr.DEFAULT_TIER_RULES);
     const arkDaily = tr.classifyTaskTier({ title: '每日汇总' }, arkRules, '', { providerPanel: arkPanel });
     const arkOv = tr.classifyTaskTier({ title: '每日汇总' }, arkRules, '', { providerPanel: arkPanel, manualModel: 'deepseek-r1-250528' });
-    ok('分档路由联动火山方舟自动选模型（日常优先 Doubao-Seed-Evolving）与人工覆盖',
+    ok('分档路由联动火山方舟自动选模型（日常优先 Doubao-Seed-Evolving，保留用途说明）与人工覆盖',
       arkDaily.model === 'doubao-seed-evolving' && arkDaily.modelSelectionMode === 'auto' &&
       arkDaily.availableModels.length === 20 &&
+      arkDaily.availableModels.every(m => m.purpose && m.purpose.length > 0) &&
       arkOv.model === 'deepseek-r1-250528' && arkOv.modelSelectionMode === 'manual',
       { arkDailyModel: arkDaily.model, arkOvModel: arkOv.model });
   } finally {
