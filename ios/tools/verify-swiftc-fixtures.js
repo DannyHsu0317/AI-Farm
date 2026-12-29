@@ -311,10 +311,12 @@ function main() {
   let fail = 0;
 
   try {
+    const nullOut = process.platform === 'win32' ? 'NUL' : '/dev/null';
     for (const fx of FIXTURES) {
       const fp = path.join(tmpDir, `${fx.id}.swift`);
       fs.writeFileSync(fp, fx.code + '\n', 'utf8');
-      const res = spawnSync('swiftc', ['-typecheck', ...swiftc.sdkArgs, fp], { encoding: 'utf8' });
+      // 使用 -emit-sil（含 Sema 类型检查 + SIL 必达初始化 DI 诊断；仅 -typecheck 不会运行 SIL 阶段的 Definite Initialization）
+      const res = spawnSync('swiftc', ['-emit-sil', '-parse-as-library', '-o', nullOut, ...swiftc.sdkArgs, fp], { encoding: 'utf8' });
       const compileOk = res.status === 0;
       const audit = auditSwiftSources([{ rel: `${fx.id}.swift`, src: fx.code }]);
       const auditStatus = audit.rules[fx.rule].status;
