@@ -96,14 +96,36 @@ function renderHome() {
     if (t.status === '等待人工确认' || t.status === '等待交接') return 'st-pending';
     return 'st-idle';
   };
-  const queueCards = ts.length ? `<div class="card">
-    <div class="sec-title"><img src="${A}dispatch.png" alt=""><h2>任务队列卡片</h2>
-      <span class="hint" style="margin-left:auto">边框色：运行蓝 · 待确认橙 · 完成绿 · 失败红</span></div>
-    <div class="task-queue-grid">${ts.slice(0, 12).map(t => `<div class="task-qcard ${qClassOf(t)}" data-task="${esc(t.id)}">
+  const homeView = window.homeTaskView === 'phases' ? 'phases' : 'cards';
+  const phaseGroups = [
+    { key: 'idle', title: '待派发', cls: 'st-idle', items: ts.filter(t => !t.status || t.status === '空闲') },
+    { key: 'running', title: '执行中', cls: 'st-running', items: ts.filter(t => t.status === '运行中') },
+    { key: 'review', title: '交接与验收', cls: 'st-pending', items: ts.filter(t => t.status === '等待交接' || t.status === '等待人工确认') },
+    { key: 'closed', title: '已完结 / 异常', cls: 'st-done', items: ts.filter(t => t.status === '已完成' || t.status === '失败' || t.status === '已取消') }
+  ];
+  const queueBody = homeView === 'phases'
+    ? `<div class="phase-board" id="homePhaseBoard">${phaseGroups.map(g => `
+        <div class="phase-col ${g.cls}" data-phase="${g.key}">
+          <div class="phase-col-head"><span>${esc(g.title)}</span><span class="phase-count">${g.items.length}</span></div>
+          <div class="phase-col-body">${g.items.length ? g.items.map(t => `<div class="phase-card" data-task="${esc(t.id)}">
+            <div class="tq-head"><span class="mono">${esc(t.id)}</span>${statusTag(t.status || '空闲')}</div>
+            <div class="tq-title">${esc(t.title || '未命名任务')}</div>
+            <div class="tq-meta"><span>${esc(t.owner || '—')}</span><span>${esc(t.workspace || 'shared')}</span></div>
+          </div>`).join('') : '<div class="phase-empty">暂无任务</div>'}</div>
+        </div>`).join('')}</div>`
+    : `<div class="task-queue-grid">${ts.slice(0, 12).map(t => `<div class="task-qcard ${qClassOf(t)}" data-task="${esc(t.id)}">
       <div class="tq-head"><span class="mono">${esc(t.id)}</span>${statusTag(t.status || '空闲')}</div>
       <div class="tq-title">${esc(t.title || '未命名任务')}</div>
       <div class="tq-meta"><span>负责人：${esc(t.owner || '—')}</span><span>${esc(t.workspace || 'shared')}</span></div>
-    </div>`).join('')}</div>
+    </div>`).join('')}</div>`;
+  const queueCards = ts.length ? `<div class="card">
+    <div class="sec-title"><img src="${A}dispatch.png" alt=""><h2>任务视图</h2>
+      <div class="seg" style="margin-left:10px" role="tablist" aria-label="任务视图切换">
+        <button type="button" data-home-view="cards" class="${homeView === 'cards' ? 'active' : ''}">队列卡片</button>
+        <button type="button" data-home-view="phases" class="${homeView === 'phases' ? 'active' : ''}">阶段视图</button>
+      </div>
+      <span class="hint" style="margin-left:auto">${homeView === 'phases' ? '按生命周期阶段分组展示' : '边框色：运行蓝 · 待确认橙 · 完成绿 · 失败红'}</span></div>
+    ${queueBody}
   </div>` : '';
   return `
   <div class="page-head">
@@ -389,7 +411,15 @@ function renderSettings() {
   const p = proj();
   const curProj = proj();
   const disSet = new Set((curProj && Array.isArray(curProj.disabledMembers)) ? curProj.disabledMembers : []);
-  const memberRows = (DATA.members || []).map(m => {
+  const memList = DATA.members || [];
+  const enabledMemCount = memList.filter(m => m.enabled !== false).length;
+  const runningMemCount = memList.filter(m => m.status === '运行中').length;
+  const memberPills = memList.slice(0, 8).map(m => {
+    const dotCls = m.enabled === false ? 'gray' : (m.status === '运行中' ? 'blue' : (m.conn === '可用' ? 'green' : 'yellow'));
+    return `<span class="hig-pill"><span class="status-dot ${dotCls}"></span>${esc(m.name)}</span>`;
+  }).join('');
+
+  const memberRows = memList.map(m => {
     const inProjOn = !disSet.has(m.name);
     return `<tr>
     <td>${esc(m.name)}${m.enabled === false ? ' <span class="tag gray">全局停用</span>' : (!inProjOn ? ' <span class="tag amber">本项目停用</span>' : '')}</td>
@@ -407,11 +437,132 @@ function renderSettings() {
 
   const sc = DATA.scheduler || {};
   const cc = DATA.cloudConfig || {};
-  const coordOpts = '<option value="">（未指定）</option>' + (DATA.members || []).map(m =>
+  const execSt = DATA.cloudExecutor || { state: 'idle', running: false, connected: false };
+  const connProbe = DATA.cloudConnProbe || null;
+  const connBadge = connProbe
+    ? `<span class="tag ${connProbe.gateStatus === 'PASS' ? 'green' : (connProbe.gateStatus === 'FAIL' ? 'red' : 'yellow')}" id="cloudConnStatusTag">${connProbe.gateStatus === 'PASS' ? `已连通 ${connProbe.latencyMs || 0}ms` : (connProbe.gateStatus === 'FAIL' ? '连接失败' : 'UNMEASURED')}</span>`
+    : `<span class="tag ${cc.serverUrl && cc.executorTokenConfigured ? 'yellow' : 'gray'}" id="cloudConnStatusTag">${cc.serverUrl && cc.executorTokenConfigured ? '待探测' : '未配置'}</span>`;
+  const execStateLabel = execSt.state === 'running'
+    ? (execSt.connected ? '运行中（已连云端）' : '启动中')
+    : (execSt.state === 'reconnecting' ? `重连中（${execSt.reconnectAttempt || 0}/${execSt.maxReconnectAttempts || 5}）`
+      : (execSt.state === 'crashed' ? '异常退出'
+        : (execSt.state === 'stopping' ? '停止中' : '未启动')));
+  const execStateCls = (execSt.state === 'running' && execSt.connected) ? 'green'
+    : (execSt.state === 'crashed' ? 'red'
+      : (execSt.state === 'reconnecting' || execSt.state === 'starting' || execSt.state === 'running' ? 'yellow' : 'gray'));
+
+  const ppCards = (DATA.providerPanel && Array.isArray(DATA.providerPanel.cards)) ? DATA.providerPanel.cards : [];
+  const cardById = id => ppCards.find(c => c && c.id === id) || null;
+  const doubaoCard = cardById('doubao');
+  const geminiCard = cardById('gemini');
+  const agyCard = cardById('antigravity');
+  const modelRow = (label, roleNote, card) => {
+    const keyOk = card && (card.keyConfigured || card.envKeyPresent || card.id === 'antigravity');
+    const gate = (card && card.quotaGateStatus) || 'UNMEASURED';
+    const cls = gate === 'PASS' ? 'green' : (gate === 'FAIL' ? 'red' : (keyOk ? 'yellow' : 'gray'));
+    const txt = gate === 'PASS' ? 'PASS' : (gate === 'FAIL' ? 'FAIL' : (card && card.keyConfigured ? 'Key已存' : 'UNMEASURED'));
+    return `<div class="hig-summary-row">
+      <div class="hig-summary-main"><b>${esc(label)}</b><span class="hint">${esc(roleNote)}</span></div>
+      <span class="tag ${cls}">${esc(txt)}</span>
+    </div>`;
+  };
+
+  const coordOpts = '<option value="">（未指定）</option>' + memList.map(m =>
     `<option value="${esc(m.name)}" ${sc.coordinator === m.name ? 'selected' : ''}>${esc(m.name)}${m.enabled === false ? '（已停用）' : ''}</option>`).join('');
   return `
   <div class="page-head"><img src="${A}settings.png" alt=""><div><h1>设置</h1>
-    <div class="desc">外观、调度中心、云端队列与执行器、成员接入、配置备份与项目目录权限</div></div></div>
+    <div class="desc">聚焦三项核心配置：成员、模型服务、云端队列；低频选项已收纳到下方「更多设置」</div></div></div>
+
+  <div class="settings-primary-grid" id="settingsPrimaryGrid">
+    <section class="card hig-block" id="settingsBlockMembers" aria-labelledby="sbMembersTitle">
+      <div class="hig-block-head">
+        <img src="${A}members.png" alt="">
+        <h2 id="sbMembersTitle">成员</h2>
+        <span class="tag ${runningMemCount > 0 ? 'blue' : 'gray'}" style="margin-left:auto">${memList.length} 名 · ${enabledMemCount} 启用</span>
+      </div>
+      <div class="hig-metric-row">
+        <div class="hig-metric"><span class="hig-metric-val">${memList.length}</span><span class="hig-metric-lbl">总数</span></div>
+        <div class="hig-metric"><span class="hig-metric-val">${enabledMemCount}</span><span class="hig-metric-lbl">已启用</span></div>
+        <div class="hig-metric"><span class="hig-metric-val">${runningMemCount}</span><span class="hig-metric-lbl">运行中</span></div>
+      </div>
+      <div class="hig-pill-wrap">${memberPills || '<span class="hint">暂无成员</span>'}</div>
+      <div class="hig-block-foot">
+        <button type="button" class="btn sm primary" data-jump-page="members">管理成员</button>
+        <button type="button" class="btn sm" id="btnAddMember">新增 Agent</button>
+        <button type="button" class="btn sm" id="btnDetectClients">探测客户端</button>
+      </div>
+    </section>
+
+    <section class="card hig-block" id="settingsBlockModels" aria-labelledby="sbModelsTitle">
+      <div class="hig-block-head">
+        <img src="${A}mcp.png" alt="">
+        <h2 id="sbModelsTitle">模型服务</h2>
+        <span class="tag blue" style="margin-left:auto">三路分工</span>
+      </div>
+      <div class="hig-summary-list">
+        ${modelRow('豆包（火山方舟）', '轻活 · 20模型自动选 / 优先 Doubao-Seed-Evolving', doubaoCard)}
+        ${modelRow('Gemini API', '设计审查 · Flash Latest / 月限 HK$78', geminiCard)}
+        ${modelRow('Antigravity', '重活 · 高强度代码与架构', agyCard)}
+      </div>
+      <div class="hig-block-foot">
+        <button type="button" class="btn sm primary" data-jump-page="models">配置模型与 Key</button>
+        <button type="button" class="btn sm" id="btnSettingsOpenTier">调整分工规则</button>
+      </div>
+    </section>
+
+    <section class="card hig-block hig-block-wide" id="settingsBlockCloud" aria-labelledby="sbCloudTitle">
+      <div class="hig-block-head">
+        <img src="${A}dispatch.png" alt="">
+        <h2 id="sbCloudTitle">云端队列</h2>
+        <div class="row" style="margin-left:auto;gap:6px;flex-wrap:wrap">
+          ${connBadge}
+          <span class="tag ${execStateCls}" id="cloudExecStateTag">${esc(execStateLabel)}</span>
+        </div>
+      </div>
+      ${cc.encryptionAvailable === false ? '<div class="note" style="margin-bottom:8px">当前环境 safeStorage 不可用，无法保存新令牌（禁止明文落盘）。</div>' : ''}
+      <div class="cloud-compact-grid">
+        <div class="hig-field">
+          <label class="field" for="cloudServerUrl">服务器地址</label>
+          <input type="text" id="cloudServerUrl" class="mono" placeholder="https://farm.dannyhsu.top" value="${esc(cc.serverUrl || '')}">
+        </div>
+        <div class="hig-field">
+          <label class="field" for="cloudExecutorToken">执行器令牌（safeStorage 加密） ${cc.executorTokenConfigured ? '<span class="tag green">已配置</span>' : '<span class="tag gray">未配置</span>'}</label>
+          <input type="password" id="cloudExecutorToken" class="mono" placeholder="粘贴令牌以更新，留空保持不变" autocomplete="off">
+        </div>
+      </div>
+      <div class="cloud-auto-row">
+        <label class="cloud-switch-label" for="cloudAutoClaim">
+          <input id="cloudAutoClaim" type="checkbox" ${cc.autoClaim ? 'checked' : ''}>
+          <span><b>自动领活</b>（连上后自动轮询 pending 任务、心跳保活、断线退避重连，回写 done_unverified）</span>
+        </label>
+        <label class="hint" style="white-space:nowrap"><input type="checkbox" id="cloudClearExecutor"> 清除执行器令牌</label>
+      </div>
+      <div class="hint" id="cloudConnHint" style="margin-top:6px">${execSt.lastTaskId ? `最近领取回传：<code>${esc(execSt.lastTaskId)}</code> · ` : ''}${execSt.lastError ? esc(execSt.lastError) : '令牌经系统 safeStorage 加密落盘，绝不进入仓库、日志或截图。'}</div>
+      <div class="hig-block-foot">
+        <button type="button" class="btn sm primary" id="btnSaveCloudConfig">保存并应用</button>
+        <button type="button" class="btn sm" id="btnCloudTestConn">测试连接</button>
+        <button type="button" class="btn sm" id="btnSettingsExecStart">启动执行器</button>
+        <button type="button" class="btn sm danger" id="btnSettingsExecStop">停止</button>
+        <button type="button" class="btn sm ghost" data-jump-page="cloud" style="margin-left:auto">查看云端队列 →</button>
+      </div>
+      <details class="hig-sub-disclosure">
+        <summary><span class="hig-disc-title">高级选项</span><span class="hig-disc-meta">管理员只读令牌 · handler 模式 · 自动刷新间隔</span></summary>
+        <div class="hig-sub-body">
+          <div class="row wrap" style="align-items:flex-end;gap:12px">
+            <div style="min-width:240px;flex:1"><label class="field" for="cloudAdminToken">管理员令牌 ${cc.adminTokenConfigured ? '<span class="tag green">已配置</span>' : '<span class="tag gray">未配置</span>'}</label><input type="password" id="cloudAdminToken" class="mono" style="width:100%" placeholder="输入新令牌以更新，留空不修改" autocomplete="off"></div>
+            <label class="field" style="margin-bottom:6px"><input type="checkbox" id="cloudClearAdmin"> 清除管理员令牌</label>
+            <div><label class="field" for="cloudHandlerMode">默认 handler</label><select id="cloudHandlerMode"><option value="default" ${cc.handlerMode !== 'echo' ? 'selected' : ''}>default（三路模型路由）</option><option value="echo" ${cc.handlerMode === 'echo' ? 'selected' : ''}>echo（联调回显）</option></select></div>
+            <div><label class="field" for="cloudAutoRefresh">自动刷新状态</label><select id="cloudAutoRefresh"><option value="0" ${cc.autoRefresh ? '' : 'selected'}>关闭（推荐）</option><option value="1" ${cc.autoRefresh ? 'selected' : ''}>开启</option></select></div>
+            <div><label class="field" for="cloudRefreshSec">间隔（秒，≥15）</label><input type="number" id="cloudRefreshSec" min="15" max="300" value="${esc(cc.refreshIntervalSec || 30)}" style="width:100px"></div>
+          </div>
+        </div>
+      </details>
+    </section>
+  </div>
+
+  <details class="hig-disclosure" id="settingsMoreDetails">
+    <summary><span class="hig-disc-title">更多设置</span><span class="hig-disc-meta">主题外观 · 三路分工规则 · Gemini 预算 · 调度中心 · 奶蛙悬浮窗 · iPad 只读监看 · 成员明细 · 备份与关于</span></summary>
+    <div class="hig-disclosure-body">
 
   <div class="card"><div class="sec-title"><img src="${A}settings.png" alt=""><h2>外观与主题</h2></div>
     <div class="hint" style="margin-bottom:8px">浅色为主、深色可选，切换即时生效并自动记住选择。</div>
@@ -532,40 +683,18 @@ function renderSettings() {
     <div class="hint" id="geminiTestResult" style="margin-top:8px">尚未运行连通测试。填入 Key 并保存后可点击「最小连通测试（1 token）」。</div>
   </div>
 
-  <div class="card"><div class="sec-title"><img src="${A}dispatch.png" alt=""><h2>云端队列与执行器配置</h2></div>
-    <div class="hint" style="margin-bottom:8px">管理员令牌（只读查询云端状态）与执行器令牌（轮询领取任务）分开加密保存，经系统 safeStorage 加密落盘，绝不回传渲染层或写入日志。留空表示保持原有已保存令牌。</div>
-    ${cc.encryptionAvailable === false ? '<div class="note" style="margin-bottom:8px">当前环境 safeStorage 不可用，无法保存新令牌（禁止明文落盘）。</div>' : ''}
-    <div class="row wrap" style="align-items:flex-end;gap:12px">
-      <div style="min-width:260px;flex:1"><label class="field">云端服务器 URL</label><input type="text" id="cloudServerUrl" class="mono" placeholder="https://farm.example.com" value="${esc(cc.serverUrl || '')}"></div>
-      <div><label class="field">默认执行器 handler</label><select id="cloudHandlerMode"><option value="default" ${cc.handlerMode !== 'echo' ? 'selected' : ''}>default（模型路由）</option><option value="echo" ${cc.handlerMode === 'echo' ? 'selected' : ''}>echo（联调回显）</option></select></div>
-      <div><label class="field">自动刷新云端状态</label><select id="cloudAutoRefresh"><option value="0" ${cc.autoRefresh ? '' : 'selected'}>关闭（推荐）</option><option value="1" ${cc.autoRefresh ? 'selected' : ''}>开启</option></select></div>
-      <div><label class="field">刷新间隔（秒，≥15）</label><input type="number" id="cloudRefreshSec" min="15" max="300" value="${esc(cc.refreshIntervalSec || 30)}" style="width:110px"></div>
-    </div>
-    <div class="row wrap" style="align-items:flex-end;gap:12px;margin-top:8px">
-      <div style="min-width:240px;flex:1"><label class="field">管理员令牌 ${cc.adminTokenConfigured ? '<span class="tag green">已配置</span>' : '<span class="tag gray">未配置</span>'}</label><input type="password" id="cloudAdminToken" class="mono" style="width:100%;min-width:220px" placeholder="输入新令牌以更新，留空不修改" autocomplete="off"></div>
-      <label class="field" style="margin-bottom:6px"><input type="checkbox" id="cloudClearAdmin"> 清除已存管理员令牌</label>
-      <div style="min-width:240px;flex:1"><label class="field">执行器令牌 ${cc.executorTokenConfigured ? '<span class="tag green">已配置</span>' : '<span class="tag gray">未配置</span>'}</label><input type="password" id="cloudExecutorToken" class="mono" style="width:100%;min-width:220px" placeholder="输入新令牌以更新，留空不修改" autocomplete="off"></div>
-      <label class="field" style="margin-bottom:6px"><input type="checkbox" id="cloudClearExecutor"> 清除已存执行器令牌</label>
-      <button class="btn sm primary" id="btnSaveCloudConfig">保存云端配置</button>
-    </div>
-  </div>
-
   <div class="card"><div class="sec-title"><img src="${A}members.png" alt=""><h2>调度中心</h2></div>
     <div class="hint" style="margin-bottom:8px">规则调度引擎（本地计算，不调用外部模型）：按任务类型、专业领域、能力标签、优先级、并发负载与 Token 成本限制推荐 Agent，推荐结果需你确认后才写入负责人。</div>
     <div class="row wrap" style="align-items:flex-end;gap:12px">
       <div><label class="field">总调度官</label><select id="schCoordinator" style="min-width:180px">${coordOpts}</select></div>
       <div><label class="field">全局并行上限（1-20）</label><input type="number" id="schParallelLimit" min="1" max="20" value="${esc(sc.parallelLimit || 2)}" style="width:110px"></div>
       <div><label class="field">自动推荐</label><select id="schAutoRecommend"><option value="1" ${sc.autoRecommend !== false ? 'selected' : ''}>开启</option><option value="0" ${sc.autoRecommend === false ? 'selected' : ''}>关闭</option></select></div>
-      <button class="btn sm primary" id="btnSaveScheduler">保存调度配置</button>
+      <button type="button" class="btn sm primary" id="btnSaveScheduler">保存调度配置</button>
     </div>
     <div class="note" style="margin-top:8px">${esc(sc.rulesDoc || '')}</div>
   </div>
 
-  <div class="card"><div class="sec-title"><img src="${A}members.png" alt=""><h2>成员接入</h2>
-      <div class="spacer"></div>
-      <button class="btn sm primary" id="btnAddMember">新增 Agent</button>
-      <button class="btn sm" id="btnDetectClients">探测本机客户端</button>
-    </div>
+  <div class="card"><div class="sec-title"><img src="${A}members.png" alt=""><h2>成员接入明细</h2></div>
     <div class="tablewrap"><table>
       <thead><tr><th>成员</th><th>类型</th><th>职责</th><th>接入方式</th>
         <th>连接状态</th><th>说明</th><th>操作</th></tr></thead>
@@ -598,7 +727,10 @@ function renderSettings() {
   <div class="card" id="aboutCard"><div class="sec-title"><img src="${A}settings.png" alt=""><h2>关于与运行环境</h2></div>
     <div class="hint" style="margin-bottom:8px">版本号以 <code>package.json</code> 为唯一真值源；本地仓库目录建议统一命名为无版本号的 <code>AI-Farm</code>，用户数据独立存放在 <code>%APPDATA%\AI 调度台\</code>，改名或重装不会影响业务数据。</div>
     <div class="kv" id="sysInfo"><span class="k">加载中</span><span class="v">—</span></div>
-  </div>`;
+  </div>
+
+    </div>
+  </details>`;
 }
 
 // ============ 成员工作台（AI Farm 2.0） ============
