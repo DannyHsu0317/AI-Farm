@@ -48,7 +48,7 @@ struct TaskCounts: Codable, Equatable {
     let idle: Int?
     let cancelled: Int?
 
-    init(total: Int, executing: Int, queued: Int, pendingReview: Int, todayCompleted: Int, failed: Int, idle: Int? = nil) {
+    init(total: Int, executing: Int, queued: Int, pendingReview: Int, todayCompleted: Int, failed: Int, idle: Int? = nil, cancelled: Int? = nil) {
         self.total = total
         self.executing = executing
         self.queued = queued
@@ -56,6 +56,7 @@ struct TaskCounts: Codable, Equatable {
         self.todayCompleted = todayCompleted
         self.failed = failed
         self.idle = idle
+        self.cancelled = cancelled
     }
 
     enum CodingKeys: String, CodingKey {

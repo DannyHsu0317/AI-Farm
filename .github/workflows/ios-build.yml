@@ -57,6 +57,11 @@ jobs:
           mkdir -p build/Payload
           cp -R build/AIFarmMonitor.xcarchive/Products/Applications/AIFarmMonitor.app build/Payload/
           cd build && zip -qry AIFarmMonitor-unsigned.ipa Payload && cd ..
+          unzip -t build/AIFarmMonitor-unsigned.ipa >/dev/null
+          test -f build/Payload/AIFarmMonitor.app/AIFarmMonitor
+          test -f build/Payload/AIFarmMonitor.app/Info.plist
+          file build/Payload/AIFarmMonitor.app/AIFarmMonitor
+          shasum -a 256 build/AIFarmMonitor-unsigned.ipa
           ls -la build/*.ipa
 
       # 2) 正式签名（可选）：配置仓库 Secrets 后自动启用
@@ -158,8 +163,8 @@ jobs:
           path: build/export/*.ipa
           if-no-files-found: warn
 
-      - name: Upload build log on failure
-        if: failure()
+      - name: Upload build log
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: build-log
