@@ -325,7 +325,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   })()`);
   const adj=JSON.parse(ad);
   ok('adapter 覆盖 6 名成员', adj.count===6, ad);
-  ok('adapter schemaVersion=2', adj.schema===2, ad);
+  ok('adapter schemaVersion=3 且含 statusDimensions', adj.schema===3, ad);
   ok('三态状态字段齐备（模型/连接/执行环境）', adj.threeKeys===true, ad);
   ok('Meta Muse 执行环境=外部平台（事实标注）', adj.museEnv==='外部平台', ad);
   ok('Meta Muse agentId=meta_muse', adj.museId==='meta_muse', ad);

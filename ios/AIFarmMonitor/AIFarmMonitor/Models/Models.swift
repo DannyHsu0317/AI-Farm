@@ -190,8 +190,39 @@ struct UsageStatistics: Codable, Equatable {
     let lastRunAt: Double?
 }
 
-/// 统一 Agent Adapter 视图（/api/v1/monitor/agents/{id}，schemaVersion = 2）
+/// 三维正交状态维度（schemaVersion = 3，全部字段 optional 兼容旧版服务端）
+struct StatusDimension: Codable, Equatable {
+    let dimension: String?
+    let gate: String?
+    let effectiveGate: String?
+    let code: String?
+    let label: String?
+    let reason: String?
+    let blocked: Bool?
+    let blockedBy: String?
+    let displayTone: String?
+}
+
+struct StatusRootCause: Codable, Equatable {
+    let dimension: String?
+    let gate: String?
+    let code: String?
+    let label: String?
+    let reason: String?
+}
+
+struct StatusDimensions3D: Codable, Equatable {
+    let schemaVersion: Int?
+    let overallGate: String?
+    let rootCause: StatusRootCause?
+    let config: StatusDimension?
+    let connection: StatusDimension?
+    let execution: StatusDimension?
+}
+
+/// 统一 Agent Adapter 视图（/api/v1/monitor/agents/{id}，schemaVersion = 3，保留全部 v2 字段）
 struct AgentAdapter: Codable, Equatable {
+    let memberId: String?
     let agentId: String
     let displayName: String
     let type: String?
@@ -211,6 +242,7 @@ struct AgentAdapter: Codable, Equatable {
     let webUrl: String?
     let modelStatus: String?
     let executionEnvironmentStatus: String?
+    let statusDimensions: StatusDimensions3D?
     let provider: String?
     let apiUrl: String?
     let apiModel: String?
@@ -268,9 +300,12 @@ struct Agent: Codable, Identifiable, Equatable {
     // AI Farm 2.0：三态状态与 adapter（v1 API 才有，旧端点为 nil）
     let modelStatus: String?
     let executionEnvironmentStatus: String?
+    let statusDimensions: StatusDimensions3D?
     let connectionType: String?
     let provider: String?
     let permissionScope: [String]?
+    let memberId: String?
+    let statusDimensions: StatusDimensions3D?
     let adapter: AgentAdapter?
 
     var id: String { name }
@@ -279,6 +314,7 @@ struct Agent: Codable, Identifiable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case agentId = "id"
+        case memberId, statusDimensions
         case name, type, role, duty, avatar, enabled, permission
         case capabilities, suitableFor, notSuitableFor, tools, deliverables
         case access, conn, connSource, connDetail, webUrl
@@ -694,6 +730,7 @@ struct CapabilitiesResponse: Codable {
     let connectionStatus: String?
     let modelStatus: String?
     let executionEnvironmentStatus: String?
+    let statusDimensions: StatusDimensions3D?
     let provider: String?
     let enabled: Bool?
 }

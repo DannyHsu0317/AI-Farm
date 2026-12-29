@@ -18,6 +18,7 @@ const {
   normalizeMember, zhStatus, expandPath
 } = require('./config');
 const memberRegistry = require('./member-registry');
+const statusDict = require('./status-dict');
 const paths = require('../paths');
 
 /** 展开客户端路径占位符（配置里保留 ${HOME} 等原始写法，判定时才展开） */
@@ -121,6 +122,9 @@ function memberView(name, member, opts) {
 
     // 外部 Agent 展示状态（未连接 / 在线 / 执行中 / 等待授权 / 执行失败 / 异常）
     agentState: agentStateOf(conn, r),
+
+    // 三维正交状态字典与根因遮罩（配置 > 连接 > 执行，纯运行态不落盘）
+    statusDimensions: statusDict.evaluateMember3DStatus(member, r, o.modelProbe || null),
 
     // 任务执行状态
     status: r.status,
