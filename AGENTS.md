@@ -32,11 +32,11 @@
                                                      └─ 用户数据：%APPDATA%\AI 调度台(-开发)\
 ```
 
-## 3. 当前进度（v1.15.0 + 三方统一 P0–P4，2026-12-29，基于 `main` @ `5ef88e3`）
+## 3. 当前进度（v1.16.0，2026-12-29，release/1.16.0 基于 main @ `65c180c`）
 
-- 已实现并合并：动态 Agent 与自定义模型服务商；规则化智能调度中心；平台适配器目录；`ai-bootstrap.js`；云端任务队列；Windows 轮询执行器（PR #59）；三路分工分档路由（PR #58）；Apple HIG 一屏三块设置页与阶段视图（PR #60）；外部技术审计报告（PR #61）；**三方统一架构升级 P0–P4（PR #63–#68）**：三域功能映射表、成员唯一注册中心（不可变 `memberId` / 剥离 `workbuddy`/`gpt`/`metamuse` 出模型域 / `auth.js` 按 `memberId` 鉴权）、三维正交状态字典与根因遮罩（`schemaVersion=3`）、Win11 原生 `titleBarOverlay` 与单层 `46px` 异常优先顶栏（`topbar-engine.js` 6s 防抖 + 本地/云端信号拆分）、一屏三域导航与边界标识、`styles.css` 8px 栅格收敛与死样式清理。
-- 测试基线（2026-12-29 实测）：单元 **25 套 1018 项**（`core` 231、`monitor` 152、`server` 110、`ipc-contract` 91、`provider-panel` 34、`mcp` 34、`honest-gates` 32、`executor` 31、`member-registry` 9、`status-dict` 8、`topbar-engine` 7 等全部 0 失败）；CDP `regression.test.js` **131/0**、`responsive.test.js` **17/0**（34 图 0 破图）；`ios/tools/api_contract_check.js` **44/44**；`ios/tools/check_swift.js` **30 个 Swift 文件 / 135 个类型 / 0 错误 / 0 警告**；`ai-bootstrap.js check` 通过。
-- 已合并：PR #1–#16、#18–#25、#27–#30、#33–#68；#17 已 revert，#26 / #32 已关闭未合并。
+- 已实现并合并：动态 Agent 与自定义模型服务商；规则化智能调度中心；平台适配器目录；`ai-bootstrap.js`；云端任务队列；Windows 轮询执行器（PR #59）；三路分工分档路由（PR #58）；Apple HIG 一屏三块设置页与阶段视图（PR #60）；外部技术审计报告（PR #61）；**三方统一架构升级 P0–P5（PR #63–#69）**：三域功能映射表、成员唯一注册中心（不可变 `memberId` / 持久化防篡改 / 深层递归禁密钥 / 改名复用 `preferLegacy` / 剥离非直连成员出模型域）、三维正交状态字典与根因遮罩（`schemaVersion=3` / 停用≠故障 / 历史失败与当前故障分离 / 云端三维条接入）、Win11 原生 `titleBarOverlay`（非 Win `frame: true`）与单层 `46px` 异常优先顶栏（trailing 防抖 / 故障指纹聚合 / 恢复自动解除忽略 / 删重复 `#gsAlert`）、一屏三域导航（`settings` 移至图标栏底部）、胶囊字号 ≥ `11.5px`、`DESIGN.md` v1.16.0、`api_contract_check.js --fixture`。
+- 测试基线（2026-12-29 实测）：单元 **25 套 1030 项**（`core` 231、`monitor` 152、`server` 110、`ipc-contract` 94、`provider-panel` 34、`mcp` 34、`honest-gates` 32、`executor` 31、`member-registry` 12、`topbar-engine` 11、`status-dict` 10 等全部 0 失败）；CDP `regression.test.js` **132/0**、`responsive.test.js` **17/0**（34 图 0 破图）；`ios/tools/api_contract_check.js` live **44/0** / `--fixture` **45/0**；`ios/tools/check_swift.js` **30 个 Swift 文件 / 135 个类型 / 0 错误 / 0 警告**；`ai-bootstrap.js check` 通过。
+- 已合并：PR #1–#16、#18–#25、#27–#30、#33–#69；#17 已 revert，#26 / #32 已关闭未合并。
 - 未直接部署云端生产（本次不操作 VPS `ssh farm`）；真实生产 `Q-0005` 领取需用户在正式版设置页「云端队列」填入执行器令牌并开启「自动领活」。
 - 部分实现 / 未实现：iOS 真机编译签名与云构建首跑、WorkBuddy 桌面窗口/截图/脚本执行、APNs 推送；不要伪造这些状态。
 
@@ -55,13 +55,13 @@
 
 ```powershell
 cd ai_dispatch
-npm test                                      # 25 套单元测试共 1018 项（2026-12-29 实测）
+npm test                                      # 25 套单元测试共 1030 项（2026-12-29 实测）
 $env:OPENSSL_BIN="<PortableGit>\usr\bin\openssl.exe"; node tests/monitor.test.js   # 152 项
 npm start -- --remote-debugging-port=19230    # 启动开发实例（另开终端；需先 npm install）
-node tests/regression.test.js                 # 131 项（2026-12-29 实测），CDP 19230
+node tests/regression.test.js                 # 132 项（2026-12-29 实测），CDP 19230
 node tests/responsive.test.js                 # 17 项（2026-12-29 实测），CDP 19230
 cd ..; node ios/tools/check_swift.js          # Swift 静态自检（30 文件 / 135 类型 / 0 错误 0 警告）
-cd ..; node ios/tools/api_contract_check.js   # iOS 数据契约校验（44/44，需监控服务运行）
+cd ..; node ios/tools/api_contract_check.js --fixture # iOS 契约校验（45/45 零 SKIP）
 node ios/tools/gen-xcodeproj.js               # 增删 Swift 文件后必须重跑
 node ai_dispatch/scripts/ai-bootstrap.js check
 ```

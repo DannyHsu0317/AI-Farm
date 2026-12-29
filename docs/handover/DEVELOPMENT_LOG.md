@@ -458,3 +458,9 @@ docs/18 存在一处与实际配置不符的描述）。
   - **PR #68（`feat/p4-visual-convergence`）**：清理死 `.titlebar`/`.traffic`/`.topbar` CSS 与 `body.folded` 选择器、对齐 8px 栅格与整数像素图标渲染、修复 `1040px` `新增 Agent` 换行及 `1400px` `#topbarExceptionBtn` 可见性、产出并目视检查 3 张开发态截图、同步全量文档。
 - **全量验证（2026-12-29 实测）**：25 套纯 Node 单元测试 **1018 通过 / 0 失败**；CDP `regression.test.js` **131/0**、`responsive.test.js` **17/0**（34 图 0 破图）；`api_contract_check.js` **44/44**；`check_swift.js` **30 文件 / 135 类型 / 0 错误 / 0 警告**；`ai-bootstrap.js check` 通过；`5ef88e3..HEAD` 隐私扫描 0 命中。
 - **未验项 / 边界**：未部署 VPS `ssh farm`，未修改 `%APPDATA%\AI 调度台`，未重打安装版桌面包；Win11 安装版 Snap Layout 悬停与 iOS 真机编译签名待后续验证。
+
+## v1.16.0 版本发布（2026-12-29，`release/1.16.0`，基于 `main` @ `65c180c`）
+
+- **汇总合入 PR #63–#69**：在 P0–P4 基础上完成 **PR #69（`fix/p5-three-party-acceptance`）** 三方验收修补：`evaluateCloud3DStatus` 接入云端/设置页三维条、顶栏健康态收敛并删除重复 `#gsAlert`、`topbar-engine.js` trailing-edge 防抖/故障指纹聚合/恢复自动解除忽略、`member-registry.js` 深层递归密钥扫描/持久化 `memberId` 不可变/改名复用 `preferLegacy`、停用≠故障与历史失败分离、`settings` 移至 `icon-rail` 底部、非 Win `frame: true`、胶囊字号 ≥ `11.5px`、`DESIGN.md` 同步 v1.16.0、`api_contract_check.js --fixture`（45/45 零 SKIP）。
+- **全量验证（2026-12-29 实测）**：25 套纯 Node 单元测试 **1030 通过 / 0 失败**；CDP `regression.test.js` **132/0**、`responsive.test.js` **17/0**（34 图 0 破图）；`api_contract_check.js` live **44/0** / `--fixture` **45/0**；`check_swift.js` **30 文件 / 135 类型 / 0 错误 / 0 警告**；`ai-bootstrap.js check` 通过；`5ef88e3..HEAD` 隐私扫描 0 命中。
+- **打包与安装验证**：详见 GitHub Release `v1.16.0` 与发布汇报（云端 VPS `ssh farm` 未部署）。
