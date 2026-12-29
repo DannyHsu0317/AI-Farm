@@ -110,6 +110,7 @@ contextBridge.exposeInMainWorld('api', {
   // 云端队列面板与执行器管理
   cloudConfigGet: () => ipcRenderer.invoke('cloud:configGet'),
   cloudConfigSave: patch => ipcRenderer.invoke('cloud:configSave', patch),
+  cloudTestConnection: payload => ipcRenderer.invoke('cloud:testConnection', payload),
   cloudStatus: () => ipcRenderer.invoke('cloud:status'),
   cloudAlertAck: payload => ipcRenderer.invoke('cloud:alertAck', payload),
   cloudTaskApprove: payload => ipcRenderer.invoke('cloud:taskApprove', payload),

@@ -723,8 +723,12 @@ if (lockResult.isPrimary) {
     screen.on('display-metrics-changed', () => reclampNaiwaToDisplays());
     screen.on('display-removed', () => reclampNaiwaToDisplays());
 
-    // 启动后异步探测接入通道，不阻塞界面
-    require('./ipc').probeAll();
+    // 启动后异步探测接入通道，不阻塞界面；若已开启自动领活则自动拉起云端执行器
+    const ipcMod = require('./ipc');
+    ipcMod.probeAll();
+    if (typeof ipcMod.maybeAutoStartExecutor === 'function') {
+      setTimeout(() => { try { ipcMod.maybeAutoStartExecutor(); } catch (e) { /* ignore */ } }, 1200).unref();
+    }
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
