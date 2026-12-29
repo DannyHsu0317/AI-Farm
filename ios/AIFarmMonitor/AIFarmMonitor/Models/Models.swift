@@ -305,7 +305,6 @@ struct Agent: Codable, Identifiable, Equatable {
     let provider: String?
     let permissionScope: [String]?
     let memberId: String?
-    let statusDimensions: StatusDimensions3D?
     let adapter: AgentAdapter?
 
     var id: String { name }
