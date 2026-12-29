@@ -48,10 +48,11 @@ jobs:
           if (Test-Path $openssl) { $env:OPENSSL_BIN = $openssl }
           npm run test:monitor
 
-      - name: iOS Swift static check
+      - name: iOS Swift static check & audit regression tests
         run: |
           node ios/tools/gen-xcodeproj.js
           node ios/tools/check_swift.js
+          node ai_dispatch/tests/ios-swift-audit.test.js
 
   build-windows:
     name: Windows package (manual)

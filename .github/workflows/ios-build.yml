@@ -30,11 +30,13 @@ jobs:
           xcodebuild -version
           xcode-select -p
 
-      # 同步工程文件并做静态自检（与 Windows 上同一套脚本）
-      - name: Regenerate project & static check
+      # 同步工程文件并做静态自检（与 Windows 上同一套脚本）+ 真实 swiftc 反例编译器验证
+      - name: Regenerate project, static check & swiftc fixture verification
         run: |
           node ios/tools/gen-xcodeproj.js
           node ios/tools/check_swift.js
+          node ai_dispatch/tests/ios-swift-audit.test.js
+          node ios/tools/verify-swiftc-fixtures.js --require-swiftc
 
       # 1) 无签名构建：验证代码可编译，产出 unsigned IPA（不能直接装机，
       #    但可交给 Windows 上的 Sideloadly / 爱思助手用个人 Apple ID 重签安装）
