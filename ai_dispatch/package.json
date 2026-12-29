@@ -1,6 +1,6 @@
 {
   "name": "ai-dispatch-studio",
-  "version": "1.15.0",
+  "version": "1.16.0",
   "main": "main.js",
   "scripts": {
     "start": "electron .",

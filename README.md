@@ -2,7 +2,7 @@
 
 开放式、可由任何用户自行安装与扩展的多 AI 协作平台：**云端队列 24 小时排队派发，Windows 桌面端与执行器负责执行，iPhone 只读监督**。支持动态 Agent、可插拔模型服务商、开放式平台适配器、多成员工作区隔离与三档模型路由；默认保留 6 个成员作为示例，成员数量不固定。
 
-> 当前版本：**v1.15.0**（2026-12-29，基于 `main` @ `c354a61`；PR #1–#16、#18–#25、#27–#30、#33–#61 已合入，#17 已 revert，#26 / #32 已关闭未合并）。本地仓库目录统一建议使用不带版本号的 **`AI-Farm`**（版本号只在 `ai_dispatch/package.json`、`README.md` 与桌面端「设置 → 关于与运行环境」维护；用户数据独立保存在 `%APPDATA%\AI 调度台\`，改名仓库目录不影响任何数据）。仓库地址：`https://github.com/DannyHsu0317/AI-Farm`。开源与隐私事项见 [docs/OPEN_SOURCE_CHECKLIST.md](docs/OPEN_SOURCE_CHECKLIST.md)；外部技术只读审计评估见 [docs/audits/2026-12-external-tech-audit.md](docs/audits/2026-12-external-tech-audit.md)。
+> 当前版本：**v1.16.0**（2026-12-29，基于 `main` @ `65c180c`；PR #1–#16、#18–#25、#27–#30、#33–#69 已合入，#17 已 revert，#26 / #32 已关闭未合并）。本地仓库目录统一建议使用不带版本号的 **`AI-Farm`**（版本号只在 `ai_dispatch/package.json`、`README.md` 与桌面端「设置 → 关于与运行环境」维护；用户数据独立保存在 `%APPDATA%\AI 调度台\`，改名仓库目录不影响任何数据）。仓库地址：`https://github.com/DannyHsu0317/AI-Farm`。开源与隐私事项见 [docs/OPEN_SOURCE_CHECKLIST.md](docs/OPEN_SOURCE_CHECKLIST.md)；外部技术只读审计评估见 [docs/audits/2026-12-external-tech-audit.md](docs/audits/2026-12-external-tech-audit.md)。
 
 ## 功能概览
 
