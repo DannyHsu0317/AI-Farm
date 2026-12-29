@@ -50,15 +50,15 @@
 </div>
 
 <div class="app">
-  <nav class="icon-rail" id="iconRail" aria-label="一级分组导航">
-    <button type="button" class="rail-btn active" data-rail-group="work" title="干活">
-      <img src="assets/naiwa/dashboard.png" alt="干活"><span>干活</span>
+  <nav class="icon-rail" id="iconRail" aria-label="一级三域导航">
+    <button type="button" class="rail-btn active" data-rail-group="members" title="成员 · 本地">
+      <img src="assets/naiwa/members.png" alt="成员"><span>成员</span>
     </button>
-    <button type="button" class="rail-btn" data-rail-group="watch" title="监看">
-      <img src="assets/naiwa/running.png" alt="监看"><span>监看</span>
+    <button type="button" class="rail-btn" data-rail-group="models" title="模型 · 通道">
+      <img src="assets/naiwa/mcp.png" alt="模型"><span>模型</span>
     </button>
-    <button type="button" class="rail-btn" data-rail-group="config" title="配置">
-      <img src="assets/naiwa/settings.png" alt="配置"><span>配置</span>
+    <button type="button" class="rail-btn" data-rail-group="cloud" title="云端 · 远端">
+      <img src="assets/naiwa/dispatch.png" alt="云端"><span>云端</span>
     </button>
     <div class="rail-spacer"></div>
     <button type="button" class="rail-btn" id="railToggleRight" title="展开/收起右侧栏">
@@ -75,41 +75,41 @@
       <div id="projectDropdown" style="display:none;position:absolute;left:0;right:-24px;top:calc(100% + 4px);z-index:200;background:var(--card,#fff);border:1px solid var(--line,#e2e5ea);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,0.12);padding:8px;max-height:360px;overflow:auto"></div>
     </div>
 
-    <div class="nav-group open" data-group="work">
-      <button type="button" class="nav-group-head" data-toggle-group="work" aria-expanded="true">
-        <span class="ng-arrow">▾</span><span>干活</span>
+    <div class="nav-group open" data-group="members">
+      <button type="button" class="nav-group-head" data-toggle-group="members" aria-expanded="true">
+        <span class="ng-arrow">▾</span><span>成员 · 本地</span>
       </button>
       <div class="nav-group-items">
         <div class="nav-item active" data-page="home"><img class="navic" src="assets/naiwa/dashboard.png" alt="">任务<span class="badge alert" id="navPendingBadge" style="display:none">0</span><span class="badge" id="navTaskCount">0</span></div>
-        <div class="nav-item" data-page="dispatch"><img class="navic" src="assets/naiwa/dispatch.png" alt="">派发区</div>
-        <div class="nav-item" data-page="running"><img class="navic" src="assets/naiwa/running.png" alt="">运行区</div>
-        <div class="nav-item" data-page="review"><img class="navic" src="assets/naiwa/review.png" alt="">审核区</div>
-      </div>
-    </div>
-
-    <div class="nav-group open" data-group="watch">
-      <button type="button" class="nav-group-head" data-toggle-group="watch" aria-expanded="true">
-        <span class="ng-arrow">▾</span><span>监看</span>
-      </button>
-      <div class="nav-group-items">
-        <div class="nav-item" data-page="cloud"><img class="navic" src="assets/naiwa/dispatch.png" alt="">云端<span class="badge-dot" id="navCloudDot" style="display:none" aria-label="云端状态"></span></div>
-        <div class="nav-item" data-page="screen"><img class="navic" src="assets/naiwa/running.png" alt="">画面监测<span class="badge-dot alert" id="navScreenDot" style="display:none" aria-label="画面异常"></span></div>
-        <div class="nav-item" data-page="alerts"><img class="navic" src="assets/naiwa/review.png" alt="">告警<span class="badge alert" id="navAlertBadge" style="display:none">0</span></div>
-        <div class="nav-item" data-page="history"><img class="navic" src="assets/naiwa/history.png" alt="">历史记录</div>
-      </div>
-    </div>
-
-    <div class="nav-group open" data-group="config">
-      <button type="button" class="nav-group-head" data-toggle-group="config" aria-expanded="true">
-        <span class="ng-arrow">▾</span><span>配置</span>
-      </button>
-      <div class="nav-group-items">
         <div class="nav-item" data-page="members"><img class="navic" src="assets/naiwa/members.png" alt="">成员管理<span class="badge" id="navMemberCount">0</span></div>
         <div class="nav-item" data-page="workbench"><img class="navic" src="assets/naiwa/review.png" alt="">成员工作台</div>
+        <div class="nav-item" data-page="dispatch"><img class="navic" src="assets/naiwa/dispatch.png" alt="">派发与赛马</div>
+        <div class="nav-item" data-page="running"><img class="navic" src="assets/naiwa/running.png" alt="">运行区</div>
+        <div class="nav-item" data-page="review"><img class="navic" src="assets/naiwa/review.png" alt="">审核与批注</div>
+        <div class="nav-item" data-page="library"><img class="navic" src="assets/naiwa/library.png" alt="">项目资料库</div>
+        <div class="nav-item" data-page="history"><img class="navic" src="assets/naiwa/history.png" alt="">本地历史</div>
+      </div>
+    </div>
+
+    <div class="nav-group open" data-group="models">
+      <button type="button" class="nav-group-head" data-toggle-group="models" aria-expanded="true">
+        <span class="ng-arrow">▾</span><span>模型 · 通道</span>
+      </button>
+      <div class="nav-group-items">
         <div class="nav-item" data-page="models"><img class="navic" src="assets/naiwa/mcp.png" alt="">模型服务</div>
         <div class="nav-item" data-page="mcp"><img class="navic" src="assets/naiwa/mcp.png" alt="">MCP 工具</div>
-        <div class="nav-item" data-page="library"><img class="navic" src="assets/naiwa/library.png" alt="">项目资料库</div>
-        <div class="nav-item" data-page="settings"><img class="navic" src="assets/naiwa/settings.png" alt="">设置</div>
+      </div>
+    </div>
+
+    <div class="nav-group open" data-group="cloud">
+      <button type="button" class="nav-group-head" data-toggle-group="cloud" aria-expanded="true">
+        <span class="ng-arrow">▾</span><span>云端 · 远端</span>
+      </button>
+      <div class="nav-group-items">
+        <div class="nav-item" data-page="cloud"><img class="navic" src="assets/naiwa/dispatch.png" alt="">云端队列<span class="badge-dot" id="navCloudDot" style="display:none" aria-label="云端状态"></span></div>
+        <div class="nav-item" data-page="screen"><img class="navic" src="assets/naiwa/running.png" alt="">画面监测<span class="badge-dot alert" id="navScreenDot" style="display:none" aria-label="画面异常"></span></div>
+        <div class="nav-item" data-page="alerts"><img class="navic" src="assets/naiwa/review.png" alt="">云端告警<span class="badge alert" id="navAlertBadge" style="display:none">0</span></div>
+        <div class="nav-item" data-page="settings"><img class="navic" src="assets/naiwa/settings.png" alt="">设置总览</div>
       </div>
     </div>
 

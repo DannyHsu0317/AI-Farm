@@ -2579,13 +2579,14 @@ document.addEventListener('click', e => {
   setExceptionDrawerOpen(false);
 });
 
-// ---------- 阶段二：左侧可折叠分组 + 窄图标栏 + 右侧信息栏 ----------
+// ---------- 三域导航：成员 · 本地 / 模型 · 通道 / 云端 · 远端 ----------
 const NAV_GROUP_MAP = {
-  home: 'work', dispatch: 'work', running: 'work', review: 'work',
-  cloud: 'watch', screen: 'watch', alerts: 'watch', history: 'watch',
-  members: 'config', workbench: 'config', models: 'config', mcp: 'config', library: 'config', settings: 'config'
+  home: 'members', members: 'members', workbench: 'members', dispatch: 'members',
+  running: 'members', review: 'members', library: 'members', history: 'members',
+  models: 'models', mcp: 'models',
+  cloud: 'cloud', screen: 'cloud', alerts: 'cloud', settings: 'cloud'
 };
-const NAV_GROUP_FIRST = { work: 'home', watch: 'cloud', config: 'members' };
+const NAV_GROUP_FIRST = { members: 'home', models: 'models', cloud: 'cloud' };
 let selectedInspectorTaskId = '';
 
 function loadNavGroupState() {
@@ -2593,7 +2594,7 @@ function loadNavGroupState() {
     const raw = JSON.parse(localStorage.getItem('aifarm-nav-groups') || 'null');
     if (raw && typeof raw === 'object') return raw;
   } catch (e) { /* ignore */ }
-  return { work: true, watch: true, config: true };
+  return { members: true, models: true, cloud: true };
 }
 function saveNavGroupState(st) {
   try { localStorage.setItem('aifarm-nav-groups', JSON.stringify(st)); } catch (e) { /* ignore */ }
@@ -2608,7 +2609,7 @@ function applyNavGroupState(st) {
   });
 }
 function syncNavGroupsForPage(pg) {
-  const activeGroup = NAV_GROUP_MAP[pg] || 'work';
+  const activeGroup = NAV_GROUP_MAP[pg] || 'members';
   const st = loadNavGroupState();
   if (st[activeGroup] === false) {
     st[activeGroup] = true;

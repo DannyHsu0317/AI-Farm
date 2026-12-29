@@ -160,6 +160,14 @@ struct AgentRow: View {
                         }
                     }
                     .padding(.top, 1)
+                    if let dims = agent.statusDimensions {
+                        HStack(spacing: 5) {
+                            dimPill("配置", dims.config)
+                            dimPill("连接", dims.connection)
+                            dimPill("执行", dims.execution)
+                        }
+                        .padding(.top, 2)
+                    }
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right")
@@ -207,6 +215,19 @@ struct AgentRow: View {
         if let src = agent.lastHeartbeatSource, !src.isEmpty { s += " · 来源：\(src)" }
         if agent.heartbeatStale == true { s += " · 已超时" }
         return s
+    }
+
+    private func dimPill(_ title: String, _ dim: StatusDimension?) -> some View {
+        let blocked = dim?.blocked == true
+        let gate = (dim?.effectiveGate ?? dim?.gate ?? "UNMEASURED").uppercased()
+        let text = blocked ? "\(title):受阻" : "\(title):\(dim?.label ?? gate)"
+        let color: Color = blocked ? Theme.muted : (gate == "PASS" ? Theme.ok : (gate == "FAIL" ? Theme.bad : Theme.warn))
+        return Text(text)
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(color)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Capsule().fill(color.opacity(blocked ? 0.08 : 0.14)))
     }
 
     private func infoLine(icon: String, color: Color, title: String, value: String) -> some View {
