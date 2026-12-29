@@ -1584,9 +1584,10 @@ async function doHandoff(taskId, preferredMode) {
     : '';
   const tierHtml = trData
     ? `<span class="k">分档路由建议</span><span class="v"><span id="dryTierText">${esc(trData.label || '—')} · 建议 ${esc(trData.recommendedMember || '—')}</span> ` +
-      `<select id="dryTierOverride" style="width:auto;min-width:140px;margin-left:6px">` +
+      `<select id="dryTierOverride" style="width:auto;min-width:160px;margin-left:6px">` +
       `<option value="">自动建议</option>` +
-      `<option value="light">强制轻活（Gemini）</option>` +
+      `<option value="light">强制轻活（豆包 / 方舟）</option>` +
+      `<option value="review">强制设计审查（Gemini）</option>` +
       `<option value="heavy">强制重活（Antigravity）</option>` +
       `</select>${modelOvHtml}</span>` +
       `<span class="k">模型 / 思考强度</span><span class="v" id="dryTierModelEffort">${esc(trData.modelDisplayName || trData.model || '未指定（UNMEASURED）')} · 思考强度：<b>${esc(trData.thinkingEffort || 'auto')}</b>${trData.modelPurpose ? ` · <span class="hint">${esc(trData.modelPurpose)}</span>` : ''}</span>`
@@ -2709,15 +2710,18 @@ function bindProviderPanel() {
   });
 }
 
-// ---------- 轻活 / 重活分档路由设置卡片 ----------
+// ---------- 三路分工分档路由设置卡片 ----------
 function applyTierRuleCard(rules) {
   const tag = $('tierRuleStatusTag');
   const en = $('tierRuleEnabled');
   const lm = $('tierLightMember');
+  const rm = $('tierReviewMember');
   const hm = $('tierHeavyMember');
   const le = $('tierLightEffort');
+  const re = $('tierReviewEffort');
   const he = $('tierHeavyEffort');
   const lk = $('tierLightKw');
+  const rk = $('tierReviewKw');
   const hk = $('tierHeavyKw');
   if (!rules) return;
   if (tag) {
@@ -2725,11 +2729,14 @@ function applyTierRuleCard(rules) {
     tag.textContent = rules.enabled ? '已启用' : '已关闭';
   }
   if (en) en.checked = rules.enabled !== false;
-  if (lm) lm.value = (rules.lightTarget && rules.lightTarget.member) || 'Gemini';
+  if (lm) lm.value = (rules.lightTarget && rules.lightTarget.member) || '豆包';
+  if (rm) rm.value = (rules.reviewTarget && rules.reviewTarget.member) || 'Gemini';
   if (hm) hm.value = (rules.heavyTarget && rules.heavyTarget.member) || 'Antigravity';
   if (le) le.value = (rules.lightTarget && rules.lightTarget.thinkingEffort) || 'low';
+  if (re) re.value = (rules.reviewTarget && rules.reviewTarget.thinkingEffort) || 'medium';
   if (he) he.value = (rules.heavyTarget && rules.heavyTarget.thinkingEffort) || 'high';
   if (lk) lk.value = (rules.lightKeywords || []).join(', ');
+  if (rk) rk.value = (rules.reviewKeywords || []).join(', ');
   if (hk) hk.value = (rules.heavyKeywords || []).join(', ');
 }
 function bindTierRoutingCard() {
@@ -2740,16 +2747,19 @@ function bindTierRoutingCard() {
     btn.onclick = async () => {
       const r = await window.api.tierRoutingSave({
         enabled: Boolean($('tierRuleEnabled') && $('tierRuleEnabled').checked),
-        lightMember: ($('tierLightMember') && $('tierLightMember').value.trim()) || 'Gemini',
+        lightMember: ($('tierLightMember') && $('tierLightMember').value.trim()) || '豆包',
+        reviewMember: ($('tierReviewMember') && $('tierReviewMember').value.trim()) || 'Gemini',
         heavyMember: ($('tierHeavyMember') && $('tierHeavyMember').value.trim()) || 'Antigravity',
         lightEffort: ($('tierLightEffort') && $('tierLightEffort').value) || 'low',
+        reviewEffort: ($('tierReviewEffort') && $('tierReviewEffort').value) || 'medium',
         heavyEffort: ($('tierHeavyEffort') && $('tierHeavyEffort').value) || 'high',
         lightKeywords: ($('tierLightKw') && $('tierLightKw').value) || '',
+        reviewKeywords: ($('tierReviewKw') && $('tierReviewKw').value) || '',
         heavyKeywords: ($('tierHeavyKw') && $('tierHeavyKw').value) || ''
       });
       if (r && r.ok) {
         applyTierRuleCard(r.rules);
-        toast('已保存轻活/重活分档路由规则');
+        toast('已保存三路分工分档路由规则');
       } else {
         toast((r && r.error) || '保存失败');
       }

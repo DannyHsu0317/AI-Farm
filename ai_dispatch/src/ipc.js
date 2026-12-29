@@ -2953,7 +2953,7 @@ ipc.handle('tierRouting:get', () => {
 ipc.handle('tierRouting:save', (e, patch) => {
   const ctx = paths.context();
   const rules = tierRoutingMod.saveTierRules(ctx.userDataDir, patch || {});
-  logger.record('保存分档路由规则', 'enabled=' + rules.enabled + ' · light=' + rules.lightTarget.member + ' · heavy=' + rules.heavyTarget.member,
+  logger.record('保存分档路由规则', 'enabled=' + rules.enabled + ' · light=' + rules.lightTarget.member + ' · review=' + (rules.reviewTarget ? rules.reviewTarget.member : '') + ' · heavy=' + rules.heavyTarget.member,
     { level: logger.LEVEL.ACTION });
   return { ok: true, rules };
 });
