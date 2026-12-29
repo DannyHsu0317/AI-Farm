@@ -856,20 +856,62 @@ function renderProviderPanelSection() {
   const cardsHtml = snap.cards.map(c => {
     const id = esc(c.id);
     const gate = c.gate || { status: 'UNMEASURED', label: '未实测' };
-    const isSelect = c.id === 'gemini' || c.id === 'antigravity';
-    const models = Array.isArray(c.models) ? c.models : [];
+    const isSelect = c.id === 'gemini' || c.id === 'antigravity' || c.id === 'doubao';
     const isArk = c.id === 'doubao';
+    const models = Array.isArray(c.models) ? c.models : [];
+    const hasCurrentInList = models.some(m => m && m.id === c.model);
     const modelControl = isSelect
-      ? `<select id="ppModel-${id}" name="model-${id}" class="mono">
+      ? `<select id="ppModel-${id}" name="model-${id}" class="mono"${isArk && c.endpoint ? ` aria-describedby="ppModelHelp-${id}"` : ''}>
           ${!models.length ? `<option value="${esc(c.model || '')}">${esc(c.model || '尚未拉取（点击刷新）')}</option>` : ''}
+          ${(isArk && c.model && !hasCurrentInList) ? `<option value="${esc(c.model)}" selected>${esc(c.model)}（自定义接入点）</option>` : ''}
           ${models.map(m => {
-            const label = m.deprecated
-              ? `${m.displayName || m.id} [已下线]`
-              : `${m.displayName || m.id}${m.inputTokenLimit ? ` (${fmtTokenCount(m.inputTokenLimit)})` : ''}`;
+            const label = isArk
+              ? `${m.displayName || m.id} [${m.family || 'Ark'}]${m.isDailyDefault ? ' ★日常首选' : ''}${m.endpointId ? ' · 已绑ep' : ''}`
+              : (m.deprecated
+                ? `${m.displayName || m.id} [已下线]`
+                : `${m.displayName || m.id}${m.inputTokenLimit ? ` (${fmtTokenCount(m.inputTokenLimit)})` : ''}`);
             return `<option value="${esc(m.id)}" ${m.id === c.model ? 'selected' : ''} class="${m.deprecated ? 'pp-deprecated' : ''}">${esc(label)}</option>`;
           }).join('')}
-        </select>`
-      : `<input type="text" id="ppModel-${id}" name="model-${id}" class="mono" value="${esc(c.model || '')}" placeholder="${isArk ? '如 ep-... 推理接入点或模型 ID' : '手动填写模型名'}" autocorrect="off" autocapitalize="none" spellcheck="false"${isArk && c.endpoint ? ` aria-describedby="ppModelHelp-${id}"` : ''}>${isArk && c.endpoint ? `<div class="hint mono" id="ppModelHelp-${id}" style="word-break:break-all">${esc(c.endpoint)}</div>` : ''}`;
+        </select>${isArk && c.endpoint ? `<div class="hint mono" id="ppModelHelp-${id}" style="word-break:break-all">${esc(c.endpoint)}</div>` : ''}`
+      : `<input type="text" id="ppModel-${id}" name="model-${id}" class="mono" value="${esc(c.model || '')}" placeholder="手动填写模型名" autocorrect="off" autocapitalize="none" spellcheck="false">`;
+
+    const selectedModelObj = models.find(m => m && m.id === c.model) || null;
+    const arkExtraHtml = isArk
+      ? `<div class="pp-field pp-full">
+          <label for="ppMode-${id}">模型选择策略（总控自动选 / 人工手动选）</label>
+          <select id="ppMode-${id}" name="mode-${id}">
+            <option value="auto" ${c.selectionMode !== 'manual' ? 'selected' : ''}>自动按任务选择（日常优先 Doubao-Seed-Evolving）</option>
+            <option value="manual" ${c.selectionMode === 'manual' ? 'selected' : ''}>人工手动锁定当前所选模型</option>
+          </select>
+        </div>
+        <div class="pp-field pp-full">
+          <label for="ppEndpoint-${id}">当前模型绑定推理接入点 ID（可选，如 ep-...）</label>
+          <input type="text" id="ppEndpoint-${id}" name="endpoint-${id}" class="mono" value="${esc((selectedModelObj && selectedModelObj.endpointId) || (String(c.model || '').startsWith('ep-') ? c.model : ''))}" placeholder="留空则直接传模型 ID；填 ep-... 后自动映射到该模型" autocorrect="off" autocapitalize="none" spellcheck="false">
+        </div>
+        <div class="pp-field pp-full">
+          <details class="pp-catalog">
+            <summary>${esc(c.freeQuotaSummary || `语言模型目录（${models.length} 个）`)}</summary>
+            <div class="pp-catalog-list">
+              ${models.map(m => `<div class="pp-catalog-row${m.id === c.model ? ' is-selected' : ''}">
+                <div class="pp-catalog-main">
+                  <span class="mono pp-catalog-name">${esc(m.displayName || m.id)}</span>
+                  <span class="tag gray">${esc(m.family || 'Ark')}</span>
+                  ${m.isDailyDefault ? '<span class="tag green">日常首选</span>' : ''}
+                  <span class="tag yellow">标称 50万</span>
+                  ${m.endpointId ? `<span class="tag blue mono">${esc(m.endpointId)}</span>` : ''}
+                  <div class="hint">${esc(m.purpose || '')}</div>
+                </div>
+                <button type="button" class="btn sm" data-pp-pick-model="${esc(m.id)}" data-id="${id}">选用</button>
+              </div>`).join('')}
+            </div>
+            <div class="pp-catalog-add">
+              <input type="text" id="ppAddModelId-${id}" placeholder="新增模型或 ep-... ID" autocorrect="off" autocapitalize="none" spellcheck="false">
+              <input type="text" id="ppAddModelPurpose-${id}" placeholder="用途说明（如：合同核对）">
+              <button type="button" class="btn sm" data-pp-add-model="${id}">加入列表</button>
+            </div>
+          </details>
+        </div>`
+      : '';
 
     const ctxDisplay = (c.id === 'gemini' && c.contextLength)
       ? `<span class="mono">${esc(fmtTokenCount(c.contextLength))} 输入${c.outputTokenLimit ? ' / ' + esc(fmtTokenCount(c.outputTokenLimit)) + ' 输出' : ''}</span>`
@@ -891,7 +933,6 @@ function renderProviderPanelSection() {
       ? '<span class="tag green">已配置（加密）</span>'
       : (c.envKeyPresent ? '<span class="tag blue">环境变量已配置</span>' : '<span class="tag gray">未配置</span>');
 
-    const selectedModelObj = models.find(m => m && m.id === c.model) || null;
     const deprecatedHint = (c.id === 'gemini' && selectedModelObj && selectedModelObj.deprecated)
       ? `<div class="hint pp-deprecated">当前所选模型已下线，建议切换为在架 Flash 模型</div>`
       : '';
@@ -918,6 +959,7 @@ function renderProviderPanelSection() {
           <label for="ppEffort-${id}">思考强度</label>
           <select id="ppEffort-${id}" name="effort-${id}">${effortOpts}</select>
         </div>
+        ${arkExtraHtml}
         <div class="pp-field pp-full">
           <span class="pp-lbl">额度剩余 / 重置</span>
           ${renderProviderQuotaHtml(c)}

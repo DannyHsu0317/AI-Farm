@@ -679,6 +679,16 @@ html[data-force="dark"] .sidebar{background:#201F1B}
 .pp-quota-fill.mid{background:#d99b00}
 .pp-quota-fill.low{background:var(--red)}
 .pp-status{word-break:break-word;line-height:1.4}
+.pp-catalog{border:1px solid var(--line);border-radius:8px;padding:6px 8px;background:var(--content-bg)}
+.pp-catalog summary{cursor:pointer;font-size:var(--fs-xs);color:var(--text);font-weight:500}
+.pp-catalog-list{display:flex;flex-direction:column;gap:6px;max-height:220px;overflow:auto;margin-top:8px}
+.pp-catalog-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px;border:1px solid var(--line);border-radius:6px;background:var(--card-bg)}
+.pp-catalog-row.is-selected{border-color:var(--accent)}
+.pp-catalog-main{min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+.pp-catalog-main .hint{flex-basis:100%}
+.pp-catalog-name{font-size:var(--fs-xs);font-weight:600;color:var(--title)}
+.pp-catalog-add{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+.pp-catalog-add input{flex:1;min-width:120px}
 .pp-footer{
   display:flex;
   align-items:center;

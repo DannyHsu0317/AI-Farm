@@ -1575,14 +1575,21 @@ async function doHandoff(taskId, preferredMode) {
     return true;
   };
   const trData = pvData.tierRouting || null;
+  const availModels = (trData && Array.isArray(trData.availableModels)) ? trData.availableModels : [];
+  const modelOvHtml = availModels.length
+    ? ` <select id="dryModelOverride" style="width:auto;max-width:220px;margin-left:6px">` +
+      `<option value="">模型：自动推荐</option>` +
+      availModels.map(m => `<option value="${esc(m.id)}">${esc((m.displayName || m.id) + (m.purpose ? ' — ' + m.purpose.slice(0, 14) : ''))}</option>`).join('') +
+      `</select>`
+    : '';
   const tierHtml = trData
     ? `<span class="k">分档路由建议</span><span class="v"><span id="dryTierText">${esc(trData.label || '—')} · 建议 ${esc(trData.recommendedMember || '—')}</span> ` +
       `<select id="dryTierOverride" style="width:auto;min-width:140px;margin-left:6px">` +
       `<option value="">自动建议</option>` +
       `<option value="light">强制轻活（Gemini）</option>` +
       `<option value="heavy">强制重活（Antigravity）</option>` +
-      `</select></span>` +
-      `<span class="k">模型 / 思考强度</span><span class="v" id="dryTierModelEffort">${esc(trData.model || '未指定（UNMEASURED）')} · 思考强度：<b>${esc(trData.thinkingEffort || 'auto')}</b></span>`
+      `</select>${modelOvHtml}</span>` +
+      `<span class="k">模型 / 思考强度</span><span class="v" id="dryTierModelEffort">${esc(trData.modelDisplayName || trData.model || '未指定（UNMEASURED）')} · 思考强度：<b>${esc(trData.thinkingEffort || 'auto')}</b>${trData.modelPurpose ? ` · <span class="hint">${esc(trData.modelPurpose)}</span>` : ''}</span>`
     : '';
   showModal('派工 dry-run 预览 · ' + t.id,
     `<div class="hint" style="margin-bottom:8px">默认处于 <b>dry-run</b> 预览模式：确认前不会写入台账、不会修改任务状态。</div>` +
@@ -1596,20 +1603,22 @@ async function doHandoff(taskId, preferredMode) {
     async () => !(await openHandoffModal()),
     modal => {
       const sel = modal.querySelector('#dryTierOverride');
-      if (sel) {
-        sel.addEventListener('change', async () => {
-          const ov = sel.value || '';
-          const r2 = await window.api.tierRoutingClassify({ task: t, override: ov });
-          if (r2 && r2.ok && r2.result) {
-            const el = modal.querySelector('#dryTierText');
-            if (el) el.textContent = `${r2.result.label} · 建议 ${r2.result.recommendedMember}${r2.result.overridden ? '（已手动覆盖）' : ''}`;
-            const meEl = modal.querySelector('#dryTierModelEffort');
-            if (meEl) {
-              meEl.innerHTML = `${esc(r2.result.model || '未指定（UNMEASURED）')} · 思考强度：<b>${esc(r2.result.thinkingEffort || 'auto')}</b>`;
-            }
+      const modelSel = modal.querySelector('#dryModelOverride');
+      const refreshDryTier = async () => {
+        const ov = sel ? (sel.value || '') : '';
+        const mm = modelSel ? (modelSel.value || '') : '';
+        const r2 = await window.api.tierRoutingClassify({ task: t, override: ov, manualModel: mm });
+        if (r2 && r2.ok && r2.result) {
+          const el = modal.querySelector('#dryTierText');
+          if (el) el.textContent = `${r2.result.label} · 建议 ${r2.result.recommendedMember}${r2.result.overridden ? '（已手动覆盖）' : ''}`;
+          const meEl = modal.querySelector('#dryTierModelEffort');
+          if (meEl) {
+            meEl.innerHTML = `${esc(r2.result.modelDisplayName || r2.result.model || '未指定（UNMEASURED）')} · 思考强度：<b>${esc(r2.result.thinkingEffort || 'auto')}</b>${r2.result.modelPurpose ? ` · <span class="hint">${esc(r2.result.modelPurpose)}</span>` : ''}`;
           }
-        });
-      }
+        }
+      };
+      if (sel) sel.addEventListener('change', refreshDryTier);
+      if (modelSel) modelSel.addEventListener('change', refreshDryTier);
     });
 }
 
@@ -2605,6 +2614,8 @@ function bindProviderPanel() {
       if (!id) return;
       if (act === 'save') {
         const modelEl = $('ppModel-' + id);
+        const modeEl = $('ppMode-' + id);
+        const epEl = $('ppEndpoint-' + id);
         const ctxEl = $('ppCtx-' + id);
         const effEl = $('ppEffort-' + id);
         const capEl = $('ppCap-' + id);
@@ -2619,6 +2630,8 @@ function bindProviderPanel() {
           note: noteEl ? noteEl.value.trim() : undefined,
           clearKey: Boolean(clrEl && clrEl.checked)
         };
+        if (modeEl) patch.selectionMode = modeEl.value;
+        if (epEl) patch.endpointId = epEl.value.trim();
         if (ctxEl && ctxEl.value !== '') patch.contextLength = Number(ctxEl.value);
         const rawKey = keyEl ? keyEl.value.trim() : '';
         if (rawKey) patch.apiKey = rawKey;
@@ -2653,6 +2666,44 @@ function bindProviderPanel() {
         if (r && r.ok) toast(`${r.card ? r.card.name : id} Ping 成功（${r.latencyMs || 0}ms${r.model ? ' · ' + r.model : ''}）`);
         else toast((r && r.error) || (r && r.status) || '未通过 / UNMEASURED');
         render();
+      }
+    };
+  });
+  document.querySelectorAll('[data-pp-pick-model]').forEach(btn => {
+    btn.onclick = async () => {
+      const id = btn.dataset.id;
+      const mid = btn.dataset.ppPickModel;
+      if (!id || !mid) return;
+      const r = await window.api.providerPanelSave({ id, model: mid, selectionMode: 'manual' });
+      if (r && r.ok) {
+        DATA.providerPanel = r.snapshot;
+        toast(`已手动选用模型：${mid}`);
+        render();
+      } else {
+        toast((r && r.error) || '切换失败');
+      }
+    };
+  });
+  document.querySelectorAll('[data-pp-add-model]').forEach(btn => {
+    btn.onclick = async () => {
+      const id = btn.dataset.ppAddModel;
+      const idEl = $('ppAddModelId-' + id);
+      const purEl = $('ppAddModelPurpose-' + id);
+      const newId = idEl ? idEl.value.trim() : '';
+      const newPurpose = purEl ? purEl.value.trim() : '';
+      if (!newId) { toast('请输入模型或推理接入点 ID'); return; }
+      const snap = DATA.providerPanel;
+      const card = snap && Array.isArray(snap.cards) ? snap.cards.find(c => c.id === id) : null;
+      const list = card && Array.isArray(card.models) ? card.models.slice() : [];
+      if (list.some(m => m.id === newId)) { toast('该模型已在列表中'); return; }
+      list.push({ id: newId, displayName: newId, purpose: newPurpose || '自定义模型', freeQuotaTokens: 500000, enabled: true });
+      const r = await window.api.providerPanelSave({ id, model: newId, customModels: list });
+      if (r && r.ok) {
+        DATA.providerPanel = r.snapshot;
+        toast(`已添加模型：${newId}`);
+        render();
+      } else {
+        toast((r && r.error) || '添加失败');
       }
     };
   });
