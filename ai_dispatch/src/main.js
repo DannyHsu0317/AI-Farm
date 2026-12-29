@@ -590,16 +590,14 @@ function showNaiwaContextMenu() {
   menu.popup({ window: naiwaWin });
 }
 
-function createWindow() {
-  const indexHtmlPath = path.join(ROOT, 'index.html');
-  const indexFileUrl = pathToFileURL(indexHtmlPath).href.toLowerCase();
-  const isWin = process.platform === 'win32';
+function buildMainWindowOptions(platform, rootDir, icon) {
+  const isWin = platform === 'win32';
   const winOpts = {
     width: 1400, height: 860, minWidth: 1040, minHeight: 660,
-    title: 'AI 调度台', icon: appIcon(),
+    title: 'AI 调度台', icon,
     backgroundColor: '#f5f5f7',
     webPreferences: {
-      preload: path.join(ROOT, 'src', 'preload.js'),
+      preload: path.join(rootDir, 'src', 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -616,9 +614,15 @@ function createWindow() {
       height: 46
     };
   } else {
-    winOpts.frame = false;
+    winOpts.frame = true;
   }
-  win = new BrowserWindow(winOpts);
+  return winOpts;
+}
+
+function createWindow() {
+  const indexHtmlPath = path.join(ROOT, 'index.html');
+  const indexFileUrl = pathToFileURL(indexHtmlPath).href.toLowerCase();
+  win = new BrowserWindow(buildMainWindowOptions(process.platform, ROOT, appIcon()));
   win.webContents.setWindowOpenHandler(({ url }) => {
     try {
       const { validateExternalHttpsUrl } = require('./core/net-guard');
@@ -786,6 +790,7 @@ module.exports = {
   get folded() { return folded; },
   get pinned() { return isPin; },
   FILES, BASE, USER_DIR, DATA_DIR, LOG_DIR, ROOT,
+  buildMainWindowOptions,
   createWindow, createNaiwaWindow, destroyNaiwaWindow,
   handleNaiwaPointerDown, handleNaiwaPointerMove, handleNaiwaPointerUp,
   handleNaiwaHover, setNaiwaDockEdge, updateNaiwaPrefs, syncNaiwaState,

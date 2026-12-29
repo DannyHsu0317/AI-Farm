@@ -44,7 +44,7 @@ const RUNTIME_ONLY_FIELDS = Object.freeze([
   'lastRunAt'
 ]);
 
-/** 禁止出现在成员配置对象中的密钥类字段名（只允许 connection.env 存环境变量名） */
+/** 禁止出现在成员配置对象中的密钥类字段名（归一化小写匹配，只允许 connection.env 存环境变量名） */
 const FORBIDDEN_SECRET_KEYS = Object.freeze([
   'apiKey',
   'api_key',
@@ -55,8 +55,29 @@ const FORBIDDEN_SECRET_KEYS = Object.freeze([
   'refreshToken',
   'bearerToken',
   'token',
-  'password'
+  'password',
+  'passwd',
+  'privateKey',
+  'private_key',
+  'authorization',
+  'cookie',
+  'authToken',
+  'sessionSecret'
 ]);
+
+const FORBIDDEN_SECRET_KEYS_LOWER = new Set(FORBIDDEN_SECRET_KEYS.map(k => k.toLowerCase()));
+
+const SECRET_VALUE_PATTERNS = Object.freeze([
+  /\bsk-[A-Za-z0-9_-]{12,}\b/,
+  /\bAIza[0-9A-Za-z_-]{16,}\b/,
+  /\bghp_[A-Za-z0-9]{20,}\b/,
+  /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/,
+  /\bAKIA[0-9A-Z]{16}\b/,
+  /\bBearer\s+[A-Za-z0-9._-]{16,}/i,
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----/
+]);
+
+const MAX_SECRET_SCAN_DEPTH = 12;
 
 function looksLikeSecretValue(value) {
   const v = String(value || '').trim();
@@ -65,10 +86,16 @@ function looksLikeSecretValue(value) {
   return /^(sk|pk|ghp|xoxb|AKIA|AIza)[_-]?/i.test(v);
 }
 
+function matchesSecretValuePattern(str) {
+  const s = String(str || '').trim();
+  if (!s) return false;
+  return SECRET_VALUE_PATTERNS.some(re => re.test(s));
+}
+
 function hasUrlCredentials(url) {
   const s = String(url || '').trim();
   if (!s) return false;
-  return /^[a-z][a-z0-9+.-]*:\/\/[^/@]+@/i.test(s);
+  return /^[a-z][a-z0-9+.-]*:\/\/[^/\s@]+@/i.test(s);
 }
 
 /** 校验并归一化不可变 memberId */
@@ -128,10 +155,16 @@ function matchesMemberRef(member, ref) {
   return false;
 }
 
-/** 在 membersMap 中按 memberId → id → displayName/name → legacyNames 唯一解析成员条目 */
-function resolveMemberEntry(membersMap, ref) {
+/**
+ * 在 membersMap 中唯一解析成员条目。
+ * - 默认顺序（preferLegacy=false）：memberId → id → displayName/name/key → legacyNames
+ * - 历史引用兼容（preferLegacy=true，用于改名复用场景下旧任务 owner / disabledMembers）：
+ *   memberId → id → legacyNames 优先 → displayName/name/key
+ */
+function resolveMemberEntry(membersMap, ref, opts) {
   const q = String(ref || '').trim();
   if (!q || !membersMap || typeof membersMap !== 'object') return null;
+  const preferLegacy = Boolean(opts && opts.preferLegacy === true);
   const qLow = q.toLowerCase();
   const keys = Object.keys(membersMap).filter(k => k.charAt(0) !== '_');
 
@@ -147,19 +180,41 @@ function resolveMemberEntry(membersMap, ref) {
     const id = String(m.id || '').trim().toLowerCase();
     if (id && id === qLow) return { key, member: m, memberId: String(m.memberId || id).toLowerCase(), matchedBy: 'id' };
   }
-  for (const key of keys) {
-    const m = membersMap[key];
-    if (!m || typeof m !== 'object') continue;
-    if (key === q || m.displayName === q || m.name === q) {
-      return { key, member: m, memberId: deriveMemberId(m, key), matchedBy: 'name' };
+
+  const checkLegacy = () => {
+    for (const key of keys) {
+      const m = membersMap[key];
+      if (!m || typeof m !== 'object') continue;
+      if (Array.isArray(m.legacyNames) && m.legacyNames.some(n => String(n || '').trim() === q)) {
+        return { key, member: m, memberId: deriveMemberId(m, key), matchedBy: 'legacyName' };
+      }
     }
+    return null;
+  };
+  const checkName = () => {
+    for (const key of keys) {
+      const m = membersMap[key];
+      if (!m || typeof m !== 'object') continue;
+      if (key === q || m.displayName === q || m.name === q) {
+        return { key, member: m, memberId: deriveMemberId(m, key), matchedBy: 'name' };
+      }
+    }
+    return null;
+  };
+
+  if (preferLegacy) return checkLegacy() || checkName();
+  return checkName() || checkLegacy();
+}
+
+/** 解析任务负责人（优先不可变 ownerMemberId，其次按 preferLegacy 优先匹配旧名） */
+function resolveTaskOwner(membersMap, task) {
+  if (!task || typeof task !== 'object') return null;
+  if (task.ownerMemberId) {
+    const byId = resolveMemberEntry(membersMap, task.ownerMemberId, { preferLegacy: false });
+    if (byId) return byId;
   }
-  for (const key of keys) {
-    const m = membersMap[key];
-    if (!m || typeof m !== 'object') continue;
-    if (Array.isArray(m.legacyNames) && m.legacyNames.some(n => String(n || '').trim() === q)) {
-      return { key, member: m, memberId: deriveMemberId(m, key), matchedBy: 'legacyName' };
-    }
+  if (task.owner) {
+    return resolveMemberEntry(membersMap, task.owner, { preferLegacy: true });
   }
   return null;
 }
@@ -178,7 +233,7 @@ function isMemberDisabledInProject(proj, memberOrRef, membersMap) {
   } else {
     refStr = String(memberOrRef || '').trim();
     if (membersMap) {
-      const hit = resolveMemberEntry(membersMap, refStr);
+      const hit = resolveMemberEntry(membersMap, refStr, { preferLegacy: true });
       if (hit) memberObj = hit.member;
     }
   }
@@ -192,18 +247,54 @@ function isMemberDisabledInProject(proj, memberOrRef, membersMap) {
   return false;
 }
 
-/** 严禁将真实密钥值或 URL 凭据写入成员注册表 */
+/** 校验持久化前既有成员的 memberId 不可被篡改，且不允许重复 memberId */
+function assertImmutableMemberIds(existingMap, incomingMap) {
+  const prev = (existingMap && typeof existingMap === 'object') ? existingMap : {};
+  const next = (incomingMap && typeof incomingMap === 'object') ? incomingMap : {};
+  const seenIds = new Map();
+
+  for (const key of Object.keys(next)) {
+    if (key.charAt(0) === '_') continue;
+    const raw = next[key];
+    if (!raw || typeof raw !== 'object') continue;
+    const label = String(raw.displayName || raw.name || key);
+    const explicitId = normalizeMemberId(raw.memberId !== undefined ? raw.memberId : (raw.id !== undefined ? raw.id : ''));
+    const hasExplicitInput = (raw.memberId !== undefined && String(raw.memberId || '').trim() !== '') ||
+      (raw.id !== undefined && String(raw.id || '').trim() !== '');
+    if (hasExplicitInput && !explicitId) {
+      return { ok: false, error: `成员「${label}」的 memberId 格式无效` };
+    }
+
+    // 匹配既有持久化条目（优先 key/name，其次 legacyNames）
+    const existingHit = resolveMemberEntry(prev, raw.displayName || raw.name || key, { preferLegacy: true });
+    if (existingHit) {
+      const prevId = normalizeMemberId(existingHit.member.memberId || existingHit.member.id || '') ||
+        deriveMemberId(existingHit.member, existingHit.key);
+      if (hasExplicitInput && explicitId !== prevId) {
+        return { ok: false, error: `成员「${label}」的 memberId 一经持久化不可修改（原为 ${prevId}）` };
+      }
+      const effId = explicitId || prevId;
+      if (seenIds.has(effId)) {
+        return { ok: false, error: `成员 memberId 重复：${effId}` };
+      }
+      seenIds.set(effId, label);
+    } else {
+      const effId = explicitId || deriveMemberId(raw, key);
+      if (seenIds.has(effId)) {
+        return { ok: false, error: `成员 memberId 重复：${effId}` };
+      }
+      seenIds.set(effId, label);
+    }
+  }
+  return { ok: true };
+}
+
+/** 严禁将真实密钥值或 URL 凭据写入成员注册表（深层递归扫描 + 循环引用保护） */
 function assertNoSecretsInMember(raw, memberName) {
   const obj = (raw && typeof raw === 'object') ? raw : {};
   const label = String(memberName || obj.displayName || obj.name || obj.memberId || '未知成员');
   const conn = (obj.connection && typeof obj.connection === 'object') ? obj.connection : {};
 
-  for (const k of FORBIDDEN_SECRET_KEYS) {
-    const val = obj[k] !== undefined ? obj[k] : conn[k];
-    if (val !== undefined && val !== null && String(val).trim() !== '') {
-      return { ok: false, error: `成员「${label}」禁止写入密钥字段 ${k}，密钥仅限 safeStorage 加密区或环境变量` };
-    }
-  }
   const envVal = conn.env !== undefined ? conn.env : obj.env;
   if (envVal && looksLikeSecretValue(envVal)) {
     return { ok: false, error: `成员「${label}」的 env 字段仅允许填写环境变量名，检测到疑似密钥值` };
@@ -212,7 +303,54 @@ function assertNoSecretsInMember(raw, memberName) {
   if (urlVal && hasUrlCredentials(urlVal)) {
     return { ok: false, error: `成员「${label}」的连接 URL 禁止内嵌账号或密码凭据` };
   }
-  return { ok: true };
+
+  const visited = new WeakSet();
+  function scan(node, fieldPath, depth) {
+    if (node === null || node === undefined) return { ok: true };
+    if (typeof node === 'string') {
+      if (matchesSecretValuePattern(node)) {
+        return { ok: false, error: `成员「${label}」字段 ${fieldPath || '(root)'} 检测到疑似密钥值` };
+      }
+      if (hasUrlCredentials(node)) {
+        return { ok: false, error: `成员「${label}」字段 ${fieldPath || '(root)'} 的 URL 禁止内嵌账号或密码凭据` };
+      }
+      return { ok: true };
+    }
+    if (typeof node !== 'object') return { ok: true };
+    if (visited.has(node)) return { ok: true };
+    if (depth > MAX_SECRET_SCAN_DEPTH) {
+      return { ok: false, error: `成员「${label}」配置嵌套超过最大深度（${MAX_SECRET_SCAN_DEPTH}）` };
+    }
+    visited.add(node);
+
+    if (Array.isArray(node)) {
+      for (let i = 0; i < node.length; i++) {
+        const res = scan(node[i], `${fieldPath}[${i}]`, depth + 1);
+        if (!res.ok) return res;
+      }
+      return { ok: true };
+    }
+
+    for (const k of Object.keys(node)) {
+      const nextPath = fieldPath ? `${fieldPath}.${k}` : k;
+      const val = node[k];
+      if (FORBIDDEN_SECRET_KEYS_LOWER.has(k.toLowerCase())) {
+        const nonEmpty = val !== undefined && val !== null &&
+          (typeof val === 'object' ? Object.keys(val).length > 0 : String(val).trim() !== '');
+        if (nonEmpty) {
+          return { ok: false, error: `成员「${label}」禁止写入密钥字段 ${nextPath}，密钥仅限 safeStorage 加密区或环境变量` };
+        }
+      }
+      if (k.toLowerCase() === 'env' && typeof val === 'string' && val.trim() !== '' && looksLikeSecretValue(val)) {
+        return { ok: false, error: `成员「${label}」字段 ${nextPath} 仅允许填写环境变量名，检测到疑似密钥值` };
+      }
+      const res = scan(val, nextPath, depth + 1);
+      if (!res.ok) return res;
+    }
+    return { ok: true };
+  }
+
+  return scan(obj, '', 0);
 }
 
 /** 剥离所有运行态字段和禁入密钥字段（持久化前强制调用） */
@@ -235,7 +373,9 @@ module.exports = {
   recordRenameLegacyName,
   matchesMemberRef,
   resolveMemberEntry,
+  resolveTaskOwner,
   isMemberDisabledInProject,
+  assertImmutableMemberIds,
   assertNoSecretsInMember,
   stripRuntimeAndSecretFields,
   looksLikeSecretValue

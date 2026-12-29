@@ -519,6 +519,7 @@ function renderSettings() {
           <span class="tag ${execStateCls}" id="cloudExecStateTag">${esc(execStateLabel)}</span>
         </div>
       </div>
+      <div id="settingsCloud3DWrap">${status3DStrip(resolveCloud3DStatus(cc, DATA.cloudStatus, execSt))}</div>
       ${cc.encryptionAvailable === false ? '<div class="note" style="margin-bottom:8px">当前环境 safeStorage 不可用，无法保存新令牌（禁止明文落盘）。</div>' : ''}
       <div class="cloud-compact-grid">
         <div class="hig-field">
@@ -1504,11 +1505,12 @@ function renderCloud() {
     <div class="desc">管理远端云端队列健康状态、调度模式、Watchdog 告警、待审批任务与本机执行器子进程（本地 T-xxx 任务见成员域；渲染层不接触令牌明文）</div></div></div>
   <div id="cloudLiveRegion" class="visually-hidden" aria-live="polite"></div>
 
-  <div class="grid g3" style="margin-bottom:16px">
+  <div class="grid g3" style="margin-bottom:12px">
     <div class="stat"><div class="lbl">执行器在线状态</div><div class="val" style="font-size:16px;margin-top:8px">${cloudExecTag(ex.state)} ${ex.pid ? `<span class="mono hint">PID ${esc(ex.pid)}</span>` : ''}</div></div>
     <div class="stat"><div class="lbl">本月用量 / 估算额度</div><div class="val" style="font-size:18px;margin-top:8px">${usageData && usageData.ok ? `${esc(usageData.totalTokens)} tok · $${esc(Number(usageData.estimatedCostUsd || 0).toFixed(4))}` : '—'}</div></div>
     <div class="stat"><div class="lbl">连接与诚实门禁状态</div><div class="val" style="font-size:16px;margin-top:8px">${h && h.ok ? '<span class="tag green">云端在线</span>' : honestGateTag('UNMEASURED', '未连接或未查询')} ${honestGateTag(overallGate, 'FAIL > UNMEASURED > PASS')} ${currentMode ? `<span class="tag ${isAuto ? 'green' : 'orange'}">${esc(currentMode)}</span>` : ''}</div></div>
   </div>
+  <div id="cloudStatus3DWrap" style="margin-bottom:16px">${status3DStrip(resolveCloud3DStatus(cfg, st, ex))}</div>
 
   <div class="card">
     <div class="sec-title"><img src="${A}dashboard.png" alt=""><h2>连接状态与调度模式</h2>
@@ -1656,9 +1658,10 @@ const TITLES = {
   settings: '设置', workbench: '成员工作台', models: '模型服务'
 };
 
-/** 面包屑分组（三域定版） */
+/** 面包屑分组（三域定版 + 独立系统设置） */
 function groupOf(p) {
+  if (p === 'settings') return '系统 · 设置';
   if (p === 'models' || p === 'mcp') return '模型域 · 通道';
-  if (p === 'cloud' || p === 'screen' || p === 'alerts' || p === 'settings') return '云端域 · 远端';
+  if (p === 'cloud' || p === 'screen' || p === 'alerts') return '云端域 · 远端';
   return '成员域 · 本地';
 }

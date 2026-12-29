@@ -326,13 +326,19 @@ function loadMembers(file, defaults) {
  * deleted 为用户主动删除的默认成员名：不传时保留文件里已有的删除标记，
  * 避免 loadMembers 时被默认配置重新补回；已重新创建的成员会自动移出标记。
  */
-function saveMembers(file, members, deleted) {
+function saveMembers(file, members, deleted, opts) {
   const flat = {};
   for (const name of Object.keys(members || {})) {
     if (name.charAt(0) === '_') continue;
     flat[name] = denormalizeMember(members[name]);
   }
   const prev = readJSON(file, {});
+  if (!(opts && opts.allowReplace === true)) {
+    const immCheck = memberRegistry.assertImmutableMemberIds(prev, flat);
+    if (!immCheck.ok) {
+      throw new Error(immCheck.error);
+    }
+  }
   const prevDeleted = Array.isArray(prev._deleted) ? prev._deleted : [];
   const tomb = Array.isArray(deleted) ? deleted : prevDeleted;
   const list = Array.from(new Set(tomb.map(String).filter(n => n && !flat[n])));
@@ -548,8 +554,11 @@ function importBundle(bundle, current, mode, opts) {
     if (m === 'replace') members[nm.name] = nm;
     else if (m === 'merge' && !members[nm.name]) members[nm.name] = nm;
     else if (m === 'merge' && existing && memberConfirmedFields.size > 0) {
-      // merge 模式下，对同名成员已显式确认的敏感字段执行更新，不再静默丢弃
+      // merge 模式下，对同名成员已显式确认的敏感字段执行更新，并保留既有不可变 memberId
       const updated = JSON.parse(JSON.stringify(existing));
+      const keepId = memberRegistry.deriveMemberId(existing, existing.name || nm.name);
+      updated.memberId = keepId;
+      updated.id = keepId;
       updated.connection = Object.assign({}, updated.connection || {});
       if (memberConfirmedFields.has('client')) updated.connection.client = nm.connection.client;
       if (memberConfirmedFields.has('url')) updated.connection.url = nm.connection.url;
@@ -688,6 +697,8 @@ function validateBundle(bundle) {
   for (const m of (Array.isArray(bundle.members) ? bundle.members : [])) {
     if (!m || typeof m !== 'object') { errors.push('存在非对象的成员条目'); continue; }
     if (!m.name || typeof m.name !== 'string') errors.push('存在缺少 name 的成员条目');
+    const secCheck = memberRegistry.assertNoSecretsInMember(m, m.name);
+    if (!secCheck.ok) errors.push(secCheck.error);
     const conn = m.connection || {};
     const mode = conn.mode !== undefined ? conn.mode : m.mode;
     if (mode !== undefined && mode !== 'manual' && mode !== 'api') {

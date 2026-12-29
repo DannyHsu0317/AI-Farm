@@ -133,7 +133,14 @@ function buildAgentView(name, member, opts) {
   const conn = m.connection || {};
   const st = (o.stats && o.stats[name]) || {};
   const tasks = Array.isArray(o.tasks) ? o.tasks : [];
-  const mine = tasks.filter(t => t.owner === name);
+  const mine = tasks.filter(t => {
+    if (!t) return false;
+    if (o.membersMap) {
+      const ownerHit = memberRegistry.resolveTaskOwner(o.membersMap, t);
+      if (ownerHit) return ownerHit.memberId === memberRegistry.deriveMemberId(m, name);
+    }
+    return t.owner === name || memberRegistry.matchesMemberRef(Object.assign({}, m, { name }), t.owner);
+  });
   const lastFailed = mine.filter(t => t.status === '失败')
     .sort((a, b) => (b.finishedAt || b.updatedAt || 0) - (a.finishedAt || a.updatedAt || 0))[0] || null;
   const lastDone = mine.filter(t => t.status === '已完成')
@@ -143,7 +150,7 @@ function buildAgentView(name, member, opts) {
 
   const memberId = memberRegistry.deriveMemberId(m, name);
   const legacyNames = memberRegistry.normalizeLegacyNames(m.legacyNames, name);
-  const statusDimensions = statusDict.evaluateMember3DStatus(m, r, o.modelProbe);
+  const statusDimensions = statusDict.evaluateMember3DStatus(m, r, o.modelProbe, { lastFailedTask: lastFailed });
 
   return {
     // 标识

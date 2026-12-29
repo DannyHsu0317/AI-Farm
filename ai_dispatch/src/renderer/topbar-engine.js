@@ -8,10 +8,10 @@
   'use strict';
 
   var PRIORITY = Object.freeze({
-    CRASH_OR_OFFLINE: 10, // 执行器崩溃 / 云端断连
-    SCREEN_ALERT: 20,     // 画面卡死 / 等待确认
-    FAIL: 30,             // 任意 FAIL
-    BLOCKED_UNMEASURED: 40 // 阻断级 UNMEASURED
+    CRASH_OR_OFFLINE: 10,  // 执行器崩溃 / 云端断连
+    SCREEN_ALERT: 20,      // 画面卡死 / 等待确认
+    FAIL: 30,              // 任意活动 FAIL
+    BLOCKED_UNMEASURED: 40 // 阻断级 UNMEASURED（不含主动停用）
   });
 
   var MIN_DEBOUNCE_MS = 5000;
@@ -24,31 +24,109 @@
     return Math.max(MIN_DEBOUNCE_MS, Math.min(MAX_DEBOUNCE_MS, Math.round(n)));
   }
 
+  function isDisabledRootCause(rc) {
+    if (!rc || typeof rc !== 'object') return false;
+    return rc.kind === 'disabled' ||
+      rc.code === 'member_disabled' ||
+      rc.code === 'provider_disabled' ||
+      rc.isFault === false;
+  }
+
+  function fingerprintOf(item) {
+    if (item && item.fingerprint) return String(item.fingerprint);
+    return String((item && item.id) || 'unknown');
+  }
+
+  /** 按故障指纹聚合同类异常，合并 count 与 affectedIds，保留最高优先级 */
+  function aggregateByFingerprint(rawItems) {
+    var byFp = new Map();
+    for (var i = 0; i < rawItems.length; i++) {
+      var it = rawItems[i];
+      if (!it) continue;
+      var fp = fingerprintOf(it);
+      var origId = String(it.id || fp);
+      if (!byFp.has(fp)) {
+        var entry = Object.assign({}, it, {
+          id: fp,
+          fingerprint: fp,
+          count: 1,
+          affectedIds: [origId]
+        });
+        byFp.set(fp, entry);
+      } else {
+        var cur = byFp.get(fp);
+        cur.count += 1;
+        if (cur.affectedIds.indexOf(origId) < 0) cur.affectedIds.push(origId);
+        if (it.priority < cur.priority) {
+          cur.priority = it.priority;
+          cur.gate = it.gate;
+          cur.title = it.title;
+          cur.detail = it.detail;
+          cur.locatePage = it.locatePage;
+          cur.retryAction = it.retryAction;
+        }
+        if (!cur.alertId && it.alertId) cur.alertId = it.alertId;
+      }
+    }
+    var out = [];
+    byFp.forEach(function (v) { out.push(v); });
+    out.sort(function (a, b) {
+      if (a.priority !== b.priority) return a.priority - b.priority;
+      return String(a.fingerprint).localeCompare(String(b.fingerprint));
+    });
+    return out;
+  }
+
   function createTopbarExceptionEngine(opts) {
     var o = opts || {};
     var debounceMs = clampDebounce(o.debounceMs);
-    var dismissed = new Map(); // id -> expireAt (Infinity or timestamp)
+    var onFlush = typeof o.onFlush === 'function' ? o.onFlush : null;
+    var setTimerFn = typeof o.setTimer === 'function' ? o.setTimer : setTimeout;
+    var clearTimerFn = typeof o.clearTimer === 'function' ? o.clearTimer : clearTimeout;
+
+    var dismissed = new Map(); // fingerprint -> expireAt (Infinity or timestamp)
     var lastCommitAt = 0;
     var lastSnapshot = null;
+    var lastAggregated = [];
+    var pendingInput = null;
+    var pendingSnapshot = null;
+    var pendingTimer = null;
+    var nextFlushAt = 0;
 
-    function isDismissed(id, now) {
-      if (!dismissed.has(id)) return false;
-      var exp = dismissed.get(id);
+    function cancelPendingTimer() {
+      if (pendingTimer !== null) {
+        try { clearTimerFn(pendingTimer); } catch (e) { /* ignore */ }
+        pendingTimer = null;
+      }
+    }
+
+    function isDismissed(fp, now) {
+      if (!dismissed.has(fp)) return false;
+      var exp = dismissed.get(fp);
       if (exp !== Infinity && now >= exp) {
-        dismissed.delete(id);
+        dismissed.delete(fp);
         return false;
       }
       return true;
     }
 
-    function dismiss(id, now, ttlMs) {
-      var k = String(id || '').trim();
+    function dismiss(idOrFp, now, ttlMs) {
+      var k = String(idOrFp || '').trim();
       if (!k) return false;
       var t = Number(now) || Date.now();
       var exp = (Number.isFinite(Number(ttlMs)) && Number(ttlMs) > 0)
         ? t + Number(ttlMs)
         : Infinity;
-      dismissed.set(k, exp);
+      // 若传入的是聚合前的子 ID，也映射到对应 fingerprint，确保恢复后统一解除
+      var mapped = k;
+      for (var i = 0; i < lastAggregated.length; i++) {
+        var entry = lastAggregated[i];
+        if (entry.fingerprint === k || (Array.isArray(entry.affectedIds) && entry.affectedIds.indexOf(k) >= 0)) {
+          mapped = entry.fingerprint;
+          break;
+        }
+      }
+      dismissed.set(mapped, exp);
       return true;
     }
 
@@ -64,6 +142,16 @@
         else out.push(k);
       });
       return out;
+    }
+
+    /** 故障恢复后自动解除已忽略的 fingerprint，复发时可重新提醒 */
+    function pruneRecoveredDismissals(aggregated) {
+      if (!dismissed.size) return;
+      var active = new Set();
+      for (var i = 0; i < aggregated.length; i++) active.add(aggregated[i].fingerprint);
+      dismissed.forEach(function (_exp, fp) {
+        if (!active.has(fp)) dismissed.delete(fp);
+      });
     }
 
     /** 拆分收集本地执行器信号与云端信号，并生成异常优先列表 */
@@ -86,6 +174,7 @@
         localSignal = { tone: 'red', label: '本地执行器：已崩溃', gate: 'FAIL' };
         items.push({
           id: 'local:executor-crashed',
+          fingerprint: 'local-executor:crashed',
           source: 'local-executor',
           priority: PRIORITY.CRASH_OR_OFFLINE,
           gate: 'FAIL',
@@ -99,6 +188,7 @@
         localSignal = { tone: 'amber', label: '本地执行器：重连中', gate: 'UNMEASURED' };
         items.push({
           id: 'local:executor-reconnecting',
+          fingerprint: 'local-executor:reconnecting',
           source: 'local-executor',
           priority: PRIORITY.BLOCKED_UNMEASURED,
           gate: 'UNMEASURED',
@@ -127,6 +217,7 @@
         cloudSignal = { tone: 'red', label: '云端：断连', gate: 'FAIL' };
         items.push({
           id: 'cloud:offline',
+          fingerprint: 'cloud:offline',
           source: 'cloud',
           priority: PRIORITY.CRASH_OR_OFFLINE,
           gate: 'FAIL',
@@ -142,21 +233,24 @@
         cloudSignal = { tone: 'yellow', label: '云端：UNMEASURED（未查询）', gate: 'UNMEASURED' };
       }
 
-      // 3) 画面卡死 / 等待确认 / 其他云端告警
+      // 3) 画面卡死 / 等待确认 / 其他云端告警（按 kind + workspace 生成故障指纹聚合）
       var alerts = (cs && cs.alerts && Array.isArray(cs.alerts.items)) ? cs.alerts.items : [];
       for (var i = 0; i < alerts.length; i++) {
         var a = alerts[i];
         if (!a || !a.id) continue;
         var isScreen = a.kind === 'screen_stalled' || a.kind === 'screen_waiting_confirm';
+        var aKind = a.kind || 'generic';
+        var aWs = a.workspace || 'shared';
         items.push({
           id: 'alert:' + a.id,
           alertId: a.id,
+          fingerprint: 'cloud:alert:' + aKind + ':' + aWs,
           source: 'cloud',
           priority: isScreen ? PRIORITY.SCREEN_ALERT : PRIORITY.FAIL,
-          gate: isScreen ? 'FAIL' : 'FAIL',
+          gate: 'FAIL',
           title: a.kind === 'screen_stalled'
             ? '画面疑似卡死'
-            : (a.kind === 'screen_waiting_confirm' ? '画面等待人工确认' : ('云端告警：' + (a.kind || a.id))),
+            : (a.kind === 'screen_waiting_confirm' ? '画面等待人工确认' : ('云端告警：' + aKind)),
           detail: String(a.message || a.taskId || a.id),
           locatePage: isScreen ? 'screen' : 'alerts',
           retryAction: 'cloud-refresh',
@@ -164,14 +258,16 @@
         });
       }
 
-      // 4) 模型通道三维根因 FAIL 或阻断级 UNMEASURED
+      // 4) 模型通道三维根因 FAIL 或阻断级 UNMEASURED（主动停用 ≠ 故障）
       for (var p = 0; p < providers.length; p++) {
         var card = providers[p];
-        if (!card || !card.statusDimensions || !card.statusDimensions.rootCause) continue;
+        if (!card || card.enabled === false || !card.statusDimensions || !card.statusDimensions.rootCause) continue;
         var rc = card.statusDimensions.rootCause;
+        if (isDisabledRootCause(rc) && rc.gate !== 'FAIL') continue;
         if (rc.gate === 'FAIL') {
           items.push({
             id: 'provider:' + card.id + ':' + rc.code,
+            fingerprint: 'model:' + card.id + ':' + rc.code,
             source: 'model',
             priority: PRIORITY.FAIL,
             gate: 'FAIL',
@@ -184,6 +280,7 @@
         } else if (card.statusDimensions.config && card.statusDimensions.config.blockedBy === '' && rc.dimension === 'config') {
           items.push({
             id: 'provider:' + card.id + ':' + rc.code,
+            fingerprint: 'model:' + card.id + ':' + rc.code,
             source: 'model',
             priority: PRIORITY.BLOCKED_UNMEASURED,
             gate: 'UNMEASURED',
@@ -196,14 +293,17 @@
         }
       }
 
-      // 5) 成员三维根因 FAIL
+      // 5) 成员三维根因 FAIL（主动停用 ≠ 故障）
       for (var m = 0; m < members.length; m++) {
         var mem = members[m];
         if (!mem || mem.enabled === false || !mem.statusDimensions || !mem.statusDimensions.rootCause) continue;
         var mrc = mem.statusDimensions.rootCause;
+        if (isDisabledRootCause(mrc) && mrc.gate !== 'FAIL') continue;
         if (mrc.gate === 'FAIL') {
+          var mid = mem.memberId || mem.name;
           items.push({
-            id: 'member:' + (mem.memberId || mem.name) + ':' + mrc.code,
+            id: 'member:' + mid + ':' + mrc.code,
+            fingerprint: 'member:' + mid + ':' + mrc.code,
             source: 'member',
             priority: PRIORITY.FAIL,
             gate: 'FAIL',
@@ -216,25 +316,14 @@
         }
       }
 
-      items.sort(function (a, b) {
-        if (a.priority !== b.priority) return a.priority - b.priority;
-        return String(a.id).localeCompare(String(b.id));
-      });
-
-      return { localSignal: localSignal, cloudSignal: cloudSignal, rawItems: items };
+      var aggregated = aggregateByFingerprint(items);
+      return { localSignal: localSignal, cloudSignal: cloudSignal, rawItems: items, items: aggregated };
     }
 
-    /**
-     * 计算顶栏展示快照；防抖 6s（5–10s），forceImmediate=true 时立即刷新。
-     */
-    function evaluate(input, evalOpts) {
-      var eo = evalOpts || {};
-      var now = Number(eo.now) || Date.now();
-      var force = eo.forceImmediate === true;
-
-      var collected = collectSignals(input);
-      var visible = collected.rawItems.filter(function (it) { return !isDismissed(it.id, now); });
-      var nextSnap = {
+    function buildSnapshot(collected, now) {
+      var aggregated = collected.items;
+      var visible = aggregated.filter(function (it) { return !isDismissed(it.fingerprint, now); });
+      return {
         mode: visible.length > 0 ? 'alert' : 'healthy',
         localSignal: collected.localSignal,
         cloudSignal: collected.cloudSignal,
@@ -243,26 +332,86 @@
         totalCount: visible.length,
         items: visible,
         summaryText: visible.length > 0
-          ? (visible[0].title + (visible.length > 1 ? (' +' + (visible.length - 1) + ' 项') : ''))
+          ? (visible[0].title + (visible[0].count > 1 ? (' ×' + visible[0].count) : '') + (visible.length > 1 ? (' +' + (visible.length - 1) + ' 项') : ''))
           : '健康 · 无异常',
         debounced: false,
         evaluatedAt: now
       };
+    }
 
-      // 首次评估、显式强制刷新、或最高优异常升级（priority 更小）时立即更新；其余抖动在 debounceMs 内抑制
+    function commit(collected, snap, now) {
+      cancelPendingTimer();
+      pendingInput = null;
+      pendingSnapshot = null;
+      nextFlushAt = 0;
+      lastAggregated = collected.items;
+      pruneRecoveredDismissals(collected.items);
+      // 清除恢复项后如无变化直接提交
+      lastCommitAt = now;
+      lastSnapshot = snap;
+      return snap;
+    }
+
+    function flushPending(now, force) {
+      if (!pendingSnapshot) return null;
+      var t = Number(now) || Date.now();
+      if (!force && t < nextFlushAt) return null;
+      var inp = pendingInput;
+      var collected = inp ? collectSignals(inp) : { items: lastAggregated };
+      pruneRecoveredDismissals(collected.items);
+      var snap = inp ? buildSnapshot(collected, t) : Object.assign({}, pendingSnapshot, { debounced: false, evaluatedAt: t });
+      var committed = commit(collected, snap, t);
+      if (onFlush) {
+        try { onFlush(committed); } catch (e) { /* ignore */ }
+      }
+      return committed;
+    }
+
+    /**
+     * 计算顶栏展示快照；防抖 6s（5–10s），支持 trailing-edge 落稳刷新；
+     * forceImmediate=true 或高优异常升级时立即提交。
+     */
+    function evaluate(input, evalOpts) {
+      var eo = evalOpts || {};
+      var now = Number(eo.now) || Date.now();
+      var force = eo.forceImmediate === true;
+
+      var collected = collectSignals(input);
+      var nextSnap = buildSnapshot(collected, now);
+
       var escalated = Boolean(
         lastSnapshot &&
         nextSnap.topItem &&
         (!lastSnapshot.topItem || nextSnap.topItem.priority < lastSnapshot.topItem.priority)
       );
       if (!lastSnapshot || force || escalated || (now - lastCommitAt) >= debounceMs) {
-        lastCommitAt = now;
-        lastSnapshot = nextSnap;
-        return nextSnap;
+        return commit(collected, nextSnap, now);
       }
 
-      // 防抖窗口内保持上一稳定快照（仅标记 debounced）
-      return Object.assign({}, lastSnapshot, { debounced: true });
+      // 防抖窗口内暂存最新快照并调度 trailing-edge 刷新
+      pendingInput = input;
+      pendingSnapshot = nextSnap;
+      nextFlushAt = lastCommitAt + debounceMs;
+      if (onFlush) {
+        cancelPendingTimer();
+        var waitMs = Math.max(0, nextFlushAt - now);
+        pendingTimer = setTimerFn(function () {
+          pendingTimer = null;
+          flushPending(Date.now(), true);
+        }, waitMs);
+        if (pendingTimer && typeof pendingTimer.unref === 'function') pendingTimer.unref();
+      }
+      return Object.assign({}, lastSnapshot, { debounced: true, pendingFlushAt: nextFlushAt });
+    }
+
+    function hasPending() {
+      return pendingSnapshot !== null;
+    }
+
+    function dispose() {
+      cancelPendingTimer();
+      pendingInput = null;
+      pendingSnapshot = null;
     }
 
     return {
@@ -270,6 +419,9 @@
       debounceMs: debounceMs,
       collectSignals: collectSignals,
       evaluate: evaluate,
+      flushPending: flushPending,
+      hasPending: hasPending,
+      dispose: dispose,
       dismiss: dismiss,
       clearDismissed: clearDismissed,
       dismissedIds: dismissedIds
@@ -282,6 +434,7 @@
     MAX_DEBOUNCE_MS: MAX_DEBOUNCE_MS,
     DEFAULT_DEBOUNCE_MS: DEFAULT_DEBOUNCE_MS,
     clampDebounce: clampDebounce,
+    aggregateByFingerprint: aggregateByFingerprint,
     createTopbarExceptionEngine: createTopbarExceptionEngine
   };
 });

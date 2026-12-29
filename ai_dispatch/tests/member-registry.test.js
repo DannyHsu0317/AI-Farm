@@ -106,6 +106,49 @@ async function main() {
     ok('云端 auth.js 强制 memberId 格式，拒绝可变展示名作为鉴权主键',
       badAuthRejected && goodAuth.length === 1 && goodAuth[0].principal.memberId === 'doubao' &&
       !('displayName' in goodAuth[0].principal));
+
+    // 9. P5 深层递归密钥检查负向测试（嵌套键、嵌套值、数组、URL 凭据、循环引用）
+    const deepKey = mr.assertNoSecretsInMember({ name: 'Deep', extra: { auth: { token: 'abc' } } });
+    const deepVal = mr.assertNoSecretsInMember({ name: 'Deep', notes: ['ok', { desc: 'use sk-1234567890abcdef' }] });
+    const deepUrl = mr.assertNoSecretsInMember({ name: 'Deep', meta: { endpoint: 'https://admin:pw@example.com/v1' } });
+    const deepBearer = mr.assertNoSecretsInMember({ name: 'Deep', headers: ['Bearer abcdefghijklmnopqrstuvwx'] });
+    const cyclic = { name: 'Cyclic', duty: 'safe' };
+    cyclic.self = cyclic;
+    const cyclicOk = mr.assertNoSecretsInMember(cyclic);
+    ok('assertNoSecretsInMember 深层递归拒绝嵌套密钥/值/URL凭据且防循环引用',
+      !deepKey.ok && /extra\.auth\.token/.test(deepKey.error) &&
+      !deepVal.ok && /notes\[1\]\.desc/.test(deepVal.error) &&
+      !deepUrl.ok && !deepBearer.ok && cyclicOk.ok,
+      { deepKey, deepVal, deepUrl, deepBearer, cyclicOk });
+
+    // 10. P5 持久化 memberId 不可变约束（saveMembers 抛错拒绝篡改）
+    const persistFile = path.join(tmpDir, 'members-persist.json');
+    const initMap = { '成员甲': config.normalizeMember({ name: '成员甲', memberId: 'mem_alpha', duty: 'a' }, '成员甲') };
+    config.saveMembers(persistFile, initMap, []);
+    let saveMutateErr = '';
+    try {
+      const mutated = { '成员甲': Object.assign({}, initMap['成员甲'], { memberId: 'mem_tampered', id: 'mem_tampered' }) };
+      config.saveMembers(persistFile, mutated, []);
+    } catch (e) { saveMutateErr = e.message; }
+    const immCheck = mr.assertImmutableMemberIds(initMap, { '成员甲': { name: '成员甲', memberId: 'mem_tampered' } });
+    ok('持久化 memberId 不可变：config.saveMembers 与 assertImmutableMemberIds 拒绝篡改',
+      !immCheck.ok && /不可修改/.test(saveMutateErr), { immCheck, saveMutateErr });
+
+    // 11. P5 改名复用场景下旧任务 owner 解析优先 legacyNames
+    const reuseMap = {
+      '张三': config.normalizeMember({ name: '张三', memberId: 'new_zhangsan', duty: 'new' }, '张三'),
+      '老李': config.normalizeMember({ name: '老李', memberId: 'old_member', legacyNames: ['张三'], duty: 'old' }, '老李')
+    };
+    const byDefault = mr.resolveMemberEntry(reuseMap, '张三');
+    const byPreferLegacy = mr.resolveMemberEntry(reuseMap, '张三', { preferLegacy: true });
+    const byOwnerTask = mr.resolveTaskOwner(reuseMap, { id: 'T-1', owner: '张三' });
+    const byOwnerMid = mr.resolveTaskOwner(reuseMap, { id: 'T-2', owner: '张三', ownerMemberId: 'new_zhangsan' });
+    ok('改名复用场景：preferLegacy/resolveTaskOwner 优先匹配 legacyNames（显式 ownerMemberId 优先于名称）',
+      byDefault.memberId === 'new_zhangsan' &&
+      byPreferLegacy.memberId === 'old_member' && byPreferLegacy.matchedBy === 'legacyName' &&
+      byOwnerTask.memberId === 'old_member' &&
+      byOwnerMid.memberId === 'new_zhangsan',
+      { byDefault, byPreferLegacy, byOwnerTask, byOwnerMid });
   } finally {
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   }

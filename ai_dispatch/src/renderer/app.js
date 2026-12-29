@@ -27,10 +27,37 @@ function isCloudLikePage(p) {
 }
 
 let lastAlertCountForMascot = 0;
-const topbarEngine = (typeof window !== 'undefined' && window.TopbarEngine && typeof window.TopbarEngine.createTopbarExceptionEngine === 'function')
-  ? window.TopbarEngine.createTopbarExceptionEngine({ debounceMs: 6000 })
-  : null;
 let lastTopbarSnapshot = null;
+
+function applyTopbarSnapshot(snap) {
+  if (!snap) return;
+  lastTopbarSnapshot = snap;
+  // 本地执行器独立信号
+  const gsExec = $('gsExecutor');
+  if (gsExec && snap.localSignal) {
+    gsExec.innerHTML = `<span class="status-dot ${escAttr(snap.localSignal.tone)}" aria-hidden="true"></span><span>${esc(snap.localSignal.label)}</span>`;
+    gsExec.classList.toggle('pill-elevated', snap.localSignal.tone === 'yellow' || snap.localSignal.tone === 'red');
+  }
+  // 云端独立信号
+  const gsCloud = $('gsCloud');
+  if (gsCloud && snap.cloudSignal) {
+    gsCloud.innerHTML = `<span class="status-dot ${escAttr(snap.cloudSignal.tone)}" aria-hidden="true"></span><span>${esc(snap.cloudSignal.label)}</span>`;
+    gsCloud.classList.toggle('pill-elevated', snap.cloudSignal.tone === 'yellow' || snap.cloudSignal.tone === 'red');
+  }
+  // 顶栏异常优先摘要按钮 & 抽屉
+  const excBtn = $('topbarExceptionBtn');
+  if (excBtn) {
+    const btnTone = snap.mode === 'healthy' ? 'green' : (snap.topItem && snap.topItem.priority <= 30 ? 'red' : 'yellow');
+    excBtn.innerHTML = `<span class="status-dot ${btnTone}" aria-hidden="true"></span><span>${esc(snap.summaryText)}</span>`;
+    excBtn.classList.toggle('pill-elevated', snap.mode === 'alert');
+    excBtn.classList.toggle('exc-has-alert', snap.mode === 'alert');
+    renderExceptionDrawer(snap);
+  }
+}
+
+const topbarEngine = (typeof window !== 'undefined' && window.TopbarEngine && typeof window.TopbarEngine.createTopbarExceptionEngine === 'function')
+  ? window.TopbarEngine.createTopbarExceptionEngine({ debounceMs: 6000, onFlush: snap => applyTopbarSnapshot(snap) })
+  : null;
 
 function escAttr(s) {
   return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -53,14 +80,17 @@ function renderExceptionDrawer(snap) {
   const prioLabel = p => p <= 10 ? 'P0 崩溃/断连' : (p <= 20 ? 'P1 画面/待确认' : (p <= 30 ? 'P2 FAIL' : 'P3 阻断'));
   listEl.innerHTML = items.map(it => {
     const tone = it.priority <= 10 ? 'red' : (it.priority <= 20 ? 'orange' : (it.priority <= 30 ? 'red' : 'yellow'));
-    return `<div class="exc-row" data-exc-id="${escAttr(it.id)}">` +
+    const countTag = it.count > 1 ? `<span class="tag gray">×${esc(it.count)}</span>` : '';
+    const disKey = it.fingerprint || it.id;
+    return `<div class="exc-row" data-exc-id="${escAttr(it.id)}" data-exc-fp="${escAttr(disKey)}">` +
       `<span class="tag ${tone} exc-prio">${esc(prioLabel(it.priority))}</span>` +
       `<span class="tag gray">${esc(sourceLabel[it.source] || it.source || '系统')}</span>` +
+      countTag +
       `<div class="exc-row-main"><div class="exc-row-title">${esc(it.title)}</div><div class="hint">${esc(it.detail || '')}</div></div>` +
       `<div class="exc-row-ops">` +
       `<button type="button" class="btn sm ghost" data-exc-locate="${escAttr(it.locatePage || 'home')}">定位</button>` +
       `<button type="button" class="btn sm" data-exc-retry="${escAttr(it.retryAction || '')}" data-exc-id-ref="${escAttr(it.id)}">重试</button>` +
-      (it.dismissible !== false ? `<button type="button" class="btn sm ghost" data-exc-dismiss="${escAttr(it.id)}" data-exc-alert="${escAttr(it.alertId || '')}">忽略</button>` : '') +
+      (it.dismissible !== false ? `<button type="button" class="btn sm ghost" data-exc-dismiss="${escAttr(disKey)}" data-exc-alert="${escAttr(it.alertId || '')}">忽略</button>` : '') +
       `</div></div>`;
   }).join('');
 }
@@ -111,50 +141,18 @@ function updateGlobalStatusBarAndBadges(opts) {
     providers: (DATA.providerPanel && Array.isArray(DATA.providerPanel.cards)) ? DATA.providerPanel.cards : [],
     members: Array.isArray(DATA.members) ? DATA.members : []
   }, { forceImmediate: Boolean(opts && opts.forceImmediate) }) : null;
-  if (snap) lastTopbarSnapshot = snap;
+  if (snap) applyTopbarSnapshot(snap);
 
-  // 本地执行器独立信号
-  const gsExec = $('gsExecutor');
-  if (gsExec) {
-    const ls = snap ? snap.localSignal : {
-      tone: ex && ex.state === 'crashed' ? 'red' : (ex && ex.running ? 'green' : 'gray'),
-      label: ex && ex.state === 'crashed' ? '本地执行器：已崩溃' : (ex && ex.running ? '本地执行器：运行中' : '本地执行器：未启动')
-    };
-    gsExec.innerHTML = `<span class="status-dot ${escAttr(ls.tone)}" aria-hidden="true"></span><span>${esc(ls.label)}</span>`;
-    gsExec.classList.toggle('pill-elevated', ls.tone === 'yellow' || ls.tone === 'red');
-  }
-  // 云端独立信号
-  const gsCloud = $('gsCloud');
-  if (gsCloud) {
-    const cs = snap ? snap.cloudSignal : {
-      tone: (st && st.health && st.health.ok) ? 'green' : (st && st.health && st.health.error ? 'red' : 'yellow'),
-      label: (st && st.health && st.health.ok) ? '云端：在线' : (st && st.health && st.health.error ? '云端：断连' : '云端：UNMEASURED（未查询）')
-    };
-    gsCloud.innerHTML = `<span class="status-dot ${escAttr(cs.tone)}" aria-hidden="true"></span><span>${esc(cs.label)}</span>`;
-    gsCloud.classList.toggle('pill-elevated', cs.tone === 'yellow' || cs.tone === 'red');
-  }
+  // 健康态收敛：计数为 0 时隐藏运行中/待确认胶囊，非 0 时自动显现
   const gsRun = $('gsRunning');
   if (gsRun) {
     gsRun.innerHTML = `<span class="status-dot ${totalRunning > 0 ? 'blue' : 'gray'}" aria-hidden="true"></span><span>运行中：${totalRunning}</span>`;
+    gsRun.classList.toggle('pill-zero', totalRunning === 0);
   }
   const gsPend = $('gsPending');
   if (gsPend) {
     gsPend.innerHTML = `<span class="status-dot ${totalPending > 0 ? 'amber' : 'gray'}" aria-hidden="true"></span><span>待确认：${totalPending}</span>`;
-  }
-  const gsAlert = $('gsAlert');
-  if (gsAlert) {
-    const latest = openAlerts[0] || null;
-    const msg = latest ? `${latest.kind === 'screen_stalled' ? '画面卡死' : (latest.kind === 'screen_waiting_confirm' ? '等待确认' : '告警')}：${String(latest.message || latest.id).slice(0, 28)}` : '无未确认告警';
-    gsAlert.innerHTML = `<span class="status-dot ${alertCount > 0 ? 'red' : 'green'}" aria-hidden="true"></span><span>告警：${esc(msg)}</span>`;
-  }
-  // 顶栏异常优先摘要按钮 & 抽屉
-  const excBtn = $('topbarExceptionBtn');
-  if (excBtn && snap) {
-    const btnTone = snap.mode === 'healthy' ? 'green' : (snap.topItem && snap.topItem.priority <= 30 ? 'red' : 'yellow');
-    excBtn.innerHTML = `<span class="status-dot ${btnTone}" aria-hidden="true"></span><span>${esc(snap.summaryText)}</span>`;
-    excBtn.classList.toggle('pill-elevated', snap.mode === 'alert');
-    excBtn.classList.toggle('exc-has-alert', snap.mode === 'alert');
-    renderExceptionDrawer(snap);
+    gsPend.classList.toggle('pill-zero', totalPending === 0);
   }
 
   if (window.NaiwaMascot) {
@@ -533,6 +531,7 @@ async function refreshCloudStatus(silent) {
     const r = await window.api.cloudStatus();
     DATA.cloudStatus = r;
     if (r && r.config) DATA.cloudConfig = r.config;
+    if (r && r.statusDimensions) DATA.cloudStatusDimensions = r.statusDimensions;
     if (!silent) toast(r && r.ok ? '云端状态已刷新' : ((r && r.error) || '云端查询失败'));
   } catch (e) {
     DATA.cloudStatus = { ok: false, error: String((e && e.message) || e) };
@@ -585,6 +584,7 @@ function bindCloud() {
       if (!r.ok) { toast(r.error || '保存失败'); return; }
       DATA.cloudConfig = r.config;
       if (r.executorStatus) DATA.cloudExecutor = r.executorStatus;
+      if (r.statusDimensions) DATA.cloudStatusDimensions = r.statusDimensions;
       DATA.cloudLoaded = true;
       toast(payload.autoClaim ? '云端配置已加密保存，自动领活已同步' : '云端队列配置已加密保存');
       render();
@@ -606,6 +606,7 @@ function bindCloud() {
           token: inputTok || undefined
         });
         DATA.cloudConnProbe = r;
+        if (r && r.statusDimensions) DATA.cloudStatusDimensions = r.statusDimensions;
         if (tag) {
           tag.className = 'tag ' + (r.gateStatus === 'PASS' ? 'green' : (r.gateStatus === 'FAIL' ? 'red' : 'yellow'));
           tag.textContent = r.gateStatus === 'PASS' ? `已连通 ${r.latencyMs || 0}ms` : (r.gateStatus === 'FAIL' ? '连接失败' : 'UNMEASURED');
@@ -663,8 +664,14 @@ function bindCloud() {
         window.api.cloudConfigGet(),
         typeof window.api.cloudExecutorStatus === 'function' ? window.api.cloudExecutorStatus() : Promise.resolve(null)
       ]).then(([cg, es]) => {
-        if (cg && cg.ok) DATA.cloudConfig = cg.config;
-        if (es && es.ok) DATA.cloudExecutor = es.status;
+        if (cg && cg.ok) {
+          DATA.cloudConfig = cg.config;
+          if (cg.statusDimensions) DATA.cloudStatusDimensions = cg.statusDimensions;
+        }
+        if (es && es.ok) {
+          DATA.cloudExecutor = es.status;
+          if (es.statusDimensions) DATA.cloudStatusDimensions = es.statusDimensions;
+        }
         if (page === 'settings') render();
       }).catch(() => {});
     }
@@ -699,8 +706,14 @@ function bindCloud() {
         window.api.cloudConfigGet(),
         window.api.cloudExecutorStatus()
       ]).then(([cg, es]) => {
-        if (cg && cg.ok) DATA.cloudConfig = cg.config;
-        if (es && es.ok) DATA.cloudExecutor = es.status;
+        if (cg && cg.ok) {
+          DATA.cloudConfig = cg.config;
+          if (cg.statusDimensions) DATA.cloudStatusDimensions = cg.statusDimensions;
+        }
+        if (es && es.ok) {
+          DATA.cloudExecutor = es.status;
+          if (es.statusDimensions) DATA.cloudStatusDimensions = es.statusDimensions;
+        }
         if (isCloudLikePage(page)) {
           render();
           syncCloudAutoRefresh();
@@ -2584,7 +2597,8 @@ const NAV_GROUP_MAP = {
   home: 'members', members: 'members', workbench: 'members', dispatch: 'members',
   running: 'members', review: 'members', library: 'members', history: 'members',
   models: 'models', mcp: 'models',
-  cloud: 'cloud', screen: 'cloud', alerts: 'cloud', settings: 'cloud'
+  cloud: 'cloud', screen: 'cloud', alerts: 'cloud',
+  settings: 'settings'
 };
 const NAV_GROUP_FIRST = { members: 'home', models: 'models', cloud: 'cloud' };
 let selectedInspectorTaskId = '';
@@ -2610,12 +2624,14 @@ function applyNavGroupState(st) {
 }
 function syncNavGroupsForPage(pg) {
   const activeGroup = NAV_GROUP_MAP[pg] || 'members';
-  const st = loadNavGroupState();
-  if (st[activeGroup] === false) {
-    st[activeGroup] = true;
-    saveNavGroupState(st);
+  if (activeGroup !== 'settings') {
+    const st = loadNavGroupState();
+    if (st[activeGroup] === false) {
+      st[activeGroup] = true;
+      saveNavGroupState(st);
+    }
+    applyNavGroupState(st);
   }
-  applyNavGroupState(st);
   document.querySelectorAll('.rail-btn[data-rail-group]').forEach(b => {
     b.classList.toggle('active', b.dataset.railGroup === activeGroup);
   });
@@ -3186,6 +3202,7 @@ async function reload() {
 }
 
 (async function init() {
+  document.documentElement.dataset.platform = /win/i.test((navigator && navigator.platform) || '') ? 'win32' : 'other';
   const saved = localStorage.getItem('nb-theme');
   if (saved) setTheme(saved);
   // 导航一次性绑定
