@@ -872,6 +872,17 @@ async function main() {
       typeof exposedApi.tierRoutingGet === 'function' &&
       typeof exposedApi.tierRoutingSave === 'function' &&
       typeof exposedApi.tierRoutingClassify === 'function');
+    ok('preload 暴露 cloudTestConnection', typeof exposedApi.cloudTestConnection === 'function');
+    const connFail = await handlers.get('cloud:testConnection')(trustedEvent, {});
+    ok('cloud:testConnection 对已关闭 mock 端点诚实返回 FAIL',
+      connFail && connFail.ok === false && connFail.gateStatus === 'FAIL', connFail);
+    const saveAuto = await handlers.get('cloud:configSave')(trustedEvent, { autoClaim: true });
+    const getAuto = await handlers.get('cloud:configGet')(trustedEvent);
+    ok('cloud:configSave 保存并返回 autoClaim=true（无明文令牌泄漏）',
+      saveAuto && saveAuto.ok && saveAuto.config.autoClaim === true &&
+      getAuto && getAuto.config.autoClaim === true &&
+      !('executorToken' in getAuto.config) && !('executorTokenEnc' in getAuto.config), getAuto);
+    await handlers.get('cloud:configSave')(trustedEvent, { autoClaim: false });
     const trGet = await handlers.get('tierRouting:get')(trustedEvent);
     const trCls = await handlers.get('tierRouting:classify')(trustedEvent, { task: { title: '文档翻译' } });
     const trRev = await handlers.get('tierRouting:classify')(trustedEvent, { task: { title: '界面设计审查' } });

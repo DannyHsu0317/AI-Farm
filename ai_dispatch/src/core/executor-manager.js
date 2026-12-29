@@ -55,7 +55,7 @@ function resolveExecutorRuntime(opts) {
 class ExecutorManager {
   constructor() {
     this.child = null;
-    this.state = 'idle'; // idle | starting | running | stopping | stopped | crashed
+    this.state = 'idle'; // idle | starting | running | reconnecting | stopping | stopped | crashed
     this.pid = null;
     this.startedAt = null;
     this.stoppedAt = null;
@@ -64,6 +64,15 @@ class ExecutorManager {
     this.lastExitCode = null;
     this.lastError = '';
     this.logs = [];
+    this.connected = false;
+    this.lastTaskId = '';
+    this.autoReconnect = false;
+    this.reconnectAttempt = 0;
+    this.maxReconnectAttempts = 5;
+    this.reconnectBaseMs = 3000;
+    this.nextReconnectAt = null;
+    this._reconnectTimer = null;
+    this._lastStartOptions = null;
     this._stopRequested = false;
     this._secrets = [];
     this._onStatus = null;
@@ -72,9 +81,39 @@ class ExecutorManager {
     this._exitPromise = null;
   }
 
+  _clearReconnectTimer() {
+    if (this._reconnectTimer) {
+      clearTimeout(this._reconnectTimer);
+      this._reconnectTimer = null;
+    }
+    this.nextReconnectAt = null;
+  }
+
+  _inspectLogLine(clean) {
+    if (!clean) return;
+    if (/执行器已启动/.test(clean)) {
+      this.connected = true;
+      this.reconnectAttempt = 0;
+      this.lastError = '';
+    }
+    const doneMatch = clean.match(/任务已回传待验（done_unverified）：([^\s]+)/);
+    if (doneMatch && doneMatch[1]) {
+      this.connected = true;
+      this.lastTaskId = doneMatch[1];
+    }
+    if (/鉴权失败（401）/.test(clean)) {
+      this.connected = false;
+      this.lastError = '鉴权失败（401）：请检查执行器令牌是否正确';
+    } else if (/领取任务失败/.test(clean)) {
+      this.connected = false;
+      this.lastError = clean.slice(0, 200);
+    }
+  }
+
   _appendLog(stream, rawLine) {
     const clean = scrubSecrets(String(rawLine || '').replace(/\r/g, ''), this._secrets).trim();
     if (!clean) return;
+    this._inspectLogLine(clean);
     this.logs.push({
       ts: Date.now(),
       stream: stream === 'stderr' ? 'stderr' : 'stdout',
@@ -119,22 +158,37 @@ class ExecutorManager {
   }
 
   getStatus() {
+    const gateStatus = (this.state === 'running' && this.connected)
+      ? 'PASS'
+      : (this.state === 'crashed' ? 'FAIL' : 'UNMEASURED');
     return {
       state: this.state,
       running: this.state === 'running',
+      reconnecting: this.state === 'reconnecting',
+      connected: this.connected,
+      gateStatus,
       pid: this.pid,
       startedAt: this.startedAt,
       stoppedAt: this.stoppedAt,
       handlerMode: this.handlerMode,
       serverUrl: this.serverUrl,
       lastExitCode: this.lastExitCode,
+      lastTaskId: this.lastTaskId,
+      reconnectAttempt: this.reconnectAttempt,
+      maxReconnectAttempts: this.maxReconnectAttempts,
+      nextReconnectAt: this.nextReconnectAt,
+      autoReconnect: this.autoReconnect,
       lastError: scrubSecrets(this.lastError, this._secrets),
       logs: this.logs.slice(-MAX_LOG_LINES)
     };
   }
 
-  start(options) {
+  start(options, _isReconnect) {
     const o = options || {};
+    if (!_isReconnect) {
+      this._clearReconnectTimer();
+      this.reconnectAttempt = 0;
+    }
     if (this.state === 'starting' || this.state === 'running' || this.state === 'stopping') {
       return { ok: false, error: '执行器已在运行中，请勿重复启动', status: this.getStatus() };
     }
@@ -151,11 +205,20 @@ class ExecutorManager {
     const resourcesPath = o.resourcesPath !== undefined ? o.resourcesPath : process.resourcesPath;
 
     this._stopRequested = false;
-    this._onStatus = typeof o.onStatus === 'function' ? o.onStatus : null;
-    this._secrets = [executorToken, o.adminToken, o.geminiApiKey].filter(Boolean);
+    this._onStatus = typeof o.onStatus === 'function' ? o.onStatus : this._onStatus;
+    this._lastStartOptions = Object.assign({}, o);
+    this.autoReconnect = o.autoReconnect === true;
+    if (Number.isFinite(Number(o.maxReconnectAttempts)) && Number(o.maxReconnectAttempts) >= 0) {
+      this.maxReconnectAttempts = Math.round(Number(o.maxReconnectAttempts));
+    }
+    if (Number.isFinite(Number(o.reconnectBaseMs)) && Number(o.reconnectBaseMs) >= 100) {
+      this.reconnectBaseMs = Math.round(Number(o.reconnectBaseMs));
+    }
+    this._secrets = [executorToken, o.adminToken, o.geminiApiKey, o.arkApiKey].filter(Boolean);
     this._stdoutBuf = '';
     this._stderrBuf = '';
-    this.logs = [];
+    if (!_isReconnect) this.logs = [];
+    this.connected = false;
     this.state = 'starting';
     this.handlerMode = handlerMode;
     this.serverUrl = serverUrl;
@@ -183,6 +246,9 @@ class ExecutorManager {
     if (o.userDataDir) childEnv.AI_FARM_DATA_DIR = String(o.userDataDir);
     if (o.geminiApiKey && String(o.geminiApiKey).trim()) {
       childEnv.GEMINI_API_KEY = String(o.geminiApiKey).trim();
+    }
+    if (o.arkApiKey && String(o.arkApiKey).trim()) {
+      childEnv.ARK_API_KEY = String(o.arkApiKey).trim();
     }
     if (Number.isFinite(Number(o.geminiMonthlyCapHkd)) && Number(o.geminiMonthlyCapHkd) > 0) {
       childEnv.AI_FARM_GEMINI_MONTHLY_CAP_HKD = String(Number(o.geminiMonthlyCapHkd));
@@ -222,14 +288,15 @@ class ExecutorManager {
         this._flushBuffers();
         this.child = null;
         this.pid = null;
+        this.connected = false;
         this.stoppedAt = Date.now();
         this.lastExitCode = typeof code === 'number' ? code : null;
         if (this._stopRequested) {
+          this._clearReconnectTimer();
           this.state = 'stopped';
           this.lastError = '';
           this._appendLog('stdout', '执行器已停止');
         } else {
-          this.state = 'crashed';
           let detail;
           if (err) {
             const msg = scrubSecrets(err.message || String(err), this._secrets);
@@ -239,8 +306,29 @@ class ExecutorManager {
           } else {
             detail = `code=${code !== null && code !== undefined ? code : 'unknown'}${signal ? ', signal=' + signal : ''}`;
           }
-          this.lastError = `执行器进程异常退出（${detail}），未自动重启，请检查日志后手动重启`;
-          this._appendLog('stderr', this.lastError);
+          if (this.autoReconnect && this.reconnectAttempt < this.maxReconnectAttempts && this._lastStartOptions) {
+            this.reconnectAttempt += 1;
+            const delayMs = Math.min(60000, this.reconnectBaseMs * Math.pow(2, this.reconnectAttempt - 1));
+            this.state = 'reconnecting';
+            this.nextReconnectAt = Date.now() + delayMs;
+            this.lastError = `执行器异常退出（${detail}），将于 ${Math.round(delayMs / 1000)}s 后第 ${this.reconnectAttempt}/${this.maxReconnectAttempts} 次重连`;
+            this._appendLog('stderr', this.lastError);
+            this._clearReconnectTimer();
+            this._reconnectTimer = setTimeout(() => {
+              this._reconnectTimer = null;
+              this.nextReconnectAt = null;
+              if (this._stopRequested || !this.autoReconnect || !this._lastStartOptions) return;
+              this.start(this._lastStartOptions, true);
+            }, delayMs);
+            if (this._reconnectTimer.unref) this._reconnectTimer.unref();
+          } else {
+            this._clearReconnectTimer();
+            this.state = 'crashed';
+            this.lastError = this.autoReconnect
+              ? `执行器进程异常退出（${detail}），已达最大重连次数（${this.maxReconnectAttempts}），请检查日志后手动重启`
+              : `执行器进程异常退出（${detail}），未自动重启，请检查日志后手动重启`;
+            this._appendLog('stderr', this.lastError);
+          }
         }
         this._emit();
         resolve();
@@ -262,14 +350,17 @@ class ExecutorManager {
 
   async stop(timeoutMs) {
     const waitMs = Math.max(500, Number(timeoutMs) || 5000);
+    this._stopRequested = true;
+    this._clearReconnectTimer();
     if (!this.child) {
-      if (this.state === 'running' || this.state === 'starting') {
+      if (this.state === 'running' || this.state === 'starting' || this.state === 'reconnecting') {
         this.state = 'stopped';
+        this.connected = false;
         this.stoppedAt = Date.now();
+        this._emit();
       }
       return { ok: true, status: this.getStatus() };
     }
-    this._stopRequested = true;
     this.state = 'stopping';
     this._emit();
     const target = this.child;

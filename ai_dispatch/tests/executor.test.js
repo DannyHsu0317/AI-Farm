@@ -304,6 +304,155 @@ async function main() {
       runningMid1 === true && runningMid2 === true && c1 >= 2 && c2 > c1 &&
       exIdle.running === false && idleClaims === cAfterStop,
       { runningMid1, runningMid2, c1, c2, cAfterStop, finalClaims: idleClaims });
+
+    console.log('\n--- 7. 云端无 payload.messages 任务（Q-0005 风格）自动合成与三路路由执行 ---');
+    const { buildTaskMessages } = require('../src/executor/handlers');
+    const { ExecutorManager } = require('../src/core/executor-manager');
+    const { probeCloudConnection, saveConfig: saveCloudCfg, getPublicConfig: getCloudPub } = require('../src/core/cloud');
+
+    // 7.1 buildTaskMessages 合成与护栏
+    const builtMsg = buildTaskMessages({ id: 'Q-0005', title: '整理巡检汇总', workspace: 'shared', payload: { prompt: '请把本周巡检条目整理成清单', expect: 'Markdown 清单' } });
+    ok('buildTaskMessages 为无 messages 的云端任务合成结构化提示词',
+      builtMsg.synthesized === true && Array.isArray(builtMsg.messages) &&
+      builtMsg.messages[0].content.includes('Q-0005') &&
+      builtMsg.messages[0].content.includes('整理巡检汇总') &&
+      builtMsg.messages[0].content.includes('Markdown 清单'), builtMsg);
+
+    // 受控工作区无模板合成消息仍须拒绝
+    let accSynthBlocked = false;
+    try {
+      await accGuardHandler({ id: 'Q-ACC2', title: '敏感凭证核对', workspace: 'accounting', createdByRole: 'member', payload: { prompt: '核对' } }, {});
+    } catch (e) { accSynthBlocked = /受控工作区/.test(e.message); }
+    ok('受控工作区无模板非 admin 时合成消息同样被护栏拒绝', accSynthBlocked);
+
+    // 7.2 端到端：轻活走豆包（ARK_API_KEY），设计审查走 Gemini（GEMINI_API_KEY），连续两任务自动领取回写 done_unverified
+    const origArk = process.env.ARK_API_KEY;
+    const origGem = process.env.GEMINI_API_KEY;
+    const execCalls = [];
+    try {
+      process.env.ARK_API_KEY = 'fake-ark-key-for-test-only';
+      process.env.GEMINI_API_KEY = 'fake-gem-key-for-test-only';
+      const cloudHandler = createDefaultHandler({
+        dataDir: tmpDir,
+        modelCallFn: async (_reg, _dir, p) => {
+          execCalls.push({ providerId: p.providerId, model: p.modelOverride, taskId: p.taskId, tier: p.tier });
+          return {
+            ok: true,
+            content: `已处理 ${p.taskId}（${p.providerId}/${p.modelOverride}）`,
+            model: p.modelOverride,
+            usage: { promptTokens: 40, completionTokens: 20, totalTokens: 60 },
+            estimatedCostUsd: p.providerId === 'gemini' ? 0.0001 : 0
+          };
+        }
+      });
+
+      const q5 = srv.queue.create({
+        id: 'Q-0005',
+        title: '整理本周资料清单',
+        workspace: 'shared',
+        payload: { prompt: '按条目归类整理' }
+      }).task;
+      const exCloud = new TaskExecutor({ config: cfgRun, logger: quietLogger, handler: cloudHandler });
+      await exCloud.runOnce();
+      const gotQ5 = srv.queue.get(q5.id);
+      ok('Q-0005 风格轻活任务自动领走并路由豆包 Doubao-Seed-Evolving 回写 done_unverified',
+        gotQ5.status === 'done_unverified' &&
+        gotQ5.result.mode === 'ark-executor' &&
+        gotQ5.result.providerId === 'doubao' &&
+        gotQ5.result.model === 'doubao-seed-evolving' &&
+        gotQ5.modelUsage && gotQ5.modelUsage.providerId === 'doubao', gotQ5);
+
+      const q6 = srv.queue.create({
+        title: '界面视觉设计与交互规范审查',
+        workspace: 'shared',
+        payload: { prompt: '按 HIG 审查设置页排版' }
+      }).task;
+      await exCloud.runOnce();
+      const gotQ6 = srv.queue.get(q6.id);
+      ok('Muse 再派设计审查任务自动领走并路由 Gemini 回写 done_unverified',
+        gotQ6.status === 'done_unverified' &&
+        gotQ6.result.mode === 'gemini-executor' &&
+        gotQ6.result.providerId === 'gemini' &&
+        gotQ6.result.model === 'gemini-flash-latest' &&
+        execCalls.length === 2, gotQ6);
+
+      // 7.3 断线重连：前两次 claim 模拟网络异常，第三次恢复并完成任务
+      let flaked = 0;
+      const origClaim = exCloud.client.claim.bind(exCloud.client);
+      exCloud.client.claim = async (...args) => {
+        flaked += 1;
+        if (flaked <= 2) {
+          const e = new Error('HTTP 503 Service Unavailable');
+          e.status = 503;
+          throw e;
+        }
+        return origClaim(...args);
+      };
+      const q7 = srv.queue.create({ title: '断线恢复后汇总', workspace: 'shared', payload: { prompt: '继续执行' } }).task;
+      const recLoop = exCloud.start();
+      const deadline = Date.now() + 2000;
+      while (Date.now() < deadline && srv.queue.get(q7.id).status !== 'done_unverified') {
+        await sleep(30);
+      }
+      await exCloud.stop(1000);
+      await recLoop;
+      exCloud.client.claim = origClaim;
+      ok('网络 503 断线后执行器自动退避重连并完成新任务',
+        srv.queue.get(q7.id).status === 'done_unverified' && exCloud.stats.networkErrors >= 2,
+        { status: srv.queue.get(q7.id).status, stats: exCloud.stats });
+
+      // 7.4 无任何密钥时诚实回传 failed，绝不伪造成功
+      delete process.env.ARK_API_KEY;
+      delete process.env.GEMINI_API_KEY;
+      const qNoKey = srv.queue.create({ title: '无密钥诚实失败测试', workspace: 'shared', payload: { prompt: '测试' } }).task;
+      const exNoKey = new TaskExecutor({ config: cfgRun, logger: quietLogger, handler: createDefaultHandler({ dataDir: tmpDir }) });
+      await exNoKey.runOnce();
+      const gotNoKey = srv.queue.get(qNoKey.id);
+      ok('无可用密钥时执行器诚实回传 failed 且说明缺口',
+        gotNoKey.status === 'failed' && /未配置/.test(gotNoKey.error || ''), gotNoKey);
+    } finally {
+      if (origArk === undefined) delete process.env.ARK_API_KEY; else process.env.ARK_API_KEY = origArk;
+      if (origGem === undefined) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = origGem;
+    }
+
+    // 7.5 cloud.js autoClaim 配置与 probeCloudConnection 诚实探活
+    const fakeEnc = {
+      isEncryptionAvailable: () => true,
+      encryptString: s => Buffer.from('XENC:' + s, 'utf8'),
+      decryptString: b => String(b.toString('utf8')).replace(/^XENC:/, '')
+    };
+    const cloudDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-farm-cloud-probe-'));
+    try {
+      const unm = await probeCloudConnection(cloudDir, fakeEnc);
+      ok('probeCloudConnection 未配置时返回 UNMEASURED', unm.ok === false && unm.gateStatus === 'UNMEASURED', unm);
+      saveCloudCfg(cloudDir, { serverUrl: srv.url, executorToken: adminTok, autoClaim: true }, fakeEnc);
+      const pub = getCloudPub(cloudDir, fakeEnc);
+      const passProbe = await probeCloudConnection(cloudDir, fakeEnc);
+      const failProbe = await probeCloudConnection(cloudDir, fakeEnc, { token: 'wrong-token-123456' });
+      ok('cloud.js 保存 autoClaim 且 probeCloudConnection 真实返回 PASS / FAIL',
+        pub.autoClaim === true && passProbe.ok === true && passProbe.gateStatus === 'PASS' &&
+        failProbe.ok === false && failProbe.gateStatus === 'FAIL' && !String(failProbe.error || '').includes('wrong-token-123456'),
+        { pub, passProbe, failProbe });
+    } finally {
+      try { fs.rmSync(cloudDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+    }
+
+    // 7.6 ExecutorManager 日志脱敏 arkApiKey 与状态字段
+    const em = new ExecutorManager();
+    em._secrets = ['super-secret-ark-key-999'];
+    em._appendLog('stdout', '[executor] 执行器已启动（workerId=win, server=https://farm.example.com, key=super-secret-ark-key-999）');
+    em._appendLog('stdout', '[executor] 任务已回传待验（done_unverified）：Q-0005');
+    em.state = 'running';
+    const emSt = em.getStatus();
+    ok('ExecutorManager 脱敏 ARK Key 并从日志识别 connected / lastTaskId / PASS',
+      emSt.connected === true && emSt.lastTaskId === 'Q-0005' && emSt.gateStatus === 'PASS' &&
+      emSt.logs.every(l => !l.text.includes('super-secret-ark-key-999')), emSt);
+    // 验证 stop() 会清空待触发重连定时器并切到 stopped
+    em.state = 'reconnecting';
+    em._reconnectTimer = setTimeout(() => {}, 60000);
+    await em.stop(500);
+    ok('ExecutorManager stop() 取消重连定时器并切到 stopped',
+      em.state === 'stopped' && em._reconnectTimer === null && em.connected === false, em.getStatus());
   } finally {
     if (srv) await srv.close();
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }

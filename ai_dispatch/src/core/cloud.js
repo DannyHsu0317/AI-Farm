@@ -49,6 +49,7 @@ function readRawConfig(userDataDir) {
       adminTokenEnc: '',
       executorTokenEnc: '',
       handlerMode: 'default',
+      autoClaim: false,
       autoRefresh: false,
       refreshIntervalSec: DEFAULT_REFRESH_SEC
     };
@@ -61,6 +62,7 @@ function readRawConfig(userDataDir) {
       adminTokenEnc: '',
       executorTokenEnc: '',
       handlerMode: 'default',
+      autoClaim: false,
       autoRefresh: false,
       refreshIntervalSec: DEFAULT_REFRESH_SEC
     };
@@ -71,6 +73,7 @@ function readRawConfig(userDataDir) {
     adminTokenEnc: typeof raw.adminTokenEnc === 'string' ? raw.adminTokenEnc : '',
     executorTokenEnc: typeof raw.executorTokenEnc === 'string' ? raw.executorTokenEnc : '',
     handlerMode: VALID_HANDLERS.has(raw.handlerMode) ? raw.handlerMode : 'default',
+    autoClaim: raw.autoClaim === true,
     autoRefresh: raw.autoRefresh === true,
     refreshIntervalSec: clampRefreshSec(raw.refreshIntervalSec)
   };
@@ -129,6 +132,7 @@ function getPublicConfig(userDataDir, safeStorage) {
       adminTokenEnc: '',
       executorTokenEnc: '',
       handlerMode: 'default',
+      autoClaim: false,
       autoRefresh: false,
       refreshIntervalSec: DEFAULT_REFRESH_SEC
     };
@@ -138,6 +142,7 @@ function getPublicConfig(userDataDir, safeStorage) {
     adminTokenConfigured: Boolean(raw.adminTokenEnc),
     executorTokenConfigured: Boolean(raw.executorTokenEnc),
     handlerMode: VALID_HANDLERS.has(raw.handlerMode) ? raw.handlerMode : 'default',
+    autoClaim: raw.autoClaim === true,
     autoRefresh: raw.autoRefresh === true,
     refreshIntervalSec: clampRefreshSec(raw.refreshIntervalSec),
     encryptionAvailable: isEncryptionAvailable(safeStorage)
@@ -168,6 +173,7 @@ function getDecryptedSecrets(userDataDir, safeStorage) {
   return {
     serverUrl: raw.serverUrl || '',
     handlerMode: VALID_HANDLERS.has(raw.handlerMode) ? raw.handlerMode : 'default',
+    autoClaim: raw.autoClaim === true,
     adminToken: String(adminToken || '').trim(),
     executorToken: String(executorToken || '').trim(),
     decryptError
@@ -183,7 +189,7 @@ function saveConfig(userDataDir, patch, safeStorage) {
   } catch (e) {
     current = {
       version: 1, serverUrl: '', adminTokenEnc: '', executorTokenEnc: '',
-      handlerMode: 'default', autoRefresh: false, refreshIntervalSec: DEFAULT_REFRESH_SEC
+      handlerMode: 'default', autoClaim: false, autoRefresh: false, refreshIntervalSec: DEFAULT_REFRESH_SEC
     };
   }
 
@@ -199,6 +205,9 @@ function saveConfig(userDataDir, patch, safeStorage) {
       return { ok: false, error: '执行器 handler 模式仅允许 default 或 echo' };
     }
     next.handlerMode = mode;
+  }
+  if (p.autoClaim !== undefined) {
+    next.autoClaim = p.autoClaim === true;
   }
   if (p.autoRefresh !== undefined) {
     next.autoRefresh = p.autoRefresh === true;
@@ -825,6 +834,66 @@ async function dispatchCloudTask(userDataDir, safeStorage, params, opts) {
   return res.data;
 }
 
+/** 探活云端队列连接（优先使用执行器令牌，其次管理员令牌；出错如实返回 FAIL，未配置返回 UNMEASURED） */
+async function probeCloudConnection(userDataDir, safeStorage, opts) {
+  const o = opts || {};
+  const timeoutMs = Number(o.timeoutMs) || DEFAULT_TIMEOUT_MS;
+  const secrets = getDecryptedSecrets(userDataDir, safeStorage);
+  let targetUrl = secrets.serverUrl;
+  if (o.serverUrl !== undefined && String(o.serverUrl || '').trim()) {
+    const uv = validateServerUrl(o.serverUrl);
+    if (!uv.ok) {
+      return { ok: false, gateStatus: 'FAIL', statusCode: 0, latencyMs: 0, error: uv.error, checkedAt: Date.now() };
+    }
+    targetUrl = uv.url;
+  }
+  if (!targetUrl) {
+    return { ok: false, gateStatus: 'UNMEASURED', statusCode: 0, latencyMs: 0, error: '尚未配置云端服务器 URL', checkedAt: Date.now() };
+  }
+  const token = String(o.token || '').trim() || secrets.executorToken || secrets.adminToken;
+  const tokenSource = String(o.token || '').trim() ? 'input' : (secrets.executorToken ? 'executor' : (secrets.adminToken ? 'admin' : ''));
+  if (!token) {
+    return {
+      ok: false,
+      gateStatus: 'UNMEASURED',
+      statusCode: 0,
+      latencyMs: 0,
+      error: secrets.decryptError || '尚未配置执行器令牌或管理员令牌',
+      checkedAt: Date.now()
+    };
+  }
+  const t0 = Date.now();
+  const res = await httpGetJson(targetUrl, '/healthz', token, timeoutMs);
+  const latencyMs = Date.now() - t0;
+  const checkedAt = Date.now();
+  const scrub = s => scrubSecrets(s, [token, secrets.executorToken, secrets.adminToken]);
+  if (!res.ok) {
+    return {
+      ok: false,
+      gateStatus: 'FAIL',
+      statusCode: res.statusCode || 0,
+      latencyMs,
+      serverUrl: targetUrl,
+      tokenSource,
+      error: scrub(res.error || '连接失败'),
+      checkedAt
+    };
+  }
+  const d = res.data || {};
+  return {
+    ok: true,
+    gateStatus: 'PASS',
+    statusCode: res.statusCode,
+    latencyMs,
+    serverUrl: targetUrl,
+    tokenSource,
+    role: String(d.accessRole || ''),
+    dispatchMode: String(d.dispatchMode || ''),
+    queue: d.queue || null,
+    checkedAt
+  };
+}
+
 module.exports = {
   CONFIG_FILE,
   LOCAL_SCREEN_STATE_FILE,
@@ -840,6 +909,7 @@ module.exports = {
   getPublicConfig,
   getDecryptedSecrets,
   saveConfig,
+  probeCloudConnection,
   readLocalScreenState,
   fetchCloudScreenshots,
   fetchCloudScreenshotImage,

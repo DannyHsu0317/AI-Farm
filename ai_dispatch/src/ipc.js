@@ -2725,14 +2725,90 @@ ipc.handle('cloud:configGet', () => {
   return { ok: true, config: cloudMod.getPublicConfig(ctx.userDataDir, safeStorage) };
 });
 
-ipc.handle('cloud:configSave', (e, patch) => {
+function startExecutorWithCurrentConfig(opts) {
   const ctx = paths.context();
-  const r = cloudMod.saveConfig(ctx.userDataDir, patch || {}, safeStorage);
+  const o = opts || {};
+  const secrets = cloudMod.getDecryptedSecrets(ctx.userDataDir, safeStorage);
+  if (!secrets.serverUrl) return fail('尚未配置云端服务器 URL');
+  if (secrets.decryptError && !secrets.executorToken) return fail(secrets.decryptError);
+  if (!secrets.executorToken) return fail('尚未配置执行器令牌');
+  const handlerMode = (o.handlerMode === 'echo' || o.handlerMode === 'default')
+    ? o.handlerMode : secrets.handlerMode;
+  const gem = executorGeminiMod.getDecryptedKey(ctx.userDataDir, safeStorage);
+  const arkApiKey = providerPanelMod.getCardDecryptedKey(ctx.userDataDir, 'doubao', safeStorage);
+  const autoReconnect = o.autoReconnect !== undefined ? o.autoReconnect === true : secrets.autoClaim === true;
+  const r = executorManager.start({
+    appDir: ctx.appDir || appMain.ROOT,
+    resourcesPath: process.resourcesPath,
+    userDataDir: ctx.userDataDir,
+    serverUrl: secrets.serverUrl,
+    executorToken: secrets.executorToken,
+    adminToken: secrets.adminToken,
+    geminiApiKey: (gem.enabled && gem.apiKey) ? gem.apiKey : '',
+    geminiMonthlyCapHkd: gem.monthlyCapHkd,
+    arkApiKey: arkApiKey || '',
+    autoReconnect,
+    handlerMode,
+    onStatus: st => broadcast('executor:status', st)
+  });
   if (r.ok) {
-    logger.record('保存云端队列配置', 'url=' + (r.config.serverUrl || '（空）') + ' · handler=' + r.config.handlerMode,
+    logger.record('启动执行器', 'handler=' + handlerMode + ' · autoReconnect=' + autoReconnect + ' · url=' + secrets.serverUrl,
       { level: logger.LEVEL.ACTION });
   }
   return r;
+}
+
+function maybeAutoStartExecutor() {
+  try {
+    const ctx = paths.context();
+    if (!ctx || !ctx.userDataDir) return { ok: false, skipped: true, reason: 'no_user_data' };
+    const secrets = cloudMod.getDecryptedSecrets(ctx.userDataDir, safeStorage);
+    if (!secrets.autoClaim) return { ok: false, skipped: true, reason: 'auto_claim_disabled' };
+    if (!secrets.serverUrl || !secrets.executorToken) {
+      return { ok: false, skipped: true, reason: 'missing_url_or_token' };
+    }
+    const st = executorManager.getStatus();
+    if (st.running || st.state === 'starting' || st.state === 'reconnecting') {
+      return { ok: true, skipped: true, status: st };
+    }
+    return startExecutorWithCurrentConfig({ autoReconnect: true });
+  } catch (e) {
+    return { ok: false, skipped: true, reason: String((e && e.message) || e).slice(0, 120) };
+  }
+}
+
+ipc.handle('cloud:configSave', async (e, patch) => {
+  const ctx = paths.context();
+  const p = patch || {};
+  const r = cloudMod.saveConfig(ctx.userDataDir, p, safeStorage);
+  if (r.ok) {
+    logger.record('保存云端队列配置', 'url=' + (r.config.serverUrl || '（空）') + ' · handler=' + r.config.handlerMode + ' · autoClaim=' + r.config.autoClaim,
+      { level: logger.LEVEL.ACTION });
+    if (p.syncExecutor === true) {
+      if (r.config.autoClaim && r.config.serverUrl && r.config.executorTokenConfigured) {
+        const curSt = executorManager.getStatus();
+        if (!curSt.running && curSt.state !== 'starting' && curSt.state !== 'reconnecting') {
+          startExecutorWithCurrentConfig({ autoReconnect: true });
+        }
+      } else if (!r.config.autoClaim) {
+        const curSt = executorManager.getStatus();
+        if (curSt.running || curSt.state === 'starting' || curSt.state === 'reconnecting') {
+          await executorManager.stop(5000);
+        }
+      }
+      r.executorStatus = executorManager.getStatus();
+    }
+  }
+  return r;
+});
+
+ipc.handle('cloud:testConnection', async (e, payload) => {
+  const ctx = paths.context();
+  const p = payload || {};
+  return cloudMod.probeCloudConnection(ctx.userDataDir, safeStorage, {
+    serverUrl: p.serverUrl,
+    token: p.token
+  });
 });
 
 ipc.handle('cloud:status', async () => {
@@ -2826,32 +2902,7 @@ ipc.handle('cloud:executorStatus', () => {
 });
 
 ipc.handle('cloud:executorStart', (e, opts) => {
-  const ctx = paths.context();
-  const o = opts || {};
-  const secrets = cloudMod.getDecryptedSecrets(ctx.userDataDir, safeStorage);
-  if (!secrets.serverUrl) return fail('尚未配置云端服务器 URL');
-  if (secrets.decryptError && !secrets.executorToken) return fail(secrets.decryptError);
-  if (!secrets.executorToken) return fail('尚未配置执行器令牌');
-  const handlerMode = (o.handlerMode === 'echo' || o.handlerMode === 'default')
-    ? o.handlerMode : secrets.handlerMode;
-  const gem = executorGeminiMod.getDecryptedKey(ctx.userDataDir, safeStorage);
-  const r = executorManager.start({
-    appDir: ctx.appDir || appMain.ROOT,
-    resourcesPath: process.resourcesPath,
-    userDataDir: ctx.userDataDir,
-    serverUrl: secrets.serverUrl,
-    executorToken: secrets.executorToken,
-    adminToken: secrets.adminToken,
-    geminiApiKey: (gem.enabled && gem.apiKey) ? gem.apiKey : '',
-    geminiMonthlyCapHkd: gem.monthlyCapHkd,
-    handlerMode,
-    onStatus: st => broadcast('executor:status', st)
-  });
-  if (r.ok) {
-    logger.record('启动执行器', 'handler=' + handlerMode + ' · url=' + secrets.serverUrl,
-      { level: logger.LEVEL.ACTION });
-  }
-  return r;
+  return startExecutorWithCurrentConfig(opts || {});
 });
 
 ipc.handle('cloud:executorStop', async () => {
@@ -3075,6 +3126,7 @@ module.exports = {
   probeAll,
   broadcast,
   currentProject,
+  maybeAutoStartExecutor,
   stopExecutor: () => {
     if (providerRefreshHandle) { try { providerRefreshHandle.stop(); } catch (e) { /* ignore */ } providerRefreshHandle = null; }
     return executorManager.stop(3000);
