@@ -395,10 +395,14 @@ async function main() {
     // 6. 源码检查：ai_dispatch/src 与 ai_dispatch/config 不得写死 gemini-2.0-flash
     const gemSrc = fs.readFileSync(path.join(appDir, 'src', 'core', 'executor-gemini.js'), 'utf8');
     const modDef = fs.readFileSync(path.join(appDir, 'config', 'models.default.json'), 'utf8');
+    const pkgJson = JSON.parse(fs.readFileSync(path.join(appDir, 'package.json'), 'utf8'));
     ok('executor-gemini.js 与 models.default.json 均无写死旧型号且默认 gemini-flash-latest',
       !gemSrc.includes('gemini-2.0-flash') && !modDef.includes('gemini-2.0-flash') &&
       !gemSrc.includes('gemini-1.5-') && !modDef.includes('gemini-1.5-') &&
       modDef.includes('"defaultModel": "gemini-flash-latest"'));
+    ok('package.json build.files 包含 src/core/executor-ark.js',
+      Array.isArray(pkgJson.build && pkgJson.build.files) &&
+      pkgJson.build.files.includes('src/core/executor-ark.js'));
 
     // 7. Gemini ping 未指定模型时通过实时列表动态选 Flash（零硬编码）
     const pingRes = await gem.runMinimalTest({
