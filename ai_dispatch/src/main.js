@@ -146,6 +146,8 @@ let savedTopmost = false;
 let isPin = true;
 let isQuitting = false;
 let monitorBeat = null;
+let crossModeLock = null;
+let naiwaSingletonLock = null;
 
 // ---------- 奶蛙桌面悬浮窗 ----------
 let naiwaState = {
@@ -305,6 +307,10 @@ function createNaiwaWindow() {
     keepNaiwaOnTop();
     return naiwaWin;
   }
+  if (naiwaSingletonLock && !naiwaSingletonLock.acquired) {
+    logger.record('奶蛙悬浮窗防重开', '检测到已有奶蛙悬浮窗实例运行中，跳过重复创建', { level: logger.LEVEL.INFO });
+    return null;
+  }
   const floatHtmlPath = path.join(ROOT, 'naiwa-float.html');
   const floatFileUrl = pathToFileURL(floatHtmlPath).href.toLowerCase();
   const dims = naiwaFloatCore.windowDimensionsForEdge(naiwaPrefs.size, naiwaPrefs.edge);
@@ -412,6 +418,7 @@ function handleNaiwaPointerMove(screenX, screenY) {
   const dy = (Number(screenY) || 0) - naiwaDrag.startY;
   if (!naiwaDrag.moved && Math.hypot(dx, dy) >= naiwaFloatCore.DRAG_THRESHOLD_PX) {
     naiwaDrag.moved = true;
+    naiwaState.hovered = false;
     // Dragging off an edge immediately switches to free-floating standing pose (belly exposed / section outfit)
     if (!naiwaState.draggingFree) {
       naiwaState.draggingFree = true;
@@ -667,7 +674,27 @@ function togglePin() {
 if (lockResult.isPrimary) {
   app.disableHardwareAcceleration();
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
+    crossModeLock = await singleInstance.acquireCrossModeLock({
+      isPackaged: app.isPackaged,
+      allowDual: singleInstance.isDualDebugAllowed(process.argv, process.env),
+      onFocusRequest: () => {
+        singleInstance.handleSecondInstance({
+          getMainWindow: () => win,
+          createMainWindow: createWindow,
+          isFolded: () => folded,
+          expandWindow,
+          getNaiwaWindow: () => naiwaWin
+        });
+      }
+    });
+    if (!crossModeLock.isPrimary) {
+      isQuitting = true;
+      app.quit();
+      return;
+    }
+    naiwaSingletonLock = await singleInstance.acquireNaiwaSingletonLock();
+
     Menu.setApplicationMenu(null);
     try {
       session.defaultSession.setPermissionRequestHandler((_wc, _perm, callback) => callback(false));
@@ -712,6 +739,8 @@ if (lockResult.isPrimary) {
   app.on('before-quit', () => {
     isQuitting = true;
     destroyNaiwaWindow();
+    if (naiwaSingletonLock) { try { naiwaSingletonLock.release(); } catch (e) { /* 忽略 */ } naiwaSingletonLock = null; }
+    if (crossModeLock) { try { crossModeLock.release(); } catch (e) { /* 忽略 */ } crossModeLock = null; }
     if (monitorBeat) { try { monitorBeat.stop(); } catch (e) { /* 忽略 */ } monitorBeat = null; }
     try { require('./ipc').stopExecutor(); } catch (e) { /* 忽略 */ }
     try { require('./ipc').stopReadonlyMonitor(); } catch (e) { /* 忽略 */ }
