@@ -22,6 +22,7 @@ const MAX_CODES = 500;
 const MAX_CSRF = 500;
 const MAX_TOKENS = 1000;
 const MAX_OAUTH_BODY_BYTES = 64 * 1024;
+const MAX_STATE_LENGTH = 8192;
 const DEFAULT_CODE_TTL_SEC = 300;
 const MIN_CODE_TTL_SEC = 30;
 const MAX_CODE_TTL_SEC = 600;
@@ -81,17 +82,111 @@ function hasUrlTokenParam(searchParams) {
   return false;
 }
 
+function extractRawQueryParam(rawUrl, paramName) {
+  const s = String(rawUrl || '');
+  const qIdx = s.indexOf('?');
+  if (qIdx < 0) return { present: false, raw: '' };
+  const hashIdx = s.indexOf('#', qIdx + 1);
+  const qs = hashIdx >= 0 ? s.slice(qIdx + 1, hashIdx) : s.slice(qIdx + 1);
+  if (!qs) return { present: false, raw: '' };
+  const parts = qs.split('&');
+  for (const part of parts) {
+    if (!part) continue;
+    const eqIdx = part.indexOf('=');
+    const rawKey = eqIdx >= 0 ? part.slice(0, eqIdx) : part;
+    const rawVal = eqIdx >= 0 ? part.slice(eqIdx + 1) : '';
+    let keyMatch = rawKey === paramName;
+    if (!keyMatch && rawKey.includes('%')) {
+      try { keyMatch = decodeURIComponent(rawKey) === paramName; } catch (e) { keyMatch = false; }
+    }
+    if (keyMatch) return { present: true, raw: rawVal };
+  }
+  return { present: false, raw: '' };
+}
+
+function isValidRawState(raw) {
+  if (typeof raw !== 'string') return false;
+  if (!raw) return true;
+  if (raw.includes('#')) return false;
+  return /^[\x21-\x7e]*$/.test(raw);
+}
+
+function buildRedirectWithRawState(redirectUri, params, rawState, legacyState) {
+  const u = new URL(redirectUri);
+  u.hash = '';
+  u.searchParams.delete('state');
+  if (params && typeof params === 'object') {
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined && v !== null) u.searchParams.set(k, String(v));
+    }
+  }
+  let out = u.toString();
+  if (typeof rawState === 'string' && rawState.length > 0) {
+    out += (out.includes('?') ? '&' : '?') + 'state=' + rawState;
+  } else if (rawState === undefined && typeof legacyState === 'string' && legacyState.length > 0) {
+    u.searchParams.set('state', legacyState);
+    out = u.toString();
+  }
+  return out;
+}
+
+function isLoopbackHostName(hostname) {
+  const h = String(hostname || '').toLowerCase();
+  return h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]';
+}
+
 function isValidRedirectUri(raw) {
   if (typeof raw !== 'string') return false;
   const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 1024) return false;
+  if (!trimmed || trimmed.length > 2048) return false;
   let u;
   try { u = new URL(trimmed); } catch (e) { return false; }
   if (u.hash || u.username || u.password) return false;
-  const isLoopback = u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '::1' || u.hostname === '[::1]';
+  const isLoopback = isLoopbackHostName(u.hostname);
   if (u.protocol === 'https:') return true;
   if (u.protocol === 'http:' && isLoopback) return true;
   return false;
+}
+
+/**
+ * RFC 8252 §7.3 loopback redirect URI matching:
+ * exact match always succeeds; for loopback http: URIs, ephemeral port variation
+ * is permitted when hostname, pathname, and search match a registered loopback URI.
+ */
+function matchesRegisteredRedirectUri(registeredUris, requestedUri) {
+  const list = Array.isArray(registeredUris) ? registeredUris : [];
+  const reqStr = String(requestedUri || '').trim();
+  if (!reqStr) return false;
+  if (list.includes(reqStr)) return true;
+  let reqUrl;
+  try { reqUrl = new URL(reqStr); } catch (e) { return false; }
+  if (reqUrl.protocol !== 'http:' || !isLoopbackHostName(reqUrl.hostname) || reqUrl.hash || reqUrl.username || reqUrl.password) {
+    return false;
+  }
+  for (const reg of list) {
+    let regUrl;
+    try { regUrl = new URL(reg); } catch (e) { continue; }
+    if (regUrl.protocol !== 'http:' || !isLoopbackHostName(regUrl.hostname)) continue;
+    if (regUrl.hostname === reqUrl.hostname && regUrl.pathname === reqUrl.pathname && regUrl.search === reqUrl.search) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** RFC 8707 resource indicator canonicalization (returns '' if omitted, null if invalid) */
+function normalizeResourceUri(raw) {
+  if (raw === undefined || raw === null) return '';
+  const trimmed = String(raw).trim();
+  if (!trimmed) return '';
+  if (trimmed.length > 512) return null;
+  let u;
+  try { u = new URL(trimmed); } catch (e) { return null; }
+  if (u.hash || u.username || u.password) return null;
+  const isLoopback = isLoopbackHostName(u.hostname);
+  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && isLoopback)) return null;
+  const cleanPath = (u.pathname || '').replace(/\/+$/, '');
+  return `${u.origin.toLowerCase()}${cleanPath}`;
 }
 
 function timingSafeHexEqual(aHex, bHex) {
@@ -370,15 +465,32 @@ class OAuthServer {
         error: 'Forbidden: executor tokens cannot access MCP endpoints'
       };
     }
+    if (matched.resource && !this._isAllowedResource(matched.resource, req)) {
+      return {
+        ok: false,
+        status: 401,
+        error: 'Unauthorized: access token resource mismatch',
+        wwwAuthenticate: this.buildWwwAuthenticate(req)
+      };
+    }
     return {
       ok: true,
       principal: matched.principal,
       clientId: matched.clientId,
-      scope: matched.scope
+      scope: matched.scope,
+      resource: matched.resource || ''
     };
   }
 
-  _renderAuthorizePage({ csrfToken, clientName, redirectUri, scope, errorMsg }) {
+  _isAllowedResource(canonical, req) {
+    if (!canonical) return true;
+    const issuer = this.resolveIssuer(req);
+    const allowedIssuer = normalizeResourceUri(issuer);
+    const allowedMcp = normalizeResourceUri(`${issuer}/mcp`);
+    return canonical === allowedMcp || canonical === allowedIssuer;
+  }
+
+  _renderAuthorizePage({ csrfToken, clientName, redirectUri, scope, resource, errorMsg }) {
     const errBlock = errorMsg
       ? `<p role="alert" style="color:#b42318;background:#fee4e2;padding:8px 12px;border-radius:6px;margin:12px 0">${escHtml(errorMsg)}</p>`
       : '';
@@ -407,6 +519,7 @@ button.primary{background:#0a84ff;border-color:#0a84ff;color:#fff}
     <div><strong>Client:</strong> ${escHtml(clientName)}</div>
     <div><strong>Redirect:</strong> ${escHtml(redirectUri)}</div>
     <div><strong>Scope:</strong> ${escHtml(scope)}</div>
+    ${resource ? `<div><strong>Resource:</strong> ${escHtml(resource)}</div>` : ''}
   </div>
   ${errBlock}
   <form method="post" action="/oauth/authorize">
@@ -447,11 +560,8 @@ p{font-size:14px;line-height:1.5;color:#57534a;margin:8px 0}
 </html>`;
   }
 
-  _buildErrorRedirect(redirectUri, error, state) {
-    const u = new URL(redirectUri);
-    u.searchParams.set('error', error);
-    if (state) u.searchParams.set('state', state);
-    return u.toString();
+  _buildErrorRedirect(redirectUri, error, rawState, legacyState) {
+    return buildRedirectWithRawState(redirectUri, { error }, rawState, legacyState);
   }
 
   async handleRequest(req, res, url, helpers) {
@@ -573,7 +683,13 @@ p{font-size:14px;line-height:1.5;color:#57534a;margin:8px 0}
         const redirectUri = String(q.get('redirect_uri') || '').trim();
         const codeChallenge = String(q.get('code_challenge') || '').trim();
         const codeChallengeMethod = String(q.get('code_challenge_method') || '').trim();
-        const state = String(q.get('state') || '').slice(0, 256);
+        const rawSourceUrl = (req && typeof req.url === 'string' && req.url.includes('?'))
+          ? req.url
+          : (url ? `${url.pathname}${url.search}` : '');
+        const extractedState = extractRawQueryParam(rawSourceUrl, 'state');
+        const rawState = extractedState.present ? extractedState.raw : '';
+        const rawResourceParam = q.get('resource');
+        const resource = normalizeResourceUri(rawResourceParam);
         const scope = String(q.get('scope') || SCOPE_DEFAULT).trim().slice(0, 128) || SCOPE_DEFAULT;
 
         const client = this.clients.get(clientId);
@@ -581,7 +697,7 @@ p{font-size:14px;line-height:1.5;color:#57534a;margin:8px 0}
           this._logEvent({ method, path: pathname, status: 400, event: 'unknown_client', clientId });
           return sendJson(res, 400, { error: 'invalid_client', error_description: 'Unknown client_id' }), true;
         }
-        if (!redirectUri || !client.redirectUris.includes(redirectUri)) {
+        if (!redirectUri || !matchesRegisteredRedirectUri(client.redirectUris, redirectUri)) {
           this._logEvent({ method, path: pathname, status: 400, event: 'redirect_uri_mismatch', clientId });
           return sendJson(res, 400, { error: 'invalid_redirect_uri', error_description: 'redirect_uri mismatch' }), true;
         }
@@ -591,6 +707,24 @@ p{font-size:14px;line-height:1.5;color:#57534a;margin:8px 0}
         if (!codeChallenge || codeChallengeMethod !== 'S256') {
           return sendJson(res, 400, { error: 'invalid_request', error_description: 'PKCE code_challenge with method S256 is required' }), true;
         }
+        if (resource === null || (resource && !this._isAllowedResource(resource, req))) {
+          this._logEvent({ method, path: pathname, status: 400, event: 'invalid_resource', clientId });
+          return sendJson(res, 400, { error: 'invalid_target', error_description: 'Invalid or unsupported resource indicator' }), true;
+        }
+        if (rawState.length > MAX_STATE_LENGTH) {
+          this._logEvent({ method, path: pathname, status: 400, event: 'state_too_long', clientId });
+          return sendJson(res, 400, {
+            error: 'invalid_request',
+            error_description: `state exceeds maximum length of ${MAX_STATE_LENGTH} characters`
+          }), true;
+        }
+        if (rawState && !isValidRawState(rawState)) {
+          this._logEvent({ method, path: pathname, status: 400, event: 'invalid_state', clientId });
+          return sendJson(res, 400, {
+            error: 'invalid_request',
+            error_description: 'state contains invalid characters'
+          }), true;
+        }
         if (this.csrfTokens.size >= MAX_CSRF) {
           return sendJson(res, 429, { error: 'temporarily_unavailable', error_description: 'Too many pending authorization requests' }), true;
         }
@@ -599,7 +733,8 @@ p{font-size:14px;line-height:1.5;color:#57534a;margin:8px 0}
           clientId,
           redirectUri,
           codeChallenge,
-          state,
+          rawState,
+          resource,
           scope,
           expiresAt: this.now() + this.csrfTtlMs
         });
@@ -610,6 +745,7 @@ p{font-size:14px;line-height:1.5;color:#57534a;margin:8px 0}
           clientName: client.clientName,
           redirectUri,
           scope,
+          resource,
           errorMsg: ''
         }));
         return true;
@@ -650,7 +786,7 @@ p{font-size:14px;line-height:1.5;color:#57534a;margin:8px 0}
           this.csrfTokens.delete(csrfHash);
           this._saveState();
           this._logEvent({ method, path: pathname, status: 302, event: 'denied', clientId: pending.clientId });
-          sendRedirect(res, this._buildErrorRedirect(pending.redirectUri, 'access_denied', pending.state));
+          sendRedirect(res, this._buildErrorRedirect(pending.redirectUri, 'access_denied', pending.rawState, pending.state));
           return true;
         }
         const rawMemberToken = String(body.member_token || '').trim();
@@ -673,6 +809,7 @@ p{font-size:14px;line-height:1.5;color:#57534a;margin:8px 0}
             clientName: client.clientName,
             redirectUri: pending.redirectUri,
             scope: pending.scope,
+            resource: pending.resource || '',
             errorMsg: 'Invalid token. Please enter a valid member or admin Bearer token.'
           }));
           return true;
@@ -688,6 +825,7 @@ p{font-size:14px;line-height:1.5;color:#57534a;margin:8px 0}
             clientName: client.clientName,
             redirectUri: pending.redirectUri,
             scope: pending.scope,
+            resource: pending.resource || '',
             errorMsg: 'Executor tokens are not permitted to authorize MCP access. Please enter a valid member or admin Bearer token.'
           }));
           return true;
@@ -703,16 +841,14 @@ p{font-size:14px;line-height:1.5;color:#57534a;margin:8px 0}
           clientId: pending.clientId,
           redirectUri: pending.redirectUri,
           codeChallenge: pending.codeChallenge,
+          resource: pending.resource || '',
           scope: pending.scope,
           principal: auth.principal,
           expiresAt: this.now() + this.codeTtlMs
         });
         this._saveState();
         this._logEvent({ method, path: pathname, status: 302, event: 'authorized', clientId: pending.clientId });
-        const redir = new URL(pending.redirectUri);
-        redir.searchParams.set('code', code);
-        if (pending.state) redir.searchParams.set('state', pending.state);
-        sendRedirect(res, redir.toString());
+        sendRedirect(res, buildRedirectWithRawState(pending.redirectUri, { code }, pending.rawState, pending.state));
         return true;
       }
 
@@ -774,6 +910,17 @@ p{font-size:14px;line-height:1.5;color:#57534a;margin:8px 0}
         this._logEvent({ method, path: pathname, status: 400, event: 'redirect_uri_mismatch', clientId });
         return sendJson(res, 400, { error: 'invalid_grant', error_description: 'redirect_uri mismatch' }), true;
       }
+      const tokenResource = normalizeResourceUri(body.resource);
+      if (tokenResource === null || (tokenResource && !this._isAllowedResource(tokenResource, req))) {
+        this._saveState();
+        this._logEvent({ method, path: pathname, status: 400, event: 'invalid_resource', clientId });
+        return sendJson(res, 400, { error: 'invalid_target', error_description: 'Invalid or unsupported resource indicator' }), true;
+      }
+      if (codeRec.resource && tokenResource && codeRec.resource !== tokenResource) {
+        this._saveState();
+        this._logEvent({ method, path: pathname, status: 400, event: 'resource_mismatch', clientId });
+        return sendJson(res, 400, { error: 'invalid_target', error_description: 'resource does not match authorization request' }), true;
+      }
       if (!PKCE_VERIFIER_RE.test(codeVerifier)) {
         this._saveState();
         this._logEvent({ method, path: pathname, status: 400, event: 'invalid_pkce_format', clientId });
@@ -796,10 +943,12 @@ p{font-size:14px;line-height:1.5;color:#57534a;margin:8px 0}
 
       const now = this.now();
       const accessToken = 'mcp_at_' + crypto.randomBytes(32).toString('hex');
+      const boundResource = tokenResource || codeRec.resource || '';
       this.accessTokens.set(sha256Hex(accessToken), {
         principal: codeRec.principal,
         clientId,
         scope: codeRec.scope || SCOPE_DEFAULT,
+        resource: boundResource,
         issuedAt: now,
         expiresAt: now + this.accessTokenTtlSec * 1000
       });
@@ -844,12 +993,17 @@ module.exports = {
   MAX_CODES,
   MAX_TOKENS,
   MAX_OAUTH_BODY_BYTES,
+  MAX_STATE_LENGTH,
   CODE_TTL_MS,
   CSRF_TTL_MS,
   DEFAULT_ACCESS_TOKEN_TTL_SEC,
   DEFAULT_CSRF_TTL_SEC,
   DEFAULT_CODE_TTL_SEC,
   isValidRedirectUri,
+  matchesRegisteredRedirectUri,
+  normalizeResourceUri,
   hasUrlTokenParam,
+  extractRawQueryParam,
+  buildRedirectWithRawState,
   sha256Base64Url
 };

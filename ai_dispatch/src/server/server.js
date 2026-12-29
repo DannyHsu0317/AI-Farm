@@ -434,7 +434,7 @@ async function createCloudServer(options) {
     onMcpLog: o.onMcpLog
   });
 
-  const server = http.createServer(async (req, res) => {
+  const server = http.createServer({ maxHeaderSize: 32 * 1024 }, async (req, res) => {
     try {
       const ip = clientIp(req);
       if (!generalLimiter.consume(ip)) {

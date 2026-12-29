@@ -8,7 +8,7 @@ const http = require('http');
 const crypto = require('crypto');
 
 const { createCloudServer } = require('../src/server/server');
-const { sha256Base64Url } = require('../src/server/oauth');
+const { sha256Base64Url, MAX_STATE_LENGTH, extractRawQueryParam, buildRedirectWithRawState, matchesRegisteredRedirectUri } = require('../src/server/oauth');
 const { SUPPORTED_PROTOCOL_VERSIONS, MCP_TOOLS } = require('../src/server/mcp');
 
 let pass = 0;
@@ -585,6 +585,223 @@ async function main() {
       body: { jsonrpc: '2.0', id: 100, method: 'ping' }
     });
     ok('已签发 access_token 在服务重启后仍可访问 /mcp', rMcpAfter.status === 200);
+
+    console.log('\n--- 8. 长 OAuth state 原样回传（不截断、不重编码）---');
+    ok('MAX_STATE_LENGTH >= 4096（设为 8192）', MAX_STATE_LENGTH >= 4096 && MAX_STATE_LENGTH === 8192);
+
+    const makeRawState = (targetLen) => {
+      const special = 'g0_~A.B-C+D%2BE%2bF%2FG%3DH%20I/J==';
+      const padLen = Math.max(0, targetLen - special.length);
+      return special + 'x'.repeat(padLen - 2) + '==';
+    };
+    const buildRawAuthUrl = (baseUrl, cId, rUri, challenge, rawStateVal, extraParams) =>
+      `${baseUrl}/oauth/authorize?response_type=code&client_id=${encodeURIComponent(cId)}` +
+      `&redirect_uri=${encodeURIComponent(rUri)}&code_challenge=${encodeURIComponent(challenge)}` +
+      `&code_challenge_method=S256&state=${rawStateVal}${extraParams || ''}`;
+
+    // 8.1 1536-char Gemini-style state (omitted resource)
+    const state1536 = makeRawState(1536);
+    const pkce1536 = makePkce();
+    const form1536 = await httpReq(buildRawAuthUrl(srv.url, clientId, redirectUri, pkce1536.challenge, state1536));
+    const csrf1536 = extractCsrf(form1536.text);
+    const auth1536 = await httpReq(srv.url + '/oauth/authorize', {
+      method: 'POST',
+      form: { csrf_token: csrf1536, member_token: admTok, decision: 'approve' }
+    });
+    const loc1536 = auth1536.headers.location || '';
+    const retRaw1536 = extractRawQueryParam(loc1536, 'state').raw;
+    const code1536 = auth1536.status === 302 ? new URL(loc1536).searchParams.get('code') : '';
+    const tok1536 = code1536 ? await httpReq(srv.url + '/oauth/token', {
+      method: 'POST',
+      form: { grant_type: 'authorization_code', code: code1536, redirect_uri: redirectUri, client_id: clientId, code_verifier: pkce1536.verifier }
+    }) : { status: 0, json: {} };
+    const mcp1536 = tok1536.status === 200 ? await httpReq(srv.url + '/mcp', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + tok1536.json.access_token },
+      body: { jsonrpc: '2.0', id: 101, method: 'tools/call', params: { name: 'farm_health', arguments: {} } }
+    }) : { status: 0 };
+    ok('1536 字符 state（Gemini 回归，省略 resource）原样回传不截断不重编码且完成 token/MCP',
+      form1536.status === 200 &&
+      auth1536.status === 302 &&
+      retRaw1536.length === 1536 &&
+      retRaw1536 === state1536 &&
+      !loc1536.includes('%7E') &&
+      tok1536.status === 200 &&
+      mcp1536.status === 200,
+      { form: form1536.status, auth: auth1536.status, retLen: retRaw1536.length, tok: tok1536.status, mcp: mcp1536.status });
+
+    // 8.2 4096-char state across 403 rotation + restart + approve/deny
+    const state4096 = makeRawState(4096);
+    const pkce4096 = makePkce();
+    const form4096 = await httpReq(buildRawAuthUrl(srv.url, clientId, redirectUri, pkce4096.challenge, state4096));
+    const csrf4096a = extractCsrf(form4096.text);
+    const retry4096 = await httpReq(srv.url + '/oauth/authorize', {
+      method: 'POST',
+      form: { csrf_token: csrf4096a, member_token: execTok, decision: 'approve' }
+    });
+    const csrf4096b = extractCsrf(retry4096.text);
+    await srv.close();
+    srv = await createCloudServer({
+      memberTokens,
+      dataDir: tmpDir,
+      host: '127.0.0.1',
+      port: 0,
+      dispatchMode: 'auto',
+      autoDispatchAllowlist: '*',
+      mcpTokenTtlSec: 3600,
+      now: () => clock,
+      sweepMs: 60000
+    });
+    const auth4096 = await httpReq(srv.url + '/oauth/authorize', {
+      method: 'POST',
+      form: { csrf_token: csrf4096b, member_token: admTok, decision: 'approve' }
+    });
+    const retRaw4096 = extractRawQueryParam(auth4096.headers.location || '', 'state').raw;
+    const formDeny4096 = await httpReq(buildRawAuthUrl(srv.url, clientId, redirectUri, makePkce().challenge, state4096));
+    const csrfDeny4096 = extractCsrf(formDeny4096.text);
+    const deny4096 = await httpReq(srv.url + '/oauth/authorize', {
+      method: 'POST',
+      form: { csrf_token: csrfDeny4096, decision: 'deny' }
+    });
+    const retDenyRaw4096 = extractRawQueryParam(deny4096.headers.location || '', 'state').raw;
+    ok('4096 字符 state 经 executor 403 轮换与服务重启后在 approve/deny 重定向中均原样回传',
+      retry4096.status === 403 &&
+      auth4096.status === 302 &&
+      retRaw4096 === state4096 &&
+      deny4096.status === 302 &&
+      retDenyRaw4096 === state4096);
+
+    // 8.3 Oversized state (> MAX_STATE_LENGTH) rejected 400
+    const overRes = await httpReq(buildRawAuthUrl(srv.url, clientId, redirectUri, makePkce().challenge, 's'.repeat(MAX_STATE_LENGTH + 1)));
+    ok('超长 state（MAX_STATE_LENGTH + 1）返回 400 invalid_request（不静默截断）',
+      overRes.status === 400 && overRes.json && overRes.json.error === 'invalid_request');
+
+    // 8.4 Fragment isolation / legacy state compat / raw preserve
+    const fragParsed = extractRawQueryParam('/oauth/authorize?state=ok=val#injected', 'state');
+    const legacyRedir = buildRedirectWithRawState(redirectUri, { code: 'c1' }, undefined, 'leg~1');
+    const rawRedir = buildRedirectWithRawState(redirectUri, { code: 'c1' }, 'raw~1==%2b%20', undefined);
+    ok('fragment 隔离、旧字段兼容、原始 state 零重编码',
+      fragParsed.present && fragParsed.raw === 'ok=val' &&
+      legacyRedir.includes('state=leg%7E1') &&
+      rawRedir.endsWith('&state=raw~1==%2b%20'));
+
+    console.log('\n--- 9. Codex MCP 兼容（RFC 8707 resource + RFC 8252 动态回环端口）---');
+    const codexReg = await httpReq(srv.url + '/oauth/register', {
+      method: 'POST',
+      body: { client_name: 'Codex CLI', redirect_uris: ['http://127.0.0.1/callback'], token_endpoint_auth_method: 'none' }
+    });
+    const codexCid = codexReg.json.client_id;
+    const codexRedirect = 'http://127.0.0.1:43210/callback';
+    const codexResource = `${srv.url}/mcp`;
+    const codexPkce = makePkce();
+    const codexState = makeRawState(1536);
+    const codexPrm = await httpReq(srv.url + '/.well-known/oauth-protected-resource/mcp');
+    const codexForm = await httpReq(
+      buildRawAuthUrl(srv.url, codexCid, codexRedirect, codexPkce.challenge, codexState, `&resource=${encodeURIComponent(codexResource)}`)
+    );
+    const codexCsrf = extractCsrf(codexForm.text);
+    const codexAuth = await httpReq(srv.url + '/oauth/authorize', {
+      method: 'POST',
+      form: { csrf_token: codexCsrf, member_token: admTok, decision: 'approve' }
+    });
+    const codexLoc = codexAuth.headers.location || '';
+    const codexCode = codexAuth.status === 302 ? new URL(codexLoc).searchParams.get('code') : '';
+    const codexRetState = extractRawQueryParam(codexLoc, 'state').raw;
+    const codexTok = await httpReq(srv.url + '/oauth/token', {
+      method: 'POST',
+      form: {
+        grant_type: 'authorization_code',
+        code: codexCode,
+        redirect_uri: codexRedirect,
+        client_id: codexCid,
+        code_verifier: codexPkce.verifier,
+        resource: codexResource
+      }
+    });
+    const codexInit = await httpReq(srv.url + '/mcp', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + codexTok.json.access_token },
+      body: { jsonrpc: '2.0', id: 201, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'codex', version: '1.0' } } }
+    });
+    const codexHealth = await httpReq(srv.url + '/mcp', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + codexTok.json.access_token },
+      body: { jsonrpc: '2.0', id: 202, method: 'tools/call', params: { name: 'farm_health', arguments: {} } }
+    });
+    const codexRev = await httpReq(srv.url + '/oauth/revoke', {
+      method: 'POST',
+      form: { token: codexTok.json.access_token }
+    });
+    ok('Codex CLI 全链路（PRM /mcp + DCR + 动态回环端口 + RFC 8707 resource + 1536 raw state）通过',
+      codexPrm.status === 200 &&
+      codexForm.status === 200 && codexForm.text.includes('Resource:') &&
+      codexAuth.status === 302 && codexRetState === codexState &&
+      codexTok.status === 200 &&
+      codexInit.status === 200 &&
+      codexHealth.status === 200 && !codexHealth.json.result.isError &&
+      codexRev.status === 200,
+      { prm: codexPrm.status, form: codexForm.status, auth: codexAuth.status, tok: codexTok.status, init: codexInit.status });
+
+    // Reject foreign resource on authorize & mismatched resource on token
+    const badResAuth = await httpReq(
+      buildRawAuthUrl(srv.url, codexCid, codexRedirect, makePkce().challenge, 'st-r', `&resource=${encodeURIComponent('https://evil.example.com/mcp')}`)
+    );
+    const misPkce = makePkce();
+    const misForm = await httpReq(
+      buildRawAuthUrl(srv.url, codexCid, codexRedirect, misPkce.challenge, 'st-m', `&resource=${encodeURIComponent(codexResource)}`)
+    );
+    const misAuth = await httpReq(srv.url + '/oauth/authorize', {
+      method: 'POST',
+      form: { csrf_token: extractCsrf(misForm.text), member_token: admTok, decision: 'approve' }
+    });
+    const misCode = new URL(misAuth.headers.location).searchParams.get('code');
+    const misTok = await httpReq(srv.url + '/oauth/token', {
+      method: 'POST',
+      form: {
+        grant_type: 'authorization_code',
+        code: misCode,
+        redirect_uri: codexRedirect,
+        client_id: codexCid,
+        code_verifier: misPkce.verifier,
+        resource: srv.url
+      }
+    });
+    ok('拒绝非法外部 resource（400 invalid_target）及 token 阶段 resource 不匹配（400 invalid_target）',
+      badResAuth.status === 400 && badResAuth.json && badResAuth.json.error === 'invalid_target' &&
+      misTok.status === 400 && misTok.json && misTok.json.error === 'invalid_target',
+      { badRes: badResAuth.status, misTok: misTok.status });
+
+    ok('RFC 8252 动态端口仅允许回环 http，拒绝非回环或路径不匹配',
+      matchesRegisteredRedirectUri(['http://127.0.0.1/callback'], 'http://127.0.0.1:54321/callback') === true &&
+      matchesRegisteredRedirectUri(['http://127.0.0.1/callback'], 'http://127.0.0.1:54321/other') === false &&
+      matchesRegisteredRedirectUri(['https://example.com/callback'], 'https://example.com:8443/callback') === false);
+
+    // Gemini HTTPS regression (with omitted resource)
+    const gemReg = await httpReq(srv.url + '/oauth/register', {
+      method: 'POST',
+      body: { client_name: 'Gemini Regression', redirect_uris: ['https://oauth.pstmn.io/v1/callback'], token_endpoint_auth_method: 'none' }
+    });
+    const gemPkce = makePkce();
+    const gemState = makeRawState(1536);
+    const gemForm = await httpReq(buildRawAuthUrl(srv.url, gemReg.json.client_id, 'https://oauth.pstmn.io/v1/callback', gemPkce.challenge, gemState));
+    const gemAuth = await httpReq(srv.url + '/oauth/authorize', {
+      method: 'POST',
+      form: { csrf_token: extractCsrf(gemForm.text), member_token: admTok, decision: 'approve' }
+    });
+    const gemLoc = gemAuth.headers.location || '';
+    const gemCode = new URL(gemLoc).searchParams.get('code');
+    const gemTok = await httpReq(srv.url + '/oauth/token', {
+      method: 'POST',
+      form: {
+        grant_type: 'authorization_code',
+        code: gemCode,
+        redirect_uri: 'https://oauth.pstmn.io/v1/callback',
+        client_id: gemReg.json.client_id,
+        code_verifier: gemPkce.verifier
+      }
+    });
+    ok('Gemini HTTPS 回归（无 resource 参数 + 1536 原始 state）全流程通过',
+      gemAuth.status === 302 && extractRawQueryParam(gemLoc, 'state').raw === gemState && gemTok.status === 200);
   } finally {
     if (srv) await srv.close();
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
