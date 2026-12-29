@@ -436,3 +436,13 @@ docs/18 存在一处与实际配置不符的描述）。
   - **PR #55（`fix/gemini-default-model`）**：Gemini 默认模型切为 `gemini-flash-latest`，不硬编码下线模型。
 - **全量验证（2026-12-29 实测）**：22 套纯 Node 单元测试 **976 通过 / 0 失败**；CDP `regression.test.js` **128/0**、`responsive.test.js` **17/0**（34 图 0 破图）；`api_contract_check.js` **44/44**；`check_swift.js` **30 文件 / 132 类型 / 0 错误 / 0 警告**；`ai-bootstrap.js check` 通过。
 - **云端部署验证**：VPS `/opt/ai-farm` 切回 `main`（`907deea`）后通过 `/healthz`、`dispatch`、Codex MCP OAuth（PRM/DCR/动态端口/`resource`/1536B raw `state`）、8193B/外部 `resource` 拒绝与 Gemini 回归全链路 HTTPS 实测。
+
+## v1.15.0 版本发布（2026-12-29，`release/1.15.0`，基于 `main` @ `c354a61`）
+
+- **汇总合入 PR #58–#61**：
+  - **PR #58（`feat/three-way-task-routing`）**：三路分工路由（`schemaVersion: 3`：轻活→豆包方舟 20 模型自动选优先 `Doubao-Seed-Evolving` / 设计审查→Gemini 动态 Flash 模型 / 重活→Antigravity），向下兼容旧配置，支持人工手动覆盖。
+  - **PR #59（`feat/desktop-cloud-executor-auto`）**：`cloud.js` 新增 `autoClaim` 与 `probeCloudConnection`；`executor-manager.js` 注入加密 `ARK_API_KEY`、脱敏、有界退避重连；`handlers.js` 支持无 `payload.messages` 云端任务自动合成与三路执行并保留受控工作区护栏；启动自动拉起执行器。
+  - **PR #60（`feat/hig-settings-members-ui`）**：采纳已审计 `dickwu/apple-design-skill` HIG 原则与渐进披露规范，设置页简化为 1400×860 一屏三块（成员/模型服务/云端队列）+ 折叠「更多设置」，成员卡降密度，首页新增 4 列阶段视图，修复深色模式 `.tag.yellow`。
+  - **PR #61（`docs/tech-audits-and-roadmap`）**：新增 `docs/audits/2026-12-external-tech-audit.md` 只读安全审计与路线图评估报告（明确 `cad-operations-skill` 禁止安装于公司电脑）。
+- **全量验证（2026-12-29 实测）**：22 套纯 Node 单元测试 **994 通过 / 0 失败**；CDP `regression.test.js` **129/0**、`responsive.test.js` **17/0**（34 图 0 破图）；`api_contract_check.js` **44/44**；`check_swift.js` **30 文件 / 0 错误 / 0 警告**；`ai-bootstrap.js check` 通过；`5d1b856..HEAD` 隐私扫描 0 命中。
+- **未部署云端生产**：按任务约束未操作 VPS `ssh farm`；本机打包与静默覆盖安装验证详见 PR #62 / 发布汇报。

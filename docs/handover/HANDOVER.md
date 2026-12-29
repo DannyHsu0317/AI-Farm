@@ -1,11 +1,11 @@
 # HANDOVER · 交接核心文件（最重要）
 
-> 更新：2026-12-29（`main` @ `907deea`，PR #1–#16、#18–#25、#27–#30、#33–#55 已全部合入；#17 已 revert，#26 / #32 已关闭未合并；当前发布分支 `release/1.14.0`）· 所有信息已对仓库实际状态核实
+> 更新：2026-12-29（`main` @ `c354a61`，PR #1–#16、#18–#25、#27–#30、#33–#61 已全部合入；#17 已 revert，#26 / #32 已关闭未合并；当前发布分支 `release/1.15.0`）· 所有信息已对仓库实际状态核实
 > **新 AI 助理：请从本文件"接力入口"开始；统一入口另见仓库根 `AGENTS.md`。**
 
 ## 1. 当前项目版本
 
-- **v1.14.0**（`ai_dispatch/package.json` = 1.14.0；发布分支 `release/1.14.0` 基于 `main` @ `907deea`，涵盖 PR #49–#55）
+- **v1.15.0**（`ai_dispatch/package.json` = 1.15.0；发布分支 `release/1.15.0` 基于 `main` @ `c354a61`，涵盖 PR #58–#61）
 
 ## 2. 目录
 
@@ -28,7 +28,7 @@
 
 - 云端任务队列已部署（`deploy/deploy.sh`，systemd + Caddy，Bearer 令牌鉴权）；`deploy/proxy.sh` 为可选网络代理安装脚本；具体地址与凭据不写入文档。
 - 桌面端 `1.10.0` 已于 2026-12-24 在 Windows 打包并覆盖安装验证，原有用户数据完整（已备份），含云端队列面板与执行器启停管理（PR #9）；2026-12-25 在 PR #14 将 Electron 升级至 44.13.3 / electron-builder ^26.18.0 后，已重新打包、覆盖安装并启动验证通过（含 PR #10 项目切换器、PR #11 赛马/批注 UI）；打包版执行器启动 `spawn ENOENT` 问题已由 PR #16 修复（运行时解压到 `resources/executor-runtime/`，`spawn` 事件后才报告 running）。执行器空闲退出问题已由 PR #7 修复并合并。
-- 2026-12-29 验证基线（v1.14.0 实测）：`npm test` **22 套 976 项**（含 `mcp` 34/34、`provider-panel` 32/32、`task-tier-routing` 10/10、`single-instance` 11/11、`executor-gemini` 13/13、`naiwa-float` 18/18）；CDP `regression.test.js` **128** / `responsive.test.js` **17**（34 图 0 破图）；`ios/tools/api_contract_check.js` **44/44**；`ios/tools/check_swift.js` **30 个 Swift 文件 / 132 个类型 / 0 错误 / 0 警告**；`ai-bootstrap.js check` 通过。云端 VPS 已切回 `main` 完成 HTTPS 全链路实测（健康检查、`dispatch`、Codex/Gemini OAuth、超长/外部 `resource` 拒绝全通过）。
+- 2026-12-29 验证基线（v1.15.0 实测）：`npm test` **22 套 994 项 / 0 失败**（`executor` 31/0、`ipc-contract` 91/0、`task-tier-routing` 13/0、`provider-panel` 34/0、`honest-gates` 32/0、`mcp` 34/0 等）；CDP `regression.test.js` **129/0**、`responsive.test.js` **17/0**（34 图 0 破图）；`ios/tools/api_contract_check.js` **44/44**；`ios/tools/check_swift.js` **30 个 Swift 文件 / 0 错误 / 0 警告**；`ai-bootstrap.js check` 通过；`5d1b856..HEAD` 隐私扫描 0 命中。本次未部署云端生产 VPS（`ssh farm` 零操作）。
 - v1.13.0 已打包（NSIS 安装包 + 便携版）并在备份 `%APPDATA%\AI 调度台`（90 文件）与 `%APPDATA%\AI 调度台-开发`（544 文件）后静默覆盖安装验证：`app.asar` 与注册表版本均为 `1.13.0`，数据 `6/1/9` 完整，核心面板（首页/云端/画面/告警/成员 6 卡/模型供应商 6 卡/设置 About `1.13.0`）与奶蛙独立悬浮窗（`peek_right.webp` 512×512）正常。
 - iOS 云构建尚未首跑，无 Apple Secrets，未真机验证；PR #12 的 ATS 收紧、旧令牌迁移 Keychain 与后台隐私遮罩仅通过 Swift 静态检查（0 错误 0 警告）。
 

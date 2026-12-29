@@ -30,26 +30,13 @@
                                                      └─ 用户数据：%APPDATA%\AI 调度台(-开发)\
 ```
 
-## 3. 当前进度（v1.14.0，2026-12-29，release/1.14.0 基于 main @ `907deea`）
+## 3. 当前进度（v1.15.0，2026-12-29，release/1.15.0 基于 main @ `c354a61`）
 
-- 已实现并合并：动态 Agent 与自定义模型服务商；规则化智能调度中心；平台适配器目录；`ai-bootstrap.js`；云端任务队列（按成员令牌、多工作区、租约/释放、用量聚合）；Windows 轮询执行器（API 通道，含 PR #7 空闲存活修复；打包版运行时解压到 `resources/executor-runtime`、等待 `spawn` 事件后才报运行中，PR #16）；三档模型路由；多成员隔离与通用任务模板；任务独立工作目录、双模型赛马与逐段批注的桌面 UI 及人工选定/审回流（PR #11）；协作闭环 workflow-loop（PR #6）；云端队列面板与执行器启停管理（PR #9）；多项目文件夹切换器与归档只读（PR #10）；iOS 安全加固（PR #12）；Electron 44.13.3 / electron-builder ^26.18.0（PR #14）；桌面 UI 改版与奶蛙吉祥物系统（PR #30）；奶蛙抠图版与无表情事件动画（PR #33）；四项诚实门禁（PR #35）；以及 v1.13.0 正式发布涵盖的新能力：
-  - **奶蛙悬浮窗**（PR #36、#41）：独立透明悬浮窗、四边停靠与 4 张边缘探头 WebP 素材；
-  - **高密度 UI**（PR #37）：图标栏、可折叠分组与右侧检查器；
-  - **同 Wi-Fi 只读监看**（PR #39）：iPad 局域网 GET-only 只读监看，默认关闭、需显式确认；
-  - **可配置分档路由**（PR #40）：轻活/重活分档与 dry-run 覆盖，联动模型与思考强度；
-  - **实时模型供应商面板与加密 Gemini 配置**（PR #42）：6 张程序卡片、HK$78 月上限、1-token 最小测试、`agy` 模型/额度同步与档位联动；
-  - **Electron 单实例锁加固**（PR #43）：防止重复主实例与重复奶蛙悬浮窗；
-  - **agy 只读直派**（PR #45）：`agy -p` 只读通道与额度 delta 采样；
-  - **Codex / Gemini MCP OAuth 2.1 全兼容**（PR #49、#52）：CSP `form-action` 修复、`oauth-state.json` 原子持久化、`state` 8192 原样回传、RFC 8707 `resource` 全流程校验与 RFC 8252 回环动态端口匹配；
-  - **火山方舟 API 与 20 语言模型目录**（PR #51、#53）：豆包卡接入 OpenAI 兼容 API 与真实 Ping，内置 20 个语言模型（各标称 50 万免费 tokens 与用途说明），日常优先 `Doubao-Seed-Evolving` 自动路由并保留人工覆盖；
-  - **奶蛙四边无缝贴边与跨模式单实例锁**（PR #50、#54）：重抠 4 张边缘姿态 WebP、四边贴齐零露腿、悬停零裁切高亮、拖出站立露奶肚、overshoot 吸附修复；命名管道跨开发版/正式版单实例锁与单奶蛙守卫；
-  - **Gemini 默认模型 `gemini-flash-latest`**（PR #55）：移除硬编码旧型号依赖；
-  - **部署与目录整理**（PR #46、#47）：云端升级预检脚本、Caddy MCP 路由与目录统一为 `AI-Farm`。
-- 部署与脚本：云端队列服务已部署（`deploy/deploy.sh`，systemd + Caddy，Bearer 令牌鉴权）；`deploy/proxy.sh` 为可选网络代理安装脚本；具体服务器地址、令牌与凭据不写入文档。
-- 测试基线（2026-12-29 实测）：单元 **22 套 976 项**（含 `mcp` 34/34、`provider-panel` 32/32、`task-tier-routing` 10/10、`single-instance` 11/11、`executor-gemini` 13/13、`naiwa-float` 18/18）；CDP `regression.test.js` **128** / `responsive.test.js` **17**（34 图 0 破图）；`ios/tools/api_contract_check.js` **44/44**；`ios/tools/check_swift.js` **30 个 Swift 文件 / 132 个类型 / 0 错误 0 警告**；`ai-bootstrap.js check` 通过。
-- 已合并：PR #1–#16、#18–#25、#27–#30、#33–#55；#17 已 revert，#26 / #32 已关闭未合并。协作方式为分支 + PR 复核合并。待办/待确认：真实火山方舟/Gemini API 调用实测、Codex CLI 本机登录验证、Git 历史处理决策、iOS 真机与云构建首跑。
-- 部分实现 / 受外部条件阻塞：模型真实调用（仅 Gemini 加密配置与 1-token 最小测试路径，其余无真实 Key）、执行器 GUI 通道默认 `observe`、iOS 真机编译签名。
-- 未实现：WorkBuddy 桌面窗口/截图/脚本执行、APNs 推送；不要伪造这些状态。
+- 已实现并合并：动态 Agent 与自定义模型服务商；规则化智能调度中心；平台适配器目录；`ai-bootstrap.js`；云端任务队列；Windows 轮询执行器（支持 `autoClaim` 启动自动领活、`probeCloudConnection` 诚实探活、加密 `ARK_API_KEY` 注入与脱敏、有界退避重连及无 `payload.messages` 云端任务三路路由执行，PR #59）；三路分工分档路由（轻活豆包方舟 20 模型自动选优先 `Doubao-Seed-Evolving` / 设计审查 Gemini / 重活 Antigravity，PR #58）；Apple HIG 一屏三块设置页、低密度成员卡与首页 4 列阶段视图（PR #60）；外部技术与开源 Skill 只读安全审计报告 `docs/audits/2026-12-external-tech-audit.md`（PR #61）；以及 v1.13.0–v1.14.0 全部既有能力（奶蛙贴边悬浮窗、跨模式单实例锁、Codex/Gemini MCP OAuth 2.1 全兼容、火山方舟 20 模型目录、Gemini `gemini-flash-latest` 默认、iPad 同 Wi-Fi 只读监看、`agy` 只读直派）。
+- 测试基线（2026-12-29 实测）：单元 **22 套 994 项**（`core` 231、`monitor` 152、`server` 110、`executor` 31、`ipc-contract` 91、`task-tier-routing` 13、`provider-panel` 34、`mcp` 34、`honest-gates` 32 等全部 0 失败）；CDP `regression.test.js` **129/0**、`responsive.test.js` **17/0**（34 图 0 破图）；`ios/tools/api_contract_check.js` **44/44**；`ios/tools/check_swift.js` **30 个 Swift 文件 / 0 错误 / 0 警告**；`ai-bootstrap.js check` 通过。
+- 已合并：PR #1–#16、#18–#25、#27–#30、#33–#61；#17 已 revert，#26 / #32 已关闭未合并。
+- 未直接部署云端生产（本次不操作 VPS `ssh farm`）；真实生产 `Q-0005` 领取需用户在正式版设置页「云端队列」填入执行器令牌并开启「自动领活」。
+- 部分实现 / 未实现：iOS 真机编译签名与云构建首跑、WorkBuddy 桌面窗口/截图/脚本执行、APNs 推送；不要伪造这些状态。
 
 ## 4. 开发规范
 

@@ -7,6 +7,30 @@
 
 ---
 
+## v1.15.0 · 2026-12-29（`release/1.15.0`，基于 `main` @ `c354a61`）
+
+**主题：桌面执行器自动领活与断线重连、三路分工路由、Apple HIG 极简设置页与外部技术只读审计（汇总 PR #58–#61）**
+
+- **三路分工路由（PR #58）**：
+  - `task-tier-routing.js` 升级至 `schemaVersion: 3`：轻活 → 豆包（火山方舟 20 语言模型自动选，日常优先 `Doubao-Seed-Evolving`；公开协作奖励返还说明，保留用途说明与人工覆盖）、设计审查 → Gemini（动态选实时 Flash 模型，缺省回退 `gemini-flash-latest`）、重活 → Antigravity。
+  - 向下兼容旧版 `schemaVersion: 2` 配置，设置页 `#tierRoutingCard` 与派工 `dry-run` 预览窗支持三路配置及人工覆盖。
+- **桌面执行器连云端自动领活（PR #59）**：
+  - `cloud.js` 新增 `autoClaim`（默认关闭，用户显式开启后启动自动领活）与 `probeCloudConnection()` 诚实探活（`PASS`/`FAIL`/`UNMEASURED`，严格脱敏）。
+  - `executor-manager.js` 注入解密后的 `ARK_API_KEY` 并纳入日志脱敏，新增有界指数退避重连（最多 5 次，上限 60s）与 `connected`/`lastTaskId`/`gateStatus` 实时状态。
+  - `src/executor/handlers.js` 新增 `buildTaskMessages()`，支持执行无 `payload.messages` 的云端任务（如 `Q-0005` 风格），受控工作区依然强制校验模板/admin 角色与护栏，接入三路真实执行（轻活方舟、设计审查 Gemini HK$78 上限校验、重活 `agy` 只读或透明回退），无密钥/出错诚实失败不伪造成功。
+  - 新增 `cloud:testConnection` IPC/preload 白名单、`cloud:configSave` 支持 `syncExecutor` 联动启停、应用启动按 `autoClaim` 自动拉起执行器。
+- **Apple HIG 极简 UI 与阶段视图（PR #60）**：
+  - 采纳经只读审计的 `dickwu/apple-design-skill` HIG 原则与渐进披露规范：设置页重构为 1400×860 一屏三块（成员 / 模型服务 / 云端队列 + 自动领活开关），低频卡片收进默认折叠的原生 `<details id="settingsMoreDetails">`。
+  - 成员卡片降密度（核心状态/当前任务一眼可读，能力/规则/次级操作收进 `<details>`）。
+  - 首页新增「队列卡片 / 阶段视图」4 列生命周期看板切换。
+  - 修复深色模式 `.tag.yellow` 选择器匹配，确保深浅色黄标对比度清晰。
+- **外部技术与开源 Skill 只读安全审计（PR #61）**：
+  - 新增 `docs/audits/2026-12-external-tech-audit.md`：记录 `apple-design-skill`（安全，已采纳原则）、`XiaoGuai23/cad-operations-skill` v2.17.6（**禁止安装于公司电脑**）、`Windows-MCP`、`Obscura`、`Diagram Design` / 案序、`GeekLabs` 无改权重自进化、`orca` / Mario Claude Code 技巧及明确跳过项。
+- **测试验证（2026-12-29 实测）**：22 套纯 Node 单元测试 **994 通过 / 0 失败**（`executor` 31/0、`ipc-contract` 91/0、`task-tier-routing` 13/0、`provider-panel` 34/0、`honest-gates` 32/0）；CDP `regression.test.js` **129/0**、`responsive.test.js` **17/0**（34 图 0 破图）；`api_contract_check.js` **44/44**；`check_swift.js` **30 个 Swift 文件 / 0 错误 / 0 警告**；`ai-bootstrap.js check` 通过；`5d1b856..HEAD` 隐私扫描 0 命中。
+- **未直接部署云端生产**：按要求本次未操作 VPS `ssh farm`；生产 `Q-0005` 自动领取需用户在正式版设置页「云端队列」填入执行器令牌并开启「自动领活」开关。
+
+---
+
 ## v1.14.0 · 2026-12-29（`release/1.14.0`，基于 `main` @ `907deea`）
 
 **主题：Codex / Gemini MCP OAuth 2.1 全兼容、火山方舟 20 语言模型与自动路由、奶蛙贴边与跨模式单实例加固（汇总 PR #49–#55）**
