@@ -130,8 +130,8 @@ function renderHome() {
   return `
   <div class="page-head">
     <img src="${A}dashboard.png" alt="">
-    <div><h1>${esc(p.name)}${p.archived ? ' <span class="tag gray">已归档</span>' : ''}</h1>
-      <div class="desc">${s.total} 项任务 · ${memberCount} 名成员 · 原件只读，产物写入输出目录</div></div>
+    <div><h1>${esc(p.name)}${p.archived ? ' <span class="tag gray">已归档</span>' : ''} <span class="tag blue domain-tag">本地 · T-xxx</span></h1>
+      <div class="desc">${s.total} 项本地任务 · ${memberCount} 名成员 · 原件只读，产物写入输出目录（远端 Q-xxx 见云端域）</div></div>
     <img class="hero-mini" src="${A}hero.png" alt="">
   </div>
   ${archivedProjectBanner(p)}
@@ -185,8 +185,8 @@ function renderDispatch() {
   const ts = tasks().filter(t => wsFilter === 'all' || (t.workspace || 'shared') === wsFilter);
   const sc = DATA.scheduler || {};
   return `
-  <div class="page-head"><img src="${A}dispatch.png" alt=""><div><h1>派发区</h1>
-    <div class="desc">生成交接提示词 → 复制 → 打开客户端/网页入口 → 导入结果。外部 AI Agent 走网页/客户端手动交接，官方接口可用时可直接派发。总调度官：${esc(sc.coordinator || '—')} · 全局并行上限：${esc(sc.parallelLimit || 2)}</div></div></div>
+  <div class="page-head"><img src="${A}dispatch.png" alt=""><div><h1>派发与赛马 <span class="tag blue domain-tag">本地 · 成员域发起</span></h1>
+    <div class="desc">生成交接提示词 → 复制 → 打开客户端/网页入口 → 导入结果。双模型赛马在此发起（调用模型域真实 Provider），结果在审核区人工选胜。总调度官：${esc(sc.coordinator || '—')} · 全局并行上限：${esc(sc.parallelLimit || 2)}</div></div></div>
   <div class="card">
     <div class="sec-title"><img src="${A}dispatch.png" alt=""><h2>任务与调度</h2>
       <div class="spacer"></div>
@@ -462,7 +462,7 @@ function renderSettings() {
     const cls = gate === 'PASS' ? 'green' : (gate === 'FAIL' ? 'red' : (keyOk ? 'yellow' : 'gray'));
     const txt = gate === 'PASS' ? 'PASS' : (gate === 'FAIL' ? 'FAIL' : (card && card.keyConfigured ? 'Key已存' : 'UNMEASURED'));
     return `<div class="hig-summary-row">
-      <div class="hig-summary-main"><b>${esc(label)}</b><span class="hint">${esc(roleNote)}</span></div>
+      <div class="hig-summary-main"><b>${esc(label)}</b><span class="hint">${esc(roleNote)}</span>${card && card.statusDimensions ? status3DStrip(card.statusDimensions) : ''}</div>
       <span class="tag ${cls}">${esc(txt)}</span>
     </div>`;
   };
@@ -1089,6 +1089,7 @@ function renderProviderPanelSection() {
           ${honestGateTag(gate.status, (gate.checks || []).map(x => `${x.label}:${x.status}`).join(' · '))}
         </div>
       </header>
+      ${status3DStrip(c.statusDimensions)}
       <div class="pp-fields">
         <div class="pp-field">
           <label for="ppModel-${id}">模型</label>
@@ -1148,6 +1149,10 @@ function renderProviderPanelSection() {
         <button type="button" class="btn sm primary" id="btnPpRefreshAll">刷新全部实时状态</button>
       </div>
       <div class="hint">Gemini API 从 <code>/v1beta/models</code> 动态拉取（下线模型自动标灰，无公开额度 API 走本地记账 HK$78/月）；Antigravity 从 <code>agy models / agy usage</code> 实测；其余无公开额度 API 的程序一律标黄 <b>UNMEASURED</b>，严禁猜额度。</div>
+      <div class="pp-redirect-note" id="strippedMembersRedirectNote">
+        <span><b>成员域剥离说明：</b>WorkBuddy、GPT、Meta Muse 无公开直连凭据通道，已剥离并归还成员域；模型域仅管理真实 Provider（Gemini / Antigravity / 豆包）。</span>
+        <button type="button" class="btn sm ghost" data-jump-page="members">前往成员域 →</button>
+      </div>
     </div>
     <div class="provider-panel-grid">${cardsHtml}</div>
   </section>`;
@@ -1363,8 +1368,8 @@ function renderScreenPage() {
   const stalled = openAlerts.filter(a => a && a.kind === 'screen_stalled');
   const waiting = openAlerts.filter(a => a && a.kind === 'screen_waiting_confirm');
   return `
-  <div class="page-head"><img src="${A}running.png" alt=""><div><h1>画面监测</h1>
-    <div class="desc">复用云端截图监测组件：大图预览、20 张历史时间轴、卡死与等待确认状态徽标</div></div>
+  <div class="page-head"><img src="${A}running.png" alt=""><div><h1>画面监测 <span class="tag gray domain-tag">云端只读监看</span></h1>
+    <div class="desc">复用云端截图监测组件：大图预览、20 张历史时间轴、卡死与等待确认状态徽标（OCR 缺失恒标 UNMEASURED）</div></div>
     <button type="button" class="btn sm" id="btnCloudRefresh" style="margin-left:auto">同步云端状态</button></div>
   <div id="cloudLiveRegion" class="visually-hidden" aria-live="polite"></div>
   <div class="grid g4" style="margin-bottom:16px">
@@ -1495,8 +1500,8 @@ function renderCloud() {
     : '暂无执行器日志';
 
   return `
-  <div class="page-head"><img src="${A}dispatch.png" alt=""><div><h1>云端队列</h1>
-    <div class="desc">管理云端队列健康状态、调度模式、Watchdog 告警、待审批任务与本机执行器子进程（渲染层不接触令牌明文）</div></div></div>
+  <div class="page-head"><img src="${A}dispatch.png" alt=""><div><h1>云端队列 <span class="tag purple domain-tag">远端 · Q-xxx</span></h1>
+    <div class="desc">管理远端云端队列健康状态、调度模式、Watchdog 告警、待审批任务与本机执行器子进程（本地 T-xxx 任务见成员域；渲染层不接触令牌明文）</div></div></div>
   <div id="cloudLiveRegion" class="visually-hidden" aria-live="polite"></div>
 
   <div class="grid g3" style="margin-bottom:16px">
@@ -1651,9 +1656,9 @@ const TITLES = {
   settings: '设置', workbench: '成员工作台', models: '模型服务'
 };
 
-/** 面包屑分组 */
+/** 面包屑分组（三域定版） */
 function groupOf(p) {
-  if (p === 'home' || p === 'cloud' || p === 'screen' || p === 'alerts' || p === 'settings') return '核心视图';
-  if (p === 'mcp' || p === 'library' || p === 'models') return '资源';
-  return '协作与资源';
+  if (p === 'models' || p === 'mcp') return '模型域 · 通道';
+  if (p === 'cloud' || p === 'screen' || p === 'alerts' || p === 'settings') return '云端域 · 远端';
+  return '成员域 · 本地';
 }

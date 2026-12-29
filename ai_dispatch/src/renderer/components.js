@@ -87,6 +87,32 @@ function honestGateTag(status, reason) {
   return `<span class="tag ${color}"${titleAttr}>${esc(s)}</span>`;
 }
 
+/** 三维正交状态条（配置 / 连接 / 执行，含上游根因遮罩受阻置灰） */
+function status3DStrip(statusDimensions) {
+  if (!statusDimensions || typeof statusDimensions !== 'object') return '';
+  const dims = [
+    ['config', '配置'],
+    ['connection', '连接'],
+    ['execution', '执行']
+  ];
+  const pills = dims.map(([key, label]) => {
+    const d = statusDimensions[key];
+    if (!d) return '';
+    const blocked = Boolean(d.blocked);
+    const gate = String(d.effectiveGate || d.gate || 'UNMEASURED').toUpperCase();
+    const cls = blocked
+      ? 'dim-blocked'
+      : (gate === 'PASS' ? 'dim-pass' : (gate === 'FAIL' ? 'dim-fail' : 'dim-unmeasured'));
+    const txt = blocked ? '受阻' : (d.label || gate);
+    const tip = blocked
+      ? `受上游「${d.blockedBy === 'config' ? '配置' : '连接'}」阻断：${d.reason || d.label || ''}`
+      : (d.reason || d.label || gate);
+    return `<span class="dim-pill ${cls}" data-dim="${key}" data-blocked="${blocked ? '1' : '0'}" title="${esc(tip)}"><span class="dim-k">${esc(label)}</span><span class="dim-v">${esc(txt)}</span></span>`;
+  }).filter(Boolean).join('');
+  if (!pills) return '';
+  return `<div class="status-3d-strip" aria-label="三维状态：配置、连接、执行">${pills}</div>`;
+}
+
 /** 空态块 */
 function emptyBlock(icon, title, hint, small) {
   return `<div class="empty${small ? ' small' : ''}">
@@ -130,11 +156,11 @@ function memberCard(m) {
     ? `<div class="caps">${m.capabilities.map(c => `<span class="cap">${esc(c)}</span>`).join('')}</div>` : '';
   const ruleNote = ((m.suitableFor || []).length || (m.notSuitableFor || []).length)
     ? `<div class="note">适合：${(m.suitableFor || []).map(esc).join('、') || '—'}<br>不适合：${(m.notSuitableFor || []).map(esc).join('、') || '—'}</div>` : '';
-  return `<div class="mcard mcard-compact ${busy ? 'busy' : ''}${m.enabled === false ? ' off' : ''}" data-mem="${esc(m.name)}">
+  return `<div class="mcard mcard-compact ${busy ? 'busy' : ''}${m.enabled === false ? ' off' : ''}" data-mem="${esc(m.name)}" data-member-id="${esc(m.memberId || m.id || '')}">
     <div class="mh">
       ${av}
       <div style="flex:1;min-width:0">
-        <div class="mn">${esc(m.name)}${m.type ? `<span class="mtype">${esc(m.type)}</span>` : ''}</div>
+        <div class="mn">${esc(m.name)}${m.type ? `<span class="mtype">${esc(m.type)}</span>` : ''}${(m.memberId || m.id) ? `<span class="mid-badge mono" title="不可变 memberId">${esc(m.memberId || m.id)}</span>` : ''}</div>
         <div class="mr mcard-duty">${esc(m.duty || '')}</div>
       </div>
       ${m.enabled === false ? statusTag('已停用') : statusTag(m.status)}
@@ -144,6 +170,7 @@ function memberCard(m) {
       ${connTag}
       <span class="mcard-stat">${m.completedCount || 0} 项完成${busy ? ` · <span id="el-${esc(m.name)}">${fmtDur(m.elapsed)}</span>` : ''}</span>
     </div>
+    ${status3DStrip(m.statusDimensions)}
     <div class="mcard-task">${m.taskId ? `<span class="mono">${esc(m.taskId)}</span> ${esc(m.taskTitle || '')}` : '<span class="hint">当前无进行中任务</span>'}</div>
     <div class="ops">
       <button class="btn sm" data-act="tasks" data-mem="${esc(m.name)}">查看任务</button>

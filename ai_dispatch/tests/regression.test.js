@@ -702,7 +702,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
     var renamedOk = settingsText.indexOf('奶蛙悬浮窗设置') >= 0 && settingsText.indexOf('吉祥物') < 0;
     document.querySelector('.nav-item[data-page="screen"]').click();
     await new Promise(function(r){ setTimeout(r, 80); });
-    var screenPageOk = (document.querySelector('.page-head h1') || {}).textContent === '画面监测';
+    var screenPageOk = ((document.querySelector('.page-head h1') || {}).textContent || '').indexOf('画面监测') === 0;
     document.querySelector('.nav-item[data-page="home"]').click();
     return JSON.stringify({
       hasAllCoreNav: hasAllCoreNav, hasStatusBar: hasStatusBar,
@@ -925,6 +925,44 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   ok('P2 壳层顶栏：无 macOS 交通灯/单层 44-48px/本地云端信号拆分/异常抽屉优先级与定位重试忽略按钮/无水平溢出',
     p2Ui.noTraffic && p2Ui.tbH >= 44 && p2Ui.tbH <= 48 && p2Ui.hasSplit &&
     p2Ui.drawerOpened && p2Ui.rowCount >= 2 && p2Ui.hasActions && p2Ui.firstIsCrashOrOffline && p2Ui.noOverflow, p2Ui);
+
+  console.log('--- 38. P3 三域布局、memberId 角标、三维状态条与模型域剥离说明 ---');
+  const p3Ui = JSON.parse(await evalJS(`(async()=>{
+    var railGroups = Array.from(document.querySelectorAll('.rail-btn[data-rail-group]')).map(function(b){ return b.dataset.railGroup; });
+    var sideGroups = Array.from(document.querySelectorAll('.nav-group[data-group]')).map(function(g){ return g.dataset.group; });
+    var navPages = Array.from(document.querySelectorAll('.nav-item[data-page]')).map(function(n){ return n.dataset.page; });
+    document.querySelector('.nav-item[data-page="home"]').click();
+    await new Promise(function(r){ setTimeout(r, 80); });
+    var homeHasLocalTag = ((document.querySelector('.page-head') || {}).textContent || '').indexOf('T-xxx') >= 0;
+    document.querySelector('.nav-item[data-page="members"]').click();
+    await new Promise(function(r){ setTimeout(r, 120); });
+    var midBadges = document.querySelectorAll('.mcard .mid-badge').length;
+    var member3D = document.querySelectorAll('.mcard .status-3d-strip').length;
+    document.querySelector('.nav-item[data-page="models"]').click();
+    await new Promise(function(r){ setTimeout(r, 250); });
+    var prov3D = document.querySelectorAll('[data-provider-card] .status-3d-strip').length;
+    var hasRedirectNote = !!(document.getElementById('strippedMembersRedirectNote') && document.getElementById('strippedMembersRedirectNote').textContent.indexOf('成员域') >= 0);
+    document.querySelector('.nav-item[data-page="cloud"]').click();
+    await new Promise(function(r){ setTimeout(r, 120); });
+    var cloudHasRemoteTag = ((document.querySelector('.page-head') || {}).textContent || '').indexOf('Q-xxx') >= 0;
+    document.querySelector('.nav-item[data-page="screen"]').click();
+    await new Promise(function(r){ setTimeout(r, 100); });
+    var screenHasReadonlyTag = ((document.querySelector('.page-head') || {}).textContent || '').indexOf('只读') >= 0;
+    document.querySelector('.nav-item[data-page="home"]').click();
+    return JSON.stringify({
+      railGroups: railGroups, sideGroups: sideGroups, navCount: navPages.length,
+      homeHasLocalTag: homeHasLocalTag, midBadges: midBadges, member3D: member3D,
+      prov3D: prov3D, hasRedirectNote: hasRedirectNote,
+      cloudHasRemoteTag: cloudHasRemoteTag, screenHasReadonlyTag: screenHasReadonlyTag
+    });
+  })()`));
+  ok('P3 三域布局：成员/模型/云端 3 域导航齐备、14 个页面保留、memberId/三维状态条渲染、本地 T-xxx/远端 Q-xxx/只读画面标签清晰、模型域剥离说明存在',
+    p3Ui.railGroups.join(',') === 'members,models,cloud' &&
+    p3Ui.sideGroups.join(',') === 'members,models,cloud' &&
+    p3Ui.navCount === 14 &&
+    p3Ui.homeHasLocalTag && p3Ui.midBadges === 6 && p3Ui.member3D === 6 &&
+    p3Ui.prov3D === 3 && p3Ui.hasRedirectNote &&
+    p3Ui.cloudHasRemoteTag && p3Ui.screenHasReadonlyTag, p3Ui);
 
   console.log('');
   console.log('回归结果: '+pass+' 通过, '+fail+' 失败');

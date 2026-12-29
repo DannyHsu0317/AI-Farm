@@ -577,7 +577,7 @@ body.folded .naiwa-mascot{display:none}
 
 .app{height:calc(100% - 46px)}
 .icon-rail{
-  width:46px;flex-shrink:0;display:flex;flex-direction:column;align-items:center;
+  width:48px;flex-shrink:0;display:flex;flex-direction:column;align-items:center;
   padding:8px 4px;gap:4px;background:var(--side-2);border-right:1px solid var(--line);
 }
 html[data-force="dark"] .icon-rail{background:#181714}
@@ -593,7 +593,7 @@ html[data-force="dark"] .sidebar{background:#201F1B}
 .rail-glyph{font-size:14px;line-height:1}
 .rail-spacer{flex:1}
 
-.sidebar{width:186px;padding:8px 8px}
+.sidebar{width:184px;padding:8px}
 .side-user{padding:4px 6px 8px;margin-bottom:6px}
 .nav-group{margin-bottom:4px}
 .nav-group-head{
@@ -1086,3 +1086,34 @@ html[data-force="dark"] .sidebar{background:#201F1B}
     grid-template-columns:1fr;
   }
 }
+
+/* ====== P3 三域标签、不可变 memberId 角标与三维正交状态条 ====== */
+.domain-tag{vertical-align:middle;margin-left:6px;font-weight:500}
+.mid-badge{
+  display:inline-block;margin-left:6px;padding:1px 6px;border-radius:4px;
+  font-size:10px;color:var(--sub);background:var(--content-bg);border:1px solid var(--line);
+  vertical-align:middle;font-weight:500;
+}
+.pp-redirect-note{
+  margin-top:8px;padding:8px 12px;border-radius:8px;border:1px solid var(--line);
+  background:var(--content-bg);font-size:var(--fs-xs);color:var(--sub);
+  display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+}
+.status-3d-strip{
+  display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:2px;
+}
+.dim-pill{
+  display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:6px;
+  font-size:10.5px;border:1px solid var(--line);line-height:1.35;white-space:nowrap;
+}
+.dim-pill .dim-k{color:var(--sub);font-weight:500}
+.dim-pill .dim-v{font-weight:600}
+.dim-pill.dim-pass{background:rgba(52,199,89,.12);border-color:rgba(52,199,89,.32);color:var(--green)}
+.dim-pill.dim-unmeasured{background:rgba(217,155,0,.14);border-color:rgba(217,155,0,.36);color:#8a5d00}
+.dim-pill.dim-fail{background:rgba(255,59,48,.12);border-color:rgba(255,59,48,.34);color:var(--red)}
+.dim-pill.dim-blocked{background:var(--hover);border-color:var(--line);color:var(--sub);opacity:.72}
+.dim-pill.dim-blocked .dim-v{color:var(--sub);font-weight:500}
+@media (prefers-color-scheme:dark){
+  :root:not([data-force="light"]) .dim-pill.dim-unmeasured{background:rgba(245,190,46,.16);color:#f5c542;border-color:rgba(245,190,46,.36)}
+}
+html[data-force="dark"] .dim-pill.dim-unmeasured{background:rgba(245,190,46,.16);color:#f5c542;border-color:rgba(245,190,46,.36)}
