@@ -130,43 +130,49 @@ function memberCard(m) {
     ? `<div class="caps">${m.capabilities.map(c => `<span class="cap">${esc(c)}</span>`).join('')}</div>` : '';
   const ruleNote = ((m.suitableFor || []).length || (m.notSuitableFor || []).length)
     ? `<div class="note">适合：${(m.suitableFor || []).map(esc).join('、') || '—'}<br>不适合：${(m.notSuitableFor || []).map(esc).join('、') || '—'}</div>` : '';
-  return `<div class="mcard ${busy ? 'busy' : ''}${m.enabled === false ? ' off' : ''}" data-mem="${esc(m.name)}">
+  return `<div class="mcard mcard-compact ${busy ? 'busy' : ''}${m.enabled === false ? ' off' : ''}" data-mem="${esc(m.name)}">
     <div class="mh">
       ${av}
       <div style="flex:1;min-width:0">
         <div class="mn">${esc(m.name)}${m.type ? `<span class="mtype">${esc(m.type)}</span>` : ''}</div>
-        <div class="mr">${esc(m.duty || '')}</div>
+        <div class="mr mcard-duty">${esc(m.duty || '')}</div>
       </div>
       ${m.enabled === false ? statusTag('已停用') : statusTag(m.status)}
     </div>
-    ${caps}
     <div class="mrow">
-      <span class="hint">接入方式</span>${statusTag(m.access)}
-      <span class="hint">${external ? '连接状态' : '连接状态'}</span>${connTag}
+      ${statusTag(m.access)}
+      ${connTag}
+      <span class="mcard-stat">${m.completedCount || 0} 项完成${busy ? ` · <span id="el-${esc(m.name)}">${fmtDur(m.elapsed)}</span>` : ''}</span>
     </div>
-    <div class="kv">
-      <span class="k">当前任务</span><span class="v">${m.taskId ? `${esc(m.taskId)} ${esc(m.taskTitle || '')}` : '—'}</span>
-      <span class="k">已完成任务</span><span class="v">${m.completedCount || 0} 项</span>
-      <span class="k">最近执行</span><span class="v">${fmtTime(m.lastRunAt)}</span>
-      <span class="k">开始时间</span><span class="v">${fmtTime(m.startedAt)}</span>
-      <span class="k">已用时</span><span class="v" id="el-${esc(m.name)}">${fmtDur(m.elapsed)}</span>
-      <span class="k">最近更新</span><span class="v">${fmtTime(m.updatedAt)}</span>
-      <span class="k">权限等级</span><span class="v">${esc(m.permission || '—')}</span>
-      <span class="k">可用工具</span><span class="v">${(m.tools || []).map(esc).join('、') || '—'}</span>
-      <span class="k">交付物</span><span class="v">${(m.deliverables || []).map(esc).join('、') || '—'}</span>
-    </div>
-    ${ruleNote}
-    ${m.connDetail ? `<div class="note">${esc(m.connDetail)}</div>` : ''}
+    <div class="mcard-task">${m.taskId ? `<span class="mono">${esc(m.taskId)}</span> ${esc(m.taskTitle || '')}` : '<span class="hint">当前无进行中任务</span>'}</div>
     <div class="ops">
       <button class="btn sm" data-act="tasks" data-mem="${esc(m.name)}">查看任务</button>
       <button class="btn sm" data-act="config" data-mem="${esc(m.name)}">接入设置</button>
-      <button class="btn sm" data-act="history" data-mem="${esc(m.name)}">任务历史</button>
-      ${m.webUrl ? `<button class="btn sm" data-act="openweb" data-mem="${esc(m.name)}">打开网页入口</button>` : ''}
-      ${m.result ? `<button class="btn sm" data-act="result" data-mem="${esc(m.name)}">结果</button>` : ''}
-      ${m.log ? `<button class="btn sm" data-act="log" data-mem="${esc(m.name)}">日志</button>` : ''}
+      ${m.webUrl ? `<button class="btn sm" data-act="openweb" data-mem="${esc(m.name)}">网页入口</button>` : ''}
       <button class="btn sm" data-act="toggle" data-mem="${esc(m.name)}">${m.enabled === false ? '启用' : '停用'}</button>
-      <button class="btn sm" data-act="delete" data-mem="${esc(m.name)}" title="删除该 Agent 配置">删除</button>
     </div>
+    <details class="mcard-details">
+      <summary><span class="hig-disc-title">能力、规则与更多操作</span></summary>
+      <div class="mcard-details-body">
+        ${caps}
+        <div class="kv">
+          <span class="k">最近执行</span><span class="v">${fmtTime(m.lastRunAt)}</span>
+          <span class="k">开始时间</span><span class="v">${fmtTime(m.startedAt)}</span>
+          <span class="k">最近更新</span><span class="v">${fmtTime(m.updatedAt)}</span>
+          <span class="k">权限等级</span><span class="v">${esc(m.permission || '—')}</span>
+          <span class="k">可用工具</span><span class="v">${(m.tools || []).map(esc).join('、') || '—'}</span>
+          <span class="k">交付物</span><span class="v">${(m.deliverables || []).map(esc).join('、') || '—'}</span>
+        </div>
+        ${ruleNote}
+        ${m.connDetail ? `<div class="note">${esc(m.connDetail)}</div>` : ''}
+        <div class="ops">
+          <button class="btn sm" data-act="history" data-mem="${esc(m.name)}">任务历史</button>
+          ${m.result ? `<button class="btn sm" data-act="result" data-mem="${esc(m.name)}">结果</button>` : ''}
+          ${m.log ? `<button class="btn sm" data-act="log" data-mem="${esc(m.name)}">日志</button>` : ''}
+          <button class="btn sm danger" data-act="delete" data-mem="${esc(m.name)}" title="删除该 Agent 配置">删除</button>
+        </div>
+      </div>
+    </details>
   </div>`;
 }
 

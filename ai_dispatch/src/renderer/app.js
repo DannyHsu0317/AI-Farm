@@ -167,6 +167,26 @@ function bindPage() {
   document.querySelectorAll('[data-config]').forEach(b =>
     b.addEventListener('click', () => editMember(b.dataset.config)));
 
+  document.querySelectorAll('[data-jump-page]').forEach(b =>
+    b.addEventListener('click', () => {
+      const target = b.dataset.jumpPage;
+      if (target) { page = target; render(); }
+    }));
+
+  document.querySelectorAll('[data-home-view]').forEach(b =>
+    b.addEventListener('click', () => {
+      window.homeTaskView = b.dataset.homeView === 'phases' ? 'phases' : 'cards';
+      render();
+    }));
+
+  const btnSettingsOpenTier = $('btnSettingsOpenTier');
+  if (btnSettingsOpenTier) btnSettingsOpenTier.addEventListener('click', () => {
+    const d = $('settingsMoreDetails');
+    if (d) d.open = true;
+    const card = $('tierRoutingCard');
+    if (card && typeof card.scrollIntoView === 'function') card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+
   const btnAddMember = $('btnAddMember');
   if (btnAddMember) btnAddMember.addEventListener('click', () => editMember(''));
 
@@ -462,38 +482,140 @@ async function refreshCloudStatus(silent) {
   if (isCloudLikePage(page)) render();
 }
 
+function updateSettingsExecBadge(st) {
+  const tag = $('cloudExecStateTag');
+  if (tag && st) {
+    const label = st.state === 'running'
+      ? (st.connected ? '运行中（已连云端）' : '启动中')
+      : (st.state === 'reconnecting' ? `重连中（${st.reconnectAttempt || 0}/${st.maxReconnectAttempts || 5}）`
+        : (st.state === 'crashed' ? '异常退出'
+          : (st.state === 'stopping' ? '停止中' : '未启动')));
+    const cls = (st.state === 'running' && st.connected) ? 'green'
+      : (st.state === 'crashed' ? 'red'
+        : (st.state === 'reconnecting' || st.state === 'starting' || st.state === 'running' ? 'yellow' : 'gray'));
+    tag.className = 'tag ' + cls;
+    tag.textContent = label;
+  }
+  const hint = $('cloudConnHint');
+  if (hint && st) {
+    hint.innerHTML = `${st.lastTaskId ? `最近领取回传：<code>${esc(st.lastTaskId)}</code> · ` : ''}${st.lastError ? esc(st.lastError) : '令牌经系统 safeStorage 加密落盘，绝不进入仓库、日志或截图。'}`;
+  }
+}
+
 function bindCloud() {
   const btnSaveCloud = $('btnSaveCloudConfig');
   if (btnSaveCloud) {
     btnSaveCloud.addEventListener('click', async () => {
+      const autoClaimEl = $('cloudAutoClaim');
       const payload = {
         serverUrl: $('cloudServerUrl').value.trim(),
-        handlerMode: $('cloudHandlerMode').value,
-        autoRefresh: $('cloudAutoRefresh').value === '1',
-        refreshIntervalSec: Math.max(15, Math.min(300, Number($('cloudRefreshSec').value) || 30)),
+        handlerMode: $('cloudHandlerMode') ? $('cloudHandlerMode').value : 'default',
+        autoClaim: !!(autoClaimEl && autoClaimEl.checked),
+        autoRefresh: $('cloudAutoRefresh') ? $('cloudAutoRefresh').value === '1' : false,
+        refreshIntervalSec: Math.max(15, Math.min(300, Number(($('cloudRefreshSec') && $('cloudRefreshSec').value) || 30))),
         clearAdminToken: !!($('cloudClearAdmin') && $('cloudClearAdmin').checked),
-        clearExecutorToken: !!($('cloudClearExecutor') && $('cloudClearExecutor').checked)
+        clearExecutorToken: !!($('cloudClearExecutor') && $('cloudClearExecutor').checked),
+        syncExecutor: true
       };
-      const adm = $('cloudAdminToken').value.trim();
-      const exe = $('cloudExecutorToken').value.trim();
+      const adm = $('cloudAdminToken') ? $('cloudAdminToken').value.trim() : '';
+      const exe = $('cloudExecutorToken') ? $('cloudExecutorToken').value.trim() : '';
       if (adm) payload.adminToken = adm;
       if (exe) payload.executorToken = exe;
       const r = await window.api.cloudConfigSave(payload);
       if (!r.ok) { toast(r.error || '保存失败'); return; }
       DATA.cloudConfig = r.config;
+      if (r.executorStatus) DATA.cloudExecutor = r.executorStatus;
       DATA.cloudLoaded = true;
-      toast('云端队列配置已加密保存');
+      toast(payload.autoClaim ? '云端配置已加密保存，自动领活已同步' : '云端队列配置已加密保存');
       render();
     });
   }
 
-  if (page === 'settings' && !DATA.cloudConfig && window.api && typeof window.api.cloudConfigGet === 'function') {
-    window.api.cloudConfigGet().then(r => {
-      if (r && r.ok) {
-        DATA.cloudConfig = r.config;
-        if (page === 'settings') render();
+  const btnTestConn = $('btnCloudTestConn');
+  if (btnTestConn && window.api && typeof window.api.cloudTestConnection === 'function') {
+    btnTestConn.addEventListener('click', async () => {
+      btnTestConn.disabled = true;
+      const tag = $('cloudConnStatusTag');
+      const hint = $('cloudConnHint');
+      if (tag) { tag.className = 'tag yellow'; tag.textContent = '探测中…'; }
+      try {
+        const inputUrl = $('cloudServerUrl') ? $('cloudServerUrl').value.trim() : '';
+        const inputTok = $('cloudExecutorToken') ? $('cloudExecutorToken').value.trim() : '';
+        const r = await window.api.cloudTestConnection({
+          serverUrl: inputUrl || undefined,
+          token: inputTok || undefined
+        });
+        DATA.cloudConnProbe = r;
+        if (tag) {
+          tag.className = 'tag ' + (r.gateStatus === 'PASS' ? 'green' : (r.gateStatus === 'FAIL' ? 'red' : 'yellow'));
+          tag.textContent = r.gateStatus === 'PASS' ? `已连通 ${r.latencyMs || 0}ms` : (r.gateStatus === 'FAIL' ? '连接失败' : 'UNMEASURED');
+        }
+        if (hint) {
+          hint.textContent = r.ok
+            ? `连接成功（角色=${r.role || '—'} · 模式=${r.dispatchMode || '—'} · 待领=${(r.queue && r.queue.pending) || 0}）`
+            : `探测未通过（${r.gateStatus || 'UNMEASURED'}）：${r.error || '未知原因'}`;
+        }
+        toast(r.ok ? '云端连接测试通过' : (r.error || '连接测试失败'));
+      } finally {
+        btnTestConn.disabled = false;
       }
-    }).catch(() => {});
+    });
+  }
+
+  const btnSettingsStart = $('btnSettingsExecStart');
+  if (btnSettingsStart && window.api && typeof window.api.cloudExecutorStart === 'function') {
+    btnSettingsStart.addEventListener('click', async () => {
+      btnSettingsStart.disabled = true;
+      try {
+        const r = await window.api.cloudExecutorStart({ autoReconnect: !!($('cloudAutoClaim') && $('cloudAutoClaim').checked) });
+        if (!r || !r.ok) { toast((r && r.error) || '启动失败'); return; }
+        DATA.cloudExecutor = r.status;
+        updateSettingsExecBadge(r.status);
+        updateGlobalStatusBarAndBadges();
+        toast('执行器已启动，正在连接云端队列');
+      } finally {
+        btnSettingsStart.disabled = false;
+      }
+    });
+  }
+
+  const btnSettingsStop = $('btnSettingsExecStop');
+  if (btnSettingsStop && window.api && typeof window.api.cloudExecutorStop === 'function') {
+    btnSettingsStop.addEventListener('click', async () => {
+      btnSettingsStop.disabled = true;
+      try {
+        const r = await window.api.cloudExecutorStop();
+        if (r && r.status) {
+          DATA.cloudExecutor = r.status;
+          updateSettingsExecBadge(r.status);
+          updateGlobalStatusBarAndBadges();
+        }
+        toast('已停止执行器');
+      } finally {
+        btnSettingsStop.disabled = false;
+      }
+    });
+  }
+
+  if (page === 'settings') {
+    if (!DATA.cloudConfig && window.api && typeof window.api.cloudConfigGet === 'function') {
+      Promise.all([
+        window.api.cloudConfigGet(),
+        typeof window.api.cloudExecutorStatus === 'function' ? window.api.cloudExecutorStatus() : Promise.resolve(null)
+      ]).then(([cg, es]) => {
+        if (cg && cg.ok) DATA.cloudConfig = cg.config;
+        if (es && es.ok) DATA.cloudExecutor = es.status;
+        if (page === 'settings') render();
+      }).catch(() => {});
+    }
+    if (!DATA.providerPanel && window.api && typeof window.api.providerPanelGet === 'function') {
+      window.api.providerPanelGet().then(r => {
+        if (r && r.ok && r.snapshot) {
+          DATA.providerPanel = r.snapshot;
+          if (page === 'settings') render();
+        }
+      }).catch(() => {});
+    }
   }
 
   // 奶蛙吉祥物设置绑定
@@ -2521,10 +2643,13 @@ if (window.api.onExecutorStatus) {
     const prevState = DATA.cloudExecutor && DATA.cloudExecutor.state;
     DATA.cloudExecutor = st;
     if (st && st.state === 'crashed' && prevState !== 'crashed') {
-      toast('执行器进程异常退出（未自动重启）');
+      toast('执行器进程异常退出');
       if (window.NaiwaMascot) window.NaiwaMascot.triggerAlert('执行器异常退出');
     }
     updateGlobalStatusBarAndBadges();
+    if (page === 'settings') {
+      updateSettingsExecBadge(st);
+    }
     if (isCloudLikePage(page)) {
       if (prevState !== (st && st.state)) render();
       else {

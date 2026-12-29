@@ -850,6 +850,38 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   ok('设置页关于与运行环境卡片展示版本、Electron/Node 运行时与目录解耦说明',
     aboutUi.hasCard && aboutUi.hasVersion && aboutUi.hasRuntime && aboutUi.hasDecoupleNote, aboutUi);
 
+  console.log('--- 36. HIG 极简设置页一屏三块、低密度成员卡与首页阶段视图 ---');
+  const higUi = JSON.parse(await evalJS(`(async()=>{
+    document.querySelector('.nav-item[data-page="settings"]').click();
+    await new Promise(function(r){ setTimeout(r, 200); });
+    var threeBlocks = !!(document.getElementById('settingsBlockMembers') &&
+      document.getElementById('settingsBlockModels') &&
+      document.getElementById('settingsBlockCloud'));
+    var hasAutoClaim = !!document.getElementById('cloudAutoClaim');
+    var hasMoreCollapsed = !!(document.getElementById('settingsMoreDetails') && !document.getElementById('settingsMoreDetails').open);
+    var summaryNoHeading = !document.querySelector('#settingsMoreDetails > summary h1, #settingsMoreDetails > summary h2, #settingsMoreDetails > summary h3');
+    document.querySelector('.nav-item[data-page="members"]').click();
+    await new Promise(function(r){ setTimeout(r, 200); });
+    var compactCards = document.querySelectorAll('.mcard.mcard-compact').length;
+    var memberDetails = document.querySelectorAll('.mcard .mcard-details').length;
+    document.querySelector('.nav-item[data-page="home"]').click();
+    await new Promise(function(r){ setTimeout(r, 200); });
+    var phBtn = document.querySelector('[data-home-view="phases"]');
+    if (phBtn) phBtn.click();
+    await new Promise(function(r){ setTimeout(r, 150); });
+    var phaseCols = document.querySelectorAll('#homePhaseBoard .phase-col').length;
+    var cardBtn = document.querySelector('[data-home-view="cards"]');
+    if (cardBtn) cardBtn.click();
+    return JSON.stringify({
+      threeBlocks: threeBlocks, hasAutoClaim: hasAutoClaim,
+      hasMoreCollapsed: hasMoreCollapsed, summaryNoHeading: summaryNoHeading,
+      compactCards: compactCards, memberDetails: memberDetails, phaseCols: phaseCols
+    });
+  })()`));
+  ok('HIG UI：设置页一屏三块+自动领活开关+更多设置默认折叠+成员卡降密度+首页阶段视图4列',
+    higUi.threeBlocks && higUi.hasAutoClaim && higUi.hasMoreCollapsed &&
+    higUi.summaryNoHeading && higUi.compactCards === 6 && higUi.memberDetails === 6 && higUi.phaseCols === 4, higUi);
+
   console.log('');
   console.log('回归结果: '+pass+' 通过, '+fail+' 失败');
   process.exit(fail?1:0);

@@ -112,8 +112,11 @@ input,textarea,select{font-family:inherit;font-size:var(--fs-body);color:var(--t
 .tag.blue{background:var(--accent-soft);color:var(--accent)}
 .tag.green{background:rgba(52,199,89,.14);color:var(--green)}
 .tag.orange{background:rgba(255,159,10,.16);color:var(--orange)}
-.tag.yellow{background:rgba(217,155,0,.18);color:#9a6b00;border:1px solid rgba(217,155,0,.35)}
-[data-theme="dark"] .tag.yellow{background:rgba(245,190,46,.16);color:#f5c542;border-color:rgba(245,190,46,.35)}
+.tag.yellow{background:rgba(217,155,0,.16);color:#8a5d00;border:1px solid rgba(217,155,0,.35)}
+@media (prefers-color-scheme:dark){
+  :root:not([data-force="light"]) .tag.yellow{background:rgba(245,190,46,.16);color:#f5c542;border-color:rgba(245,190,46,.35)}
+}
+html[data-force="dark"] .tag.yellow{background:rgba(245,190,46,.16);color:#f5c542;border-color:rgba(245,190,46,.35)}
 .tag.purple{background:rgba(175,82,222,.14);color:var(--purple)}
 .tag.red{background:rgba(255,59,48,.13);color:var(--red)}
 .tag.gray{background:var(--hover);color:var(--sub)}
@@ -699,4 +702,343 @@ html[data-force="dark"] .sidebar{background:#201F1B}
 }
 @container (max-width:300px){
   .pp-fields{grid-template-columns:1fr}
+}
+
+/* ====== Apple HIG 极简设置页 / 低密度成员卡 / 阶段视图 ====== */
+.settings-primary-grid{
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:12px;
+  margin-bottom:12px;
+}
+.hig-block{
+  display:flex;
+  flex-direction:column;
+  gap:10px;
+  margin-bottom:0;
+  padding:15px 18px;
+}
+.hig-block-wide{
+  grid-column:1 / -1;
+}
+.hig-block-head{
+  display:flex;
+  align-items:center;
+  gap:9px;
+}
+.hig-block-head img{
+  width:24px;
+  height:24px;
+  object-fit:contain;
+  flex-shrink:0;
+  filter:var(--icon-filter);
+}
+.hig-block-head h2{
+  font-size:var(--fs-sec);
+  font-weight:600;
+  color:var(--title);
+  letter-spacing:-.2px;
+}
+.hig-metric-row{
+  display:flex;
+  gap:24px;
+  align-items:baseline;
+}
+.hig-metric{
+  display:flex;
+  flex-direction:column;
+  gap:2px;
+}
+.hig-metric-val{
+  font-size:24px;
+  font-weight:600;
+  color:var(--title);
+  font-variant-numeric:tabular-nums;
+  line-height:1.1;
+}
+.hig-metric-lbl{
+  font-size:var(--fs-xs);
+  color:var(--sub);
+}
+.hig-pill-wrap{
+  display:flex;
+  flex-wrap:wrap;
+  gap:6px;
+}
+.hig-pill{
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  font-size:var(--fs-xs);
+  color:var(--text);
+  background:var(--content-bg);
+  border:1px solid var(--line);
+  border-radius:999px;
+  padding:4px 10px;
+}
+.hig-summary-list{
+  display:flex;
+  flex-direction:column;
+  gap:6px;
+}
+.hig-summary-row{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  padding:6px 10px;
+  background:var(--content-bg);
+  border:1px solid var(--line);
+  border-radius:var(--r-sm);
+}
+.hig-summary-main{
+  display:flex;
+  flex-direction:column;
+  min-width:0;
+  gap:1px;
+}
+.hig-summary-main b{
+  font-size:var(--fs-sm);
+  font-weight:600;
+  color:var(--title);
+}
+.cloud-compact-grid{
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:12px;
+}
+.hig-field label.field{
+  margin:0 0 6px;
+}
+.hig-field input[type=text],
+.hig-field input[type=password]{
+  width:100%;
+  background:var(--content-bg);
+  border:1px solid var(--line);
+  border-radius:var(--r-sm);
+  padding:10px 12px;
+  color:var(--text);
+  outline:none;
+}
+.cloud-auto-row{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  flex-wrap:wrap;
+  padding:8px 12px;
+  background:var(--content-bg);
+  border:1px solid var(--line);
+  border-radius:var(--r-sm);
+}
+.hig-block-foot{
+  display:flex;
+  align-items:center;
+  gap:8px;
+  flex-wrap:wrap;
+  margin-top:auto;
+  padding-top:4px;
+}
+.hig-block-foot .btn{
+  min-height:30px;
+}
+
+/* 原生 <details> 渐进披露（遵循 Modern Web Guidance：左侧箭头紧贴文案） */
+.hig-disclosure,
+.hig-sub-disclosure,
+.mcard-details{
+  border:1px solid var(--line);
+  border-radius:var(--r);
+  background:var(--card-bg);
+}
+.hig-disclosure > summary,
+.hig-sub-disclosure > summary,
+.mcard-details > summary{
+  list-style:none;
+  display:flex;
+  align-items:center;
+  gap:8px;
+  cursor:pointer;
+  padding:13px 16px;
+  font-size:var(--fs-sm);
+  color:var(--title);
+  user-select:none;
+  border-radius:var(--r);
+}
+.hig-disclosure > summary::-webkit-details-marker,
+.hig-sub-disclosure > summary::-webkit-details-marker,
+.mcard-details > summary::-webkit-details-marker{
+  display:none;
+}
+.hig-disclosure > summary::before,
+.hig-sub-disclosure > summary::before,
+.mcard-details > summary::before{
+  content:"";
+  width:7px;
+  height:7px;
+  flex-shrink:0;
+  border-right:1.8px solid var(--sub);
+  border-bottom:1.8px solid var(--sub);
+  transform:rotate(-45deg);
+  transition:transform .18s ease;
+  margin-right:2px;
+}
+.hig-disclosure[open] > summary::before,
+.hig-sub-disclosure[open] > summary::before,
+.mcard-details[open] > summary::before{
+  transform:rotate(45deg);
+}
+.hig-disclosure > summary:hover,
+.hig-sub-disclosure > summary:hover,
+.mcard-details > summary:hover{
+  background:var(--hover);
+}
+.hig-disc-title{
+  font-weight:600;
+  color:var(--title);
+}
+.hig-disc-meta{
+  font-size:var(--fs-xs);
+  color:var(--sub);
+  margin-left:4px;
+}
+.hig-disclosure-body{
+  padding:4px 16px 16px;
+}
+.hig-sub-disclosure{
+  background:var(--content-bg);
+  border-radius:var(--r-sm);
+}
+.hig-sub-disclosure > summary{
+  padding:9px 12px;
+  font-size:var(--fs-xs);
+  border-radius:var(--r-sm);
+}
+.hig-sub-body{
+  padding:4px 12px 12px;
+}
+
+/* 低密度成员卡 */
+.mcard.mcard-compact{
+  min-height:auto;
+  gap:10px;
+  padding:16px 18px;
+}
+.mcard.mcard-compact .mimg{
+  width:48px;
+  height:48px;
+}
+.mcard-duty{
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.mcard-stat{
+  margin-left:auto;
+  font-size:var(--fs-xs);
+  color:var(--sub);
+  font-variant-numeric:tabular-nums;
+  white-space:nowrap;
+}
+.mcard-task{
+  font-size:var(--fs-sm);
+  color:var(--text);
+  background:var(--content-bg);
+  border:1px solid var(--line);
+  border-radius:var(--r-sm);
+  padding:7px 10px;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.mcard-details{
+  background:var(--content-bg);
+  border-radius:var(--r-sm);
+}
+.mcard-details > summary{
+  padding:7px 10px;
+  font-size:var(--fs-xs);
+  border-radius:var(--r-sm);
+}
+.mcard-details-body{
+  display:flex;
+  flex-direction:column;
+  gap:9px;
+  padding:4px 10px 10px;
+}
+
+/* 首页阶段视图看板（参考 Stage-Gate / 案序项目管理） */
+.phase-board{
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:12px;
+}
+.phase-col{
+  background:var(--content-bg);
+  border:1px solid var(--line);
+  border-top:3px solid var(--gray);
+  border-radius:var(--r-sm);
+  padding:10px;
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+  min-width:0;
+}
+.phase-col.st-running{border-top-color:var(--st-running)}
+.phase-col.st-pending{border-top-color:var(--st-pending)}
+.phase-col.st-done{border-top-color:var(--st-done)}
+.phase-col-head{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  font-size:var(--fs-sm);
+  font-weight:600;
+  color:var(--title);
+}
+.phase-count{
+  font-size:var(--fs-xs);
+  font-weight:500;
+  color:var(--sub);
+  background:var(--card-bg);
+  border:1px solid var(--line);
+  border-radius:999px;
+  padding:1px 7px;
+  font-variant-numeric:tabular-nums;
+}
+.phase-col-body{
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+}
+.phase-card{
+  background:var(--card-bg);
+  border:1px solid var(--line);
+  border-radius:8px;
+  padding:9px 10px;
+  cursor:pointer;
+  transition:border-color .15s ease,transform .15s ease;
+}
+.phase-card:hover{
+  border-color:var(--accent);
+}
+.phase-empty{
+  font-size:var(--fs-xs);
+  color:var(--sub);
+  padding:12px 4px;
+  text-align:center;
+}
+
+@media (max-width:960px){
+  .settings-primary-grid,
+  .cloud-compact-grid{
+    grid-template-columns:1fr;
+  }
+  .phase-board{
+    grid-template-columns:repeat(2,minmax(0,1fr));
+  }
+}
+@media (max-width:620px){
+  .phase-board{
+    grid-template-columns:1fr;
+  }
 }
