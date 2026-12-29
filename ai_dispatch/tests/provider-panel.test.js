@@ -10,6 +10,9 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const gem = require('../src/core/executor-gemini');
+const ark = require('../src/core/executor-ark');
+const netGuard = require('../src/core/net-guard');
+const modelsMod = require('../src/core/models');
 const pp = require('../src/core/provider-panel');
 const tierMod = require('../src/core/task-tier-routing');
 const { buildDispatchPreview } = require('../src/core/dispatch-preview');
@@ -195,26 +198,114 @@ async function main() {
     ok('refreshAntigravity 成功刷新模型与额度并标记 PASS',
       agyRef.ok && agyRef.gateStatus === 'PASS');
 
-    // 4. 手动卡片（豆包）安全与 UNMEASURED
+    // 4. 手动卡片（WorkBuddy）安全与 UNMEASURED；豆包（火山方舟）真实 API ping 校验
     const badManual = pp.saveProviderCard(tmpDir, { id: 'doubao', apiKey: 'FAKE-MANUAL-KEY' }, unsafe, appDir);
     ok('safeStorage 不可用时拒绝明文保存手动卡片 Key', !badManual.ok);
 
-    const savedDb = pp.saveProviderCard(tmpDir, {
-      id: 'doubao',
-      model: 'doubao-pro-32k',
-      contextLength: 32768,
-      thinkingEffort: 'high',
-      note: '仅手动维护',
-      apiKey: 'FAKE-MANUAL-KEY-123456'
-    }, safe, appDir);
-    ok('豆包保存模型/上下文/思考强度/备注/加密Key 且恒标 UNMEASURED',
-      savedDb.ok && savedDb.card.model === 'doubao-pro-32k' && savedDb.card.contextLength === 32768 &&
-      savedDb.card.thinkingEffort === 'high' && savedDb.card.keyConfigured === true &&
-      savedDb.card.gate.status === 'UNMEASURED' && !JSON.stringify(savedDb).includes('FAKE-MANUAL-KEY-123456'));
+    ok('net-guard 允许火山方舟官方域名并拒绝非官方域名',
+      netGuard.validateProviderHost(ark.DEFAULT_ARK_ENDPOINT, 'doubao', 'ARK_API_KEY').ok &&
+      !netGuard.validateProviderHost('https://evil.example.com/api/v3/chat/completions', 'doubao', 'ARK_API_KEY').ok);
 
-    const dbPing = await pp.pingProvider({ userDataDir: tmpDir, safeStorage: safe, appDir, providerId: 'doubao' });
+    const savedWb = pp.saveProviderCard(tmpDir, { id: 'workbuddy', model: 'wb-local', note: '仅手动维护' }, safe, appDir);
+    const wbPing = await pp.pingProvider({ userDataDir: tmpDir, safeStorage: safe, appDir, providerId: 'workbuddy' });
     ok('无公开 API 程序 ping 返回 UNMEASURED（绝不伪造通过）',
-      !dbPing.ok && dbPing.gateStatus === 'UNMEASURED');
+      savedWb.ok && !wbPing.ok && wbPing.gateStatus === 'UNMEASURED');
+
+    const prevArkEnv = process.env.ARK_API_KEY;
+    const prevVolcEnv = process.env.VOLCENGINE_ARK_API_KEY;
+    const prevDbEnv = process.env.DOUBAO_API_KEY;
+    delete process.env.ARK_API_KEY;
+    delete process.env.VOLCENGINE_ARK_API_KEY;
+    delete process.env.DOUBAO_API_KEY;
+    try {
+      const fakeArkKey = 'TEST-FAKE-ARK-KEY-000000000000';
+      const noKeyPing = await pp.pingProvider({ userDataDir: tmpDir, safeStorage: safe, appDir, providerId: 'doubao', modelOverride: 'ep-test-ark-001' });
+      ok('豆包（火山方舟）未配置 Key 时 ping 返回 UNMEASURED',
+        !noKeyPing.ok && noKeyPing.status === '未配置密钥' && noKeyPing.gateStatus === 'UNMEASURED');
+
+      const badModelSave = pp.saveProviderCard(tmpDir, { id: 'doubao', model: 'bad model with space!' }, safe, appDir);
+      ok('豆包（火山方舟）拒绝非法模型/接入点 ID', !badModelSave.ok);
+
+      const savedDb = pp.saveProviderCard(tmpDir, {
+        id: 'doubao',
+        model: 'ep-test-ark-001',
+        contextLength: 32768,
+        thinkingEffort: 'high',
+        note: '火山方舟测试',
+        apiKey: fakeArkKey
+      }, safe, appDir);
+      const modelsRegText = fs.readFileSync(path.join(tmpDir, 'models.json'), 'utf8');
+      const modelsRegJson = JSON.parse(modelsRegText);
+      const arkProv = modelsRegJson.providers.find(p => p.id === 'doubao');
+      ok('豆包保存 ep-test-ark-001 与加密 Key 并同步 models.json（仅存 ARK_API_KEY）',
+        savedDb.ok && savedDb.card.model === 'ep-test-ark-001' && savedDb.card.contextLength === 32768 &&
+        savedDb.card.thinkingEffort === 'high' && savedDb.card.keyConfigured === true &&
+        savedDb.card.gate.status === 'UNMEASURED' &&
+        !JSON.stringify(savedDb).includes(fakeArkKey) &&
+        arkProv && arkProv.apiKeyEnv === 'ARK_API_KEY' && arkProv.defaultModel === 'ep-test-ark-001' &&
+        !modelsRegText.includes(fakeArkKey));
+
+      const savedEmptyModel = pp.saveProviderCard(tmpDir, { id: 'doubao', model: '' }, safe, appDir);
+      const noModelPing = await pp.pingProvider({ userDataDir: tmpDir, safeStorage: safe, appDir, providerId: 'doubao' });
+      ok('豆包（火山方舟）未填写模型/接入点时 ping 返回 UNMEASURED',
+        savedEmptyModel.ok && !noModelPing.ok && noModelPing.status === '未填写模型' && noModelPing.gateStatus === 'UNMEASURED');
+
+      pp.saveProviderCard(tmpDir, { id: 'doubao', model: 'ep-test-ark-001' }, safe, appDir);
+      let arkReqUrl = '';
+      let arkReqKey = '';
+      let arkReqBody = null;
+      const dbOkPing = await pp.pingProvider({
+        userDataDir: tmpDir,
+        safeStorage: safe,
+        appDir,
+        providerId: 'doubao',
+        nowOverride: 3000000,
+        requestFn: async (url, apiKey, body) => {
+          arkReqUrl = url;
+          arkReqKey = apiKey;
+          arkReqBody = body;
+          return {
+            status: 200,
+            json: {
+              model: body.model,
+              choices: [{ message: { content: 'pong' } }],
+              usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 }
+            }
+          };
+        }
+      });
+      const cacheText = fs.readFileSync(path.join(tmpDir, pp.CACHE_FILE), 'utf8');
+      const usageSum = modelsMod.usageSummary(tmpDir, 3000000);
+      ok('豆包（火山方舟）mock 200 ping 成功、Key 不进 URL/缓存、记录本地用量且整体额度仍保持 UNMEASURED',
+        dbOkPing.ok && dbOkPing.gateStatus === 'PASS' && dbOkPing.model === 'ep-test-ark-001' &&
+        arkReqUrl === ark.DEFAULT_ARK_ENDPOINT && !arkReqUrl.includes(fakeArkKey) &&
+        arkReqKey === fakeArkKey && arkReqBody && arkReqBody.model === 'ep-test-ark-001' &&
+        dbOkPing.card.gate.status === 'UNMEASURED' &&
+        dbOkPing.card.lastPing && dbOkPing.card.lastPing.gateStatus === 'PASS' &&
+        usageSum.monthlyByProvider && usageSum.monthlyByProvider.doubao && usageSum.monthlyByProvider.doubao.tokens === 5 &&
+        !JSON.stringify(dbOkPing).includes(fakeArkKey) && !cacheText.includes(fakeArkKey),
+        JSON.stringify(dbOkPing));
+
+      const dbFailPing = await pp.pingProvider({
+        userDataDir: tmpDir,
+        safeStorage: safe,
+        appDir,
+        providerId: 'doubao',
+        nowOverride: 3001000,
+        requestFn: async () => ({
+          status: 401,
+          json: { error: { message: 'Invalid API key: ' + fakeArkKey } }
+        })
+      });
+      ok('豆包（火山方舟）mock 401 ping 返回 FAIL、脱敏 Key 且卡片门禁转为 FAIL',
+        !dbFailPing.ok && dbFailPing.gateStatus === 'FAIL' &&
+        dbFailPing.card.gate.status === 'FAIL' &&
+        !JSON.stringify(dbFailPing).includes(fakeArkKey));
+    } finally {
+      if (prevArkEnv === undefined) delete process.env.ARK_API_KEY; else process.env.ARK_API_KEY = prevArkEnv;
+      if (prevVolcEnv === undefined) delete process.env.VOLCENGINE_ARK_API_KEY; else process.env.VOLCENGINE_ARK_API_KEY = prevVolcEnv;
+      if (prevDbEnv === undefined) delete process.env.DOUBAO_API_KEY; else process.env.DOUBAO_API_KEY = prevDbEnv;
+    }
 
     // 5. 任务分档联动模型与思考强度 + dry-run + handoff brief
     const snapFinal = pp.getPublicSnapshot(tmpDir, safe, appDir);

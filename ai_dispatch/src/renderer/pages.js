@@ -858,6 +858,7 @@ function renderProviderPanelSection() {
     const gate = c.gate || { status: 'UNMEASURED', label: '未实测' };
     const isSelect = c.id === 'gemini' || c.id === 'antigravity';
     const models = Array.isArray(c.models) ? c.models : [];
+    const isArk = c.id === 'doubao';
     const modelControl = isSelect
       ? `<select id="ppModel-${id}" name="model-${id}" class="mono">
           ${!models.length ? `<option value="${esc(c.model || '')}">${esc(c.model || '尚未拉取（点击刷新）')}</option>` : ''}
@@ -868,7 +869,7 @@ function renderProviderPanelSection() {
             return `<option value="${esc(m.id)}" ${m.id === c.model ? 'selected' : ''} class="${m.deprecated ? 'pp-deprecated' : ''}">${esc(label)}</option>`;
           }).join('')}
         </select>`
-      : `<input type="text" id="ppModel-${id}" name="model-${id}" class="mono" value="${esc(c.model || '')}" placeholder="手动填写模型名">`;
+      : `<input type="text" id="ppModel-${id}" name="model-${id}" class="mono" value="${esc(c.model || '')}" placeholder="${isArk ? '如 ep-... 推理接入点或模型 ID' : '手动填写模型名'}" autocorrect="off" autocapitalize="none" spellcheck="false"${isArk && c.endpoint ? ` aria-describedby="ppModelHelp-${id}"` : ''}>${isArk && c.endpoint ? `<div class="hint mono" id="ppModelHelp-${id}" style="word-break:break-all">${esc(c.endpoint)}</div>` : ''}`;
 
     const ctxDisplay = (c.id === 'gemini' && c.contextLength)
       ? `<span class="mono">${esc(fmtTokenCount(c.contextLength))} 输入${c.outputTokenLimit ? ' / ' + esc(fmtTokenCount(c.outputTokenLimit)) + ' 输出' : ''}</span>`
@@ -877,7 +878,9 @@ function renderProviderPanelSection() {
     const effortOpts = efforts.map(ef => `<option value="${esc(ef)}" ${c.thinkingEffort === ef ? 'selected' : ''}>${esc(ef)}</option>`).join('');
     const creditsHtml = c.id === 'gemini' && c.budget
       ? `<span class="mono">HK$${Number(c.budget.monthlySpentHkd || 0).toFixed(2)} · ${esc(c.budget.monthlyTokens || 0)} tok · ${esc(c.budget.monthlyCalls || 0)} 次</span>`
-      : honestGateTag('UNMEASURED', '未实测');
+      : (c.id === 'doubao'
+        ? `${honestGateTag('UNMEASURED', '官方剩余免费额度需在方舟控制台查看')}${c.localUsage && c.localUsage.monthlyCalls > 0 ? ` <span class="mono hint">本地 ${esc(c.localUsage.monthlyTokens || 0)} tok · ${esc(c.localUsage.monthlyCalls)} 次</span>` : ''}`
+        : honestGateTag('UNMEASURED', '未实测'));
 
     const lastPing = c.lastPing;
     const pingText = lastPing
