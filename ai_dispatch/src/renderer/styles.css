@@ -137,11 +137,11 @@ label.field{display:block;font-size:var(--fs-sm);color:var(--sub);margin:11px 0 
 .mcard .mimg{width:64px;height:64px;object-fit:contain;background:transparent;flex-shrink:0;filter:var(--icon-filter)}
 .mcard .mimg.st{width:52px;height:52px}
 .mcard .mn{font-size:var(--fs-name);font-weight:600;color:var(--title)}
-.mcard .mtype{font-size:var(--fs-badge);font-weight:500;color:var(--accent);background:var(--accent-soft);border-radius:4px;padding:1px 5px;margin-left:6px;vertical-align:middle;white-space:nowrap}
+.mcard .mtype{font-size:var(--fs-xs);font-weight:500;color:var(--accent);background:var(--accent-soft);border-radius:4px;padding:1px 5px;margin-left:6px;vertical-align:middle;white-space:nowrap}
 .mcard .mr{font-size:var(--fs-xs);color:var(--sub);margin-top:1px}
 .mcard.off{opacity:.72}
 .caps{display:flex;gap:5px;flex-wrap:wrap}
-.cap{font-size:var(--fs-badge);color:var(--sub);background:var(--hover);border:1px solid var(--line);border-radius:999px;padding:1px 8px;white-space:nowrap}
+.cap{font-size:var(--fs-xs);color:var(--sub);background:var(--hover);border:1px solid var(--line);border-radius:999px;padding:1px 8px;white-space:nowrap}
 .mcard .mrow{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .kv{display:grid;grid-template-columns:74px 1fr;gap:5px 10px;font-size:var(--fs-sm)}
 .kv .k{color:var(--sub)}
@@ -193,7 +193,7 @@ body.folded .compact{display:flex}
 .compact .ops button:hover{background:var(--accent-soft);color:var(--accent)}
 
 /* 连接来源角标：区分真实探测 / 手动交接 / 模拟测试 */
-.srcbadge{font-size:var(--fs-badge);padding:1px 5px;border-radius:4px;background:rgba(0,0,0,.06);color:var(--sub);font-weight:400;white-space:nowrap}
+.srcbadge{font-size:var(--fs-xs);padding:1px 5px;border-radius:4px;background:rgba(0,0,0,.06);color:var(--sub);font-weight:400;white-space:nowrap}
 .tag.blue .srcbadge{background:rgba(10,132,255,.14);color:var(--accent)}
 .tag.green .srcbadge{background:rgba(52,199,89,.14);color:var(--green)}
 .tag.orange .srcbadge{background:rgba(255,159,10,.16);color:var(--orange)}
@@ -211,7 +211,7 @@ body.folded .compact{display:flex}
 /* AI Farm 2.0 · 成员工作台与模型服务 */
 .btn.na{opacity:.62;background:transparent;border-style:dashed;color:var(--sub);cursor:help;position:relative}
 .btn.na:hover{background:var(--hover);color:var(--text)}
-.nabadge{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:5px;font-size:10px;background:rgba(120,120,120,.14);color:var(--sub);font-weight:600}
+.nabadge{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:5px;font-size:var(--fs-xs);background:rgba(120,120,120,.14);color:var(--sub);font-weight:600}
 .mcard[data-mem]{cursor:pointer}
 .mcard[data-mem]:hover{border-color:var(--accent)}
 
@@ -359,8 +359,7 @@ dialog.screen-lightbox::backdrop{background:rgba(0,0,0,.62);overflow:hidden;over
 }
 .status-pill:hover{background:var(--hover);border-color:var(--olive)}
 .status-pill:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
-.status-pill.gs-alert{max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.status-pill.gs-alert span:last-child{overflow:hidden;text-overflow:ellipsis}
+.status-pill.pill-zero{display:none !important}
 .status-dot{width:7px;height:7px;border-radius:50%;flex-shrink:0;display:inline-block}
 .status-dot.green{background:var(--green)}
 .status-dot.amber{background:var(--orange)}
@@ -529,6 +528,7 @@ body.folded .naiwa-mascot{display:none}
   background:var(--sidebar-bg);border-bottom:1px solid var(--line);
   -webkit-app-region:drag;flex-shrink:0;position:relative;z-index:30;
 }
+html[data-platform="other"] .app-topbar{padding-right:12px}
 .app-topbar button,.app-topbar .theme-pills,.app-topbar .status-pill,.app-topbar .tb-right{
   -webkit-app-region:no-drag;
 }
@@ -540,7 +540,7 @@ body.folded .naiwa-mascot{display:none}
 .brand img{width:18px;height:18px;margin-right:6px}
 .tb-btn{font-size:var(--fs-sm);padding:4px 8px}
 .theme-pills{-webkit-app-region:no-drag;display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:999px;padding:2px;background:var(--content-bg);gap:2px}
-.tp-btn{font-size:11px;padding:2px 8px;border-radius:999px;color:var(--sub);transition:background .12s,color .12s;white-space:nowrap}
+.tp-btn{font-size:var(--fs-xs);padding:2px 8px;border-radius:999px;color:var(--sub);transition:background .12s,color .12s;white-space:nowrap}
 .tp-btn:hover{color:var(--text)}
 .tp-btn.active{background:var(--olive-soft);color:var(--title);font-weight:600}
 
@@ -576,9 +576,17 @@ body.folded .naiwa-mascot{display:none}
 html[data-force="dark"] .icon-rail{background:#181714}
 html[data-force="dark"] .sidebar{background:#201F1B}
 .rail-btn{
-  width:38px;height:40px;border-radius:8px;display:flex;flex-direction:column;
-  align-items:center;justify-content:center;gap:1px;font-size:9.5px;color:var(--sub);
+  width:40px;height:42px;border-radius:8px;display:flex;flex-direction:column;
+  align-items:center;justify-content:center;gap:1px;font-size:var(--fs-xs);color:var(--sub);
   transition:background .12s,color .12s;
+}
+#railSettingsBtn.rail-btn.nav-item{
+  width:40px;height:42px;padding:0;margin:0;gap:1px;border-radius:8px;
+  flex-direction:column;justify-content:center;align-items:center;box-shadow:none;
+  font-size:var(--fs-xs);color:var(--sub);
+}
+#railSettingsBtn.rail-btn.nav-item.active{
+  background:var(--olive-soft);color:var(--title);font-weight:600;box-shadow:none;
 }
 .rail-btn img{width:18px;height:18px;object-fit:contain;filter:var(--icon-filter)}
 .rail-btn:hover{background:var(--hover);color:var(--text)}
@@ -591,7 +599,7 @@ html[data-force="dark"] .sidebar{background:#201F1B}
 .nav-group{margin-bottom:4px}
 .nav-group-head{
   width:100%;display:flex;align-items:center;gap:5px;padding:4px 8px;border-radius:6px;
-  font-size:11px;font-weight:600;color:var(--sub);letter-spacing:.3px;text-align:left;
+  font-size:var(--fs-xs);font-weight:600;color:var(--sub);letter-spacing:.3px;text-align:left;
 }
 .nav-group-head:hover{background:var(--hover);color:var(--text)}
 .nav-group:not(.open) .nav-group-items{display:none}
@@ -604,14 +612,11 @@ html[data-force="dark"] .sidebar{background:#201F1B}
   padding:0;border:none;background:transparent;display:flex;align-items:center;gap:6px;flex-wrap:nowrap;
   flex:1;min-width:0;overflow:hidden;
 }
-.inline-status .status-pill{padding:2px 8px;font-size:11px;white-space:nowrap;flex-shrink:0}
+.inline-status .status-pill{padding:2px 8px;font-size:var(--fs-xs);white-space:nowrap;flex-shrink:0}
 .status-pill.pill-elevated{border-color:var(--orange);font-weight:600}
-@media (max-width:1640px){
-  #gsAlert{display:none}
-}
 @media (max-width:1200px){
   #gsRunning,#gsPending,.tb-opt,.tb-sep,.crumb{display:none}
-  .exc-trigger{max-width:170px}
+  .exc-trigger{max-width:180px}
 }
 
 .workspace-split{flex:1;display:flex;min-height:0;overflow:hidden}
@@ -1084,7 +1089,7 @@ html[data-force="dark"] .sidebar{background:#201F1B}
 .domain-tag{vertical-align:middle;margin-left:6px;font-weight:500}
 .mid-badge{
   display:inline-block;margin-left:6px;padding:1px 6px;border-radius:4px;
-  font-size:10px;color:var(--sub);background:var(--content-bg);border:1px solid var(--line);
+  font-size:var(--fs-xs);color:var(--sub);background:var(--content-bg);border:1px solid var(--line);
   vertical-align:middle;font-weight:500;
 }
 .pp-redirect-note{
@@ -1096,14 +1101,16 @@ html[data-force="dark"] .sidebar{background:#201F1B}
   display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:2px;
 }
 .dim-pill{
-  display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:6px;
-  font-size:10.5px;border:1px solid var(--line);line-height:1.35;white-space:nowrap;
+  display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:6px;
+  font-size:var(--fs-xs);border:1px solid var(--line);line-height:1.35;white-space:nowrap;
 }
 .dim-pill .dim-k{color:var(--sub);font-weight:500}
 .dim-pill .dim-v{font-weight:600}
 .dim-pill.dim-pass{background:rgba(52,199,89,.12);border-color:rgba(52,199,89,.32);color:var(--green)}
 .dim-pill.dim-unmeasured{background:rgba(217,155,0,.14);border-color:rgba(217,155,0,.36);color:#8a5d00}
 .dim-pill.dim-fail{background:rgba(255,59,48,.12);border-color:rgba(255,59,48,.34);color:var(--red)}
+.dim-pill.dim-disabled{background:var(--hover);border-color:var(--line);color:var(--sub)}
+.dim-pill.dim-disabled .dim-v{color:var(--sub);font-weight:500}
 .dim-pill.dim-blocked{background:var(--hover);border-color:var(--line);color:var(--sub);opacity:.72}
 .dim-pill.dim-blocked .dim-v{color:var(--sub);font-weight:500}
 @media (prefers-color-scheme:dark){

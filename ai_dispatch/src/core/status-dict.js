@@ -30,7 +30,23 @@ const DIM_LABEL = Object.freeze({
   execution: '执行'
 });
 
-function toneOfGate(gate) {
+const STATUS_KIND = Object.freeze({
+  OK: 'ok',
+  DISABLED: 'disabled',
+  UNCONFIGURED: 'unconfigured',
+  FAULT: 'fault',
+  HISTORICAL_FAILURE: 'historical_failure'
+});
+
+const REASON_CODE = Object.freeze({
+  MEMBER_DISABLED: 'member_disabled',
+  PROVIDER_DISABLED: 'provider_disabled',
+  TASK_FAILED: 'task_failed',
+  HISTORICAL_FAILURE: 'historical_failure'
+});
+
+function toneOfGate(gate, kind) {
+  if (kind === STATUS_KIND.DISABLED) return 'muted';
   if (gate === GATE_STATUS.FAIL) return 'danger';
   if (gate === GATE_STATUS.PASS) return 'success';
   return 'warning';
@@ -39,18 +55,33 @@ function toneOfGate(gate) {
 function normalizeRawDim(dim, raw) {
   const r = (raw && typeof raw === 'object') ? raw : {};
   const gate = normalizeGateStatus(r.gate);
-  return {
+  const code = String(r.code || gate.toLowerCase());
+  const kind = r.kind
+    ? String(r.kind)
+    : (code === REASON_CODE.MEMBER_DISABLED || code === REASON_CODE.PROVIDER_DISABLED
+      ? STATUS_KIND.DISABLED
+      : (gate === GATE_STATUS.FAIL ? STATUS_KIND.FAULT : (gate === GATE_STATUS.PASS ? STATUS_KIND.OK : STATUS_KIND.UNCONFIGURED)));
+  const isDisabled = kind === STATUS_KIND.DISABLED;
+  const isFault = isDisabled ? false : Boolean(r.isFault !== undefined ? r.isFault : gate === GATE_STATUS.FAIL);
+  const out = {
     dimension: dim,
     gate,
     effectiveGate: gate,
-    code: String(r.code || gate.toLowerCase()),
+    code,
+    kind,
+    isFault,
     label: String(r.label || (DIM_LABEL[dim] + ' · ' + gate)),
     reason: String(r.reason || ''),
     blocking: Boolean(r.blocking === true || gate === GATE_STATUS.FAIL),
     blocked: false,
     blockedBy: '',
-    displayTone: toneOfGate(gate)
+    displayTone: toneOfGate(gate, kind)
   };
+  if (r.hasHistoricalFailure) {
+    out.hasHistoricalFailure = true;
+    out.historicalFailure = r.historicalFailure || null;
+  }
+  return out;
 }
 
 /**
@@ -68,6 +99,8 @@ function evaluate3DStatus(input) {
     rootCause = {
       dimension: STATUS_DIM.CONFIG,
       gate: config.gate,
+      kind: config.kind,
+      isFault: config.isFault,
       code: config.code,
       label: config.label,
       reason: config.reason || '上游配置未就绪'
@@ -77,6 +110,7 @@ function evaluate3DStatus(input) {
     connection.blockedBy = STATUS_DIM.CONFIG;
     connection.effectiveGate = GATE_STATUS.UNMEASURED;
     connection.displayTone = 'muted';
+    connection.isFault = false;
     connection.label = '受阻';
     connection.reason = maskText;
 
@@ -84,12 +118,15 @@ function evaluate3DStatus(input) {
     execution.blockedBy = STATUS_DIM.CONFIG;
     execution.effectiveGate = GATE_STATUS.UNMEASURED;
     execution.displayTone = 'muted';
+    execution.isFault = false;
     execution.label = '受阻';
     execution.reason = maskText;
   } else if (connection.gate === GATE_STATUS.FAIL || connection.blocking) {
     rootCause = {
       dimension: STATUS_DIM.CONNECTION,
       gate: connection.gate,
+      kind: connection.kind,
+      isFault: connection.isFault,
       code: connection.code,
       label: connection.label,
       reason: connection.reason || '上游连接异常'
@@ -99,12 +136,15 @@ function evaluate3DStatus(input) {
     execution.blockedBy = STATUS_DIM.CONNECTION;
     execution.effectiveGate = GATE_STATUS.UNMEASURED;
     execution.displayTone = 'muted';
+    execution.isFault = false;
     execution.label = '受阻';
     execution.reason = maskText;
   } else if (execution.gate === GATE_STATUS.FAIL) {
     rootCause = {
       dimension: STATUS_DIM.EXECUTION,
       gate: execution.gate,
+      kind: execution.kind,
+      isFault: execution.isFault,
       code: execution.code,
       label: execution.label,
       reason: execution.reason || '执行异常'
@@ -138,61 +178,81 @@ function evaluate3DStatus(input) {
   };
 }
 
-/** 成员三维状态推导（不落盘） */
-function evaluateMember3DStatus(member, runtime, modelProbe) {
+/** 成员三维状态推导（不落盘；停用≠故障，历史失败与当前故障分离） */
+function evaluateMember3DStatus(member, runtime, modelProbe, opts) {
   const m = (member && typeof member === 'object') ? member : {};
   const conn = (m.connection && typeof m.connection === 'object') ? m.connection : {};
   const rt = (runtime && typeof runtime === 'object') ? runtime : {};
+  const o = (opts && typeof opts === 'object') ? opts : {};
 
   // 1. config 维
   let cfg;
   if (m.enabled === false) {
-    cfg = { gate: GATE_STATUS.UNMEASURED, blocking: true, code: 'disabled', label: '已停用', reason: '成员已停用' };
+    cfg = {
+      gate: GATE_STATUS.UNMEASURED,
+      blocking: true,
+      kind: STATUS_KIND.DISABLED,
+      isFault: false,
+      code: REASON_CODE.MEMBER_DISABLED,
+      label: '已停用',
+      reason: '成员已停用（非故障）'
+    };
   } else if (conn.access === '未配置' || conn.mode === 'none') {
-    cfg = { gate: GATE_STATUS.UNMEASURED, blocking: true, code: 'unconfigured', label: '未配置', reason: '尚未配置接入方式' };
+    cfg = { gate: GATE_STATUS.UNMEASURED, blocking: true, kind: STATUS_KIND.UNCONFIGURED, isFault: false, code: 'unconfigured', label: '未配置', reason: '尚未配置接入方式' };
   } else if (conn.mode === 'api' && (!conn.url || !conn.model)) {
-    cfg = { gate: GATE_STATUS.FAIL, blocking: true, code: 'missing_api_fields', label: '配置缺失', reason: 'API 模式缺少 URL 或模型名' };
+    cfg = { gate: GATE_STATUS.FAIL, blocking: true, kind: STATUS_KIND.FAULT, isFault: true, code: 'missing_api_fields', label: '配置缺失', reason: 'API 模式缺少 URL 或模型名' };
   } else if (conn.mode === 'manual' && !conn.client && !conn.url) {
-    cfg = { gate: GATE_STATUS.PASS, blocking: false, code: 'manual_ready', label: '手动就绪', reason: '纯手动交接配置已就绪' };
+    cfg = { gate: GATE_STATUS.PASS, blocking: false, kind: STATUS_KIND.OK, isFault: false, code: 'manual_ready', label: '手动就绪', reason: '纯手动交接配置已就绪' };
   } else {
-    cfg = { gate: GATE_STATUS.PASS, blocking: false, code: 'configured', label: '已配置', reason: '成员配置齐全' };
+    cfg = { gate: GATE_STATUS.PASS, blocking: false, kind: STATUS_KIND.OK, isFault: false, code: 'configured', label: '已配置', reason: '成员配置齐全' };
   }
 
   // 2. connection 维
   let con;
   if (conn.conn === '连接失败') {
-    con = { gate: GATE_STATUS.FAIL, blocking: true, code: 'conn_failed', label: '连接失败', reason: conn.detail || '通道探测失败' };
+    con = { gate: GATE_STATUS.FAIL, blocking: true, kind: STATUS_KIND.FAULT, isFault: true, code: 'conn_failed', label: '连接失败', reason: conn.detail || '通道探测失败' };
   } else if (conn.conn === '可用') {
-    con = { gate: GATE_STATUS.PASS, blocking: false, code: 'connected', label: '可用', reason: conn.source || '真实探测可用' };
+    con = { gate: GATE_STATUS.PASS, blocking: false, kind: STATUS_KIND.OK, isFault: false, code: 'connected', label: '可用', reason: conn.source || '真实探测可用' };
   } else if (modelProbe && modelProbe.status === '可用') {
-    con = { gate: GATE_STATUS.PASS, blocking: false, code: 'probe_ok', label: '可用', reason: '模型探针通过' };
+    con = { gate: GATE_STATUS.PASS, blocking: false, kind: STATUS_KIND.OK, isFault: false, code: 'probe_ok', label: '可用', reason: '模型探针通过' };
   } else if (modelProbe && (modelProbe.status === '连接失败' || modelProbe.status === '密钥无效')) {
-    con = { gate: GATE_STATUS.FAIL, blocking: true, code: 'probe_fail', label: modelProbe.status, reason: modelProbe.detail || modelProbe.status };
+    con = { gate: GATE_STATUS.FAIL, blocking: true, kind: STATUS_KIND.FAULT, isFault: true, code: 'probe_fail', label: modelProbe.status, reason: modelProbe.detail || modelProbe.status };
   } else if (conn.mode === 'manual' && !conn.client && /^https:\/\//i.test(conn.url || '')) {
-    con = { gate: GATE_STATUS.UNMEASURED, blocking: false, code: 'external_unverified', label: '未验证', reason: '外部平台无公开探针 API，需人工交接' };
+    con = { gate: GATE_STATUS.UNMEASURED, blocking: false, kind: STATUS_KIND.UNCONFIGURED, isFault: false, code: 'external_unverified', label: '未验证', reason: '外部平台无公开探针 API，需人工交接' };
   } else {
-    con = { gate: GATE_STATUS.UNMEASURED, blocking: false, code: 'unverified', label: '未验证', reason: conn.detail || '尚未完成连接探测' };
+    con = { gate: GATE_STATUS.UNMEASURED, blocking: false, kind: STATUS_KIND.UNCONFIGURED, isFault: false, code: 'unverified', label: '未验证', reason: conn.detail || '尚未完成连接探测' };
   }
 
-  // 3. execution 维
+  // 3. execution 维（严格分离当前活动故障与历史失败记录）
   let exe;
   const st = String(rt.status || '空闲');
+  const lastFailed = o.lastFailedTask || rt.lastFailedTask || null;
   if (st === '失败') {
-    exe = { gate: GATE_STATUS.FAIL, code: 'task_failed', label: '执行失败', reason: rt.log || '最近任务执行失败' };
-  } else if (st === '运行中') {
-    exe = { gate: GATE_STATUS.PASS, code: 'running', label: '运行中', reason: rt.taskId ? `正在执行 ${rt.taskId}` : '运行中' };
-  } else if (st === '已完成') {
-    exe = { gate: GATE_STATUS.PASS, code: 'done', label: '已完成', reason: rt.taskId ? `已完成 ${rt.taskId}` : '执行完成' };
-  } else if (st === '等待交接' || st === '等待人工确认') {
-    exe = { gate: GATE_STATUS.UNMEASURED, code: 'waiting', label: st, reason: rt.taskId ? `${rt.taskId} ${st}` : st };
+    exe = { gate: GATE_STATUS.FAIL, kind: STATUS_KIND.FAULT, isFault: true, code: REASON_CODE.TASK_FAILED, label: '执行失败', reason: rt.log || '最近任务执行失败' };
   } else {
-    exe = { gate: GATE_STATUS.PASS, code: 'idle', label: '空闲', reason: '当前空闲待命' };
+    if (st === '运行中') {
+      exe = { gate: GATE_STATUS.PASS, kind: STATUS_KIND.OK, isFault: false, code: 'running', label: '运行中', reason: rt.taskId ? `正在执行 ${rt.taskId}` : '运行中' };
+    } else if (st === '已完成') {
+      exe = { gate: GATE_STATUS.PASS, kind: STATUS_KIND.OK, isFault: false, code: 'done', label: '已完成', reason: rt.taskId ? `已完成 ${rt.taskId}` : '执行完成' };
+    } else if (st === '等待交接' || st === '等待人工确认') {
+      exe = { gate: GATE_STATUS.UNMEASURED, kind: STATUS_KIND.UNCONFIGURED, isFault: false, code: 'waiting', label: st, reason: rt.taskId ? `${rt.taskId} ${st}` : st };
+    } else {
+      exe = { gate: GATE_STATUS.PASS, kind: STATUS_KIND.OK, isFault: false, code: 'idle', label: '空闲', reason: '当前空闲待命' };
+    }
+    if (lastFailed) {
+      exe.hasHistoricalFailure = true;
+      exe.historicalFailure = {
+        taskId: String(lastFailed.id || lastFailed.taskId || ''),
+        reason: String(lastFailed.failReason || lastFailed.reason || ''),
+        at: lastFailed.finishedAt || lastFailed.updatedAt || lastFailed.at || null
+      };
+    }
   }
 
   return evaluate3DStatus({ config: cfg, connection: con, execution: exe });
 }
 
-/** 真实 Model Provider 卡片三维状态推导 */
+/** 真实 Model Provider 卡片三维状态推导（停用≠故障） */
 function evaluateProvider3DStatus(card) {
   const c = (card && typeof card === 'object') ? card : {};
   const isCli = c.kind === 'agy-cli';
@@ -200,12 +260,22 @@ function evaluateProvider3DStatus(card) {
   const capReached = Boolean(c.budget && c.budget.capReached);
 
   let cfg;
-  if (!isCli && !hasKey) {
-    cfg = { gate: GATE_STATUS.UNMEASURED, blocking: true, code: 'missing_key', label: '缺密钥', reason: '尚未配置加密 API Key 或环境变量' };
+  if (c.enabled === false) {
+    cfg = {
+      gate: GATE_STATUS.UNMEASURED,
+      blocking: true,
+      kind: STATUS_KIND.DISABLED,
+      isFault: false,
+      code: REASON_CODE.PROVIDER_DISABLED,
+      label: '已停用',
+      reason: '模型通道已停用（非故障）'
+    };
+  } else if (!isCli && !hasKey) {
+    cfg = { gate: GATE_STATUS.UNMEASURED, blocking: true, kind: STATUS_KIND.UNCONFIGURED, isFault: false, code: 'missing_key', label: '缺密钥', reason: '尚未配置加密 API Key 或环境变量' };
   } else if (!c.model && c.kind !== 'agy-cli') {
-    cfg = { gate: GATE_STATUS.FAIL, blocking: true, code: 'missing_model', label: '缺模型', reason: '尚未选择模型或推理接入点' };
+    cfg = { gate: GATE_STATUS.FAIL, blocking: true, kind: STATUS_KIND.FAULT, isFault: true, code: 'missing_model', label: '缺模型', reason: '尚未选择模型或推理接入点' };
   } else {
-    cfg = { gate: GATE_STATUS.PASS, blocking: false, code: 'configured', label: '已配置', reason: c.model ? `模型：${c.model}` : 'CLI 配置已就绪' };
+    cfg = { gate: GATE_STATUS.PASS, blocking: false, kind: STATUS_KIND.OK, isFault: false, code: 'configured', label: '已配置', reason: c.model ? `模型：${c.model}` : 'CLI 配置已就绪' };
   }
 
   let con;
@@ -273,6 +343,8 @@ function evaluateCloud3DStatus(cloudConfig, cloudStatus, executorStatus) {
 
 module.exports = {
   STATUS_DIM,
+  STATUS_KIND,
+  REASON_CODE,
   DIM_ORDER,
   DIM_LABEL,
   evaluate3DStatus,

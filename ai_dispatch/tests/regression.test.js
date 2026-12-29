@@ -684,7 +684,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   console.log('--- 32. 桌面 UI 改版、导航徽标、主题切换与奶蛙独立悬浮窗桥接 ---');
   const uiRevamp = JSON.parse(await evalJS(`(async()=>{
     var hasAllCoreNav = ['home','cloud','screen','alerts','settings'].every(function(pg){ return !!document.querySelector('.nav-item[data-page="'+pg+'"]'); });
-    var hasStatusBar = !!(document.getElementById('globalStatusBar') && document.getElementById('gsExecutor') && document.getElementById('gsRunning') && document.getElementById('gsPending') && document.getElementById('gsAlert'));
+    var hasStatusBar = !!(document.getElementById('globalStatusBar') && document.getElementById('gsExecutor') && document.getElementById('gsCloud') && document.getElementById('topbarExceptionBtn') && !document.getElementById('gsAlert'));
     var hasNoInAppMascot = !document.getElementById('naiwaMascot');
     var hasNoCompact = !document.getElementById('compact');
     var hasSideIcons = document.querySelectorAll('.sidebar .nav-item .navic').length >= 10;
@@ -963,6 +963,33 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
     p3Ui.homeHasLocalTag && p3Ui.midBadges === 6 && p3Ui.member3D === 6 &&
     p3Ui.prov3D === 3 && p3Ui.hasRedirectNote &&
     p3Ui.cloudHasRemoteTag && p3Ui.screenHasReadonlyTag, p3Ui);
+
+  console.log('--- 39. P5 验收修补：删重复 gsAlert、设置移至图标栏底部、云端三维条与胶囊字号 ≥11.5px ---');
+  const p5Ui = JSON.parse(await evalJS(`(async()=>{
+    var noGsAlert = !document.getElementById('gsAlert');
+    var railSettings = !!(document.getElementById('iconRail') && document.getElementById('iconRail').querySelector('#railSettingsBtn[data-page="settings"]'));
+    document.querySelector('.nav-item[data-page="cloud"]').click();
+    await new Promise(function(r){ setTimeout(r, 120); });
+    var cloud3D = document.querySelectorAll('#cloudStatus3DWrap .status-3d-strip .dim-pill').length === 3;
+    document.querySelector('#railSettingsBtn').click();
+    await new Promise(function(r){ setTimeout(r, 150); });
+    var settings3D = document.querySelectorAll('#settingsCloud3DWrap .status-3d-strip .dim-pill').length === 3;
+    var minCapsuleFs = 99;
+    document.querySelectorAll('.status-pill, .dim-pill, .tp-btn, .tag, .hig-pill').forEach(function(el){
+      var st = getComputedStyle(el);
+      if (st.display === 'none' || st.visibility === 'hidden') return;
+      var sz = parseFloat(st.fontSize);
+      if (Number.isFinite(sz) && sz < minCapsuleFs) minCapsuleFs = sz;
+    });
+    document.querySelector('.nav-item[data-page="home"]').click();
+    return JSON.stringify({
+      noGsAlert: noGsAlert, railSettings: railSettings,
+      cloud3D: cloud3D, settings3D: settings3D,
+      minCapsuleFs: minCapsuleFs
+    });
+  })()`));
+  ok('P5 验收修补：无重复 gsAlert / 设置移至 icon-rail 底部 / 云端与设置页三维状态条 / 胶囊字号 >= 11.5px',
+    p5Ui.noGsAlert && p5Ui.railSettings && p5Ui.cloud3D && p5Ui.settings3D && p5Ui.minCapsuleFs >= 11.5, p5Ui);
 
   console.log('');
   console.log('回归结果: '+pass+' 通过, '+fail+' 失败');

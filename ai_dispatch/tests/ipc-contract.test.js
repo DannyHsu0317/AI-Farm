@@ -921,6 +921,31 @@ async function main() {
     const agyDenyWrite = await handlers.get('agyDirect:run')(trustedEvent, { prompt: 'hi', readonly: false });
     ok('agyDirect:run 拒绝未授权来源与未确认非只读调用',
       !agyDenySender.ok && !agyDenyWrite.ok && String(agyDenyWrite.error || '').includes('confirm:true'));
+
+    console.log('\n--- 16. P5 云端三维状态、memberId 不可变/深层密钥拒绝与非 Windows frame:true ---');
+    const cCfg3D = await handlers.get('cloud:configGet')(trustedEvent);
+    const cExec3D = await handlers.get('cloud:executorStatus')(trustedEvent);
+    ok('cloud:configGet 与 cloud:executorStatus 返回 statusDimensions',
+      !!(cCfg3D && cCfg3D.statusDimensions && cCfg3D.statusDimensions.schemaVersion === 3 &&
+         cExec3D && cExec3D.statusDimensions && cExec3D.statusDimensions.schemaVersion === 3),
+      { cfg: cCfg3D && cCfg3D.statusDimensions, ex: cExec3D && cExec3D.statusDimensions });
+    const curDataForP5 = await handlers.get('data:load')(trustedEvent);
+    const memMap = {};
+    for (const m of (curDataForP5.members || [])) memMap[m.name] = Object.assign({}, m);
+    const firstMem = curDataForP5.members[0];
+    const badMutateMap = Object.assign({}, memMap, { [firstMem.name]: Object.assign({}, firstMem, { memberId: 'mutated_id', id: 'mutated_id' }) });
+    const mutRes = await handlers.get('members:save')(trustedEvent, badMutateMap);
+    const badDeepMap = Object.assign({}, memMap, { [firstMem.name]: Object.assign({}, firstMem, { extra: { nested: { apiKey: 'sk-1234567890abcdef' } } }) });
+    const deepRes = await handlers.get('members:save')(trustedEvent, badDeepMap);
+    ok('members:save 服务端拒绝篡改 memberId 与深层嵌套密钥',
+      mutRes && mutRes.ok === false && /不可修改/.test(mutRes.error || '') &&
+      deepRes && deepRes.ok === false && /extra\.nested/.test(deepRes.error || ''),
+      { mutRes, deepRes });
+    const mainSrcP5 = fs.readFileSync(path.join(appRoot, 'src', 'main.js'), 'utf8');
+    ok('main.js buildMainWindowOptions 对 Win32 启用 titleBarOverlay、非 Windows 启用 frame:true',
+      mainSrcP5.includes('function buildMainWindowOptions(') &&
+      mainSrcP5.includes('winOpts.titleBarOverlay') &&
+      mainSrcP5.includes('winOpts.frame = true;'));
   } finally {
     Module._load = origLoad;
     void mainStubPath;

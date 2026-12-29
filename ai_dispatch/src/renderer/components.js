@@ -87,7 +87,7 @@ function honestGateTag(status, reason) {
   return `<span class="tag ${color}"${titleAttr}>${esc(s)}</span>`;
 }
 
-/** 三维正交状态条（配置 / 连接 / 执行，含上游根因遮罩受阻置灰） */
+/** 三维正交状态条（配置 / 连接 / 执行，含停用≠故障、历史失败分离与上游根因遮罩受阻置灰） */
 function status3DStrip(statusDimensions) {
   if (!statusDimensions || typeof statusDimensions !== 'object') return '';
   const dims = [
@@ -99,18 +99,81 @@ function status3DStrip(statusDimensions) {
     const d = statusDimensions[key];
     if (!d) return '';
     const blocked = Boolean(d.blocked);
+    const isDisabled = d.kind === 'disabled' || d.code === 'member_disabled' || d.code === 'provider_disabled';
     const gate = String(d.effectiveGate || d.gate || 'UNMEASURED').toUpperCase();
     const cls = blocked
       ? 'dim-blocked'
-      : (gate === 'PASS' ? 'dim-pass' : (gate === 'FAIL' ? 'dim-fail' : 'dim-unmeasured'));
+      : (isDisabled
+        ? 'dim-disabled'
+        : (gate === 'PASS' ? 'dim-pass' : (gate === 'FAIL' ? 'dim-fail' : 'dim-unmeasured')));
     const txt = blocked ? '受阻' : (d.label || gate);
-    const tip = blocked
+    let tip = blocked
       ? `受上游「${d.blockedBy === 'config' ? '配置' : '连接'}」阻断：${d.reason || d.label || ''}`
       : (d.reason || d.label || gate);
-    return `<span class="dim-pill ${cls}" data-dim="${key}" data-blocked="${blocked ? '1' : '0'}" title="${esc(tip)}"><span class="dim-k">${esc(label)}</span><span class="dim-v">${esc(txt)}</span></span>`;
+    if (!blocked && d.hasHistoricalFailure && d.historicalFailure) {
+      tip += `（含历史失败记录 ${d.historicalFailure.taskId || ''}，当前无活动故障）`;
+    }
+    const histBadge = (!blocked && d.hasHistoricalFailure) ? ' *' : '';
+    return `<span class="dim-pill ${cls}" data-dim="${key}" data-blocked="${blocked ? '1' : '0'}" data-kind="${esc(d.kind || '')}" data-code="${esc(d.code || '')}" title="${esc(tip)}"><span class="dim-k">${esc(label)}</span><span class="dim-v">${esc(txt + histBadge)}</span></span>`;
   }).filter(Boolean).join('');
   if (!pills) return '';
   return `<div class="status-3d-strip" aria-label="三维状态：配置、连接、执行">${pills}</div>`;
+}
+
+/** 渲染层解析云端三维状态（优先复用主进程 evaluateCloud3DStatus 返回值，内存态模拟时执行同规则遮罩） */
+function resolveCloud3DStatus(cloudConfig, cloudStatus, executorStatus) {
+  const cc = (cloudConfig && typeof cloudConfig === 'object') ? cloudConfig : {};
+  const cs = (cloudStatus && typeof cloudStatus === 'object') ? cloudStatus : null;
+  const ex = (executorStatus && typeof executorStatus === 'object') ? executorStatus : null;
+  if (cs && cs.statusDimensions && cs.statusDimensions.config && cs.statusDimensions.connection && cs.statusDimensions.execution) {
+    return cs.statusDimensions;
+  }
+  if (typeof DATA !== 'undefined' && DATA.cloudStatusDimensions && !cs && !ex) {
+    return DATA.cloudStatusDimensions;
+  }
+  // 与 src/core/status-dict.js evaluateCloud3DStatus 保持严格一致
+  let cfg;
+  if (!cc.serverUrl) {
+    cfg = { dimension: 'config', gate: 'UNMEASURED', effectiveGate: 'UNMEASURED', kind: 'unconfigured', isFault: false, code: 'missing_url', label: '未配URL', reason: '尚未配置云端服务器 URL', blocked: false, blockedBy: '', displayTone: 'warning' };
+  } else if (!cc.executorTokenConfigured && !cc.adminTokenConfigured) {
+    cfg = { dimension: 'config', gate: 'UNMEASURED', effectiveGate: 'UNMEASURED', kind: 'unconfigured', isFault: false, code: 'missing_token', label: '未配令牌', reason: '尚未配置执行器或管理员令牌', blocked: false, blockedBy: '', displayTone: 'warning' };
+  } else {
+    cfg = { dimension: 'config', gate: 'PASS', effectiveGate: 'PASS', kind: 'ok', isFault: false, code: 'configured', label: '已配置', reason: cc.serverUrl, blocked: false, blockedBy: '', displayTone: 'success' };
+  }
+  let con;
+  if (cs && cs.health && cs.health.ok === false && cs.health.error) {
+    con = { dimension: 'connection', gate: 'FAIL', effectiveGate: 'FAIL', kind: 'fault', isFault: true, code: 'cloud_offline', label: '云端断连', reason: cs.health.error, blocked: false, blockedBy: '', displayTone: 'danger' };
+  } else if (cs && cs.health && cs.health.ok === true) {
+    con = { dimension: 'connection', gate: 'PASS', effectiveGate: 'PASS', kind: 'ok', isFault: false, code: 'cloud_online', label: '云端在线', reason: `mode=${cs.health.dispatchMode || '—'}`, blocked: false, blockedBy: '', displayTone: 'success' };
+  } else {
+    con = { dimension: 'connection', gate: 'UNMEASURED', effectiveGate: 'UNMEASURED', kind: 'unconfigured', isFault: false, code: 'unqueried', label: '未查询', reason: '尚未查询云端健康状态', blocked: false, blockedBy: '', displayTone: 'warning' };
+  }
+  let exe;
+  if (ex && ex.state === 'crashed') {
+    exe = { dimension: 'execution', gate: 'FAIL', effectiveGate: 'FAIL', kind: 'fault', isFault: true, code: 'exec_crashed', label: '执行器崩溃', reason: ex.lastError || '进程异常退出', blocked: false, blockedBy: '', displayTone: 'danger' };
+  } else if (ex && ex.state === 'reconnecting') {
+    exe = { dimension: 'execution', gate: 'UNMEASURED', effectiveGate: 'UNMEASURED', kind: 'unconfigured', isFault: false, code: 'exec_reconnecting', label: '重连中', reason: ex.lastError || '退避重连中', blocked: false, blockedBy: '', displayTone: 'warning' };
+  } else if (ex && ex.running) {
+    exe = { dimension: 'execution', gate: 'PASS', effectiveGate: 'PASS', kind: 'ok', isFault: false, code: 'exec_running', label: '运行中', reason: ex.lastTaskId ? `最近 ${ex.lastTaskId}` : '轮询待命中', blocked: false, blockedBy: '', displayTone: 'success' };
+  } else {
+    exe = { dimension: 'execution', gate: 'UNMEASURED', effectiveGate: 'UNMEASURED', kind: 'unconfigured', isFault: false, code: 'exec_stopped', label: '未启动', reason: '本地执行器尚未启动', blocked: false, blockedBy: '', displayTone: 'warning' };
+  }
+  let rootCause = null;
+  if (cfg.gate !== 'PASS') {
+    rootCause = { dimension: 'config', gate: cfg.gate, kind: cfg.kind, isFault: cfg.isFault, code: cfg.code, label: cfg.label, reason: cfg.reason };
+    const mask = `受阻（上游配置：${cfg.reason || cfg.label}）`;
+    con = Object.assign({}, con, { blocked: true, blockedBy: 'config', effectiveGate: 'UNMEASURED', displayTone: 'muted', isFault: false, label: '受阻', reason: mask });
+    exe = Object.assign({}, exe, { blocked: true, blockedBy: 'config', effectiveGate: 'UNMEASURED', displayTone: 'muted', isFault: false, label: '受阻', reason: mask });
+  } else if (con.gate === 'FAIL') {
+    rootCause = { dimension: 'connection', gate: con.gate, kind: con.kind, isFault: con.isFault, code: con.code, label: con.label, reason: con.reason };
+    const mask = `受阻（上游连接：${con.reason || con.label}）`;
+    exe = Object.assign({}, exe, { blocked: true, blockedBy: 'connection', effectiveGate: 'UNMEASURED', displayTone: 'muted', isFault: false, label: '受阻', reason: mask });
+  } else if (exe.gate === 'FAIL') {
+    rootCause = { dimension: 'execution', gate: exe.gate, kind: exe.kind, isFault: exe.isFault, code: exe.code, label: exe.label, reason: exe.reason };
+  }
+  const activeGates = [cfg, con, exe].filter(d => !d.blocked).map(d => d.effectiveGate);
+  const overallGate = activeGates.includes('FAIL') ? 'FAIL' : (activeGates.includes('UNMEASURED') ? 'UNMEASURED' : 'PASS');
+  return { schemaVersion: 3, overallGate, rootCause, config: cfg, connection: con, execution: exe };
 }
 
 /** 空态块 */

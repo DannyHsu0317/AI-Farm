@@ -14,6 +14,7 @@ const { pathToFileURL } = require('url');
 
 const config = require('./core/config');
 const memberRegistry = require('./core/member-registry');
+const statusDict = require('./core/status-dict');
 const paths = require('./paths');
 const logger = require('./core/logger');
 const members = require('./core/members');
@@ -614,7 +615,16 @@ ipc.handle('members:save', (e, m) => {
   }
   const idCheck = config.validateUniqueMemberIds(clean);
   if (!idCheck.ok) return fail('成员 ID 重复：' + idCheck.duplicates.map(d => d.id).join(', '));
-  project.saveMembers(clean);
+  const prevMembers = project.loadMembers();
+  const immRaw = memberRegistry.assertImmutableMemberIds(prevMembers, m);
+  if (!immRaw.ok) return fail(immRaw.error);
+  const immClean = memberRegistry.assertImmutableMemberIds(prevMembers, clean);
+  if (!immClean.ok) return fail(immClean.error);
+  try {
+    project.saveMembers(clean);
+  } catch (err) {
+    return fail(err && err.message ? err.message : '成员保存失败');
+  }
   logger.record('保存成员配置', '共 ' + Object.keys(clean).length + ' 名成员',
     { level: logger.LEVEL.ACTION });
   return { ok: true };
@@ -2107,7 +2117,7 @@ ipc.handle('config:import', (e, payload) => {
   if (previewOnly === true) {
     return { ok: true, preview: true, warnings: v.warnings, sensitiveDiff: next.sensitiveDiff };
   }
-  project.saveMembers(next.members);
+  project.saveMembers(next.members, undefined, { allowReplace: (mode || 'merge') === 'replace' });
   project.saveProjects(next.projects);
   mcpMod.save(paths.context().files.mcp, next.mcp);
   projectsCache = next.projects;
@@ -2127,7 +2137,7 @@ ipc.handle('config:resetMembers', () => {
     if (k.charAt(0) === '_') continue; // 跳过 _说明 / _字段说明
     m[k] = config.normalizeMember(seed[k], k);
   }
-  project.saveMembers(m);
+  project.saveMembers(m, undefined, { allowReplace: true });
   logger.record('恢复默认成员配置', Object.keys(m).length + ' 名成员', { level: logger.LEVEL.ACTION });
   return { ok: true, count: Object.keys(m).length };
 });
@@ -2753,9 +2763,15 @@ ipc.handle('task:annotateReturn', (e, payload) => {
 
 // ============ 云端队列面板与执行器管理 ============
 
+function buildCloud3D(userDataDir, cloudStatusOverride) {
+  const pubCfg = cloudMod.getPublicConfig(userDataDir, safeStorage);
+  return statusDict.evaluateCloud3DStatus(pubCfg, cloudStatusOverride || null, executorManager.getStatus());
+}
+
 ipc.handle('cloud:configGet', () => {
   const ctx = paths.context();
-  return { ok: true, config: cloudMod.getPublicConfig(ctx.userDataDir, safeStorage) };
+  const cfg = cloudMod.getPublicConfig(ctx.userDataDir, safeStorage);
+  return { ok: true, config: cfg, statusDimensions: buildCloud3D(ctx.userDataDir, null) };
 });
 
 function startExecutorWithCurrentConfig(opts) {
@@ -2831,6 +2847,7 @@ ipc.handle('cloud:configSave', async (e, patch) => {
       }
       r.executorStatus = executorManager.getStatus();
     }
+    r.statusDimensions = buildCloud3D(ctx.userDataDir, null);
   }
   return r;
 });
@@ -2838,15 +2855,24 @@ ipc.handle('cloud:configSave', async (e, patch) => {
 ipc.handle('cloud:testConnection', async (e, payload) => {
   const ctx = paths.context();
   const p = payload || {};
-  return cloudMod.probeCloudConnection(ctx.userDataDir, safeStorage, {
+  const res = await cloudMod.probeCloudConnection(ctx.userDataDir, safeStorage, {
     serverUrl: p.serverUrl,
     token: p.token
   });
+  const synthStatus = res && res.gateStatus
+    ? { health: { ok: res.gateStatus === 'PASS', error: res.gateStatus === 'FAIL' ? (res.error || '连接失败') : '' } }
+    : null;
+  res.statusDimensions = buildCloud3D(ctx.userDataDir, synthStatus);
+  return res;
 });
 
 ipc.handle('cloud:status', async () => {
   const ctx = paths.context();
-  return cloudMod.fetchCloudStatus(ctx.userDataDir, safeStorage);
+  const res = await cloudMod.fetchCloudStatus(ctx.userDataDir, safeStorage);
+  if (res && typeof res === 'object') {
+    res.statusDimensions = buildCloud3D(ctx.userDataDir, res);
+  }
+  return res;
 });
 
 ipc.handle('cloud:alertAck', async (e, payload) => {
@@ -2931,7 +2957,8 @@ ipc.handle('cloud:localScreenState', () => {
 });
 
 ipc.handle('cloud:executorStatus', () => {
-  return { ok: true, status: executorManager.getStatus() };
+  const ctx = paths.context();
+  return { ok: true, status: executorManager.getStatus(), statusDimensions: buildCloud3D(ctx.userDataDir, null) };
 });
 
 ipc.handle('cloud:executorStart', (e, opts) => {

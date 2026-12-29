@@ -95,6 +95,71 @@ function main() {
   ok('清空忽略后云端断连重新置顶',
     rClr.totalCount === 2 && rClr.topItem.id === 'cloud:offline', rClr);
 
+  // P5: trailing-edge 防抖刷新
+  let flushedSnap = null;
+  let scheduledFn = null;
+  const engT = createTopbarExceptionEngine({
+    debounceMs: 6000,
+    onFlush: s => { flushedSnap = s; },
+    setTimer: fn => { scheduledFn = fn; return { id: 1 }; },
+    clearTimer: () => { scheduledFn = null; }
+  });
+  engT.evaluate({ executor: { state: 'crashed', lastError: 'e1' }, cloudStatus: { health: { ok: true }, alerts: { items: [] } } }, { now: 1000 });
+  const rPend = engT.evaluate({ executor: { state: 'running', running: true }, cloudStatus: { health: { ok: true }, alerts: { items: [] } } }, { now: 2500 });
+  const hadPending = rPend.debounced === true && engT.hasPending() === true && typeof scheduledFn === 'function';
+  if (scheduledFn) scheduledFn();
+  ok('P5 trailing-edge 防抖：窗口内暂存并在定时器触发后自动落稳为健康态',
+    hadPending && flushedSnap && flushedSnap.mode === 'healthy' && engT.hasPending() === false,
+    { rPend, flushedSnap });
+
+  // P5: 故障指纹聚合同类告警
+  const engFp = createTopbarExceptionEngine({ debounceMs: 6000 });
+  const rAgg = engFp.evaluate({
+    executor: { state: 'running', running: true },
+    cloudStatus: {
+      health: { ok: true },
+      alerts: {
+        items: [
+          { id: 'A-10', kind: 'screen_stalled', workspace: 'engineering', message: 'stalled 1' },
+          { id: 'A-11', kind: 'screen_stalled', workspace: 'engineering', message: 'stalled 2' },
+          { id: 'A-12', kind: 'screen_stalled', workspace: 'shared', message: 'stalled 3' }
+        ]
+      }
+    }
+  }, { now: 1000, forceImmediate: true });
+  const engGroup = rAgg.items.find(x => x.fingerprint === 'cloud:alert:screen_stalled:engineering');
+  ok('P5 故障指纹聚合：同 kind+workspace 合并 count=2 且保留独立 workspace',
+    rAgg.totalCount === 2 && engGroup && engGroup.count === 2 && engGroup.affectedIds.length === 2, rAgg.items);
+
+  // P5: 忽略后故障恢复自动解除，复发时可重新提醒
+  engFp.dismiss('cloud:alert:screen_stalled:engineering', 2000);
+  const rMuted = engFp.evaluate({
+    executor: { state: 'running', running: true },
+    cloudStatus: { health: { ok: true }, alerts: { items: [{ id: 'A-10', kind: 'screen_stalled', workspace: 'engineering', message: 'still stalled' }] } }
+  }, { now: 3000, forceImmediate: true });
+  const rRecovered = engFp.evaluate({
+    executor: { state: 'running', running: true },
+    cloudStatus: { health: { ok: true }, alerts: { items: [] } }
+  }, { now: 4000, forceImmediate: true });
+  const rRecurred = engFp.evaluate({
+    executor: { state: 'running', running: true },
+    cloudStatus: { health: { ok: true }, alerts: { items: [{ id: 'A-19', kind: 'screen_stalled', workspace: 'engineering', message: 'stalled again' }] } }
+  }, { now: 5000, forceImmediate: true });
+  ok('P5 忽略生命周期：恢复后自动解除忽略，同类故障复发可重新提醒',
+    rMuted.totalCount === 0 && rRecovered.mode === 'healthy' &&
+    engFp.dismissedIds(4000).length === 0 &&
+    rRecurred.totalCount === 1 && rRecurred.topItem.fingerprint === 'cloud:alert:screen_stalled:engineering',
+    { rMuted, rRecovered, rRecurred });
+
+  // P5: 主动停用成员/Provider 不作为异常上报
+  const rDisOnly = engFp.evaluate({
+    executor: { state: 'running', running: true },
+    cloudStatus: { health: { ok: true }, alerts: { items: [] } },
+    providers: [{ id: 'doubao', enabled: false, statusDimensions: { config: { blockedBy: '' }, rootCause: { dimension: 'config', gate: 'UNMEASURED', kind: 'disabled', isFault: false, code: 'provider_disabled' } } }],
+    members: [{ memberId: 'gpt', enabled: false, statusDimensions: { rootCause: { dimension: 'config', gate: 'UNMEASURED', kind: 'disabled', isFault: false, code: 'member_disabled' } } }]
+  }, { now: 12000, forceImmediate: true });
+  ok('P5 停用≠故障：主动停用的成员与模型通道不产生顶栏异常', rDisOnly.mode === 'healthy' && rDisOnly.totalCount === 0, rDisOnly);
+
   console.log(`\n结果: ${pass} 通过, ${fail} 失败`);
   process.exit(fail ? 1 : 0);
 }

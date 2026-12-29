@@ -23,7 +23,106 @@ const APP_DIR = path.join(PROJ, 'ai_dispatch');
 const { createMonitorServer } = require(path.join(APP_DIR, 'src', 'monitor', 'server.js'));
 const { encodeFrame, decodeFrames } = require(path.join(APP_DIR, 'src', 'monitor', 'ws.js'));
 
+const USE_FIXTURE = process.argv.includes('--fixture') || process.env.AIFARM_CONTRACT_FIXTURE === '1';
 const USER_DATA = process.env.AIFARM_USER_DATA || path.join(process.env.APPDATA || '', 'AI 调度台');
+
+function buildFixtureUserData() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-farm-contract-fixture-'));
+  const dataDir = path.join(dir, 'data');
+  const monDir = path.join(dir, 'monitor');
+  const projRoot = path.join(dir, 'projects', 'fixture-proj');
+  const outDir = path.join(projRoot, '02_输出_可写');
+  const srcDir = path.join(projRoot, '01_原件_只读');
+  const handoffDir = path.join(projRoot, '03_交接记录');
+  const pendingDir = path.join(projRoot, '04_待确认');
+  for (const d of [dataDir, monDir, outDir, srcDir, handoffDir, pendingDir]) {
+    fs.mkdirSync(d, { recursive: true });
+  }
+  const seedMembers = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'config', 'members.default.json'), 'utf8'));
+  const flatMembers = {};
+  for (const k of Object.keys(seedMembers)) {
+    if (k.charAt(0) === '_') continue;
+    flatMembers[k] = seedMembers[k];
+  }
+  fs.writeFileSync(path.join(dataDir, 'agents.json'), JSON.stringify(flatMembers, null, 2), 'utf8');
+  fs.writeFileSync(path.join(dataDir, 'members.json'), JSON.stringify(flatMembers, null, 2), 'utf8');
+
+  const now = Date.now();
+  fs.writeFileSync(path.join(outDir, 'T-001-report.md'), '# Fixture Report\n\nAll checks passed.\n', 'utf8');
+  const projects = {
+    projects: [{
+      id: 'fixture-proj',
+      name: '契约校验示例项目',
+      root: 'projects/fixture-proj',
+      sourceDir: 'projects/fixture-proj/01_原件_只读',
+      outputDir: 'projects/fixture-proj/02_输出_可写',
+      handoffDir: 'projects/fixture-proj/03_交接记录',
+      pendingDir: 'projects/fixture-proj/04_待确认',
+      standards: ['SPEC-FIX-01'],
+      tasks: [
+        {
+          id: 'T-001', device: 'ITEM-001', title: '完成示例核对', owner: 'WorkBuddy',
+          status: '已完成', review: '已确认', workspace: 'engineering',
+          expect: '核对报告', basis: 'SPEC-FIX-01',
+          output: '已完成核对', outputPath: '02_输出_可写/T-001-report.md',
+          assignedAt: now - 3600_000, startedAt: now - 3000_000, finishedAt: now - 600_000, updatedAt: now - 600_000
+        },
+        {
+          id: 'T-002', device: 'ITEM-002', title: '持续监测示例任务', owner: 'Meta Muse',
+          status: '运行中', review: '待确认', workspace: 'shared',
+          expect: '阶段摘要', basis: 'SPEC-FIX-01',
+          assignedAt: now - 1800_000, startedAt: now - 1200_000, updatedAt: now - 30_000
+        },
+        {
+          id: 'T-003', device: 'ITEM-003', title: '示例失败任务', owner: 'Gemini',
+          status: '失败', review: '退回', workspace: 'shared',
+          expect: '复核意见', basis: 'SPEC-FIX-01',
+          failReason: 'fixture timeout', finishedAt: now - 120_000, updatedAt: now - 120_000
+        }
+      ]
+    }]
+  };
+  fs.writeFileSync(path.join(dataDir, 'projects.json'), JSON.stringify(projects, null, 2), 'utf8');
+
+  const history = [];
+  for (let i = 0; i < 15; i++) {
+    history.push({
+      id: 'H-' + (i + 1),
+      at: now - (15 - i) * 60_000,
+      type: i % 3 === 0 ? '启动' : (i % 3 === 1 ? '派发' : '审核'),
+      member: i % 2 === 0 ? 'WorkBuddy' : 'Meta Muse',
+      taskId: i % 2 === 0 ? 'T-001' : 'T-002',
+      projectId: 'fixture-proj',
+      level: 'info',
+      content: 'fixture event ' + (i + 1)
+    });
+  }
+  fs.writeFileSync(path.join(dataDir, 'history.json'), JSON.stringify(history, null, 2), 'utf8');
+  fs.writeFileSync(path.join(dataDir, 'heartbeat.json'), JSON.stringify({
+    pid: process.pid, version: '1.16.0', ts: now, app: 'ai-dispatch-studio'
+  }), 'utf8');
+
+  // 生成临时自签名 TLS 证书
+  const certScript = path.join(APP_DIR, 'scripts', 'monitor-cert.js');
+  const cp = require('child_process').spawnSync(process.execPath, [certScript, '--out-dir', path.join(monDir, 'certs')], {
+    env: Object.assign({}, process.env, {
+      OPENSSL_BIN: process.env.OPENSSL_BIN || 'C:\\Program Files\\Git\\usr\\bin\\openssl.exe'
+    }),
+    encoding: 'utf8'
+  });
+  if (cp.status !== 0) {
+    throw new Error('生成 fixture TLS 证书失败：' + (cp.stderr || cp.stdout));
+  }
+  fs.writeFileSync(path.join(monDir, 'monitor.json'), JSON.stringify({
+    token: crypto.randomBytes(24).toString('hex'),
+    tls: {
+      enabled: true,
+      certFile: 'certs/server.crt',
+      keyFile: 'certs/server.key'
+    }
+  }, null, 2), 'utf8');
+  return dir;
+}
 
 let pass = 0, fail = 0;
 const failures = [];
@@ -218,12 +317,20 @@ function wsConnect(port, urlPath, token) {
 }
 
 async function main() {
-  console.log('用户数据目录：' + USER_DATA);
-  if (!fs.existsSync(path.join(USER_DATA, 'data', 'members.json'))) {
-    console.error('未找到真实数据目录（data/members.json），无法进行契约校验');
-    process.exit(2);
+  let fixtureDir = '';
+  let userDataDir = USER_DATA;
+  if (USE_FIXTURE) {
+    fixtureDir = buildFixtureUserData();
+    userDataDir = fixtureDir;
+    console.log('契约校验模式：--fixture（隔离临时目录）');
+  } else {
+    console.log('用户数据目录：' + userDataDir);
+    if (!fs.existsSync(path.join(userDataDir, 'data', 'members.json')) && !fs.existsSync(path.join(userDataDir, 'data', 'agents.json'))) {
+      console.error('未找到真实数据目录（data/members.json），无法进行契约校验（可传 --fixture 使用内置夹具）');
+      process.exit(2);
+    }
   }
-  const server = await createMonitorServer({ userDataDir: USER_DATA, appDir: APP_DIR, port: 0, bindList: ['127.0.0.1'], processCheck: false, pollMs: 400 });
+  const server = await createMonitorServer({ userDataDir: userDataDir, appDir: APP_DIR, port: 0, bindList: ['127.0.0.1'], processCheck: false, pollMs: 400 });
   const port = server.addresses[0].port;
   const token = server.token;
   console.log('临时监控服务：https://127.0.0.1:' + port + '（TLS=' + server.protocol + '）');
@@ -451,6 +558,9 @@ async function main() {
     ws.close();
   } finally {
     await server.close();
+    if (fixtureDir) {
+      try { fs.rmSync(fixtureDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+    }
   }
 
   console.log('\n========================================');

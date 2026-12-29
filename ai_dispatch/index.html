@@ -18,9 +18,8 @@
   <div class="global-status-bar inline-status" id="globalStatusBar" role="status" aria-label="全局运行状态摘要">
     <button type="button" class="status-pill" id="gsExecutor" data-jump="settings"><span class="status-dot gray" aria-hidden="true"></span><span>本地执行器：未启动</span></button>
     <button type="button" class="status-pill" id="gsCloud" data-jump="cloud"><span class="status-dot yellow" aria-hidden="true"></span><span>云端：UNMEASURED</span></button>
-    <button type="button" class="status-pill" id="gsRunning" data-jump="home"><span class="status-dot blue" aria-hidden="true"></span><span>运行中：0</span></button>
-    <button type="button" class="status-pill" id="gsPending" data-jump="home"><span class="status-dot amber" aria-hidden="true"></span><span>待确认：0</span></button>
-    <button type="button" class="status-pill gs-alert" id="gsAlert" data-jump="alerts"><span class="status-dot green" aria-hidden="true"></span><span>告警：无未确认告警</span></button>
+    <button type="button" class="status-pill pill-zero" id="gsRunning" data-jump="home"><span class="status-dot blue" aria-hidden="true"></span><span>运行中：0</span></button>
+    <button type="button" class="status-pill pill-zero" id="gsPending" data-jump="home"><span class="status-dot amber" aria-hidden="true"></span><span>待确认：0</span></button>
     <button type="button" class="status-pill exc-trigger" id="topbarExceptionBtn" aria-expanded="false" aria-controls="topbarExceptionDrawer"><span class="status-dot green" aria-hidden="true"></span><span>健康 · 无异常</span></button>
   </div>
   <div class="tb-right">
@@ -61,6 +60,9 @@
       <img src="assets/naiwa/dispatch.png" alt="云端"><span>云端</span>
     </button>
     <div class="rail-spacer"></div>
+    <button type="button" class="rail-btn nav-item" id="railSettingsBtn" data-page="settings" title="设置总览">
+      <img src="assets/naiwa/settings.png" alt="设置"><span>设置</span>
+    </button>
     <button type="button" class="rail-btn" id="railToggleRight" title="展开/收起右侧栏">
       <span class="rail-glyph">▤</span><span>右栏</span>
     </button>
@@ -109,7 +111,6 @@
         <div class="nav-item" data-page="cloud"><img class="navic" src="assets/naiwa/dispatch.png" alt="">云端队列<span class="badge-dot" id="navCloudDot" style="display:none" aria-label="云端状态"></span></div>
         <div class="nav-item" data-page="screen"><img class="navic" src="assets/naiwa/running.png" alt="">画面监测<span class="badge-dot alert" id="navScreenDot" style="display:none" aria-label="画面异常"></span></div>
         <div class="nav-item" data-page="alerts"><img class="navic" src="assets/naiwa/review.png" alt="">云端告警<span class="badge alert" id="navAlertBadge" style="display:none">0</span></div>
-        <div class="nav-item" data-page="settings"><img class="navic" src="assets/naiwa/settings.png" alt="">设置总览</div>
       </div>
     </div>
 

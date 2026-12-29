@@ -127,8 +127,8 @@ function loadMembers() {
   return config.loadMembers(paths.context().files.agents, def);
 }
 
-function saveMembers(m, deleted) {
-  config.saveMembers(paths.context().files.agents, m, deleted);
+function saveMembers(m, deleted, opts) {
+  config.saveMembers(paths.context().files.agents, m, deleted, opts);
 }
 
 function loadDeletedMembers() {

@@ -93,6 +93,32 @@ function main() {
     av.statusDimensions && av.statusDimensions.schemaVersion === 3 &&
     av.statusDimensions.config && av.statusDimensions.connection && av.statusDimensions.execution, av);
 
+  // 9. P5 停用≠故障（独立原因码 member_disabled / provider_disabled，isFault=false）
+  const mDis = sd.evaluateMember3DStatus({ name: 'DisabledM', enabled: false, connection: { mode: 'manual' } }, { status: '空闲' });
+  const pDis = sd.evaluateProvider3DStatus({ id: 'doubao', kind: 'ark-api', enabled: false, model: 'x', keyConfigured: true });
+  ok('停用≠故障：member_disabled 与 provider_disabled 返回 kind=disabled/isFault=false/displayTone=muted',
+    mDis.config.kind === 'disabled' && mDis.config.code === 'member_disabled' && mDis.config.isFault === false && mDis.config.displayTone === 'muted' &&
+    mDis.rootCause && mDis.rootCause.isFault === false &&
+    pDis.config.kind === 'disabled' && pDis.config.code === 'provider_disabled' && pDis.config.isFault === false && pDis.config.displayTone === 'muted',
+    { mDis, pDis });
+
+  // 10. P5 历史失败与当前活动故障严格分离
+  const mHist = sd.evaluateMember3DStatus(
+    { name: 'Worker', enabled: true, connection: { mode: 'manual', access: '手动交接', conn: '可用' } },
+    { status: '空闲' },
+    null,
+    { lastFailedTask: { id: 'T-099', failReason: 'old timeout', finishedAt: 1000 } }
+  );
+  const mActive = sd.evaluateMember3DStatus(
+    { name: 'Worker', enabled: true, connection: { mode: 'manual', access: '手动交接', conn: '可用' } },
+    { status: '失败', log: 'active crash' }
+  );
+  ok('历史失败与当前故障分离：空闲带历史失败保持 PASS/isFault=false，当前失败才为 FAIL/isFault=true',
+    mHist.execution.gate === 'PASS' && mHist.execution.isFault === false &&
+    mHist.execution.hasHistoricalFailure === true && mHist.execution.historicalFailure.taskId === 'T-099' &&
+    mActive.execution.gate === 'FAIL' && mActive.execution.isFault === true && mActive.execution.code === 'task_failed',
+    { mHist, mActive });
+
   console.log(`\n结果: ${pass} 通过, ${fail} 失败`);
   process.exit(fail ? 1 : 0);
 }
