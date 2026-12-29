@@ -457,6 +457,7 @@ struct TaskDetail: Codable, Equatable {
     let failReason: String?
     let hasOutput: Bool?
     let outputPreview: String?
+    let outputTruncated: Bool?
     let output: String?
     let log: String?
     let authRecord: String?
