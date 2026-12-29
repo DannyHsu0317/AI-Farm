@@ -90,7 +90,7 @@ function renderExceptionDrawer(snap) {
       `<div class="exc-row-ops">` +
       `<button type="button" class="btn sm ghost" data-exc-locate="${escAttr(it.locatePage || 'home')}">定位</button>` +
       `<button type="button" class="btn sm" data-exc-retry="${escAttr(it.retryAction || '')}" data-exc-id-ref="${escAttr(it.id)}">重试</button>` +
-      (it.dismissible !== false ? `<button type="button" class="btn sm ghost" data-exc-dismiss="${escAttr(disKey)}" data-exc-alert="${escAttr(it.alertId || '')}">忽略</button>` : '') +
+      (it.dismissible !== false ? `<button type="button" class="btn sm ghost" data-exc-dismiss="${escAttr(disKey)}" data-exc-alert="${escAttr(it.alertId || '')}" data-exc-alerts="${escAttr((it.alertIds || []).join(','))}">忽略</button>` : '') +
       `</div></div>`;
   }).join('');
 }
@@ -559,6 +559,24 @@ function updateSettingsExecBadge(st) {
   if (hint && st) {
     hint.innerHTML = `${st.lastTaskId ? `最近领取回传：<code>${esc(st.lastTaskId)}</code> · ` : ''}${st.lastError ? esc(st.lastError) : '令牌经系统 safeStorage 加密落盘，绝不进入仓库、日志或截图。'}`;
   }
+  const s3d = $('settingsCloud3DWrap');
+  if (s3d && typeof status3DStrip === 'function' && typeof resolveCloud3DStatus === 'function') {
+    s3d.innerHTML = status3DStrip(resolveCloud3DStatus(DATA.cloudConfig, DATA.cloudStatus, st));
+  }
+  const c3d = $('cloudStatus3DWrap');
+  if (c3d && typeof status3DStrip === 'function' && typeof resolveCloud3DStatus === 'function') {
+    c3d.innerHTML = status3DStrip(resolveCloud3DStatus(DATA.cloudConfig, DATA.cloudStatus, st));
+  }
+}
+
+function syncExecutorStatusState(st, explicitStatusDimensions) {
+  if (st) DATA.cloudExecutor = st;
+  if (DATA.cloudStatus && DATA.cloudStatus.statusDimensions) {
+    delete DATA.cloudStatus.statusDimensions;
+  }
+  if (explicitStatusDimensions) {
+    DATA.cloudStatusDimensions = explicitStatusDimensions;
+  }
 }
 
 function bindCloud() {
@@ -630,9 +648,9 @@ function bindCloud() {
       try {
         const r = await window.api.cloudExecutorStart({ autoReconnect: !!($('cloudAutoClaim') && $('cloudAutoClaim').checked) });
         if (!r || !r.ok) { toast((r && r.error) || '启动失败'); return; }
-        DATA.cloudExecutor = r.status;
+        syncExecutorStatusState(r.status, r.statusDimensions);
         updateSettingsExecBadge(r.status);
-        updateGlobalStatusBarAndBadges();
+        updateGlobalStatusBarAndBadges({ forceImmediate: true });
         toast('执行器已启动，正在连接云端队列');
       } finally {
         btnSettingsStart.disabled = false;
@@ -647,9 +665,9 @@ function bindCloud() {
       try {
         const r = await window.api.cloudExecutorStop();
         if (r && r.status) {
-          DATA.cloudExecutor = r.status;
+          syncExecutorStatusState(r.status, r.statusDimensions);
           updateSettingsExecBadge(r.status);
-          updateGlobalStatusBarAndBadges();
+          updateGlobalStatusBarAndBadges({ forceImmediate: true });
         }
         toast('已停止执行器');
       } finally {
@@ -842,14 +860,16 @@ function bindCloud() {
     if (btnStart) btnStart.addEventListener('click', async () => {
       const sel = $('cloudExecHandlerSel');
       const r = await window.api.cloudExecutorStart({ handlerMode: sel ? sel.value : undefined });
-      if (r && r.status) DATA.cloudExecutor = r.status;
+      if (r && (r.status || r.statusDimensions)) syncExecutorStatusState(r.status, r.statusDimensions);
+      updateGlobalStatusBarAndBadges({ forceImmediate: true });
       toast(r && r.ok ? '执行器已启动' : ((r && r.error) || '启动失败'));
       if (isCloudLikePage(page)) render();
     });
     const btnStop = $('btnExecutorStop');
     if (btnStop) btnStop.addEventListener('click', async () => {
       const r = await window.api.cloudExecutorStop();
-      if (r && r.status) DATA.cloudExecutor = r.status;
+      if (r && (r.status || r.statusDimensions)) syncExecutorStatusState(r.status, r.statusDimensions);
+      updateGlobalStatusBarAndBadges({ forceImmediate: true });
       toast('执行器已停止');
       if (isCloudLikePage(page)) render();
     });
@@ -2559,10 +2579,15 @@ if ($('topbarExceptionList')) {
       try {
         if (act === 'executor-start' && window.api.cloudExecutorStart) {
           const r = await window.api.cloudExecutorStart();
-          if (r && r.executor) DATA.cloudExecutor = r.executor;
+          if (r && (r.status || r.executor || r.statusDimensions)) {
+            syncExecutorStatusState(r.status || r.executor, r.statusDimensions);
+          }
         } else if (act === 'cloud-refresh' && window.api.cloudStatus) {
           const r = await window.api.cloudStatus();
-          if (r) DATA.cloudStatus = r;
+          if (r) {
+            DATA.cloudStatus = r;
+            if (r.statusDimensions) DATA.cloudStatusDimensions = r.statusDimensions;
+          }
         } else if (act === 'models-probe' && window.api.providerPanelRefresh) {
           const r = await window.api.providerPanelRefresh({});
           if (r && r.ok && r.snapshot) DATA.providerPanel = r.snapshot;
@@ -2822,15 +2847,13 @@ window.api.onProbeDone(() => { reload(); });
 if (window.api.onExecutorStatus) {
   window.api.onExecutorStatus(st => {
     const prevState = DATA.cloudExecutor && DATA.cloudExecutor.state;
-    DATA.cloudExecutor = st;
+    syncExecutorStatusState(st, st && st.statusDimensions);
     if (st && st.state === 'crashed' && prevState !== 'crashed') {
       toast('执行器进程异常退出');
       if (window.NaiwaMascot) window.NaiwaMascot.triggerAlert('执行器异常退出');
     }
     updateGlobalStatusBarAndBadges();
-    if (page === 'settings') {
-      updateSettingsExecBadge(st);
-    }
+    updateSettingsExecBadge(st);
     if (isCloudLikePage(page)) {
       if (prevState !== (st && st.state)) render();
       else {

@@ -46,17 +46,26 @@
       var fp = fingerprintOf(it);
       var origId = String(it.id || fp);
       if (!byFp.has(fp)) {
+        var initAlerts = it.alertId ? [String(it.alertId)] : [];
         var entry = Object.assign({}, it, {
           id: fp,
           fingerprint: fp,
           count: 1,
-          affectedIds: [origId]
+          affectedIds: [origId],
+          alertIds: initAlerts,
+          alertId: initAlerts[0] || ''
         });
         byFp.set(fp, entry);
       } else {
         var cur = byFp.get(fp);
         cur.count += 1;
         if (cur.affectedIds.indexOf(origId) < 0) cur.affectedIds.push(origId);
+        if (it.alertId) {
+          var aid = String(it.alertId);
+          if (!Array.isArray(cur.alertIds)) cur.alertIds = cur.alertId ? [String(cur.alertId)] : [];
+          if (cur.alertIds.indexOf(aid) < 0) cur.alertIds.push(aid);
+          cur.alertId = cur.alertIds[0] || '';
+        }
         if (it.priority < cur.priority) {
           cur.priority = it.priority;
           cur.gate = it.gate;
@@ -65,7 +74,6 @@
           cur.locatePage = it.locatePage;
           cur.retryAction = it.retryAction;
         }
-        if (!cur.alertId && it.alertId) cur.alertId = it.alertId;
       }
     }
     var out = [];
@@ -144,13 +152,17 @@
       return out;
     }
 
-    /** 故障恢复后自动解除已忽略的 fingerprint，复发时可重新提醒 */
-    function pruneRecoveredDismissals(aggregated) {
+    /** 故障恢复后自动解除已忽略的 fingerprint；云端信号缺失/未查询时不误判为恢复 */
+    function pruneRecoveredDismissals(aggregated, observed) {
       if (!dismissed.size) return;
+      var obs = observed || {};
       var active = new Set();
       for (var i = 0; i < aggregated.length; i++) active.add(aggregated[i].fingerprint);
       dismissed.forEach(function (_exp, fp) {
-        if (!active.has(fp)) dismissed.delete(fp);
+        if (active.has(fp)) return;
+        if (fp === 'cloud:offline' && !obs.cloudHealth) return;
+        if (fp.indexOf('cloud:alert:') === 0 && !obs.cloudAlerts) return;
+        dismissed.delete(fp);
       });
     }
 
@@ -317,7 +329,11 @@
       }
 
       var aggregated = aggregateByFingerprint(items);
-      return { localSignal: localSignal, cloudSignal: cloudSignal, rawItems: items, items: aggregated };
+      var observed = {
+        cloudHealth: Boolean(cs && cs.health && typeof cs.health.ok === 'boolean'),
+        cloudAlerts: Boolean(cs && cs.alerts && Array.isArray(cs.alerts.items))
+      };
+      return { localSignal: localSignal, cloudSignal: cloudSignal, rawItems: items, items: aggregated, observed: observed };
     }
 
     function buildSnapshot(collected, now) {
@@ -345,7 +361,7 @@
       pendingSnapshot = null;
       nextFlushAt = 0;
       lastAggregated = collected.items;
-      pruneRecoveredDismissals(collected.items);
+      pruneRecoveredDismissals(collected.items, collected.observed);
       // 清除恢复项后如无变化直接提交
       lastCommitAt = now;
       lastSnapshot = snap;
@@ -357,8 +373,8 @@
       var t = Number(now) || Date.now();
       if (!force && t < nextFlushAt) return null;
       var inp = pendingInput;
-      var collected = inp ? collectSignals(inp) : { items: lastAggregated };
-      pruneRecoveredDismissals(collected.items);
+      var collected = inp ? collectSignals(inp) : { items: lastAggregated, observed: {} };
+      pruneRecoveredDismissals(collected.items, collected.observed);
       var snap = inp ? buildSnapshot(collected, t) : Object.assign({}, pendingSnapshot, { debounced: false, evaluatedAt: t });
       var committed = commit(collected, snap, t);
       if (onFlush) {

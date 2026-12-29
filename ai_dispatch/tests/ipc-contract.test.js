@@ -946,6 +946,12 @@ async function main() {
       mainSrcP5.includes('function buildMainWindowOptions(') &&
       mainSrcP5.includes('winOpts.titleBarOverlay') &&
       mainSrcP5.includes('winOpts.frame = true;'));
+    const exStartRes = await handlers.get('cloud:executorStart')(trustedEvent, { handlerMode: 'echo' });
+    const exStopRes = await handlers.get('cloud:executorStop')(trustedEvent);
+    ok('v1.16.1 cloud:executorStart 与 cloud:executorStop 均返回 statusDimensions（schemaVersion=3）',
+      !!(exStartRes && exStartRes.statusDimensions && exStartRes.statusDimensions.schemaVersion === 3 &&
+         exStopRes && exStopRes.statusDimensions && exStopRes.statusDimensions.schemaVersion === 3),
+      { exStartDims: exStartRes && exStartRes.statusDimensions, exStopDims: exStopRes && exStopRes.statusDimensions });
   } finally {
     Module._load = origLoad;
     void mainStubPath;

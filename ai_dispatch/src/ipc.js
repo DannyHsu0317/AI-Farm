@@ -2798,7 +2798,9 @@ function startExecutorWithCurrentConfig(opts) {
     arkApiKey: arkApiKey || '',
     autoReconnect,
     handlerMode,
-    onStatus: st => broadcast('executor:status', st)
+    onStatus: st => broadcast('executor:status', Object.assign({}, st, {
+      statusDimensions: buildCloud3D(ctx.userDataDir, null)
+    }))
   });
   if (r.ok) {
     logger.record('启动执行器', 'handler=' + handlerMode + ' · autoReconnect=' + autoReconnect + ' · url=' + secrets.serverUrl,
@@ -2962,11 +2964,20 @@ ipc.handle('cloud:executorStatus', () => {
 });
 
 ipc.handle('cloud:executorStart', (e, opts) => {
-  return startExecutorWithCurrentConfig(opts || {});
+  const ctx = paths.context();
+  const r = startExecutorWithCurrentConfig(opts || {});
+  if (r && typeof r === 'object') {
+    r.statusDimensions = buildCloud3D(ctx.userDataDir, null);
+  }
+  return r;
 });
 
 ipc.handle('cloud:executorStop', async () => {
+  const ctx = paths.context();
   const r = await executorManager.stop(5000);
+  if (r && typeof r === 'object') {
+    r.statusDimensions = buildCloud3D(ctx.userDataDir, null);
+  }
   logger.record('停止执行器', '已发送优雅退出信号', { level: logger.LEVEL.ACTION });
   return r;
 });
