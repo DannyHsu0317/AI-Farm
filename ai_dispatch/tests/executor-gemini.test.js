@@ -48,8 +48,21 @@ async function main() {
     const ssNo = makeFakeSafeStorage(false);
 
     const def = gem.getPublicConfig(tmpDir, ssOk);
-    ok('默认月上限 HK$78 且未配置 Key',
-      def.monthlyCapHkd === 78 && def.keyConfigured === false && def.budget.capReached === false, def);
+    ok('默认月上限 HK$78、默认模型 gemini-flash-latest 且未配置 Key',
+      def.monthlyCapHkd === 78 && def.model === 'gemini-flash-latest' && def.keyConfigured === false && def.budget.capReached === false, def);
+
+    const latestPicked = gem.pickDefaultFlashModel([
+      { name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-flash-latest', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-3.0-flash', supportedGenerationMethods: ['generateContent'] }
+    ]);
+    const fallbackPicked = gem.pickDefaultFlashModel([
+      { name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-3.0-flash', supportedGenerationMethods: ['generateContent'] }
+    ]);
+    ok('pickDefaultFlashModel 优先选择 gemini-flash-latest，缺失时回退最高稳定版 Flash',
+      latestPicked === 'gemini-flash-latest' && fallbackPicked === 'gemini-3.0-flash',
+      { latestPicked, fallbackPicked });
 
     const denied = gem.saveConfig(tmpDir, { apiKey: fakeKey }, ssNo, appDir);
     ok('safeStorage 不可用时拒绝明文保存 Key', !denied.ok && denied.error.includes('safeStorage'), denied);

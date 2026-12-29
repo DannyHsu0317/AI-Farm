@@ -28,6 +28,7 @@ const DEFAULT_MONTHLY_CAP_HKD = 78;
 const MIN_MONTHLY_CAP_HKD = 1;
 const MAX_MONTHLY_CAP_HKD = 5000;
 const HKD_PER_USD = 7.8;
+const DEFAULT_MODEL = 'gemini-flash-latest';
 const DEFAULT_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
 const GEMINI_MODELS_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models';
 const DEFAULT_PRICING = Object.freeze({ inputPer1M: 0.15, outputPer1M: 0.60 });
@@ -90,6 +91,9 @@ function pickDefaultFlashModel(models) {
     const id = normalizeModelId(m.id || m.name);
     if (!id) continue;
     const lower = id.toLowerCase();
+    if (lower === DEFAULT_MODEL) {
+      return id;
+    }
     const match = lower.match(/^gemini-(\d+(?:\.\d+)?)-flash$/);
     if (match) {
       stableFlash.push({ id, ver: parseFloat(match[1]) || 0 });
@@ -123,7 +127,7 @@ function defaultRawConfig() {
   return {
     schemaVersion: 2,
     enabled: true,
-    model: '',
+    model: DEFAULT_MODEL,
     monthlyCapHkd: DEFAULT_MONTHLY_CAP_HKD,
     apiKeyEnc: ''
   };
@@ -139,7 +143,7 @@ function readRawConfig(userDataDir) {
     return {
       schemaVersion: 2,
       enabled: raw.enabled !== false,
-      model: normalizeModelId(raw.model),
+      model: normalizeModelId(raw.model) || DEFAULT_MODEL,
       monthlyCapHkd: clampCapHkd(raw.monthlyCapHkd),
       apiKeyEnc: typeof raw.apiKeyEnc === 'string' ? raw.apiKeyEnc : ''
     };
@@ -555,10 +559,10 @@ async function runMinimalTest(options) {
   }
 
   let model = normalizeModelId(o.modelOverride || dec.model);
-  if (!model && Array.isArray(o.cachedModels)) {
-    model = pickDefaultFlashModel(o.cachedModels);
+  if ((!model || (!o.modelOverride && model === DEFAULT_MODEL)) && Array.isArray(o.cachedModels) && o.cachedModels.length) {
+    model = pickDefaultFlashModel(o.cachedModels) || model;
   }
-  if (!model) {
+  if (!model || (!o.modelOverride && model === DEFAULT_MODEL && typeof o.fetchModelsFn === 'function')) {
     const discovered = await fetchGeminiModels({
       apiKey,
       fetchFn: o.fetchModelsFn,
@@ -566,14 +570,8 @@ async function runMinimalTest(options) {
     });
     if (discovered.ok && discovered.defaultFlash) {
       model = discovered.defaultFlash;
-    } else {
-      return {
-        ok: false,
-        status: discovered.status || '未获取模型列表',
-        gateStatus: discovered.gateStatus || 'UNMEASURED',
-        error: discovered.error || '未能从 /v1beta/models 自动选择当前 Flash 模型，请先刷新模型列表',
-        budget: budgetBefore
-      };
+    } else if (!model) {
+      model = DEFAULT_MODEL;
     }
   }
 
@@ -672,6 +670,7 @@ async function runMinimalTest(options) {
 module.exports = {
   CONFIG_FILE,
   DEFAULT_MONTHLY_CAP_HKD,
+  DEFAULT_MODEL,
   HKD_PER_USD,
   DEFAULT_ENDPOINT,
   GEMINI_MODELS_ENDPOINT,
