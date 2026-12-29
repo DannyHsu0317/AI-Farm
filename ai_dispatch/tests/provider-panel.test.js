@@ -301,6 +301,59 @@ async function main() {
         !dbFailPing.ok && dbFailPing.gateStatus === 'FAIL' &&
         dbFailPing.card.gate.status === 'FAIL' &&
         !JSON.stringify(dbFailPing).includes(fakeArkKey));
+
+      // 多模型目录（20 个语言模型各 50 万免费 tokens + 用途说明 + 自动选与人工覆盖）
+      const snapArk = pp.getPublicSnapshot(tmpDir, safe, appDir);
+      const dbCard = snapArk.cards.find(c => c.id === 'doubao');
+      ok('豆包卡内置 20 个语言模型（含 Doubao/DeepSeek/GLM/Kimi），各标称 50 万免费 tokens 且含用途说明',
+        dbCard.models.length === 20 &&
+        dbCard.models.every(m => m.freeQuotaTokens === 500000 && m.purpose && m.purpose.length >= 6) &&
+        ['Doubao', 'DeepSeek', 'GLM', 'Kimi'].every(fam => dbCard.models.some(m => m.family === fam)) &&
+        dbCard.dailyDefaultModel === 'doubao-seed-evolving',
+        { count: dbCard.models.length });
+
+      const selDaily = ark.selectArkModelForTask({ title: '整理今天的工作总结' }, { models: dbCard.models, selectionMode: 'auto' });
+      const selCode = ark.selectArkModelForTask({ title: '编写脚本并修复单元测试 bug' }, { models: dbCard.models, selectionMode: 'auto' });
+      const selReason = ark.selectArkModelForTask({ title: '核心架构安全审查', important: true }, { models: dbCard.models, selectionMode: 'auto' });
+      const selTrans = ark.selectArkModelForTask({ title: '英文文档双语翻译' }, { models: dbCard.models, selectionMode: 'auto' });
+      const selLong = ark.selectArkModelForTask({ title: '整本合同资料汇总', desc: 'x'.repeat(450) }, { models: dbCard.models, selectionMode: 'auto' });
+      const selFast = ark.selectArkModelForTask({ title: '批量标签分类与 JSON 提取' }, { models: dbCard.models, selectionMode: 'auto' });
+      const selManualCard = ark.selectArkModelForTask({ title: '架构安全审查' }, { models: dbCard.models, selectionMode: 'manual', model: 'glm-4-plus' });
+      const selManualOv = ark.selectArkModelForTask({ title: '日常问答' }, { models: dbCard.models, selectionMode: 'auto' }, { manualModel: 'kimi-k2-250711' });
+      ok('总控按任务自动选模型（日常优先 Doubao-Seed-Evolving），同时支持卡片锁定与单次人工覆盖',
+        selDaily.catalogId === 'doubao-seed-evolving' &&
+        selCode.catalogId === 'doubao-seed-code' &&
+        selReason.catalogId === 'deepseek-r1-250528' &&
+        selTrans.catalogId === 'doubao-seed-translation' &&
+        selLong.catalogId === 'doubao-1-5-pro-256k-250115' &&
+        selFast.catalogId === 'doubao-seed-1-6-flash-250615' &&
+        selManualCard.mode === 'manual' && selManualCard.catalogId === 'glm-4-plus' &&
+        selManualOv.mode === 'manual' && selManualOv.overridden === true && selManualOv.catalogId === 'kimi-k2-250711',
+        { d: selDaily.catalogId, c: selCode.catalogId, r: selReason.catalogId, t: selTrans.catalogId, l: selLong.catalogId, f: selFast.catalogId });
+
+      // 为 Doubao-Seed-Evolving 绑定 ep-... 后 ping 自动解析为 ep-...
+      pp.saveProviderCard(tmpDir, {
+        id: 'doubao',
+        model: 'doubao-seed-evolving',
+        selectionMode: 'auto',
+        endpointId: 'ep-test-evolving-001'
+      }, safe, appDir);
+      let resolvedPingModel = '';
+      const epBindPing = await pp.pingProvider({
+        userDataDir: tmpDir,
+        safeStorage: safe,
+        appDir,
+        providerId: 'doubao',
+        modelOverride: 'doubao-seed-evolving',
+        nowOverride: 3002000,
+        requestFn: async (_url, _key, body) => {
+          resolvedPingModel = body.model;
+          return { status: 200, json: { model: body.model, choices: [{ message: { content: 'ok' } }], usage: { total_tokens: 2 } } };
+        }
+      });
+      ok('选择 Doubao-Seed-Evolving 时 ping 自动映射其绑定的 ep-... 接入点',
+        epBindPing.ok && resolvedPingModel === 'ep-test-evolving-001',
+        { resolvedPingModel });
     } finally {
       if (prevArkEnv === undefined) delete process.env.ARK_API_KEY; else process.env.ARK_API_KEY = prevArkEnv;
       if (prevVolcEnv === undefined) delete process.env.VOLCENGINE_ARK_API_KEY; else process.env.VOLCENGINE_ARK_API_KEY = prevVolcEnv;

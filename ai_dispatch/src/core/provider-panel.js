@@ -492,15 +492,32 @@ function computeCardGate(def, info) {
 function buildCardView(def, cfg, sec, cache, gemCfg, safeStorage, userDataDir, nowOverride) {
   const saved = (cfg.cards && cfg.cards[def.id]) || {};
   const cached = (cache.cards && cache.cards[def.id]) || {};
-  const models = Array.isArray(cached.models) ? cached.models : [];
+  let models = Array.isArray(cached.models) ? cached.models : [];
   const lastPing = cached.lastPing || null;
 
+  let selectionMode = saved.selectionMode === 'manual' ? 'manual' : 'auto';
+  let dailyDefaultModel = '';
+  let freeQuotaSummary = '';
   let model = String(saved.model || '').trim();
   if (def.id === 'gemini') {
     model = executorGeminiMod.normalizeModelId(saved.model || gemCfg.model);
     if (!model) model = executorGeminiMod.pickDefaultFlashModel(models);
-  } else if (def.id === 'antigravity' && !model && models.length) {
-    model = models[0].id;
+    selectionMode = 'manual';
+  } else if (def.id === 'antigravity') {
+    if (!model && models.length) model = models[0].id;
+    selectionMode = 'manual';
+  } else if (def.id === 'doubao') {
+    models = executorArkMod.normalizeArkModelCatalog(saved.customModels);
+    dailyDefaultModel = executorArkMod.DAILY_DEFAULT_ARK_MODEL;
+    if (saved.selectionMode === 'manual' || saved.selectionMode === 'auto') {
+      selectionMode = saved.selectionMode;
+    } else {
+      selectionMode = 'auto';
+    }
+    if (!model) model = dailyDefaultModel;
+    freeQuotaSummary = `${models.length} 个语言模型 · 官方标称各 50 万免费 tokens（剩余额度请看方舟控制台）`;
+  } else {
+    selectionMode = 'manual';
   }
 
   const activeModelObj = models.find(m => m && m.id === model) || null;
@@ -572,6 +589,9 @@ function buildCardView(def, cfg, sec, cache, gemCfg, safeStorage, userDataDir, n
     notePlaceholder: def.notePlaceholder,
     model,
     models,
+    selectionMode,
+    dailyDefaultModel,
+    freeQuotaSummary,
     contextLength,
     outputTokenLimit,
     thinkingEffort,
@@ -648,6 +668,25 @@ function saveProviderCard(userDataDir, patch, safeStorage, appDir) {
   }
   if (p.note !== undefined) next.note = String(p.note || '').trim().slice(0, 300);
 
+  if (providerId === 'doubao') {
+    if (p.selectionMode === 'auto' || p.selectionMode === 'manual') {
+      next.selectionMode = p.selectionMode;
+    }
+    let catalog = executorArkMod.normalizeArkModelCatalog(
+      Array.isArray(p.customModels) ? p.customModels : cur.customModels
+    );
+    if (p.endpointId !== undefined && next.model) {
+      const epNorm = String(p.endpointId || '').trim() ? executorArkMod.normalizeArkModelId(p.endpointId) : '';
+      if (String(p.endpointId || '').trim() && !epNorm) {
+        return { ok: false, error: '推理接入点 ID 仅允许字母、数字、点、冒号、下划线或连字符' };
+      }
+      catalog = catalog.map(m => m.id === next.model ? Object.assign({}, m, { endpointId: epNorm }) : m);
+    }
+    if (Array.isArray(p.customModels) || p.endpointId !== undefined) {
+      next.customModels = catalog;
+    }
+  }
+
   if (providerId === 'gemini') {
     const gemPatch = {};
     if (p.model !== undefined) gemPatch.model = next.model;
@@ -676,9 +715,11 @@ function saveProviderCard(userDataDir, patch, safeStorage, appDir) {
   cfg.cards[providerId] = next;
   writeJsonAtomic(fileOf(userDataDir, CONFIG_FILE), cfg);
   if (providerId === 'doubao') {
+    const catalog = executorArkMod.normalizeArkModelCatalog(next.customModels);
     executorArkMod.syncModelsRegistry(userDataDir, appDir, {
-      model: next.model,
-      enabled: Boolean(next.model)
+      model: next.model || executorArkMod.DAILY_DEFAULT_ARK_MODEL,
+      catalogIds: catalog.map(m => m.id),
+      enabled: true
     });
   }
   const snapshot = getPublicSnapshot(userDataDir, safeStorage, appDir);
@@ -906,15 +947,21 @@ async function pingProvider(options) {
     writeJsonAtomic(fileOf(userDataDir, CACHE_FILE), nextCache);
     if (providerId === 'doubao') {
     const cfg = readConfig(userDataDir);
-    const savedModel = (cfg.cards.doubao && cfg.cards.doubao.model) || '';
+    const savedCard = cfg.cards.doubao || {};
+    const savedModel = savedCard.model || '';
+    const catalog = executorArkMod.normalizeArkModelCatalog(savedCard.customModels);
+    const rawTarget = o.modelOverride !== undefined ? String(o.modelOverride || '').trim() : savedModel;
+    const resolved = rawTarget
+      ? executorArkMod.resolveEffectiveArkModel(catalog, rawTarget)
+      : { effectiveModel: '' };
     const apiKey = getCardDecryptedKey(userDataDir, 'doubao', safeStorage);
     const r = await executorArkMod.runMinimalTest({
       userDataDir,
       safeStorage,
       appDir,
       apiKey,
-      modelOverride: o.modelOverride,
-      savedModel,
+      modelOverride: resolved.effectiveModel,
+      savedModel: '',
       requestFn: o.requestFn,
       nowOverride: o.nowOverride
     });
@@ -957,15 +1004,21 @@ async function pingProvider(options) {
     writeJsonAtomic(fileOf(userDataDir, CACHE_FILE), nextCache);
     if (providerId === 'doubao') {
     const cfg = readConfig(userDataDir);
-    const savedModel = (cfg.cards.doubao && cfg.cards.doubao.model) || '';
+    const savedCard = cfg.cards.doubao || {};
+    const savedModel = savedCard.model || '';
+    const catalog = executorArkMod.normalizeArkModelCatalog(savedCard.customModels);
+    const rawTarget = o.modelOverride !== undefined ? String(o.modelOverride || '').trim() : savedModel;
+    const resolved = rawTarget
+      ? executorArkMod.resolveEffectiveArkModel(catalog, rawTarget)
+      : { effectiveModel: '' };
     const apiKey = getCardDecryptedKey(userDataDir, 'doubao', safeStorage);
     const r = await executorArkMod.runMinimalTest({
       userDataDir,
       safeStorage,
       appDir,
       apiKey,
-      modelOverride: o.modelOverride,
-      savedModel,
+      modelOverride: resolved.effectiveModel,
+      savedModel: '',
       requestFn: o.requestFn,
       nowOverride: o.nowOverride
     });
@@ -1000,15 +1053,21 @@ async function pingProvider(options) {
 
   if (providerId === 'doubao') {
     const cfg = readConfig(userDataDir);
-    const savedModel = (cfg.cards.doubao && cfg.cards.doubao.model) || '';
+    const savedCard = cfg.cards.doubao || {};
+    const savedModel = savedCard.model || '';
+    const catalog = executorArkMod.normalizeArkModelCatalog(savedCard.customModels);
+    const rawTarget = o.modelOverride !== undefined ? String(o.modelOverride || '').trim() : savedModel;
+    const resolved = rawTarget
+      ? executorArkMod.resolveEffectiveArkModel(catalog, rawTarget)
+      : { effectiveModel: '' };
     const apiKey = getCardDecryptedKey(userDataDir, 'doubao', safeStorage);
     const r = await executorArkMod.runMinimalTest({
       userDataDir,
       safeStorage,
       appDir,
       apiKey,
-      modelOverride: o.modelOverride,
-      savedModel,
+      modelOverride: resolved.effectiveModel,
+      savedModel: '',
       requestFn: o.requestFn,
       nowOverride: o.nowOverride
     });
@@ -1070,6 +1129,28 @@ function startPeriodicRefresh(options) {
   };
 }
 
+function selectModelForTask(task, card, options) {
+  const c = (card && typeof card === 'object') ? card : {};
+  if (c.id === 'doubao') {
+    return executorArkMod.selectArkModelForTask(task, c, options);
+  }
+  const ov = options && options.manualModel ? String(options.manualModel).trim() : '';
+  const model = ov || String(c.model || '').trim();
+  return {
+    model,
+    catalogId: model,
+    displayName: model,
+    family: c.name || c.id || '',
+    purpose: '',
+    endpointId: '',
+    freeQuotaTokens: 0,
+    mode: ov ? 'manual' : 'manual',
+    overridden: Boolean(ov),
+    reason: ov ? `人工手动指定模型：${ov}` : `使用卡片配置模型：${model || '未指定'}`,
+    candidates: Array.isArray(c.models) ? c.models.map(m => ({ id: m.id, displayName: m.displayName || m.id, family: c.name || '', purpose: m.description || '' })) : []
+  };
+}
+
 module.exports = {
   CONFIG_FILE,
   SECRETS_FILE,
@@ -1083,6 +1164,7 @@ module.exports = {
   getCardDecryptedKey,
   getPublicSnapshot,
   saveProviderCard,
+  selectModelForTask,
   refreshGemini,
   refreshAntigravity,
   refreshAll,

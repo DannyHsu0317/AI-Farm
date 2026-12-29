@@ -89,6 +89,10 @@ function buildDispatchPreview(input) {
       enabled: member.enabled !== false,
       channel,
       model: (provider && provider.defaultModel) || (d.tierRouting && d.tierRouting.model) || member.apiModel || '',
+      modelDisplayName: (d.tierRouting && d.tierRouting.modelDisplayName) || '',
+      modelPurpose: (d.tierRouting && d.tierRouting.modelPurpose) || '',
+      modelSelectionMode: (d.tierRouting && d.tierRouting.modelSelectionMode) || '',
+      modelSelectionReason: (d.tierRouting && d.tierRouting.modelSelectionReason) || '',
       thinkingEffort: (d.tierRouting && d.tierRouting.thinkingEffort) || ''
     },
     quota: Object.assign({}, quotaObj, { gateStatus: quotaGate.status }),

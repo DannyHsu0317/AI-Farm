@@ -1444,7 +1444,10 @@ ipc.handle('handoff:prompt', (e, payload) => {
     const ctx = paths.context();
     const rules = tierRoutingMod.loadTierRules(ctx.userDataDir);
     const snap = providerPanelMod.getPublicSnapshot(ctx.userDataDir, safeStorage, ctx.appDir || appMain.ROOT);
-    opts.tierRouting = tierRoutingMod.classifyTaskTier(task, rules, p.tierOverride, { providerPanel: snap });
+    opts.tierRouting = tierRoutingMod.classifyTaskTier(task, rules, p.tierOverride, {
+      providerPanel: snap,
+      manualModel: p.manualModel
+    });
   } catch (e) { /* 分档或面板读取失败时仍正常生成提示词 */ }
   const prompt = tasks.buildPrompt(task, memberName, proj, opts);
 
@@ -1489,7 +1492,7 @@ ipc.handle('handoff:prompt', (e, payload) => {
   }
 });
 
-function buildDesktopDispatchPreview(proj, task, memberName, om, channel, promptText, tierOverride) {
+function buildDesktopDispatchPreview(proj, task, memberName, om, channel, promptText, tierOverride, manualModel) {
   let monthlyTokens = 0;
   let provider = null;
   let tierRouting = null;
@@ -1505,7 +1508,10 @@ function buildDesktopDispatchPreview(proj, task, memberName, om, channel, prompt
     }
     const rules = tierRoutingMod.loadTierRules(userDataDir);
     const snap = providerPanelMod.getPublicSnapshot(userDataDir, safeStorage, appMain.ROOT);
-    tierRouting = tierRoutingMod.classifyTaskTier(task, rules, tierOverride, { providerPanel: snap });
+    tierRouting = tierRoutingMod.classifyTaskTier(task, rules, tierOverride, {
+      providerPanel: snap,
+      manualModel
+    });
   } catch (e) { /* 无法读取用量或模型登记时保持 0 / null，由 preview 标 UNMEASURED */ }
   return buildDispatchPreview({
     task: Object.assign({}, task, { projectId: proj.id }),
@@ -1536,7 +1542,7 @@ ipc.handle('handoff:preview', (e, payload) => {
   if (!om) return fail('成员不存在：' + memberName);
   const channel = p.channel === 'api' ? 'api' : 'handoff';
   const promptText = p.prompt || task.desc || task.title || '';
-  const preview = buildDesktopDispatchPreview(proj, task, memberName, om, channel, promptText, p.tierOverride);
+  const preview = buildDesktopDispatchPreview(proj, task, memberName, om, channel, promptText, p.tierOverride, p.manualModel);
   return { ok: true, dryRun: true, dispatched: false, preview };
 });
 
@@ -2957,7 +2963,13 @@ ipc.handle('tierRouting:classify', (e, payload) => {
   const p = payload || {};
   const rules = tierRoutingMod.loadTierRules(ctx.userDataDir);
   const snap = providerPanelMod.getPublicSnapshot(ctx.userDataDir, safeStorage, ctx.appDir || appMain.ROOT);
-  return { ok: true, result: tierRoutingMod.classifyTaskTier(p.task || {}, rules, p.override, { providerPanel: snap }) };
+  return {
+    ok: true,
+    result: tierRoutingMod.classifyTaskTier(p.task || {}, rules, p.override, {
+      providerPanel: snap,
+      manualModel: p.manualModel
+    })
+  };
 });
 
 // ============ 模型供应商实时管理面板 ============

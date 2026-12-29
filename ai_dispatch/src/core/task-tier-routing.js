@@ -11,6 +11,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const executorArkMod = require('./executor-ark');
 
 const RULES_FILE = 'task-tier-rules.json';
 
@@ -89,7 +90,7 @@ function normalizeTierRules(raw, base) {
     enabled: r.enabled !== undefined ? r.enabled !== false : b.enabled !== false,
     lightTarget: {
       member: lightMember,
-      providerId: inferProviderIdForMember(lightMember, lt.providerId || r.lightProviderId || b.lightTarget.providerId),
+      providerId: inferProviderIdForMember(lightMember, lt.providerId || r.lightProviderId || (lightMember === b.lightTarget.member ? b.lightTarget.providerId : '')),
       model: String(lt.model !== undefined ? lt.model : (r.lightModel !== undefined ? r.lightModel : (b.lightTarget.model || ''))).trim(),
       thinkingEffort: normalizeEffort(lt.thinkingEffort || r.lightEffort, b.lightTarget.thinkingEffort || 'low'),
       quotaBucket: String(lt.quotaBucket || b.lightTarget.quotaBucket || 'gemini-desktop-quota').trim(),
@@ -98,7 +99,7 @@ function normalizeTierRules(raw, base) {
     },
     heavyTarget: {
       member: heavyMember,
-      providerId: inferProviderIdForMember(heavyMember, ht.providerId || r.heavyProviderId || b.heavyTarget.providerId),
+      providerId: inferProviderIdForMember(heavyMember, ht.providerId || r.heavyProviderId || (heavyMember === b.heavyTarget.member ? b.heavyTarget.providerId : '')),
       model: String(ht.model !== undefined ? ht.model : (r.heavyModel !== undefined ? r.heavyModel : (b.heavyTarget.model || ''))).trim(),
       thinkingEffort: normalizeEffort(ht.thinkingEffort || r.heavyEffort, b.heavyTarget.thinkingEffort || 'high'),
       quotaBucket: String(ht.quotaBucket || b.heavyTarget.quotaBucket || 'antigravity-agent').trim(),
@@ -181,7 +182,34 @@ function enrichWithProviderPanel(target, options) {
   const panel = o.providerPanel || null;
   const cards = (panel && Array.isArray(panel.cards)) ? panel.cards : [];
   const card = providerId ? cards.find(c => c && c.id === providerId) : null;
-  const model = String(target.model || (card && card.model) || '').trim();
+  const manualModel = String(o.manualModel || '').trim();
+  let model = String(target.model || (card && card.model) || '').trim();
+  let modelDisplayName = model;
+  let modelPurpose = '';
+  let modelSelectionMode = manualModel ? 'manual' : 'manual';
+  let modelSelectionReason = manualModel ? `人工手动指定：${manualModel}` : '';
+  let availableModels = [];
+
+  if (card && card.id === 'doubao' && Array.isArray(card.models) && card.models.length) {
+    const picked = executorArkMod.selectArkModelForTask(o.task || {}, card, { manualModel });
+    model = picked.model;
+    modelDisplayName = picked.displayName;
+    modelPurpose = picked.purpose;
+    modelSelectionMode = picked.mode;
+    modelSelectionReason = picked.reason;
+    availableModels = picked.candidates || [];
+  } else if (manualModel) {
+    model = manualModel;
+    modelDisplayName = manualModel;
+  } else if (card && Array.isArray(card.models) && card.models.length) {
+    availableModels = card.models.filter(m => m && !m.deprecated).map(m => ({
+      id: m.id,
+      displayName: m.displayName || m.id,
+      family: card.name || card.id,
+      purpose: m.description || ''
+    }));
+  }
+
   const thinkingEffort = normalizeEffort(target.thinkingEffort || (card && card.thinkingEffort), 'auto');
   const contextLength = (card && card.contextLength) || null;
   const quotaGateStatus = (card && card.quotaGateStatus) || 'UNMEASURED';
@@ -190,10 +218,17 @@ function enrichWithProviderPanel(target, options) {
     quotaSummary = `本地记账 HK$${Number(card.budget.monthlySpentHkd || 0).toFixed(2)} / HK$${Number(card.budget.monthlyCapHkd || 78).toFixed(2)}`;
   } else if (card && card.quota && Array.isArray(card.quota.buckets) && card.quota.buckets.length) {
     quotaSummary = card.quota.buckets.slice(0, 2).map(b => `${b.window || b.name}:${b.remainingPct}%`).join(' · ');
+  } else if (card && card.id === 'doubao' && card.freeQuotaSummary) {
+    quotaSummary = card.freeQuotaSummary;
   }
   return {
     providerId,
     model,
+    modelDisplayName,
+    modelPurpose,
+    modelSelectionMode,
+    modelSelectionReason,
+    availableModels,
     thinkingEffort,
     contextLength,
     quotaGateStatus,
@@ -208,10 +243,11 @@ function classifyTaskTier(task, rules, override, options) {
   const t = (task && typeof task === 'object') ? task : {};
   const cfg = normalizeTierRules(rules, DEFAULT_TIER_RULES);
   const ov = String(override || '').trim().toLowerCase();
+  const baseOpts = Object.assign({}, options || {}, { task: t });
 
   if (ov === 'light' || ov === 'heavy') {
     const target = ov === 'heavy' ? cfg.heavyTarget : cfg.lightTarget;
-    const ext = enrichWithProviderPanel(target, options);
+    const ext = enrichWithProviderPanel(target, baseOpts);
     return Object.assign({
       enabled: cfg.enabled,
       tier: ov,
@@ -226,7 +262,7 @@ function classifyTaskTier(task, rules, override, options) {
   }
 
   if (!cfg.enabled) {
-    const ext = enrichWithProviderPanel({ member: t.owner || '', providerId: '', model: '', thinkingEffort: 'auto' }, options);
+    const ext = enrichWithProviderPanel({ member: t.owner || '', providerId: '', model: '', thinkingEffort: 'auto' }, baseOpts);
     return Object.assign({
       enabled: false,
       tier: null,
@@ -289,7 +325,7 @@ function classifyTaskTier(task, rules, override, options) {
 
   if (reasons.length === 0) reasons.push(`无明显关键词，采用默认档位（${tier === 'heavy' ? '重活' : '轻活'}）`);
   const target = tier === 'heavy' ? cfg.heavyTarget : cfg.lightTarget;
-  const ext = enrichWithProviderPanel(target, options);
+  const ext = enrichWithProviderPanel(target, baseOpts);
   return Object.assign({
     enabled: true,
     tier,

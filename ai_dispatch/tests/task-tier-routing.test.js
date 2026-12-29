@@ -7,6 +7,7 @@ const os = require('os');
 const path = require('path');
 
 const tr = require('../src/core/task-tier-routing');
+const ark = require('../src/core/executor-ark');
 const { buildDispatchPreview } = require('../src/core/dispatch-preview');
 
 let pass = 0;
@@ -78,6 +79,27 @@ function main() {
     });
     ok('buildDispatchPreview 透传 tierRouting 信息',
       preview.dryRun === true && preview.tierRouting && preview.tierRouting.recommendedMember === 'Gemini', preview);
+
+    const arkPanel = {
+      cards: [{
+        id: 'doubao',
+        name: '豆包（火山方舟）',
+        model: ark.DAILY_DEFAULT_ARK_MODEL,
+        selectionMode: 'auto',
+        models: ark.normalizeArkModelCatalog([]),
+        freeQuotaSummary: '20 个语言模型 · 各 50 万免费 tokens',
+        thinkingEffort: 'medium',
+        quotaGateStatus: 'UNMEASURED'
+      }]
+    };
+    const arkRules = tr.normalizeTierRules({ lightMember: '豆包', heavyMember: '豆包' }, tr.DEFAULT_TIER_RULES);
+    const arkDaily = tr.classifyTaskTier({ title: '每日汇总' }, arkRules, '', { providerPanel: arkPanel });
+    const arkOv = tr.classifyTaskTier({ title: '每日汇总' }, arkRules, '', { providerPanel: arkPanel, manualModel: 'deepseek-r1-250528' });
+    ok('分档路由联动火山方舟自动选模型（日常优先 Doubao-Seed-Evolving）与人工覆盖',
+      arkDaily.model === 'doubao-seed-evolving' && arkDaily.modelSelectionMode === 'auto' &&
+      arkDaily.availableModels.length === 20 &&
+      arkOv.model === 'deepseek-r1-250528' && arkOv.modelSelectionMode === 'manual',
+      { arkDailyModel: arkDaily.model, arkOvModel: arkOv.model });
   } finally {
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   }
