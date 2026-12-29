@@ -13,7 +13,8 @@ private let consoleStatuses: [(String, String)] = [
     ("pending_approval", "待审批"),
     ("pending", "排队"),
     ("running", "执行中"),
-    ("done", "完成"),
+    ("done_unverified", "待复核"),
+    ("verified", "已复核"),
     ("failed", "失败"),
     ("cancelled", "已取消")
 ]
@@ -410,9 +411,9 @@ struct ConsoleView: View {
     private var executorsSection: some View {
         let items = store.cloudExecutors
         return VStack(alignment: .leading, spacing: 10) {
-            SectionHeader(title: "Agent 与执行器状态", subtitle: "合并云端活跃执行器与监控端在线状态")
+            SectionHeader(title: "执行器状态", subtitle: "云端队列活跃执行器与画面上报节点")
             if items.isEmpty {
-                Text("当前无活跃执行器或已连接 Agent（真实状态，不伪造在线）")
+                Text("当前无活跃执行器（真实状态，不伪造在线）")
                     .font(.system(size: 12.5))
                     .foregroundStyle(Theme.faint)
             } else {
@@ -539,9 +540,9 @@ struct ConsoleView: View {
 
     private func cloudStatusColor(_ status: String) -> Color {
         switch status {
-        case "done": return Theme.ok
+        case "done", "verified": return Theme.ok
         case "running", "claimed": return Theme.info
-        case "pending_approval": return Theme.warn
+        case "pending_approval", "done_unverified": return Theme.warn
         case "failed": return Theme.bad
         case "cancelled": return Theme.muted
         default: return Theme.purple

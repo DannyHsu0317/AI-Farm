@@ -1,6 +1,10 @@
 // AI Farm Monitor · 云端遥控台数据模型（与 src/server HTTP API 对应）
 import Foundation
 
+struct ErrorBody: Decodable {
+    let error: String?
+}
+
 // MARK: - 健康检查
 
 struct CloudQueueCounts: Codable, Equatable {

@@ -15,7 +15,7 @@
 
 ## 2. 项目架构（一句话）
 
-云端队列服务（`ai_dispatch/src/server/`，纯 Node、按成员令牌鉴权、多工作区隔离）负责 24 小时排队派发；Windows Electron 桌面端（`ai_dispatch/`）与轮询执行器（`src/executor/`）负责执行；核心业务在 `src/core/`，IPC 在 `src/ipc.js`（白名单经 `src/preload.js`）；只读监控服务 `src/monitor/` 独立读取用户数据目录；iOS（`ios/AIFarmMonitor/`）通过 HTTPS/WSS 只读展示。详见 `docs/handover/ARCHITECTURE.md`。
+云端队列服务（`ai_dispatch/src/server/`，纯 Node、按成员令牌鉴权、多工作区隔离，默认部署于 `https://farm.dannyhsu.top`）负责 24 小时排队派发与远端监看；Windows Electron 桌面端（`ai_dispatch/`）与轮询执行器（`src/executor/`）负责本地调度与云端领活执行；核心业务在 `src/core/`，IPC 在 `src/ipc.js`（白名单经 `src/preload.js`）；iOS（`ios/AIFarmMonitor/`）纯云端直连 HTTPS 队列与画面监测接口。桌面本地只读监控通道、自签名证书与 Tailscale 依赖已全仓清理下线。详见 `docs/handover/ARCHITECTURE.md`。
 
 ```
 渲染层 src/renderer/ ── preload 白名单 ── src/ipc.js ── src/core/*
@@ -32,13 +32,10 @@
                                                      └─ 用户数据：%APPDATA%\AI 调度台(-开发)\
 ```
 
-## 3. 当前进度（v1.16.0，2026-12-29，release/1.16.0 基于 main @ `65c180c`）
+## 3. 当前进度（2026-12-29，纯云端架构清理完成）
 
-- 已实现并合并：动态 Agent 与自定义模型服务商；规则化智能调度中心；平台适配器目录；`ai-bootstrap.js`；云端任务队列；Windows 轮询执行器（PR #59）；三路分工分档路由（PR #58）；Apple HIG 一屏三块设置页与阶段视图（PR #60）；外部技术审计报告（PR #61）；**三方统一架构升级 P0–P5（PR #63–#69）**：三域功能映射表、成员唯一注册中心（不可变 `memberId` / 持久化防篡改 / 深层递归禁密钥 / 改名复用 `preferLegacy` / 剥离非直连成员出模型域）、三维正交状态字典与根因遮罩（`schemaVersion=3` / 停用≠故障 / 历史失败与当前故障分离 / 云端三维条接入）、Win11 原生 `titleBarOverlay`（非 Win `frame: true`）与单层 `46px` 异常优先顶栏（trailing 防抖 / 故障指纹聚合 / 恢复自动解除忽略 / 删重复 `#gsAlert`）、一屏三域导航（`settings` 移至图标栏底部）、胶囊字号 ≥ `11.5px`、`DESIGN.md` v1.16.0、`api_contract_check.js --fixture`。
-- 测试基线（2026-12-29 实测）：单元 **25 套 1030 项**（`core` 231、`monitor` 152、`server` 110、`ipc-contract` 94、`provider-panel` 34、`mcp` 34、`honest-gates` 32、`executor` 31、`member-registry` 12、`topbar-engine` 11、`status-dict` 10 等全部 0 失败）；CDP `regression.test.js` **132/0**、`responsive.test.js` **17/0**（34 图 0 破图）；`ios/tools/api_contract_check.js` live **44/0** / `--fixture` **45/0**；`ios/tools/check_swift.js` **30 个 Swift 文件 / 135 个类型 / 0 错误 / 0 警告**；`ai-bootstrap.js check` 通过。
-- 已合并：PR #1–#16、#18–#25、#27–#30、#33–#69；#17 已 revert，#26 / #32 已关闭未合并。
-- 未直接部署云端生产（本次不操作 VPS `ssh farm`）；真实生产 `Q-0005` 领取需用户在正式版设置页「云端队列」填入执行器令牌并开启「自动领活」。
-- 部分实现 / 未实现：iOS 真机编译签名与云构建首跑、WorkBuddy 桌面窗口/截图/脚本执行、APNs 推送；不要伪造这些状态。
+- 已实现并合并：动态 Agent 与自定义模型服务商；规则化智能调度中心；平台适配器目录；`ai-bootstrap.js`；云端任务队列（`https://farm.dannyhsu.top`）；Windows 轮询执行器（PR #59）；三路分工分档路由（PR #58）；Apple HIG 一屏三块设置页与阶段视图（PR #60）；外部技术审计报告（PR #61）；三方统一架构升级 P0–P5（PR #63–#69）；iOS Xcode 云构建首跑成功产出 unsigned IPA（PR #71–#78，Run `52476359194`）；**全仓清理 Tailscale / 本地只读监控通道 / `server.cer` / 自签名证书**，桌面端与 iOS App 统一指向云端 `https://farm.dannyhsu.top`（强制 HTTPS + Keychain，移除 `NSAllowsLocalNetworking` 与本地网络权限）。
+- 部分实现 / 未实现：iOS 真机签名安装（需 Apple 开发者证书或 Sideloadly 重签）、WorkBuddy 桌面窗口/截图/脚本执行、APNs 远程推送；不要伪造这些状态。
 
 ## 4. 开发规范
 
@@ -46,8 +43,8 @@
 2. **状态按事实**：未接入、未探测、未验证必须如实显示；禁止装饰性假按钮、假在线、假成功。
 3. **密钥不入库**：Provider 与成员配置只存环境变量名（`apiKeyEnv` / `env`），不存密钥值；不提交 `%APPDATA%` 数据、`.env`、证书、日志、构建产物。
 4. **服务端校验**：任务状态机、依赖、分配规则、Token 限额、Provider 校验必须在 IPC/核心层强制，不能只靠 UI。
-5. **安全边界**：监控服务只读（仅 GET），`models:call` 不自动执行 `tool_calls`，`preload.js` 是渲染层唯一出口；不要放宽。
-6. **新增字段兼容**：改成员/任务/Adapter 字段要同步 `normalize / denormalize / upgradeMembers`、默认配置、渲染层、测试，并保证 iOS `Models.swift` 兼容解码。
+5. **安全边界**：云端服务按成员 Bearer 令牌强制工作区隔离与只读/写权限矩阵，`models:call` 不自动执行 `tool_calls`，`preload.js` 是渲染层唯一出口，iOS 强制 HTTPS + Keychain；不要放宽。
+6. **新增字段兼容**：改成员/任务/Adapter 字段要同步 `normalize / denormalize / upgradeMembers`、默认配置、渲染层与测试；改云端 API 字段须同步 iOS `CloudConsoleModels.swift` / `ScreenMonitorModels.swift` 与 `api_contract_check.js`。
 7. **平台适配不虚构能力**：新平台若没有公开接口，只能标注手动交接或"未接入"；不得凭配置文件声称可自动控制。
 8. **不改本机用户真实数据**：测试用开发目录 `%APPDATA%\AI 调度台-开发` 或临时目录；不删除 `%APPDATA%\AI 调度台`。
 
@@ -55,14 +52,13 @@
 
 ```powershell
 cd ai_dispatch
-npm test                                      # 25 套单元测试共 1030 项（2026-12-29 实测）
-$env:OPENSSL_BIN="<PortableGit>\usr\bin\openssl.exe"; node tests/monitor.test.js   # 152 项
+npm test                                      # 24 套纯 Node 单元测试（无需 OpenSSL / 本地监控）
 npm start -- --remote-debugging-port=19230    # 启动开发实例（另开终端；需先 npm install）
-node tests/regression.test.js                 # 132 项（2026-12-29 实测），CDP 19230
-node tests/responsive.test.js                 # 17 项（2026-12-29 实测），CDP 19230
-cd ..; node ios/tools/check_swift.js          # Swift 静态自检（30 文件 / 135 类型 / 0 错误 0 警告）
-cd ..; node ios/tools/api_contract_check.js --fixture # iOS 契约校验（45/45 零 SKIP）
-node ios/tools/gen-xcodeproj.js               # 增删 Swift 文件后必须重跑
+node tests/regression.test.js                 # CDP 19230
+node tests/responsive.test.js                 # CDP 19230
+cd ..; node ios/tools/gen-xcodeproj.js        # 增删 Swift 文件后必须重跑
+cd ..; node ios/tools/check_swift.js          # Swift 静态自检（20 文件 / 0 错误 0 警告）
+cd ..; node ios/tools/api_contract_check.js --fixture # iOS ↔ 云端 API 契约校验
 node ai_dispatch/scripts/ai-bootstrap.js check
 ```
 
@@ -72,8 +68,8 @@ node ai_dispatch/scripts/ai-bootstrap.js check
 
 ## 6. 历史决策、已知问题与未完成项
 
-- 重要决策见 `docs/handover/DECISIONS.md`（Windows 执行中心、iOS 只读、Tailscale、统一 Adapter、Provider 解耦、数据在仓库外、手动交接优先、不伪造能力、多项目隔离与归档只读、双模型赛马仅人工选定、iOS 默认强制 HTTPS）。
-- 已知问题见 `docs/handover/KNOWN_ISSUES.md`；未完成项包括：iOS 云构建首跑与真机验证（含 PR #12 改动）、真实模型 API 调用验证、Native Bridge 高危能力、APNs、Git 历史脱敏/重写决定、LICENSE 与素材授权。`v1.13.0` 已完成版本号切换、打包与静默覆盖安装验证（数据 `6/1/9`、核心面板、奶蛙独立悬浮窗）；`api_contract_check.js` 44/44 全过。
+- 重要决策见 `docs/handover/DECISIONS.md`（Windows 执行中心、纯云端 HTTPS 架构取代原 Tailscale 本地监控、统一 Adapter、Provider 解耦、数据在仓库外、手动交接优先、不伪造能力、多项目隔离与归档只读、双模型赛马仅人工选定、iOS 强制 HTTPS + Keychain）。
+- 已知问题见 `docs/handover/KNOWN_ISSUES.md`；未完成项包括：iOS 真机签名安装与真机验证、Native Bridge 高危能力、APNs、Git 历史脱敏/重写决定、LICENSE 与素材授权。
 - 历史敏感项：早期 Git 提交含真实内网 IP/路径（当前工作树已脱敏），是否重写历史待所有者拍板；仓库已公开，安全审计报告与漏洞细节不入仓，修复提交只写泛称。
 
 ## 7. 每次开发结束后的必做动作
@@ -89,8 +85,8 @@ node ai_dispatch/scripts/ai-bootstrap.js check
 ## 8. 高危区（不要随意改）
 
 - `src/core/tasks.js` 状态机与白名单、`src/core/agents.js` 三态契约、`src/core/models.js` 的 `tool_calls` 不自动执行；
-- `src/monitor/server.js` 只读语义与鉴权、文件预览白名单；
+- `src/server/server.js` / `auth.js` / `oauth.js` 云端队列鉴权、工作区隔离与 OAuth 2.1 `state` 8192 raw 回传及 RFC 8707/8252 校验；
 - `src/preload.js` 白名单；
-- iOS `Models.swift` 旧字段兼容；
-- `src/main.js` 单实例锁、跨开发版/正式版命名管道锁与单奶蛙守卫（PR #43、#54）、`src/core/executor-gemini.js` 加密 Key 与月度预算硬闸门（PR #42、#55）、`src/core/executor-ark.js` 火山方舟官方域名校验与脱敏（PR #51、#53）、`src/server/oauth.js` `state` 8192 raw 回传与 RFC 8707/8252 校验（PR #49、#52）、`src/core/agy-direct.js` 只读直派与额度 delta（PR #45）、`src/core/readonly-monitor.js` 同 Wi-Fi GET-only 默认关闭约束（PR #39）；
+- iOS `CloudConsoleModels.swift` / `ScreenMonitorModels.swift` 与 `ServerConfig.swift` 强制 HTTPS 契约；
+- `src/main.js` 单实例锁、跨开发版/正式版命名管道锁与单奶蛙守卫（PR #43、#54）、`src/core/executor-gemini.js` 加密 Key 与月度预算硬闸门（PR #42、#55）、`src/core/executor-ark.js` 火山方舟官方域名校验与脱敏（PR #51、#53）、`src/core/agy-direct.js` 只读直派与额度 delta（PR #45）；
 - 用户真实数据目录 `%APPDATA%\AI 调度台`。

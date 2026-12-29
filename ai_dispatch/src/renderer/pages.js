@@ -524,7 +524,7 @@ function renderSettings() {
       <div class="cloud-compact-grid">
         <div class="hig-field">
           <label class="field" for="cloudServerUrl">服务器地址</label>
-          <input type="text" id="cloudServerUrl" class="mono" placeholder="https://farm.dannyhsu.top" value="${esc(cc.serverUrl || '')}">
+          <input type="text" id="cloudServerUrl" class="mono" placeholder="https://farm.dannyhsu.top" value="${esc(cc.serverUrl || 'https://farm.dannyhsu.top')}">
         </div>
         <div class="hig-field">
           <label class="field" for="cloudExecutorToken">执行器令牌（safeStorage 加密） ${cc.executorTokenConfigured ? '<span class="tag green">已配置</span>' : '<span class="tag gray">未配置</span>'}</label>
@@ -562,7 +562,7 @@ function renderSettings() {
   </div>
 
   <details class="hig-disclosure" id="settingsMoreDetails">
-    <summary><span class="hig-disc-title">更多设置</span><span class="hig-disc-meta">主题外观 · 三路分工规则 · Gemini 预算 · 调度中心 · 奶蛙悬浮窗 · iPad 只读监看 · 成员明细 · 备份与关于</span></summary>
+    <summary><span class="hig-disc-title">更多设置</span><span class="hig-disc-meta">主题外观 · 三路分工规则 · Gemini 预算 · 调度中心 · 奶蛙悬浮窗 · 成员明细 · 备份与关于</span></summary>
     <div class="hig-disclosure-body">
 
   <div class="card"><div class="sec-title"><img src="${A}settings.png" alt=""><h2>外观与主题</h2></div>
@@ -592,19 +592,6 @@ function renderSettings() {
         <input id="mascotAutoNight" type="checkbox" ${(!window.Naiwa || window.Naiwa.getPrefs().autoNightRobe) ? 'checked' : ''}>
         <span>夜间/深色自动换星星袍</span>
       </label>
-    </div>
-  </div>
-
-  <div class="card" id="readonlyMonitorCard"><div class="sec-title"><img src="${A}running.png" alt=""><h2>iPad 同 Wi-Fi 只读监看</h2>
-      <span class="tag gray" id="roMonStatusTag" style="margin-left:6px">已关闭</span>
-      <div class="spacer"></div>
-      <button type="button" class="btn sm primary" id="btnRoMonStart">开启只读监看</button>
-      <button type="button" class="btn sm danger" id="btnRoMonStop" style="display:none">关闭监看</button>
-    </div>
-    <div class="hint" style="margin-bottom:8px">默认关闭；需人工确认后开启。仅监听本机/局域网 IPv4（绝不绑定 0.0.0.0），严格只读（仅 GET，写操作一律 405），关闭即停服务并清空访问码。</div>
-    <div id="roMonInfo" class="kv" style="display:none">
-      <span class="k">监看地址</span><span class="v mono" id="roMonUrls">—</span>
-      <span class="k">访问码</span><span class="v"><span class="mono" id="roMonMask">••••••••</span> <button type="button" class="btn sm" id="btnRoMonCopy">复制访问码</button></span>
     </div>
   </div>
 
@@ -778,7 +765,7 @@ const WB_BUTTONS = {
     { act: 'fileinfo', label: '文件信息', kind: 'real' },
     { act: 'devenv', label: '开发环境', kind: 'real' },
     { act: 'script', label: '脚本执行', kind: 'na', why: '脚本执行属高风险操作，需要授权检查 + 白名单 + 审计的完整实现后才开放，当前未接入。' },
-    { act: 'service', label: '服务状态', kind: 'na', why: 'Windows 服务状态查询未接入（不影响监控服务的系统健康接口）。' },
+    { act: 'service', label: '服务状态', kind: 'na', why: 'Windows 服务状态查询未接入。' },
     { act: 'bridge', label: 'Native Bridge 状态', kind: 'real' },
     { act: 'exelog', label: '执行日志', kind: 'real' }
   ],

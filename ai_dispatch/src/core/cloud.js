@@ -15,6 +15,7 @@ const crypto = require('crypto');
 const netGuard = require('./net-guard');
 
 const CONFIG_FILE = 'cloud-panel.json';
+const DEFAULT_SERVER_URL = 'https://farm.dannyhsu.top';
 const LOCAL_SCREEN_STATE_FILE = 'executor-screen-state.json';
 const MAX_SCREENSHOT_BYTES = 512000;
 const SAFE_SCREEN_ID_RE = /^[A-Za-z0-9._-]{1,80}$/;
@@ -896,6 +897,7 @@ async function probeCloudConnection(userDataDir, safeStorage, opts) {
 
 module.exports = {
   CONFIG_FILE,
+  DEFAULT_SERVER_URL,
   LOCAL_SCREEN_STATE_FILE,
   MAX_SCREENSHOT_BYTES,
   MIN_REFRESH_SEC,

@@ -7,6 +7,25 @@
 
 ---
 
+## Unreleased · 2026-12-29（`chore/remove-tailscale-cloud-only`，基于 `main` @ `8692694`）
+
+**主题：全仓清理 Tailscale、桌面本地只读监控通道与自签名证书，桌面端与 iOS App 全面指向云端 `https://farm.dannyhsu.top`**
+
+- **桌面端移除本地只读监控通道与自签名证书**：
+  - 删除 `ai_dispatch/src/monitor/`（`config.js`、`heartbeat.js`、`server.js`、`store.js`、`ws.js`）、`ai_dispatch/src/core/readonly-monitor.js`、`ai_dispatch/scripts/monitor-cert.js`、`ai_dispatch/scripts/monitor-autostart.ps1`、`ai_dispatch/start-monitor.bat`、`ai_dispatch/tests/monitor.test.js`、`ai_dispatch/tests/readonly-monitor.test.js`；
+  - 清理 `src/main.js`、`src/ipc.js`、`src/preload.js`、`src/renderer/pages.js`、`src/renderer/app.js` 与 `package.json`（移除 `monitor-src/*` 打包资源与 `readonlyMonitor:*` IPC）；
+  - `src/core/cloud.js` 导出 `DEFAULT_SERVER_URL = 'https://farm.dannyhsu.top'`，设置页 `#cloudServerUrl` 默认预填 `https://farm.dannyhsu.top`；`ai-bootstrap.js` 隐私模式改写 `privacy-policy.json`（移除旧 `monitor/config.json`）。
+- **iOS App 收敛为纯云端 HTTPS（默认 `https://farm.dannyhsu.top`）**：
+  - 删除 11 个旧本地监控 Swift 文件（`APIClient.swift`、`WebSocketClient.swift`、`Models.swift`、`OverviewView.swift`、`AgentsView.swift`、`TasksView.swift`、`TaskDetailView.swift`、`LogsView.swift`、`ResultsView.swift`、`FilePreviewView.swift`、`SystemView.swift`）；
+  - 新增纯云端 `Services/APIError.swift`，将 `ErrorBody` 归并至 `CloudConsoleModels.swift`；`ServerConfig.swift` 预置 `defaultCloudURL = "https://farm.dannyhsu.top"` 并在启动时清理历史本地监控 UserDefaults/Keychain 残留；`RootView.swift` 收敛为 3 个云端标签（遥控台 / 画面 / 设置）；`SettingsView.swift` 彻底移除 Windows IP、Tailscale、`server.cer` 与明文 HTTP 调试开关；
+  - `Info.plist` 移除 `NSAppTransportSecurity`（`NSAllowsLocalNetworking`）与 `NSLocalNetworkUsageDescription`，启用标准严格 ATS，并将 `CFBundleURLName` 对齐为 `com.aifarm.monitor`；重跑 `gen-xcodeproj.js`（20 个 Swift 文件）。
+- **契约测试、CI 与文档同步**：
+  - 重写 `ios/tools/api_contract_check.js` 对接纯 Node 云端队列服务（`src/server/server.js`），逐字段校验 `CloudConsoleModels.swift` / `ScreenMonitorModels.swift` 与 `Info.plist` 严格 ATS 策略（19/19 通过）；
+  - 更新 `.github/workflows/desktop-ci.yml` 运行全量 `npm test` + `gen-xcodeproj` + `check_swift` + `api_contract_check --fixture`；更新全部架构/安全/构建/使用与交接文档。
+- **验证结果（2026-12-29 实测）**：24 套纯 Node 单元测试 **869/0**；CDP `regression.test.js` **132/0**、`responsive.test.js` **17/0**（34 图 0 破图）；`check_swift.js` **20 文件 / 64 类型 / G1–G5 审计 0 错误 0 警告**；`api_contract_check.js --fixture` **19/0**；`ai-bootstrap.js check` 通过；隐私扫描 0 命中。
+
+---
+
 ## v1.16.0 · 2026-12-29（`release/1.16.0`，基于 `main` @ `65c180c`）
 
 **主题：一屏三域架构、成员唯一注册中心、三维正交状态字典与根因遮罩、Windows 原生单层 46px 异常优先顶栏与三方验收修补 P5（汇总 PR #63–#69）**

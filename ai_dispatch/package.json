@@ -9,9 +9,8 @@
     "build": "electron-builder --win",
     "dist": "electron-builder --win",
     "pack": "electron-builder --win --dir",
-    "test": "node tests/core.test.js && node tests/monitor.test.js && node tests/server.test.js && node tests/routing.test.js && node tests/workspaces.test.js && node tests/advanced.test.js && node tests/executor.test.js && node tests/ipc-contract.test.js && node tests/e2e.test.js && node tests/onboarding.test.js && node tests/workflow.test.js && node tests/superagent-gui.test.js && node tests/mcp.test.js && node tests/screen-monitor.test.js && node tests/honest-gates.test.js && node tests/naiwa-float.test.js && node tests/readonly-monitor.test.js && node tests/task-tier-routing.test.js && node tests/single-instance.test.js && node tests/executor-gemini.test.js && node tests/provider-panel.test.js && node tests/agy-direct.test.js && node tests/member-registry.test.js && node tests/status-dict.test.js && node tests/topbar-engine.test.js && node tests/ios-swift-audit.test.js",
+    "test": "node tests/core.test.js && node tests/server.test.js && node tests/routing.test.js && node tests/workspaces.test.js && node tests/advanced.test.js && node tests/executor.test.js && node tests/ipc-contract.test.js && node tests/e2e.test.js && node tests/onboarding.test.js && node tests/workflow.test.js && node tests/superagent-gui.test.js && node tests/mcp.test.js && node tests/screen-monitor.test.js && node tests/honest-gates.test.js && node tests/naiwa-float.test.js && node tests/task-tier-routing.test.js && node tests/single-instance.test.js && node tests/executor-gemini.test.js && node tests/provider-panel.test.js && node tests/agy-direct.test.js && node tests/member-registry.test.js && node tests/status-dict.test.js && node tests/topbar-engine.test.js && node tests/ios-swift-audit.test.js",
     "test:naiwa": "node tests/naiwa-float.test.js",
-    "test:readonly": "node tests/readonly-monitor.test.js",
     "test:tier": "node tests/task-tier-routing.test.js",
     "test:single-instance": "node tests/single-instance.test.js",
     "test:gemini": "node tests/executor-gemini.test.js",
@@ -24,7 +23,6 @@
     "test:workflow": "node tests/workflow.test.js",
     "test:onboarding": "node tests/onboarding.test.js",
     "test:core": "node tests/core.test.js",
-    "test:monitor": "node tests/monitor.test.js",
     "test:server": "node tests/server.test.js",
     "test:routing": "node tests/routing.test.js",
     "test:workspaces": "node tests/workspaces.test.js",
@@ -95,7 +93,6 @@
       "src/core/status-dict.js",
       "src/core/dispatch-preview.js",
       "src/core/naiwa-float.js",
-      "src/core/readonly-monitor.js",
       "src/core/task-tier-routing.js",
       "src/core/single-instance.js",
       "src/core/executor-gemini.js",
@@ -144,40 +141,9 @@
       "assets/naiwa/*.png",
       "assets/naiwa/members/*.png",
       "assets/naiwa/status/*.png",
-      "assets/naiwa/mascot/*.webp",
-      "src/monitor/config.js",
-      "src/monitor/ws.js",
-      "src/monitor/store.js",
-      "src/monitor/server.js",
-      "src/monitor/heartbeat.js",
-      "scripts/monitor-cert.js",
-      "scripts/monitor-autostart.ps1",
-      "start-monitor.bat",
-      "tests/monitor.test.js"
+      "assets/naiwa/mascot/*.webp"
     ],
     "extraResources": [
-      {
-        "from": "src/core",
-        "to": "monitor-src/core",
-        "filter": [
-          "**/*"
-        ]
-      },
-      {
-        "from": "src/monitor",
-        "to": "monitor-src/monitor",
-        "filter": [
-          "**/*"
-        ]
-      },
-      {
-        "from": "src/paths.js",
-        "to": "monitor-src/paths.js"
-      },
-      {
-        "from": "scripts/monitor-cert.js",
-        "to": "monitor-src/scripts/monitor-cert.js"
-      },
       {
         "from": "src/executor",
         "to": "executor-runtime/src/executor",

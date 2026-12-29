@@ -1,6 +1,6 @@
 # 三域架构与功能映射表（v1.15+ 定版）
 
-> **目的**：在改写成员注册中心、三维状态字典、Windows 壳层顶栏与三域布局之前，统一桌面端、云端服务、只读监控端与 iOS 端的功能归属、边界契约与命名心智。
+> **目的**：在改写成员注册中心、三维状态字典、Windows 壳层顶栏与三域布局之前，统一桌面端、云端服务与 iOS 纯云端的功能归属、边界契约与命名心智。
 > **五原则**：① 一屏三域（成员 / 模型 / 云端）；② 成员唯一注册中心（不可变 `memberId`）；③ 状态三维（配置 / 连接 / 执行）+ 根因遮罩；④ 顶栏异常优先 + 本地/云端拆分信号；⑤ Apple 原则 Windows 原生落地（无 macOS 交通灯，`titleBarOverlay` 单层 46px 顶栏，8px 栅格）。
 
 ---
@@ -78,13 +78,15 @@
 
 ---
 
-## 6. iOS 心智同步映射表
+## 6. iOS 纯云端心智同步映射表
 
-| 桌面三域 | iOS 标签页 (`AppTab`) | 兼容策略 |
+> 桌面本地只读监控通道与 Tailscale 架构已全仓下线，iOS 端全面收敛为纯云端 HTTPS 3 标签（默认直连 `https://farm.dannyhsu.top`）。
+
+| 桌面三域 | iOS 标签页 (`AppTab`) | 契约说明 |
 | --- | --- | --- |
-| 成员域（任务/成员/运行/审核/资料/历史） | `总览` / `成员` / `任务` / `日志` / `结果` | `Agent` 与 `AgentAdapter` 增量解码可选 `memberId` 与 `statusDimensions`，无字段时回退旧展示；`api_contract_check.js` 保持 44/44 |
-| 模型域（通道/用量） | `总览` / `系统`（模型通道用量摘要） | 保持现有 `/api/monitor/usage` 契约 |
-| 云端域（队列/画面/告警） | `遥控` / `系统`（云端与画面监测视图） | 保持现有 Cloud Console 与 Screen Monitor 模型 |
+| 云端域（远端队列 / 审批 / 告警 / 执行器） | `遥控台`（`.console`） | 对接云端 `/healthz`、`/api/tasks*`、`/api/alerts*`（`CloudConsoleModels.swift`） |
+| 云端域（远端画面只读监看） | `画面`（`.screens`） | 对接云端 `/api/screenshots*`（`ScreenMonitorModels.swift`） |
+| 云端连接 / 通知 / 灵动岛配置 | `设置`（`.settings`） | 强制 HTTPS + Keychain，移除本地监控通道与明文 HTTP 调试开关 |
 
 ---
 
