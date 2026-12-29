@@ -446,3 +446,15 @@ docs/18 存在一处与实际配置不符的描述）。
   - **PR #61（`docs/tech-audits-and-roadmap`）**：新增 `docs/audits/2026-12-external-tech-audit.md` 只读安全审计与路线图评估报告（明确 `cad-operations-skill` 禁止安装于公司电脑）。
 - **全量验证（2026-12-29 实测）**：22 套纯 Node 单元测试 **994 通过 / 0 失败**；CDP `regression.test.js` **129/0**、`responsive.test.js` **17/0**（34 图 0 破图）；`api_contract_check.js` **44/44**；`check_swift.js` **30 文件 / 0 错误 / 0 警告**；`ai-bootstrap.js check` 通过；`5d1b856..HEAD` 隐私扫描 0 命中。
 - **未部署云端生产**：按任务约束未操作 VPS `ssh farm`；本机打包与静默覆盖安装验证详见 PR #62 / 发布汇报。
+
+## v1.15+ · 三方统一大任务 P0–P4（2026-12-29，基于 `main` @ `5ef88e3`）
+
+- **汇总合入 PR #63–#68**：
+  - **PR #63（`docs/three-domain-function-map`）**：新增 `docs/architecture/three-domain-function-map.md`，定版一屏三域归属、本地/云端边界、iOS 映射与 `1040×660` 宽度预算。
+  - **PR #64（`feat/p0-member-registry`）**：新增 `src/core/member-registry.js`（不可变 `memberId`、`legacyNames[]` 兼容、禁密钥入注册表、运行态分离）；`provider-panel.js` 剥离 `workbuddy`/`gpt`/`metamuse` 回成员域（模型域仅保留 `gemini`/`antigravity`/`doubao`）；`src/server/auth.js` 严格按 `memberId` 鉴权。
+  - **PR #65（`feat/p1-status-3d-dict`）**：新增 `src/core/status-dict.js`（三维 `config`/`connection`/`execution` + `config > connection > execution` 根因遮罩 + `FAIL > UNMEASURED > PASS`）；`agents.js` 升 `schemaVersion: 3` 保留全量 v2 字段；iOS `Models.swift` 兼容解码可选 `memberId`/`statusDimensions`。
+  - **PR #66（`feat/p2-win-shell-topbar`）**：移除 macOS `.traffic` 按钮，启用 Win11 原生 `titleBarOverlay`（随主题同步，`win:setTitleBarTheme` IPC）；合并为单层 `46px` `#appTopbar`（预留 `144px` Snap 安全区）；新增 `src/renderer/topbar-engine.js`（独立本地执行器/云端信号、4 级异常优先级、6s 防抖、抽屉绑定定位/重试/忽略）。
+  - **PR #67（`feat/p3-three-domain-layout`）**：左侧 `48px` 图标栏 + `184px` 侧栏重组为「成员 · 本地 / 模型 · 通道 / 云端 · 远端」（保留 14 个 `data-page`）；新增 `status3DStrip`、成员卡 `memberId` 角标、模型域剥离说明、`T-xxx`/`Q-xxx`/只读画面边界标签；iOS `AgentsView.swift` 增量渲染可选 3D 胶囊。
+  - **PR #68（`feat/p4-visual-convergence`）**：清理死 `.titlebar`/`.traffic`/`.topbar` CSS 与 `body.folded` 选择器、对齐 8px 栅格与整数像素图标渲染、修复 `1040px` `新增 Agent` 换行及 `1400px` `#topbarExceptionBtn` 可见性、产出并目视检查 3 张开发态截图、同步全量文档。
+- **全量验证（2026-12-29 实测）**：25 套纯 Node 单元测试 **1018 通过 / 0 失败**；CDP `regression.test.js` **131/0**、`responsive.test.js` **17/0**（34 图 0 破图）；`api_contract_check.js` **44/44**；`check_swift.js` **30 文件 / 135 类型 / 0 错误 / 0 警告**；`ai-bootstrap.js check` 通过；`5ef88e3..HEAD` 隐私扫描 0 命中。
+- **未验项 / 边界**：未部署 VPS `ssh farm`，未修改 `%APPDATA%\AI 调度台`，未重打安装版桌面包；Win11 安装版 Snap Layout 悬停与 iOS 真机编译签名待后续验证。
