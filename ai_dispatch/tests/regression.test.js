@@ -793,10 +793,9 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
     var section = document.getElementById('providerPanelSection');
     var cards = Array.from(document.querySelectorAll('[data-provider-card]'));
     var ids = cards.map(function(el){ return el.getAttribute('data-provider-card'); });
-    var manualUnm = ['doubao','workbuddy','gpt','metamuse'].every(function(id){
-      var el = document.querySelector('[data-provider-card="'+id+'"]');
-      return !!(el && el.getAttribute('data-gate') === 'UNMEASURED' && el.innerHTML.indexOf('tag yellow') >= 0 && el.innerHTML.indexOf('UNMEASURED') >= 0);
-    });
+    var doubaoEl = document.querySelector('[data-provider-card="doubao"]');
+    var manualUnm = !!(doubaoEl && doubaoEl.getAttribute('data-gate') === 'UNMEASURED' && doubaoEl.innerHTML.indexOf('tag yellow') >= 0 && doubaoEl.innerHTML.indexOf('UNMEASURED') >= 0);
+    var strippedAbsent = ['workbuddy','gpt','metamuse'].every(function(id){ return !document.querySelector('[data-provider-card="'+id+'"]'); });
     var c1 = await window.api.createTask({ title: '文档翻译摘要', owner: 'Gemini', workspace: 'engineering', expect: '交付', basis: '依据' });
     var dryEffortOk = false;
     var overrideUpdated = false;
@@ -824,12 +823,13 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
       cardCount: cards.length,
       ids: ids,
       manualUnm: manualUnm,
+      strippedAbsent: strippedAbsent,
       dryEffortOk: dryEffortOk,
       overrideUpdated: overrideUpdated
     });
   })()`));
-  ok('模型供应商实时管理面板：6 张卡片/手动卡 UNMEASURED 黄标/dry-run 联动模型与思考强度',
-    ppUi.hasSection && ppUi.cardCount === 6 && ppUi.manualUnm && ppUi.dryEffortOk && ppUi.overrideUpdated, ppUi);
+  ok('模型供应商实时管理面板：3 张真实 Provider 卡片（已剥离非直连成员）/豆包 UNMEASURED 黄标/dry-run 联动模型与思考强度',
+    ppUi.hasSection && ppUi.cardCount === 3 && ppUi.manualUnm && ppUi.strippedAbsent && ppUi.dryEffortOk && ppUi.overrideUpdated, ppUi);
 
   console.log('--- 35. 设置页关于与运行环境卡片 ---');
   const aboutUi = JSON.parse(await evalJS(`(async()=>{

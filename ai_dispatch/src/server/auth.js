@@ -12,6 +12,7 @@ const crypto = require('crypto');
 const VALID_ROLES = new Set(['admin', 'member', 'executor']);
 const VALID_WORKSPACES = new Set(['engineering', 'accounting', 'shared']);
 const MIN_TOKEN_LENGTH = 32;
+const MEMBER_ID_AUTH_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
 
 function isPlaceholderToken(value) {
   const v = String(value || '').trim();
@@ -74,6 +75,9 @@ function parseMemberTokens(rawMemberTokens, legacyAdminToken) {
     }
     const memberId = String((info && info.memberId) || '').trim();
     if (!memberId) throw new Error(`令牌配置无效（${indexLabel}）：缺少 memberId`);
+    if (!MEMBER_ID_AUTH_RE.test(memberId)) {
+      throw new Error(`令牌配置无效（${indexLabel}）：memberId 仅允许字母、数字、点、下划线和连字符（不得使用可变展示名）`);
+    }
     if (seenMemberIds.has(memberId)) {
       throw new Error(`令牌配置冲突（${indexLabel}）：存在重复的 memberId（${memberId}）`);
     }

@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 
 const config = require('./core/config');
+const memberRegistry = require('./core/member-registry');
 const paths = require('./paths');
 const logger = require('./core/logger');
 const bridge = require('./core/bridge');
@@ -200,10 +201,10 @@ function createProject(spec) {
   return { ok: true, project: proj };
 }
 
-function isMemberEnabledInProject(proj, memberName) {
-  if (!proj || !memberName) return true;
-  const list = Array.isArray(proj.disabledMembers) ? proj.disabledMembers : [];
-  return !list.includes(memberName);
+function isMemberEnabledInProject(proj, memberName, memberObj) {
+  if (!proj || (!memberName && !memberObj)) return true;
+  if (memberObj) return !memberRegistry.isMemberDisabledInProject(proj, memberObj);
+  return !memberRegistry.isMemberDisabledInProject(proj, memberName, loadMembers());
 }
 
 function renameProject(projectId, newName) {

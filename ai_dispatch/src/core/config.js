@@ -8,6 +8,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const memberRegistry = require('./member-registry');
 
 // ---------- 状态语义常量（严格区分真实连接 / 手动交接 / 模拟） ----------
 
@@ -173,12 +174,17 @@ function normalizeCostLimit(v) {
 
 function normalizeMember(raw, fallbackName) {
   const a = raw || {};
-  const name = a.name || fallbackName || '未命名成员';
+  const name = a.displayName || a.name || fallbackName || '未命名成员';
+  const memberId = memberRegistry.deriveMemberId(a, name);
+  const legacyNames = memberRegistry.normalizeLegacyNames(a.legacyNames, name);
   const conn = a.connection || {};
   const access = conn.access || a.access || ACCESS.MANUAL;
   return {
+    memberId: memberId,
+    id: memberId,
+    displayName: name,
     name: name,
-    id: a.id || '',
+    legacyNames: legacyNames,
     type: a.type || MEMBER_TYPE.WORKER,
     role: a.role || a.duty || '',
     duty: a.duty || a.role || '',
@@ -230,9 +236,15 @@ function normalizeMember(raw, fallbackName) {
  * 运行时状态字段不落盘到 agents.json，避免污染配置。
  */
 function denormalizeMember(m) {
-  return {
-    name: m.name,
-    id: m.id || '',
+  const memberId = memberRegistry.deriveMemberId(m, m && m.name);
+  const displayName = (m && (m.displayName || m.name)) || '未命名成员';
+  const legacyNames = memberRegistry.normalizeLegacyNames(m && m.legacyNames, displayName);
+  return memberRegistry.stripRuntimeAndSecretFields({
+    memberId: memberId,
+    id: memberId,
+    displayName: displayName,
+    name: displayName,
+    legacyNames: legacyNames,
     type: m.type,
     mode: m.connection.mode,
     url: m.connection.url,
@@ -264,7 +276,7 @@ function denormalizeMember(m) {
     tools: m.tools,
     avatar: m.avatar,
     enabled: m.enabled
-  };
+  });
 }
 
 /**
@@ -428,7 +440,7 @@ function validateUniqueMemberIds(membersMap) {
   for (const name of Object.keys(membersMap || {})) {
     if (name.charAt(0) === '_') continue;
     const m = membersMap[name];
-    const id = String((m && m.id) || '').trim();
+    const id = String((m && (m.memberId || m.id)) || '').trim().toLowerCase();
     if (!id) continue;
     if (seen.has(id)) duplicates.push({ id, members: [seen.get(id), name] });
     else seen.set(id, name);

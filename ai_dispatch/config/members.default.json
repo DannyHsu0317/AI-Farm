@@ -30,6 +30,8 @@
   },
   "GPT": {
     "name": "GPT",
+    "id": "gpt",
+    "memberId": "gpt",
     "type": "总指挥",
     "role": "拆分任务、技术审查、汇总验收",
     "duty": "拆分任务、技术审查、汇总验收",
@@ -72,6 +74,8 @@
   },
   "WorkBuddy": {
     "name": "WorkBuddy",
+    "id": "workbuddy",
+    "memberId": "workbuddy",
     "type": "执行",
     "role": "文件归档、Office 文档制作",
     "duty": "文件归档、Office 文档制作",
@@ -118,6 +122,8 @@
   },
   "Gemini": {
     "name": "Gemini",
+    "id": "gemini",
+    "memberId": "gemini",
     "type": "审查",
     "role": "独立复核原始资料与汇总稿",
     "duty": "独立复核原始资料与汇总稿",
@@ -156,6 +162,8 @@
   },
   "Antigravity": {
     "name": "Antigravity",
+    "id": "antigravity",
+    "memberId": "antigravity",
     "type": "执行",
     "role": "批量处理与工具开发",
     "duty": "批量处理与工具开发",
@@ -199,6 +207,8 @@
   },
   "豆包": {
     "name": "豆包",
+    "id": "doubao",
+    "memberId": "doubao",
     "type": "文案",
     "role": "中文校对、现场培训说明",
     "duty": "中文校对、现场培训说明",
@@ -241,6 +251,7 @@
   "Meta Muse": {
     "name": "Meta Muse",
     "id": "meta_muse",
+    "memberId": "meta_muse",
     "type": "外部 AI Agent",
     "role": "长期事务执行员 / 跨应用事务助理",
     "duty": "网页调研、供应商信息与比价、邮件与日程、长期跟踪与周期任务、跨应用事务",
