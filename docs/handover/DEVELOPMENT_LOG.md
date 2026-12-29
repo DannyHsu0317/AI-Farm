@@ -423,3 +423,16 @@ docs/18 存在一处与实际配置不符的描述）。
   - 静默覆盖安装 `rc=0`，安装目录 `resources/app.asar` 与注册表 `DisplayVersion` 均为 `1.13.0`。
   - 只读 CDP 验证（端口 19231）：`mainCount=1`、`floatCount=1`、`version=1.13.0`（Electron 44.13.3 / Node 24.24.0），数据 `6/1/9`（6 成员 / 1 项目 / 9 任务，安装前后与退出后磁盘一致）；核心面板渲染正常（首页 42 图 0 破图、成员 6 卡 34 图 0 破图、模型供应商 6 卡 29 图 0 破图、告警 22 图 0 破图、设置 About 含 `1.13.0` 与 `AI-Farm` 32 图 0 破图；云端/画面页未加载云端截图时保留 `cloudScreenLightboxImg` 空 `src` 占位）；奶蛙独立悬浮窗 `peek_right.webp`（512×512，116×116px）正常显示。
 - **GitHub Release**：发布流程合并 `release/1.13.0` → `main` 后创建 annotated tag `v1.13.0` 并发布 GitHub Release `v1.13.0`（附 NSIS 安装包与便携版）。
+
+## v1.14.0 版本发布（2026-12-29，`release/1.14.0`，基于 `main` @ `907deea`）
+
+- **汇总合入 PR #49–#55**：
+  - **PR #49（`fix/mcp-oauth-session`）**：授权页 CSP `form-action` 修复、`oauth-state.json` 原子持久化、TTL 提升、401/403 CSRF 轮换、RFC 9728 `/mcp` 与 `client_secret_basic`。
+  - **PR #50（`fix/naiwa-edge-dock`）**：重抠 4 张边缘姿态 WebP、四边无缝贴齐与置顶保活、悬停零裁切高亮不缩放不换装、overshoot 吸附修复、拖出站立露奶肚。
+  - **PR #51（`feat/ark-doubao-ping`）**：新增 `executor-ark.js` 与 `net-guard.js` 火山方舟白名单，豆包卡支持 `safeStorage` 加密 Key 与真实 Ping。
+  - **PR #52（`fix/codex-mcp-oauth`）**：并入 `state` 8192 raw 回传、Node `maxHeaderSize = 32KB`、RFC 8707 `resource` 全流程校验与绑定、RFC 8252 §7.3 回环动态端口匹配，兼容 Codex CLI 并保持 Gemini 回归通过。
+  - **PR #53（`feat/ark-multi-model-routing`）**：火山方舟 20 语言模型目录（各标称 50 万免费 tokens 与用途说明）、自动按任务选模型（日常优先 `Doubao-Seed-Evolving`）、卡片锁定与 dry-run 单次人工覆盖、`ep-...` 绑定映射。
+  - **PR #54（`fix/single-instance-cross-mode`）**：跨开发版/正式版命名管道单实例锁与全局单奶蛙守卫，杜绝双开两个奶蛙悬浮窗。
+  - **PR #55（`fix/gemini-default-model`）**：Gemini 默认模型切为 `gemini-flash-latest`，不硬编码下线模型。
+- **全量验证（2026-12-29 实测）**：22 套纯 Node 单元测试 **976 通过 / 0 失败**；CDP `regression.test.js` **128/0**、`responsive.test.js` **17/0**（34 图 0 破图）；`api_contract_check.js` **44/44**；`check_swift.js` **30 文件 / 132 类型 / 0 错误 / 0 警告**；`ai-bootstrap.js check` 通过。
+- **云端部署验证**：VPS `/opt/ai-farm` 切回 `main`（`907deea`）后通过 `/healthz`、`dispatch`、Codex MCP OAuth（PRM/DCR/动态端口/`resource`/1536B raw `state`）、8193B/外部 `resource` 拒绝与 Gemini 回归全链路 HTTPS 实测。

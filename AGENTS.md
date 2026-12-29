@@ -30,7 +30,7 @@
                                                      └─ 用户数据：%APPDATA%\AI 调度台(-开发)\
 ```
 
-## 3. 当前进度（v1.13.0，2026-12-28，release/1.13.0 基于 main @ `dedb76a`）
+## 3. 当前进度（v1.14.0，2026-12-29，release/1.14.0 基于 main @ `907deea`）
 
 - 已实现并合并：动态 Agent 与自定义模型服务商；规则化智能调度中心；平台适配器目录；`ai-bootstrap.js`；云端任务队列（按成员令牌、多工作区、租约/释放、用量聚合）；Windows 轮询执行器（API 通道，含 PR #7 空闲存活修复；打包版运行时解压到 `resources/executor-runtime`、等待 `spawn` 事件后才报运行中，PR #16）；三档模型路由；多成员隔离与通用任务模板；任务独立工作目录、双模型赛马与逐段批注的桌面 UI 及人工选定/审回流（PR #11）；协作闭环 workflow-loop（PR #6）；云端队列面板与执行器启停管理（PR #9）；多项目文件夹切换器与归档只读（PR #10）；iOS 安全加固（PR #12）；Electron 44.13.3 / electron-builder ^26.18.0（PR #14）；桌面 UI 改版与奶蛙吉祥物系统（PR #30）；奶蛙抠图版与无表情事件动画（PR #33）；四项诚实门禁（PR #35）；以及 v1.13.0 正式发布涵盖的新能力：
   - **奶蛙悬浮窗**（PR #36、#41）：独立透明悬浮窗、四边停靠与 4 张边缘探头 WebP 素材；
@@ -40,10 +40,14 @@
   - **实时模型供应商面板与加密 Gemini 配置**（PR #42）：6 张程序卡片、HK$78 月上限、1-token 最小测试、`agy` 模型/额度同步与档位联动；
   - **Electron 单实例锁加固**（PR #43）：防止重复主实例与重复奶蛙悬浮窗；
   - **agy 只读直派**（PR #45）：`agy -p` 只读通道与额度 delta 采样；
+  - **Codex / Gemini MCP OAuth 2.1 全兼容**（PR #49、#52）：CSP `form-action` 修复、`oauth-state.json` 原子持久化、`state` 8192 原样回传、RFC 8707 `resource` 全流程校验与 RFC 8252 回环动态端口匹配；
+  - **火山方舟 API 与 20 语言模型目录**（PR #51、#53）：豆包卡接入 OpenAI 兼容 API 与真实 Ping，内置 20 个语言模型（各标称 50 万免费 tokens 与用途说明），日常优先 `Doubao-Seed-Evolving` 自动路由并保留人工覆盖；
+  - **奶蛙四边无缝贴边与跨模式单实例锁**（PR #50、#54）：重抠 4 张边缘姿态 WebP、四边贴齐零露腿、悬停零裁切高亮、拖出站立露奶肚、overshoot 吸附修复；命名管道跨开发版/正式版单实例锁与单奶蛙守卫；
+  - **Gemini 默认模型 `gemini-flash-latest`**（PR #55）：移除硬编码旧型号依赖；
   - **部署与目录整理**（PR #46、#47）：云端升级预检脚本、Caddy MCP 路由与目录统一为 `AI-Farm`。
 - 部署与脚本：云端队列服务已部署（`deploy/deploy.sh`，systemd + Caddy，Bearer 令牌鉴权）；`deploy/proxy.sh` 为可选网络代理安装脚本；具体服务器地址、令牌与凭据不写入文档。
-- 测试基线（2026-12-28 实测）：单元 **22 套 944 项**（含单实例锁、Gemini 配置、供应商面板、分档路由与 agy 直派）；CDP `regression.test.js` **128** / `responsive.test.js` **17**（34 图 0 破图）；`ios/tools/api_contract_check.js` **44/44**（PR #38 修复客户端 RFC6455 掩码后全过）；`ios/tools/check_swift.js` **30 个 Swift 文件 / 132 个类型 / 0 错误 0 警告**；`ai-bootstrap.js check` 通过。
-- 已合并：PR #1–#16、#18–#25、#27–#30、#33–#47；#17 已 revert，#26 / #32 已关闭未合并。协作方式为分支 + PR 复核合并。待办/待确认：Git 历史处理决策、iOS 真机与云构建首跑、真实模型 Key 验证。
+- 测试基线（2026-12-29 实测）：单元 **22 套 976 项**（含 `mcp` 34/34、`provider-panel` 32/32、`task-tier-routing` 10/10、`single-instance` 11/11、`executor-gemini` 13/13、`naiwa-float` 18/18）；CDP `regression.test.js` **128** / `responsive.test.js` **17**（34 图 0 破图）；`ios/tools/api_contract_check.js` **44/44**；`ios/tools/check_swift.js` **30 个 Swift 文件 / 132 个类型 / 0 错误 0 警告**；`ai-bootstrap.js check` 通过。
+- 已合并：PR #1–#16、#18–#25、#27–#30、#33–#55；#17 已 revert，#26 / #32 已关闭未合并。协作方式为分支 + PR 复核合并。待办/待确认：真实火山方舟/Gemini API 调用实测、Codex CLI 本机登录验证、Git 历史处理决策、iOS 真机与云构建首跑。
 - 部分实现 / 受外部条件阻塞：模型真实调用（仅 Gemini 加密配置与 1-token 最小测试路径，其余无真实 Key）、执行器 GUI 通道默认 `observe`、iOS 真机编译签名。
 - 未实现：WorkBuddy 桌面窗口/截图/脚本执行、APNs 推送；不要伪造这些状态。
 
@@ -62,11 +66,11 @@
 
 ```powershell
 cd ai_dispatch
-npm test                                      # 22 套单元测试共 944 项（2026-12-28 实测）
+npm test                                      # 22 套单元测试共 976 项（2026-12-29 实测）
 $env:OPENSSL_BIN="<PortableGit>\usr\bin\openssl.exe"; node tests/monitor.test.js   # 152 项
 npm start -- --remote-debugging-port=19230    # 启动开发实例（另开终端；需先 npm install）
-node tests/regression.test.js                 # 128 项（2026-12-28 实测），CDP 19230
-node tests/responsive.test.js                 # 17 项（2026-12-28 实测），CDP 19230
+node tests/regression.test.js                 # 128 项（2026-12-29 实测），CDP 19230
+node tests/responsive.test.js                 # 17 项（2026-12-29 实测），CDP 19230
 cd ..; node ios/tools/check_swift.js          # Swift 静态自检（30 文件 / 132 类型 / 0 错误 0 警告）
 cd ..; node ios/tools/api_contract_check.js   # iOS 数据契约校验（44/44，需监控服务运行）
 node ios/tools/gen-xcodeproj.js               # 增删 Swift 文件后必须重跑
@@ -99,5 +103,5 @@ node ai_dispatch/scripts/ai-bootstrap.js check
 - `src/monitor/server.js` 只读语义与鉴权、文件预览白名单；
 - `src/preload.js` 白名单；
 - iOS `Models.swift` 旧字段兼容；
-- `src/main.js` 单实例锁与奶蛙悬浮窗单例（PR #43）、`src/core/executor-gemini.js` 加密 Key 与月度预算硬闸门（PR #42）、`src/core/agy-direct.js` 只读直派与额度 delta（PR #45）、`src/core/readonly-monitor.js` 同 Wi-Fi GET-only 默认关闭约束（PR #39）；
+- `src/main.js` 单实例锁、跨开发版/正式版命名管道锁与单奶蛙守卫（PR #43、#54）、`src/core/executor-gemini.js` 加密 Key 与月度预算硬闸门（PR #42、#55）、`src/core/executor-ark.js` 火山方舟官方域名校验与脱敏（PR #51、#53）、`src/server/oauth.js` `state` 8192 raw 回传与 RFC 8707/8252 校验（PR #49、#52）、`src/core/agy-direct.js` 只读直派与额度 delta（PR #45）、`src/core/readonly-monitor.js` 同 Wi-Fi GET-only 默认关闭约束（PR #39）；
 - 用户真实数据目录 `%APPDATA%\AI 调度台`。
