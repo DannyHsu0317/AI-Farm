@@ -20,6 +20,8 @@ const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
 const executorGeminiMod = require('./executor-gemini');
+const executorArkMod = require('./executor-ark');
+const modelsMod = require('./models');
 const { GATE_STATUS, summarizeGates } = require('./honest-status');
 const { scrubSecrets } = require('./cloud');
 
@@ -56,14 +58,15 @@ const PROVIDER_DEFS = Object.freeze([
   }),
   Object.freeze({
     id: 'doubao',
-    name: '豆包',
-    kind: 'manual',
-    modeLabel: '手动维护',
+    name: '豆包（火山方舟）',
+    kind: 'ark-api',
+    modeLabel: '火山方舟 API',
     quotaMode: 'unmeasured',
     defaultThinkingEffort: 'medium',
     defaultMonthlyCapHkd: null,
     supportsLiveRefresh: false,
-    notePlaceholder: '无公开额度 API，可手动备注模型与套餐'
+    endpoint: executorArkMod.DEFAULT_ARK_ENDPOINT,
+    notePlaceholder: '火山方舟 OpenAI 兼容接口（填 ep-... 接入点或模型 ID），免费额度在方舟控制台查看'
   }),
   Object.freeze({
     id: 'workbuddy',
@@ -461,8 +464,21 @@ function computeCardGate(def, info) {
         reason: info.lastPing.error || info.lastPing.status || ''
       });
     }
+  } else if (def.id === 'doubao') {
+    checks.push({
+      id: 'quota',
+      label: '额度探测',
+      status: GATE_STATUS.UNMEASURED,
+      reason: '火山方舟无公开剩余额度 API（UNMEASURED，请在方舟控制台查看）'
+    });
+    checks.push({
+      id: 'ping',
+      label: '连通测试',
+      status: (info.lastPing && info.lastPing.gateStatus) || GATE_STATUS.UNMEASURED,
+      reason: (info.lastPing && (info.lastPing.error || info.lastPing.status)) || '尚未执行 ping'
+    });
   } else {
-    // 豆包 / WorkBuddy / GPT / Meta Muse：无公开额度 API，恒标 UNMEASURED
+    // WorkBuddy / GPT / Meta Muse：无公开额度 API，恒标 UNMEASURED
     checks.push({
       id: 'quota',
       label: '额度探测',
@@ -473,7 +489,7 @@ function computeCardGate(def, info) {
   return summarizeGates(checks);
 }
 
-function buildCardView(def, cfg, sec, cache, gemCfg, safeStorage) {
+function buildCardView(def, cfg, sec, cache, gemCfg, safeStorage, userDataDir, nowOverride) {
   const saved = (cfg.cards && cfg.cards[def.id]) || {};
   const cached = (cache.cards && cache.cards[def.id]) || {};
   const models = Array.isArray(cached.models) ? cached.models : [];
@@ -504,7 +520,22 @@ function buildCardView(def, cfg, sec, cache, gemCfg, safeStorage) {
     : Boolean(sec.keysEnc && sec.keysEnc[def.id]);
   const envKeyPresent = def.id === 'gemini'
     ? Boolean(gemCfg.envKeyPresent)
-    : false;
+    : (def.id === 'doubao' ? Boolean(executorArkMod.getEnvArkKey()) : false);
+
+  let localUsage = null;
+  if (def.id === 'doubao' && userDataDir) {
+    try {
+      const sum = modelsMod.usageSummary(userDataDir, nowOverride);
+      const row = (sum && sum.monthlyByProvider && sum.monthlyByProvider.doubao) || null;
+      if (row) {
+        localUsage = {
+          month: sum.month || '',
+          monthlyCalls: Number(row.calls) || 0,
+          monthlyTokens: Number(row.tokens) || 0
+        };
+      }
+    } catch (e) { /* ignore local usage read errors */ }
+  }
 
   const hasActiveModels = models.some(m => m && m.deprecated !== true);
   const modelsGateStatus = def.kind === 'manual'
@@ -537,6 +568,7 @@ function buildCardView(def, cfg, sec, cache, gemCfg, safeStorage) {
     modeLabel: def.modeLabel,
     quotaMode: def.quotaMode,
     supportsLiveRefresh: def.supportsLiveRefresh,
+    endpoint: def.endpoint || (def.id === 'gemini' ? executorGeminiMod.DEFAULT_ENDPOINT : ''),
     notePlaceholder: def.notePlaceholder,
     model,
     models,
@@ -547,6 +579,7 @@ function buildCardView(def, cfg, sec, cache, gemCfg, safeStorage) {
     quotaGateStatus,
     quotaGateReason,
     budget,
+    localUsage,
     monthlyCapHkd,
     creditsUsed: def.id === 'gemini' && budget ? budget.monthlySpentHkd : null,
     keyConfigured,
@@ -566,7 +599,7 @@ function getPublicSnapshot(userDataDir, safeStorage, appDir, nowOverride) {
   const sec = readSecrets(userDataDir);
   const cache = readCache(userDataDir);
   const gemCfg = executorGeminiMod.getPublicConfig(userDataDir, safeStorage, nowOverride);
-  const cards = PROVIDER_DEFS.map(def => buildCardView(def, cfg, sec, cache, gemCfg, safeStorage));
+  const cards = PROVIDER_DEFS.map(def => buildCardView(def, cfg, sec, cache, gemCfg, safeStorage, userDataDir, nowOverride));
   return {
     schemaVersion: 1,
     refreshTtlMs: REFRESH_TTL_MS,
@@ -589,9 +622,22 @@ function saveProviderCard(userDataDir, patch, safeStorage, appDir) {
   const next = Object.assign({}, cur);
 
   if (p.model !== undefined) {
-    next.model = providerId === 'gemini'
-      ? executorGeminiMod.normalizeModelId(p.model)
-      : String(p.model || '').trim().slice(0, 120);
+    if (providerId === 'gemini') {
+      next.model = executorGeminiMod.normalizeModelId(p.model);
+    } else if (providerId === 'doubao') {
+      const rawModel = String(p.model || '').trim();
+      if (!rawModel) {
+        next.model = '';
+      } else {
+        const norm = executorArkMod.normalizeArkModelId(rawModel);
+        if (!norm) {
+          return { ok: false, error: '模型/接入点 ID 仅允许字母、数字、点、冒号、下划线或连字符' };
+        }
+        next.model = norm;
+      }
+    } else {
+      next.model = String(p.model || '').trim().slice(0, 120);
+    }
   }
   if (p.contextLength !== undefined) next.contextLength = normalizeContextLength(p.contextLength);
   if (p.thinkingEffort !== undefined) next.thinkingEffort = normalizeThinkingEffort(p.thinkingEffort, def.defaultThinkingEffort);
@@ -629,6 +675,12 @@ function saveProviderCard(userDataDir, patch, safeStorage, appDir) {
 
   cfg.cards[providerId] = next;
   writeJsonAtomic(fileOf(userDataDir, CONFIG_FILE), cfg);
+  if (providerId === 'doubao') {
+    executorArkMod.syncModelsRegistry(userDataDir, appDir, {
+      model: next.model,
+      enabled: Boolean(next.model)
+    });
+  }
   const snapshot = getPublicSnapshot(userDataDir, safeStorage, appDir);
   return {
     ok: true,
@@ -852,7 +904,38 @@ async function pingProvider(options) {
       }
     });
     writeJsonAtomic(fileOf(userDataDir, CACHE_FILE), nextCache);
+    if (providerId === 'doubao') {
+    const cfg = readConfig(userDataDir);
+    const savedModel = (cfg.cards.doubao && cfg.cards.doubao.model) || '';
+    const apiKey = getCardDecryptedKey(userDataDir, 'doubao', safeStorage);
+    const r = await executorArkMod.runMinimalTest({
+      userDataDir,
+      safeStorage,
+      appDir,
+      apiKey,
+      modelOverride: o.modelOverride,
+      savedModel,
+      requestFn: o.requestFn,
+      nowOverride: o.nowOverride
+    });
+    const nextCache = readCache(userDataDir);
+    nextCache.cards.doubao = Object.assign({}, nextCache.cards.doubao || {}, {
+      lastPing: {
+        ok: Boolean(r.ok),
+        status: r.status || (r.ok ? '可用' : '未通过'),
+        gateStatus: r.gateStatus || (r.ok ? GATE_STATUS.PASS : GATE_STATUS.FAIL),
+        latencyMs: Number(r.latencyMs) || 0,
+        model: r.model || '',
+        error: r.error || '',
+        at: o.nowOverride || Date.now()
+      }
+    });
+    writeJsonAtomic(fileOf(userDataDir, CACHE_FILE), nextCache);
     const snapshot = getPublicSnapshot(userDataDir, safeStorage, appDir, o.nowOverride);
+    return Object.assign({}, r, { snapshot, card: snapshot.cards.find(c => c.id === 'doubao') });
+  }
+
+  const snapshot = getPublicSnapshot(userDataDir, safeStorage, appDir, o.nowOverride);
     return Object.assign({}, r, { snapshot, card: snapshot.cards.find(c => c.id === 'gemini') });
   }
 
@@ -872,7 +955,38 @@ async function pingProvider(options) {
       }
     });
     writeJsonAtomic(fileOf(userDataDir, CACHE_FILE), nextCache);
+    if (providerId === 'doubao') {
+    const cfg = readConfig(userDataDir);
+    const savedModel = (cfg.cards.doubao && cfg.cards.doubao.model) || '';
+    const apiKey = getCardDecryptedKey(userDataDir, 'doubao', safeStorage);
+    const r = await executorArkMod.runMinimalTest({
+      userDataDir,
+      safeStorage,
+      appDir,
+      apiKey,
+      modelOverride: o.modelOverride,
+      savedModel,
+      requestFn: o.requestFn,
+      nowOverride: o.nowOverride
+    });
+    const nextCache = readCache(userDataDir);
+    nextCache.cards.doubao = Object.assign({}, nextCache.cards.doubao || {}, {
+      lastPing: {
+        ok: Boolean(r.ok),
+        status: r.status || (r.ok ? '可用' : '未通过'),
+        gateStatus: r.gateStatus || (r.ok ? GATE_STATUS.PASS : GATE_STATUS.FAIL),
+        latencyMs: Number(r.latencyMs) || 0,
+        model: r.model || '',
+        error: r.error || '',
+        at: o.nowOverride || Date.now()
+      }
+    });
+    writeJsonAtomic(fileOf(userDataDir, CACHE_FILE), nextCache);
     const snapshot = getPublicSnapshot(userDataDir, safeStorage, appDir, o.nowOverride);
+    return Object.assign({}, r, { snapshot, card: snapshot.cards.find(c => c.id === 'doubao') });
+  }
+
+  const snapshot = getPublicSnapshot(userDataDir, safeStorage, appDir, o.nowOverride);
     return {
       ok: Boolean(r.ok),
       status: r.status,
@@ -882,6 +996,37 @@ async function pingProvider(options) {
       snapshot,
       card: snapshot.cards.find(c => c.id === 'antigravity')
     };
+  }
+
+  if (providerId === 'doubao') {
+    const cfg = readConfig(userDataDir);
+    const savedModel = (cfg.cards.doubao && cfg.cards.doubao.model) || '';
+    const apiKey = getCardDecryptedKey(userDataDir, 'doubao', safeStorage);
+    const r = await executorArkMod.runMinimalTest({
+      userDataDir,
+      safeStorage,
+      appDir,
+      apiKey,
+      modelOverride: o.modelOverride,
+      savedModel,
+      requestFn: o.requestFn,
+      nowOverride: o.nowOverride
+    });
+    const nextCache = readCache(userDataDir);
+    nextCache.cards.doubao = Object.assign({}, nextCache.cards.doubao || {}, {
+      lastPing: {
+        ok: Boolean(r.ok),
+        status: r.status || (r.ok ? '可用' : '未通过'),
+        gateStatus: r.gateStatus || (r.ok ? GATE_STATUS.PASS : GATE_STATUS.FAIL),
+        latencyMs: Number(r.latencyMs) || 0,
+        model: r.model || '',
+        error: r.error || '',
+        at: o.nowOverride || Date.now()
+      }
+    });
+    writeJsonAtomic(fileOf(userDataDir, CACHE_FILE), nextCache);
+    const snapshot = getPublicSnapshot(userDataDir, safeStorage, appDir, o.nowOverride);
+    return Object.assign({}, r, { snapshot, card: snapshot.cards.find(c => c.id === 'doubao') });
   }
 
   const snapshot = getPublicSnapshot(userDataDir, safeStorage, appDir, o.nowOverride);

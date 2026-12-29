@@ -2650,7 +2650,7 @@ function bindProviderPanel() {
         });
         btn.disabled = false;
         if (r && r.snapshot) DATA.providerPanel = r.snapshot;
-        if (r && r.ok) toast(`${id} Ping 成功（${r.latencyMs || 0}ms）`);
+        if (r && r.ok) toast(`${r.card ? r.card.name : id} Ping 成功（${r.latencyMs || 0}ms${r.model ? ' · ' + r.model : ''}）`);
         else toast((r && r.error) || (r && r.status) || '未通过 / UNMEASURED');
         render();
       }

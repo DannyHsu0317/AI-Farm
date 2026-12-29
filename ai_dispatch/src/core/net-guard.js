@@ -8,14 +8,21 @@ const PROVIDER_ENV_ALLOWLIST = Object.freeze({
   glm: ['ZHIPUAI_API_KEY', 'GLM_API_KEY'],
   deepseek: ['DEEPSEEK_API_KEY'],
   openai: ['OPENAI_API_KEY'],
-  gemini: ['GEMINI_API_KEY', 'GOOGLE_API_KEY']
+  gemini: ['GEMINI_API_KEY', 'GOOGLE_API_KEY'],
+  doubao: ['ARK_API_KEY', 'VOLCENGINE_ARK_API_KEY', 'DOUBAO_API_KEY']
 });
 
 const PROVIDER_HOST_ALLOWLIST = Object.freeze({
   glm: ['open.bigmodel.cn'],
   deepseek: ['api.deepseek.com'],
   openai: ['api.openai.com'],
-  gemini: ['generativelanguage.googleapis.com']
+  gemini: ['generativelanguage.googleapis.com'],
+  doubao: [
+    'ark.cn-beijing.volces.com',
+    'ark.cn-shanghai.volces.com',
+    'ark.cn-guangzhou.volces.com',
+    'ark.ap-southeast.bytepluses.com'
+  ]
 });
 
 const OFFICIAL_ENV_TO_PROVIDER = Object.freeze({
@@ -24,7 +31,10 @@ const OFFICIAL_ENV_TO_PROVIDER = Object.freeze({
   DEEPSEEK_API_KEY: 'deepseek',
   OPENAI_API_KEY: 'openai',
   GEMINI_API_KEY: 'gemini',
-  GOOGLE_API_KEY: 'gemini'
+  GOOGLE_API_KEY: 'gemini',
+  ARK_API_KEY: 'doubao',
+  VOLCENGINE_ARK_API_KEY: 'doubao',
+  DOUBAO_API_KEY: 'doubao'
 });
 
 const BLOCKED_ENV_NAMES = new Set([
