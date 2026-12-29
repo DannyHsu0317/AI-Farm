@@ -529,17 +529,53 @@ dialog.screen-lightbox::backdrop{background:rgba(0,0,0,.62);overflow:hidden;over
 }
 body.folded .naiwa-mascot{display:none}
 
-/* ---- 阶段二：紧凑高密度布局（窄图标栏 + 可折叠分组 + 紧凑顶栏 + 右侧信息栏） ---- */
-.titlebar{height:38px;padding:0 12px;gap:8px}
-.brand{font-size:14px}
+/* ---- 阶段二：Windows 原生 titleBarOverlay + 单层 46px 异常优先顶栏 ---- */
+.app-topbar{
+  height:46px;display:flex;align-items:center;gap:8px;
+  padding:0 144px 0 12px;
+  background:var(--sidebar-bg);border-bottom:1px solid var(--line);
+  -webkit-app-region:drag;flex-shrink:0;position:relative;z-index:30;
+}
+.app-topbar button,.app-topbar .theme-pills,.app-topbar .status-pill,.app-topbar .tb-right{
+  -webkit-app-region:no-drag;
+}
+.tb-left{display:flex;align-items:center;gap:8px;flex-shrink:0;min-width:0}
+.tb-sep{width:1px;height:16px;background:var(--line);flex-shrink:0}
+.tb-right{display:flex;align-items:center;gap:6px;flex-shrink:0;margin-left:auto}
+.app-topbar .crumb,.app-topbar .btn{white-space:nowrap;flex-shrink:0}
+.brand{font-size:14px;white-space:nowrap}
 .brand img{width:18px;height:18px;margin-right:6px}
 .tb-btn{font-size:var(--fs-sm);padding:4px 8px}
 .theme-pills{-webkit-app-region:no-drag;display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:999px;padding:2px;background:var(--content-bg);gap:2px}
-.tp-btn{font-size:11px;padding:2px 8px;border-radius:999px;color:var(--sub);transition:background .12s,color .12s}
+.tp-btn{font-size:11px;padding:2px 8px;border-radius:999px;color:var(--sub);transition:background .12s,color .12s;white-space:nowrap}
 .tp-btn:hover{color:var(--text)}
 .tp-btn.active{background:var(--olive-soft);color:var(--title);font-weight:600}
 
-.app{height:calc(100% - 38px)}
+.exc-trigger{font-weight:500;flex-shrink:0;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.exc-trigger.exc-has-alert{border-color:var(--red);color:var(--title);font-weight:600}
+.exc-drawer{
+  position:fixed;top:46px;right:12px;left:auto;width:min(620px,calc(100vw - 24px));max-height:60vh;
+  z-index:80;background:var(--card-bg);border:1px solid var(--line);border-radius:12px;
+  box-shadow:0 12px 36px rgba(0,0,0,.22);display:flex;flex-direction:column;overflow:hidden;
+}
+.exc-drawer[hidden]{display:none !important}
+.exc-drawer-head{
+  display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);
+  background:var(--sidebar-bg);flex-shrink:0;
+}
+.exc-drawer-head .spacer{flex:1}
+.exc-drawer-head strong{font-size:var(--fs-sm);color:var(--title);white-space:nowrap}
+.exc-drawer-body{overflow-y:auto;padding:8px 12px;display:flex;flex-direction:column;gap:8px}
+.exc-row{
+  display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--line);
+  border-radius:8px;background:var(--content-bg);flex-wrap:wrap;
+}
+.exc-prio{flex-shrink:0}
+.exc-row-main{flex:1;min-width:160px}
+.exc-row-title{font-size:var(--fs-sm);font-weight:600;color:var(--title)}
+.exc-row-ops{display:flex;align-items:center;gap:4px;flex-shrink:0}
+
+.app{height:calc(100% - 46px)}
 .icon-rail{
   width:46px;flex-shrink:0;display:flex;flex-direction:column;align-items:center;
   padding:8px 4px;gap:4px;background:var(--side-2);border-right:1px solid var(--line);
@@ -574,10 +610,18 @@ html[data-force="dark"] .sidebar{background:#201F1B}
 .topbar{height:42px;padding:0 14px;gap:8px;background:var(--content-bg);position:sticky;top:0;z-index:20}
 .topbar .crumb,.topbar .btn{white-space:nowrap;flex-shrink:0}
 .inline-status{
-  padding:0;border:none;background:transparent;display:flex;align-items:center;gap:6px;flex-wrap:nowrap;min-width:0;overflow:hidden;
+  padding:0;border:none;background:transparent;display:flex;align-items:center;gap:6px;flex-wrap:nowrap;
+  flex:1;min-width:0;overflow:hidden;
 }
-.inline-status .status-pill{padding:2px 8px;font-size:11px}
+.inline-status .status-pill{padding:2px 8px;font-size:11px;white-space:nowrap;flex-shrink:0}
 .status-pill.pill-elevated{border-color:var(--orange);font-weight:600}
+@media (max-width:1360px){
+  #gsAlert{display:none}
+}
+@media (max-width:1200px){
+  #gsRunning,#gsPending,.tb-opt,.tb-sep,.crumb{display:none}
+  .exc-trigger{max-width:170px}
+}
 
 .workspace-split{flex:1;display:flex;min-height:0;overflow:hidden}
 .content{flex:1;min-width:0;padding:12px 16px 24px}

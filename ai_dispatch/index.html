@@ -9,21 +9,44 @@
 <link rel="stylesheet" href="src/renderer/styles.css">
 </head>
 <body>
-<div class="titlebar">
-  <div class="traffic">
-    <button class="dot close" id="winClose" title="关闭到托盘">×</button>
-    <button class="dot min" id="winMin" title="折叠小框">−</button>
-    <button class="dot max" id="winMax" title="最大化">⤢</button>
+<header class="app-topbar" id="appTopbar" role="banner">
+  <div class="tb-left">
+    <div class="brand"><img src="assets/naiwa/app_icon.png" alt=""><span>AI 调度台</span></div>
+    <span class="tb-sep" aria-hidden="true"></span>
+    <div class="crumb" id="crumb">成员域 / <b>任务</b></div>
   </div>
-  <div class="brand"><img src="assets/naiwa/app_icon.png" alt="">AI 调度台</div>
-  <div class="spacer"></div>
-  <div class="theme-pills" id="themePills" role="group" aria-label="外观模式">
-    <button type="button" class="tp-btn" data-theme-pill="system">跟随</button>
-    <button type="button" class="tp-btn" data-theme-pill="light">浅色</button>
-    <button type="button" class="tp-btn" data-theme-pill="dark">深色</button>
+  <div class="global-status-bar inline-status" id="globalStatusBar" role="status" aria-label="全局运行状态摘要">
+    <button type="button" class="status-pill" id="gsExecutor" data-jump="settings"><span class="status-dot gray" aria-hidden="true"></span><span>本地执行器：未启动</span></button>
+    <button type="button" class="status-pill" id="gsCloud" data-jump="cloud"><span class="status-dot yellow" aria-hidden="true"></span><span>云端：UNMEASURED</span></button>
+    <button type="button" class="status-pill" id="gsRunning" data-jump="home"><span class="status-dot blue" aria-hidden="true"></span><span>运行中：0</span></button>
+    <button type="button" class="status-pill" id="gsPending" data-jump="home"><span class="status-dot amber" aria-hidden="true"></span><span>待确认：0</span></button>
+    <button type="button" class="status-pill gs-alert" id="gsAlert" data-jump="alerts"><span class="status-dot green" aria-hidden="true"></span><span>告警：无未确认告警</span></button>
+    <button type="button" class="status-pill exc-trigger" id="topbarExceptionBtn" aria-expanded="false" aria-controls="topbarExceptionDrawer"><span class="status-dot green" aria-hidden="true"></span><span>健康 · 无异常</span></button>
   </div>
-  <button class="tb-btn" id="themeBtn" style="display:none" aria-hidden="true">外观：跟随系统</button>
-  <button class="tb-btn" id="foldBtn" title="隐藏或显示奶蛙">隐藏奶蛙</button>
+  <div class="tb-right">
+    <div class="theme-pills" id="themePills" role="group" aria-label="外观模式">
+      <button type="button" class="tp-btn" data-theme-pill="system">跟随</button>
+      <button type="button" class="tp-btn" data-theme-pill="light">浅色</button>
+      <button type="button" class="tp-btn" data-theme-pill="dark">深色</button>
+    </div>
+    <button class="tb-btn" id="themeBtn" style="display:none" aria-hidden="true">外观：跟随系统</button>
+    <button type="button" class="btn ghost sm tb-opt" id="foldBtn" title="隐藏或显示奶蛙">奶蛙</button>
+    <button type="button" class="btn ghost sm" id="btnProbe">探测</button>
+    <button type="button" class="btn ghost sm tb-opt" id="btnToggleRightPanel" title="展开/收起右侧信息栏">右栏</button>
+    <button type="button" class="btn primary sm" id="btnNewTask">新建任务</button>
+  </div>
+</header>
+<div class="exc-drawer" id="topbarExceptionDrawer" hidden role="region" aria-label="顶栏异常清单">
+  <div class="exc-drawer-head">
+    <strong>异常优先队列</strong>
+    <span class="hint">优先级：崩溃/断连 &gt; 画面卡死/待确认 &gt; FAIL &gt; 阻断 UNMEASURED（6s 防抖）</span>
+    <div class="spacer"></div>
+    <button type="button" class="btn sm ghost" id="btnExcClearIgnored">清空忽略</button>
+    <button type="button" class="btn sm ghost" id="btnExcClose" aria-label="关闭异常抽屉">×</button>
+  </div>
+  <div class="exc-drawer-body" id="topbarExceptionList">
+    <div class="hint">当前无未处理异常。</div>
+  </div>
 </div>
 
 <div class="app">
@@ -94,19 +117,6 @@
   </aside>
 
   <div class="main">
-    <div class="topbar">
-      <div class="crumb" id="crumb">工作台 / <b>首页任务清单</b></div>
-      <div class="spacer"></div>
-      <div class="global-status-bar inline-status" id="globalStatusBar" role="status" aria-label="全局运行状态摘要">
-        <button type="button" class="status-pill" id="gsExecutor" data-jump="cloud"><span class="status-dot gray" aria-hidden="true"></span><span>执行器：未启动</span></button>
-        <button type="button" class="status-pill" id="gsRunning" data-jump="home"><span class="status-dot blue" aria-hidden="true"></span><span>运行中：0</span></button>
-        <button type="button" class="status-pill" id="gsPending" data-jump="home"><span class="status-dot amber" aria-hidden="true"></span><span>待确认：0</span></button>
-        <button type="button" class="status-pill gs-alert" id="gsAlert" data-jump="alerts"><span class="status-dot green" aria-hidden="true"></span><span>告警：无未确认告警</span></button>
-      </div>
-      <button class="btn ghost sm" id="btnProbe">探测</button>
-      <button class="btn ghost sm" id="btnToggleRightPanel" title="展开/收起右侧信息栏">右栏</button>
-      <button class="btn primary sm" id="btnNewTask">新建任务</button>
-    </div>
     <div class="workspace-split">
       <div class="content" id="content"></div>
       <aside class="right-inspector" id="rightInspector" aria-label="右侧状态与详情栏">
@@ -131,6 +141,7 @@
   </div>
 </div>
 
+<script src="src/renderer/topbar-engine.js"></script>
 <script src="src/renderer/components.js"></script>
 <script src="src/renderer/pages.js"></script>
 <script src="src/renderer/mascot.js"></script>

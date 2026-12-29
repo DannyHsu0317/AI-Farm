@@ -593,9 +593,10 @@ function showNaiwaContextMenu() {
 function createWindow() {
   const indexHtmlPath = path.join(ROOT, 'index.html');
   const indexFileUrl = pathToFileURL(indexHtmlPath).href.toLowerCase();
-  win = new BrowserWindow({
+  const isWin = process.platform === 'win32';
+  const winOpts = {
     width: 1400, height: 860, minWidth: 1040, minHeight: 660,
-    title: 'AI 调度台', icon: appIcon(), frame: false,
+    title: 'AI 调度台', icon: appIcon(),
     backgroundColor: '#f5f5f7',
     webPreferences: {
       preload: path.join(ROOT, 'src', 'preload.js'),
@@ -605,7 +606,19 @@ function createWindow() {
       webSecurity: true,
       webviewTag: false
     }
-  });
+  };
+  if (isWin) {
+    // Apple HIG Principles adapted for Windows 11: native Snap Layouts via titleBarOverlay
+    winOpts.titleBarStyle = 'hidden';
+    winOpts.titleBarOverlay = {
+      color: '#F1EFE8',
+      symbolColor: '#2B2A26',
+      height: 46
+    };
+  } else {
+    winOpts.frame = false;
+  }
+  win = new BrowserWindow(winOpts);
   win.webContents.setWindowOpenHandler(({ url }) => {
     try {
       const { validateExternalHttpsUrl } = require('./core/net-guard');
@@ -659,6 +672,22 @@ function foldWindow() {
 function expandWindow() {
   folded = false;
   restoreFromTray();
+}
+
+/** 动态同步 Windows 11 原生 titleBarOverlay 颜色（浅/深色切换） */
+function updateTitleBarOverlay(isDark) {
+  if (!win || win.isDestroyed() || process.platform !== 'win32') return false;
+  if (typeof win.setTitleBarOverlay !== 'function') return false;
+  try {
+    win.setTitleBarOverlay({
+      color: isDark ? '#24231F' : '#F1EFE8',
+      symbolColor: isDark ? '#F4F1E8' : '#2B2A26',
+      height: 46
+    });
+    return true;
+  } catch (e) {
+    return false;
+  }
 }
 
 /** 切换置顶 */
@@ -761,6 +790,6 @@ module.exports = {
   handleNaiwaPointerDown, handleNaiwaPointerMove, handleNaiwaPointerUp,
   handleNaiwaHover, setNaiwaDockEdge, updateNaiwaPrefs, syncNaiwaState,
   getNaiwaPayload, showNaiwaContextMenu, toggleMainWindowVisibility,
-  buildTray, restoreFromTray, foldWindow, expandWindow, togglePin,
+  buildTray, restoreFromTray, foldWindow, expandWindow, togglePin, updateTitleBarOverlay,
   appIcon, trayIcon
 };

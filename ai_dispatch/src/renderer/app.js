@@ -27,8 +27,45 @@ function isCloudLikePage(p) {
 }
 
 let lastAlertCountForMascot = 0;
+const topbarEngine = (typeof window !== 'undefined' && window.TopbarEngine && typeof window.TopbarEngine.createTopbarExceptionEngine === 'function')
+  ? window.TopbarEngine.createTopbarExceptionEngine({ debounceMs: 6000 })
+  : null;
+let lastTopbarSnapshot = null;
 
-function updateGlobalStatusBarAndBadges() {
+function escAttr(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function renderExceptionDrawer(snap) {
+  const listEl = $('topbarExceptionList');
+  if (!listEl) return;
+  const items = (snap && Array.isArray(snap.items)) ? snap.items : [];
+  if (!items.length) {
+    listEl.innerHTML = '<div class="hint">当前无未处理异常。</div>';
+    return;
+  }
+  const sourceLabel = {
+    'local-executor': '本地执行器',
+    'cloud': '云端',
+    'model': '模型通道',
+    'member': '成员'
+  };
+  const prioLabel = p => p <= 10 ? 'P0 崩溃/断连' : (p <= 20 ? 'P1 画面/待确认' : (p <= 30 ? 'P2 FAIL' : 'P3 阻断'));
+  listEl.innerHTML = items.map(it => {
+    const tone = it.priority <= 10 ? 'red' : (it.priority <= 20 ? 'orange' : (it.priority <= 30 ? 'red' : 'yellow'));
+    return `<div class="exc-row" data-exc-id="${escAttr(it.id)}">` +
+      `<span class="tag ${tone} exc-prio">${esc(prioLabel(it.priority))}</span>` +
+      `<span class="tag gray">${esc(sourceLabel[it.source] || it.source || '系统')}</span>` +
+      `<div class="exc-row-main"><div class="exc-row-title">${esc(it.title)}</div><div class="hint">${esc(it.detail || '')}</div></div>` +
+      `<div class="exc-row-ops">` +
+      `<button type="button" class="btn sm ghost" data-exc-locate="${escAttr(it.locatePage || 'home')}">定位</button>` +
+      `<button type="button" class="btn sm" data-exc-retry="${escAttr(it.retryAction || '')}" data-exc-id-ref="${escAttr(it.id)}">重试</button>` +
+      (it.dismissible !== false ? `<button type="button" class="btn sm ghost" data-exc-dismiss="${escAttr(it.id)}" data-exc-alert="${escAttr(it.alertId || '')}">忽略</button>` : '') +
+      `</div></div>`;
+  }).join('');
+}
+
+function updateGlobalStatusBarAndBadges(opts) {
   const ts = tasks();
   const localRunning = ts.filter(t => t.status === '运行中').length;
   const localPending = ts.filter(t => t.status === '等待人工确认' || t.status === '等待交接').length;
@@ -67,20 +104,34 @@ function updateGlobalStatusBarAndBadges() {
     screenDot.style.display = hasScreenAlert ? 'inline-block' : 'none';
   }
 
-  const execOnline = Boolean((ex && ex.running) || (st && st.health && st.health.ok));
+  const snap = topbarEngine ? topbarEngine.evaluate({
+    executor: ex,
+    cloudConfig: DATA.cloudConfig || null,
+    cloudStatus: st ? Object.assign({}, st, { alerts: Object.assign({}, st.alerts || {}, { items: openAlerts }) }) : null,
+    providers: (DATA.providerPanel && Array.isArray(DATA.providerPanel.cards)) ? DATA.providerPanel.cards : [],
+    members: Array.isArray(DATA.members) ? DATA.members : []
+  }, { forceImmediate: Boolean(opts && opts.forceImmediate) }) : null;
+  if (snap) lastTopbarSnapshot = snap;
+
+  // 本地执行器独立信号
   const gsExec = $('gsExecutor');
   if (gsExec) {
-    const unqueried = !st && !(ex && (ex.running || ex.state === 'crashed'));
-    const dotCls = ex && ex.state === 'crashed' ? 'red' : (execOnline ? 'green' : (unqueried ? 'yellow' : 'gray'));
-    const lbl = ex && ex.state === 'crashed'
-      ? '执行器：已崩溃'
-      : (ex && ex.running
-        ? '执行器：运行中'
-        : (st && st.health && st.health.ok
-          ? '执行器：云端在线'
-          : (unqueried ? '云端：UNMEASURED（未查询）' : '执行器：未启动')));
-    gsExec.innerHTML = `<span class="status-dot ${dotCls}" aria-hidden="true"></span><span>${esc(lbl)}</span>`;
-    gsExec.classList.toggle('pill-elevated', dotCls === 'yellow' || dotCls === 'red');
+    const ls = snap ? snap.localSignal : {
+      tone: ex && ex.state === 'crashed' ? 'red' : (ex && ex.running ? 'green' : 'gray'),
+      label: ex && ex.state === 'crashed' ? '本地执行器：已崩溃' : (ex && ex.running ? '本地执行器：运行中' : '本地执行器：未启动')
+    };
+    gsExec.innerHTML = `<span class="status-dot ${escAttr(ls.tone)}" aria-hidden="true"></span><span>${esc(ls.label)}</span>`;
+    gsExec.classList.toggle('pill-elevated', ls.tone === 'yellow' || ls.tone === 'red');
+  }
+  // 云端独立信号
+  const gsCloud = $('gsCloud');
+  if (gsCloud) {
+    const cs = snap ? snap.cloudSignal : {
+      tone: (st && st.health && st.health.ok) ? 'green' : (st && st.health && st.health.error ? 'red' : 'yellow'),
+      label: (st && st.health && st.health.ok) ? '云端：在线' : (st && st.health && st.health.error ? '云端：断连' : '云端：UNMEASURED（未查询）')
+    };
+    gsCloud.innerHTML = `<span class="status-dot ${escAttr(cs.tone)}" aria-hidden="true"></span><span>${esc(cs.label)}</span>`;
+    gsCloud.classList.toggle('pill-elevated', cs.tone === 'yellow' || cs.tone === 'red');
   }
   const gsRun = $('gsRunning');
   if (gsRun) {
@@ -95,6 +146,15 @@ function updateGlobalStatusBarAndBadges() {
     const latest = openAlerts[0] || null;
     const msg = latest ? `${latest.kind === 'screen_stalled' ? '画面卡死' : (latest.kind === 'screen_waiting_confirm' ? '等待确认' : '告警')}：${String(latest.message || latest.id).slice(0, 28)}` : '无未确认告警';
     gsAlert.innerHTML = `<span class="status-dot ${alertCount > 0 ? 'red' : 'green'}" aria-hidden="true"></span><span>告警：${esc(msg)}</span>`;
+  }
+  // 顶栏异常优先摘要按钮 & 抽屉
+  const excBtn = $('topbarExceptionBtn');
+  if (excBtn && snap) {
+    const btnTone = snap.mode === 'healthy' ? 'green' : (snap.topItem && snap.topItem.priority <= 30 ? 'red' : 'yellow');
+    excBtn.innerHTML = `<span class="status-dot ${btnTone}" aria-hidden="true"></span><span>${esc(snap.summaryText)}</span>`;
+    excBtn.classList.toggle('pill-elevated', snap.mode === 'alert');
+    excBtn.classList.toggle('exc-has-alert', snap.mode === 'alert');
+    renderExceptionDrawer(snap);
   }
 
   if (window.NaiwaMascot) {
@@ -2381,9 +2441,9 @@ function closeModal() { $('modalMask').classList.remove('show'); }
 $('modalMask').onclick = e => { if (e.target === $('modalMask')) closeModal(); };
 
 // ---------- 窗口与主题 ----------
-$('winClose').onclick = () => window.api.hide();
-$('winMin').onclick = () => window.api.fold();
-$('winMax').onclick = () => window.api.maximize();
+if ($('winClose')) $('winClose').onclick = () => window.api.hide();
+if ($('winMin')) $('winMin').onclick = () => window.api.fold();
+if ($('winMax')) $('winMax').onclick = () => window.api.maximize();
 if ($('cExpand')) $('cExpand').onclick = () => window.api.expand();
 if ($('cPin')) $('cPin').onclick = async () => {
   const r = await window.api.pin();
@@ -2394,25 +2454,129 @@ let themeIdx = 0;
 const themeOrder = ['system', 'light', 'dark'];
 const themeName = { system: '跟随系统', light: '浅色', dark: '深色' };
 
+function isEffectiveDark(t) {
+  const mode = t || themeOrder[themeIdx] || 'system';
+  if (mode === 'dark') return true;
+  if (mode === 'light') return false;
+  return Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+}
+function syncNativeTitleBarTheme(t) {
+  if (window.api && typeof window.api.setTitleBarTheme === 'function') {
+    window.api.setTitleBarTheme(isEffectiveDark(t)).catch(() => {});
+  }
+}
+
 function setTheme(t) {
   if (themeOrder.indexOf(t) < 0) t = 'system';
   if (t === 'system') delete document.documentElement.dataset.force;
   else document.documentElement.dataset.force = t;
   localStorage.setItem('nb-theme', t);
   themeIdx = themeOrder.indexOf(t);
-  $('themeBtn').textContent = '外观：' + themeName[t];
+  if ($('themeBtn')) $('themeBtn').textContent = '外观：' + themeName[t];
   document.querySelectorAll('[data-theme]').forEach(x =>
     x.classList.toggle('active', x.dataset.theme === t));
   document.querySelectorAll('[data-theme-pill]').forEach(x =>
     x.classList.toggle('active', x.dataset.themePill === t));
+  syncNativeTitleBarTheme(t);
   if (window.NaiwaMascot) window.NaiwaMascot.syncThemeOutfit();
 }
-$('themeBtn').onclick = () => {
+if (window.matchMedia) {
+  const mq = window.matchMedia('(prefers-color-scheme: dark)');
+  if (typeof mq.addEventListener === 'function') {
+    mq.addEventListener('change', () => {
+      if (themeOrder[themeIdx] === 'system') syncNativeTitleBarTheme('system');
+    });
+  }
+}
+if ($('themeBtn')) $('themeBtn').onclick = () => {
   const t = themeOrder[(themeIdx + 1) % 3];
   setTheme(t);
 };
 document.querySelectorAll('[data-theme-pill]').forEach(btn => {
   btn.addEventListener('click', () => setTheme(btn.dataset.themePill));
+});
+
+// ---------- 顶栏异常优先抽屉交互 ----------
+function setExceptionDrawerOpen(open) {
+  const drawer = $('topbarExceptionDrawer');
+  const btn = $('topbarExceptionBtn');
+  if (!drawer || !btn) return;
+  drawer.hidden = !open;
+  btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (open && lastTopbarSnapshot) renderExceptionDrawer(lastTopbarSnapshot);
+}
+if ($('topbarExceptionBtn')) {
+  $('topbarExceptionBtn').addEventListener('click', e => {
+    e.stopPropagation();
+    const drawer = $('topbarExceptionDrawer');
+    setExceptionDrawerOpen(Boolean(drawer && drawer.hidden));
+  });
+}
+if ($('btnExcClose')) $('btnExcClose').addEventListener('click', () => setExceptionDrawerOpen(false));
+if ($('btnExcClearIgnored')) {
+  $('btnExcClearIgnored').addEventListener('click', () => {
+    if (topbarEngine) topbarEngine.clearDismissed();
+    updateGlobalStatusBarAndBadges({ forceImmediate: true });
+    toast('已清空顶栏忽略项');
+  });
+}
+if ($('topbarExceptionList')) {
+  $('topbarExceptionList').addEventListener('click', async e => {
+    const target = e.target;
+    if (!target || !target.closest) return;
+    const locBtn = target.closest('[data-exc-locate]');
+    if (locBtn) {
+      const dest = locBtn.getAttribute('data-exc-locate') || 'home';
+      setExceptionDrawerOpen(false);
+      page = dest;
+      render();
+      return;
+    }
+    const disBtn = target.closest('[data-exc-dismiss]');
+    if (disBtn) {
+      const excId = disBtn.getAttribute('data-exc-dismiss');
+      if (topbarEngine && excId) topbarEngine.dismiss(excId);
+      updateGlobalStatusBarAndBadges({ forceImmediate: true });
+      return;
+    }
+    const retryBtn = target.closest('[data-exc-retry]');
+    if (retryBtn) {
+      const act = retryBtn.getAttribute('data-exc-retry');
+      toast('正在执行重试…');
+      try {
+        if (act === 'executor-start' && window.api.cloudExecutorStart) {
+          const r = await window.api.cloudExecutorStart();
+          if (r && r.executor) DATA.cloudExecutor = r.executor;
+        } else if (act === 'cloud-refresh' && window.api.cloudStatus) {
+          const r = await window.api.cloudStatus();
+          if (r) DATA.cloudStatus = r;
+        } else if (act === 'models-probe' && window.api.providerPanelRefresh) {
+          const r = await window.api.providerPanelRefresh({});
+          if (r && r.ok && r.snapshot) DATA.providerPanel = r.snapshot;
+        } else if (window.api.probe) {
+          await window.api.probe();
+          await reload();
+        }
+        updateGlobalStatusBarAndBadges({ forceImmediate: true });
+        toast('重试完成');
+      } catch (err) {
+        toast('重试失败：' + (err && err.message ? err.message : '未知错误'));
+      }
+    }
+  });
+}
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') {
+    const drawer = $('topbarExceptionDrawer');
+    if (drawer && !drawer.hidden) setExceptionDrawerOpen(false);
+  }
+});
+document.addEventListener('click', e => {
+  const drawer = $('topbarExceptionDrawer');
+  const btn = $('topbarExceptionBtn');
+  if (!drawer || drawer.hidden) return;
+  if (drawer.contains(e.target) || (btn && btn.contains(e.target))) return;
+  setExceptionDrawerOpen(false);
 });
 
 // ---------- 阶段二：左侧可折叠分组 + 窄图标栏 + 右侧信息栏 ----------
