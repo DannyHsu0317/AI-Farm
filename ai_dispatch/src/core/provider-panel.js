@@ -501,7 +501,7 @@ function buildCardView(def, cfg, sec, cache, gemCfg, safeStorage, userDataDir, n
   let model = String(saved.model || '').trim();
   if (def.id === 'gemini') {
     model = executorGeminiMod.normalizeModelId(saved.model || gemCfg.model);
-    if (!model) model = executorGeminiMod.pickDefaultFlashModel(models);
+    if (!model) model = executorGeminiMod.pickDefaultFlashModel(models) || executorGeminiMod.DEFAULT_MODEL;
     selectionMode = 'manual';
   } else if (def.id === 'antigravity') {
     if (!model && models.length) model = models[0].id;
@@ -765,7 +765,7 @@ async function refreshGemini(options) {
     const merged = mergeGeminiModelsWithDeprecated(res.models, prevEntry.models, selectedModel);
     const chosenModel = (selectedModel && res.models.some(m => m.id === selectedModel && !m.deprecated))
       ? selectedModel
-      : (res.defaultFlash || executorGeminiMod.pickDefaultFlashModel(res.models) || selectedModel);
+      : (res.defaultFlash || executorGeminiMod.pickDefaultFlashModel(res.models) || selectedModel || executorGeminiMod.DEFAULT_MODEL);
 
     cache.cards.gemini = Object.assign({}, prevEntry, {
       models: merged,
@@ -778,7 +778,7 @@ async function refreshGemini(options) {
     });
     writeJsonAtomic(fileOf(userDataDir, CACHE_FILE), cache);
 
-    if (!selectedModel && chosenModel) {
+    if ((!selectedModel || (selectedModel === executorGeminiMod.DEFAULT_MODEL && !res.models.some(m => m.id === selectedModel && !m.deprecated))) && chosenModel) {
       cfg.cards.gemini = Object.assign({}, cfg.cards.gemini || {}, { model: chosenModel });
       writeJsonAtomic(fileOf(userDataDir, CONFIG_FILE), cfg);
     }

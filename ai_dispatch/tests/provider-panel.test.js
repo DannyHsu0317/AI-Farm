@@ -59,8 +59,8 @@ async function main() {
     ok('包含 6 张程序卡片',
       JSON.stringify(ids) === JSON.stringify(['gemini', 'antigravity', 'doubao', 'workbuddy', 'gpt', 'metamuse']),
       JSON.stringify(ids));
-    ok('Gemini 默认月上限 HK$78 且无写死旧型号',
-      init.cards[0].monthlyCapHkd === 78 && init.cards[0].model === '' && init.cards[0].quotaGateStatus === 'UNMEASURED');
+    ok('Gemini 默认月上限 HK$78、默认模型 gemini-flash-latest 且无写死旧型号',
+      init.cards[0].monthlyCapHkd === 78 && init.cards[0].model === 'gemini-flash-latest' && init.cards[0].quotaGateStatus === 'UNMEASURED');
     ok('豆包/WorkBuddy/GPT/Meta Muse 默认整体 UNMEASURED',
       ['doubao', 'workbuddy', 'gpt', 'metamuse'].every(id => init.cards.find(c => c.id === id).gate.status === 'UNMEASURED'));
 
@@ -395,8 +395,10 @@ async function main() {
     // 6. 源码检查：ai_dispatch/src 与 ai_dispatch/config 不得写死 gemini-2.0-flash
     const gemSrc = fs.readFileSync(path.join(appDir, 'src', 'core', 'executor-gemini.js'), 'utf8');
     const modDef = fs.readFileSync(path.join(appDir, 'config', 'models.default.json'), 'utf8');
-    ok('executor-gemini.js 与 models.default.json 均无写死 gemini-2.0-flash',
-      !gemSrc.includes('gemini-2.0-flash') && !modDef.includes('gemini-2.0-flash'));
+    ok('executor-gemini.js 与 models.default.json 均无写死旧型号且默认 gemini-flash-latest',
+      !gemSrc.includes('gemini-2.0-flash') && !modDef.includes('gemini-2.0-flash') &&
+      !gemSrc.includes('gemini-1.5-') && !modDef.includes('gemini-1.5-') &&
+      modDef.includes('"defaultModel": "gemini-flash-latest"'));
 
     // 7. Gemini ping 未指定模型时通过实时列表动态选 Flash（零硬编码）
     const pingRes = await gem.runMinimalTest({
