@@ -67,41 +67,29 @@ const PROVIDER_DEFS = Object.freeze([
     supportsLiveRefresh: false,
     endpoint: executorArkMod.DEFAULT_ARK_ENDPOINT,
     notePlaceholder: '火山方舟 OpenAI 兼容接口（填 ep-... 接入点或模型 ID），免费额度在方舟控制台查看'
-  }),
-  Object.freeze({
-    id: 'workbuddy',
-    name: 'WorkBuddy',
-    kind: 'manual',
-    modeLabel: '手动维护',
-    quotaMode: 'unmeasured',
-    defaultThinkingEffort: 'medium',
-    defaultMonthlyCapHkd: null,
-    supportsLiveRefresh: false,
-    notePlaceholder: '无公开额度 API，可手动备注模型与用途'
-  }),
-  Object.freeze({
-    id: 'gpt',
-    name: 'GPT',
-    kind: 'manual',
-    modeLabel: '手动维护',
-    quotaMode: 'unmeasured',
-    defaultThinkingEffort: 'medium',
-    defaultMonthlyCapHkd: null,
-    supportsLiveRefresh: false,
-    notePlaceholder: '无公开额度 API，可手动备注模型与档位'
-  }),
-  Object.freeze({
-    id: 'metamuse',
-    name: 'Meta Muse',
-    kind: 'manual',
-    modeLabel: '手动维护',
-    quotaMode: 'unmeasured',
-    defaultThinkingEffort: 'medium',
-    defaultMonthlyCapHkd: null,
-    supportsLiveRefresh: false,
-    notePlaceholder: '无公开额度 API，可手动备注模型与档位'
   })
 ]);
+
+/** 已从模型供应商面板剥离、归还成员域管理的非直连 API 主体 */
+const MIGRATED_MEMBER_IDS = Object.freeze(['workbuddy', 'gpt', 'metamuse']);
+const MIGRATED_MEMBER_SET = new Set(MIGRATED_MEMBER_IDS);
+
+/** 只读读取历史 provider-panel.json 中归属成员域的备注与模型名（避免旧数据丢失） */
+function readLegacyMemberCardNotes(userDataDir) {
+  const cfg = readConfig(userDataDir);
+  const out = {};
+  for (const id of MIGRATED_MEMBER_IDS) {
+    const raw = cfg.cards && cfg.cards[id];
+    if (raw && typeof raw === 'object') {
+      out[id] = {
+        model: String(raw.model || '').trim(),
+        note: String(raw.note || '').trim(),
+        contextLength: raw.contextLength || null
+      };
+    }
+  }
+  return out;
+}
 
 const PROVIDER_MAP = Object.freeze(Object.fromEntries(PROVIDER_DEFS.map(d => [d.id, d])));
 
@@ -634,6 +622,9 @@ function getPublicSnapshot(userDataDir, safeStorage, appDir, nowOverride) {
 function saveProviderCard(userDataDir, patch, safeStorage, appDir) {
   const p = (patch && typeof patch === 'object') ? patch : {};
   const providerId = String(p.id || '').trim().toLowerCase();
+  if (MIGRATED_MEMBER_SET.has(providerId)) {
+    return { ok: false, migratedToMembers: true, error: `「${providerId}」已归属成员域，请在「成员管理」中维护` };
+  }
   const def = PROVIDER_MAP[providerId];
   if (!def) return { ok: false, error: '未知的模型供应商：' + providerId };
 
@@ -915,6 +906,14 @@ async function pingProvider(options) {
   const safeStorage = o.safeStorage || null;
   const appDir = o.appDir || '';
   const providerId = String(o.providerId || '').trim().toLowerCase();
+  if (MIGRATED_MEMBER_SET.has(providerId)) {
+    return {
+      ok: false,
+      migratedToMembers: true,
+      gateStatus: GATE_STATUS.UNMEASURED,
+      error: `「${providerId}」已归属成员域，无模型供应商直连探针`
+    };
+  }
   const def = PROVIDER_MAP[providerId];
   if (!def) return { ok: false, error: '未知的模型供应商：' + providerId };
 
@@ -945,44 +944,7 @@ async function pingProvider(options) {
       }
     });
     writeJsonAtomic(fileOf(userDataDir, CACHE_FILE), nextCache);
-    if (providerId === 'doubao') {
-    const cfg = readConfig(userDataDir);
-    const savedCard = cfg.cards.doubao || {};
-    const savedModel = savedCard.model || '';
-    const catalog = executorArkMod.normalizeArkModelCatalog(savedCard.customModels);
-    const rawTarget = o.modelOverride !== undefined ? String(o.modelOverride || '').trim() : savedModel;
-    const resolved = rawTarget
-      ? executorArkMod.resolveEffectiveArkModel(catalog, rawTarget)
-      : { effectiveModel: '' };
-    const apiKey = getCardDecryptedKey(userDataDir, 'doubao', safeStorage);
-    const r = await executorArkMod.runMinimalTest({
-      userDataDir,
-      safeStorage,
-      appDir,
-      apiKey,
-      modelOverride: resolved.effectiveModel,
-      savedModel: '',
-      requestFn: o.requestFn,
-      nowOverride: o.nowOverride
-    });
-    const nextCache = readCache(userDataDir);
-    nextCache.cards.doubao = Object.assign({}, nextCache.cards.doubao || {}, {
-      lastPing: {
-        ok: Boolean(r.ok),
-        status: r.status || (r.ok ? '可用' : '未通过'),
-        gateStatus: r.gateStatus || (r.ok ? GATE_STATUS.PASS : GATE_STATUS.FAIL),
-        latencyMs: Number(r.latencyMs) || 0,
-        model: r.model || '',
-        error: r.error || '',
-        at: o.nowOverride || Date.now()
-      }
-    });
-    writeJsonAtomic(fileOf(userDataDir, CACHE_FILE), nextCache);
     const snapshot = getPublicSnapshot(userDataDir, safeStorage, appDir, o.nowOverride);
-    return Object.assign({}, r, { snapshot, card: snapshot.cards.find(c => c.id === 'doubao') });
-  }
-
-  const snapshot = getPublicSnapshot(userDataDir, safeStorage, appDir, o.nowOverride);
     return Object.assign({}, r, { snapshot, card: snapshot.cards.find(c => c.id === 'gemini') });
   }
 
@@ -1002,44 +964,7 @@ async function pingProvider(options) {
       }
     });
     writeJsonAtomic(fileOf(userDataDir, CACHE_FILE), nextCache);
-    if (providerId === 'doubao') {
-    const cfg = readConfig(userDataDir);
-    const savedCard = cfg.cards.doubao || {};
-    const savedModel = savedCard.model || '';
-    const catalog = executorArkMod.normalizeArkModelCatalog(savedCard.customModels);
-    const rawTarget = o.modelOverride !== undefined ? String(o.modelOverride || '').trim() : savedModel;
-    const resolved = rawTarget
-      ? executorArkMod.resolveEffectiveArkModel(catalog, rawTarget)
-      : { effectiveModel: '' };
-    const apiKey = getCardDecryptedKey(userDataDir, 'doubao', safeStorage);
-    const r = await executorArkMod.runMinimalTest({
-      userDataDir,
-      safeStorage,
-      appDir,
-      apiKey,
-      modelOverride: resolved.effectiveModel,
-      savedModel: '',
-      requestFn: o.requestFn,
-      nowOverride: o.nowOverride
-    });
-    const nextCache = readCache(userDataDir);
-    nextCache.cards.doubao = Object.assign({}, nextCache.cards.doubao || {}, {
-      lastPing: {
-        ok: Boolean(r.ok),
-        status: r.status || (r.ok ? '可用' : '未通过'),
-        gateStatus: r.gateStatus || (r.ok ? GATE_STATUS.PASS : GATE_STATUS.FAIL),
-        latencyMs: Number(r.latencyMs) || 0,
-        model: r.model || '',
-        error: r.error || '',
-        at: o.nowOverride || Date.now()
-      }
-    });
-    writeJsonAtomic(fileOf(userDataDir, CACHE_FILE), nextCache);
     const snapshot = getPublicSnapshot(userDataDir, safeStorage, appDir, o.nowOverride);
-    return Object.assign({}, r, { snapshot, card: snapshot.cards.find(c => c.id === 'doubao') });
-  }
-
-  const snapshot = getPublicSnapshot(userDataDir, safeStorage, appDir, o.nowOverride);
     return {
       ok: Boolean(r.ok),
       status: r.status,
@@ -1158,6 +1083,8 @@ module.exports = {
   REFRESH_TTL_MS,
   THINKING_EFFORTS,
   PROVIDER_DEFS,
+  MIGRATED_MEMBER_IDS,
+  readLegacyMemberCardNotes,
   shouldRefresh,
   parseAgyModels,
   parseAgyUsage,

@@ -53,16 +53,17 @@ async function main() {
     const unsafe = makeFakeSafeStorage(false);
     const fakeKey = 'TEST-FAKE-GEMINI-KEY-000000000000';
 
-    // 1. 初始 6 张卡片与诚实 UNMEASURED 默认状态
+    // 1. 初始 3 张真实 Model Provider 卡片（workbuddy/gpt/metamuse 已剥离回成员域）与诚实 UNMEASURED 默认状态
     const init = pp.getPublicSnapshot(tmpDir, safe, appDir);
     const ids = init.cards.map(c => c.id);
-    ok('包含 6 张程序卡片',
-      JSON.stringify(ids) === JSON.stringify(['gemini', 'antigravity', 'doubao', 'workbuddy', 'gpt', 'metamuse']),
+    ok('仅包含 3 张真实模型供应商卡片',
+      JSON.stringify(ids) === JSON.stringify(['gemini', 'antigravity', 'doubao']),
       JSON.stringify(ids));
     ok('Gemini 默认月上限 HK$78、默认模型 gemini-flash-latest 且无写死旧型号',
       init.cards[0].monthlyCapHkd === 78 && init.cards[0].model === 'gemini-flash-latest' && init.cards[0].quotaGateStatus === 'UNMEASURED');
-    ok('豆包/WorkBuddy/GPT/Meta Muse 默认整体 UNMEASURED',
-      ['doubao', 'workbuddy', 'gpt', 'metamuse'].every(id => init.cards.find(c => c.id === id).gate.status === 'UNMEASURED'));
+    ok('豆包默认整体 UNMEASURED 且已剥离成员域 ID 在 MIGRATED_MEMBER_IDS 中',
+      init.cards.find(c => c.id === 'doubao').gate.status === 'UNMEASURED' &&
+      JSON.stringify(pp.MIGRATED_MEMBER_IDS) === JSON.stringify(['workbuddy', 'gpt', 'metamuse']));
 
     // 2. Gemini API 实时拉取与下线标灰 + 动态选当前 Flash
     const saveGem = pp.saveProviderCard(tmpDir, { id: 'gemini', apiKey: fakeKey, monthlyCapHkd: 78 }, safe, appDir);
@@ -208,8 +209,8 @@ async function main() {
 
     const savedWb = pp.saveProviderCard(tmpDir, { id: 'workbuddy', model: 'wb-local', note: '仅手动维护' }, safe, appDir);
     const wbPing = await pp.pingProvider({ userDataDir: tmpDir, safeStorage: safe, appDir, providerId: 'workbuddy' });
-    ok('无公开 API 程序 ping 返回 UNMEASURED（绝不伪造通过）',
-      savedWb.ok && !wbPing.ok && wbPing.gateStatus === 'UNMEASURED');
+    ok('已剥离回成员域的 workbuddy 拒绝保存/ping 并返回 migratedToMembers',
+      !savedWb.ok && savedWb.migratedToMembers === true && !wbPing.ok && wbPing.migratedToMembers === true);
 
     const prevArkEnv = process.env.ARK_API_KEY;
     const prevVolcEnv = process.env.VOLCENGINE_ARK_API_KEY;

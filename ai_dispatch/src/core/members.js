@@ -17,6 +17,7 @@ const {
   ACCESS, CONN, CONN_SOURCE, TASK, MEMBER_TYPE, AGENT_STATE, PERMISSION,
   normalizeMember, zhStatus, expandPath
 } = require('./config');
+const memberRegistry = require('./member-registry');
 const paths = require('../paths');
 
 /** 展开客户端路径占位符（配置里保留 ${HOME} 等原始写法，判定时才展开） */
@@ -79,10 +80,25 @@ function memberView(name, member, opts) {
   const o = opts || {};
   const r = rt(name);
   const conn = member.connection || {};
-  const st = (o.stats && o.stats[name]) || {};
+  const memberId = memberRegistry.deriveMemberId(member, name);
+  const displayName = member.displayName || name;
+  const legacyNames = memberRegistry.normalizeLegacyNames(member.legacyNames, displayName);
+  const lookupMap = (mapObj, fallback) => {
+    if (!mapObj || typeof mapObj !== 'object') return fallback;
+    if (mapObj[name] !== undefined) return mapObj[name];
+    if (mapObj[memberId] !== undefined) return mapObj[memberId];
+    for (const ln of legacyNames) {
+      if (mapObj[ln] !== undefined) return mapObj[ln];
+    }
+    return fallback;
+  };
+  const st = lookupMap(o.stats, {}) || {};
   return {
+    memberId: memberId,
+    displayName: displayName,
+    legacyNames: legacyNames,
     name: name,
-    id: member.id || '',
+    id: memberId,
     type: member.type || MEMBER_TYPE.WORKER,
     duty: member.duty || member.role || '',
     role: member.role || member.duty || '',
@@ -120,9 +136,9 @@ function memberView(name, member, opts) {
     completedCount: st.completed || 0,
     lastRunAt: st.lastRunAt || r.updatedAt || null,
 
-    // 任务历史与结果记录（累积，来自日志模块回填）
-    taskHistory: o.taskHistory ? o.taskHistory[name] || [] : [],
-    records: o.records ? o.records[name] || [] : [],
+    // 任务历史与结果记录（累积，来自日志模块回填；兼容 memberId / 旧名）
+    taskHistory: lookupMap(o.taskHistory, []),
+    records: lookupMap(o.records, []),
 
     client: conn.client || '',
     providerId: conn.providerId || '',

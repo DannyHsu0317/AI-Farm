@@ -13,6 +13,7 @@ const crypto = require('crypto');
 const { pathToFileURL } = require('url');
 
 const config = require('./core/config');
+const memberRegistry = require('./core/member-registry');
 const paths = require('./paths');
 const logger = require('./core/logger');
 const members = require('./core/members');
@@ -589,6 +590,8 @@ ipc.handle('members:save', (e, m) => {
     if (!raw || typeof raw !== 'object') return fail('成员条目格式无效：' + key);
     const vn = validateMemberName(raw.name || key);
     if (!vn.ok) return fail(vn.error);
+    const secCheck = memberRegistry.assertNoSecretsInMember(raw, vn.name);
+    if (!secCheck.ok) return fail(secCheck.error);
     const conn = raw.connection || {};
     const urlVal = conn.url !== undefined ? conn.url : raw.url;
     const modeVal = conn.mode !== undefined ? conn.mode : raw.mode;
@@ -624,9 +627,14 @@ ipc.handle('member:create', (e, spec) => {
   if (!vn.ok) return fail(vn.error);
   const ms = project.loadMembers();
   if (ms[vn.name]) return fail('已存在同名 Agent：' + vn.name);
-  const id = String(s.id || '').trim() || ('agent_' + Date.now().toString(36));
-  if (!/^[A-Za-z0-9_-]{1,40}$/.test(id)) return fail('Agent ID 仅支持字母、数字、下划线和连字符（1-40 位）');
-  if (Object.values(ms).some(x => x.id === id)) return fail('Agent ID 已存在：' + id);
+  const secCheck = memberRegistry.assertNoSecretsInMember(s, vn.name);
+  if (!secCheck.ok) return fail(secCheck.error);
+  const rawIdInput = String(s.memberId || s.id || '').trim();
+  const id = rawIdInput ? memberRegistry.normalizeMemberId(rawIdInput) : ('agent_' + Date.now().toString(36));
+  if (!id) return fail('Agent memberId 仅支持字母、数字、点、下划线和连字符（1-48 位）');
+  if (Object.values(ms).some(x => String(x.memberId || x.id || '').toLowerCase() === id.toLowerCase())) {
+    return fail('Agent memberId 已存在：' + id);
+  }
 
   const conn = mergeConnection({
     mode: 'manual', access: config.ACCESS.MANUAL, conn: config.CONN.UNVERIFIED,
@@ -636,6 +644,8 @@ ipc.handle('member:create', (e, spec) => {
   if (!vc.ok) return fail(vc.error);
   const raw = Object.assign({}, s, {
     name: vn.name,
+    displayName: vn.name,
+    memberId: id,
     id: id,
     avatar: sanitizeAvatar(s.avatar),
     enabled: s.enabled !== false && s.enabled !== 'false',
@@ -664,14 +674,23 @@ ipc.handle('member:update', (e, payload) => {
   const ms = project.loadMembers();
   const cur = ms[name];
   if (!cur) return fail('成员不存在：' + name);
-  const vn = validateMemberName(p.name !== undefined ? p.name : name);
+  const secCheck = memberRegistry.assertNoSecretsInMember(p, p.name || name);
+  if (!secCheck.ok) return fail(secCheck.error);
+  const immutableMemberId = memberRegistry.deriveMemberId(cur, name);
+  const requestedId = p.memberId !== undefined ? memberRegistry.normalizeMemberId(p.memberId)
+    : (p.id !== undefined && String(p.id || '').trim() ? memberRegistry.normalizeMemberId(p.id) : '');
+  if (p.memberId !== undefined && String(p.memberId || '').trim() && requestedId !== immutableMemberId) {
+    return fail(`memberId 一经创建不可修改（当前为 ${immutableMemberId}）`);
+  }
+  const vn = validateMemberName(p.displayName !== undefined ? p.displayName : (p.name !== undefined ? p.name : name));
   if (!vn.ok) return fail(vn.error);
   const newName = vn.name;
   let deleted = project.loadDeletedMembers();
 
   if (newName !== name) {
     if (ms[newName]) return fail('已存在同名 Agent：' + newName);
-    // 改名：任务负责人一并迁移，运行态跟随；旧名记为墓碑，防止默认配置把旧成员补回
+    // 改名：保留不可变 memberId，旧名写入 legacyNames；任务负责人与运行态一并迁移；旧名记墓碑防默认配置补回
+    cur.legacyNames = memberRegistry.recordRenameLegacyName(cur, name, newName);
     for (const proj of currentProjects().projects || []) {
       for (const t of proj.tasks || []) {
         if (t.owner === name) t.owner = newName;
@@ -683,6 +702,9 @@ ipc.handle('member:update', (e, payload) => {
     if (isDefaultMember(name) && !deleted.includes(name)) deleted.push(name);
     deleted = deleted.filter(n => n !== newName);
     cur.name = newName;
+    cur.displayName = newName;
+    cur.memberId = immutableMemberId;
+    cur.id = immutableMemberId;
     ms[newName] = cur;
   }
   const target = ms[newName];
@@ -703,11 +725,14 @@ ipc.handle('member:update', (e, payload) => {
     if (Array.isArray(p[k])) target[k] = p[k].map(String).map(x => x.trim()).filter(Boolean);
   }
   if (p.id !== undefined) {
-    const nid = String(p.id || '').trim();
-    if (nid && !/^[A-Za-z0-9_-]{1,40}$/.test(nid)) return fail('Agent ID 仅支持字母、数字、下划线和连字符（1-40 位）');
-    if (nid && Object.keys(ms).some(k => k !== newName && ms[k].id === nid)) return fail('Agent ID 已存在：' + nid);
-    target.id = nid;
+    const nid = memberRegistry.normalizeMemberId(p.id);
+    if (nid && nid !== immutableMemberId) {
+      return fail(`memberId 一经创建不可修改（当前为 ${immutableMemberId}）`);
+    }
   }
+  target.memberId = immutableMemberId;
+  target.id = immutableMemberId;
+  target.displayName = newName;
   if (p.avatar !== undefined) target.avatar = sanitizeAvatar(p.avatar);
   if (p.connection !== undefined) {
     const mergedConn = mergeConnection(target.connection, p.connection);
