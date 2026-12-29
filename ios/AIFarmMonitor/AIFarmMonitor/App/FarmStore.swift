@@ -684,7 +684,7 @@ final class FarmStore: ObservableObject {
         lastSnapshotAt = Date().timeIntervalSince1970 * 1000
         lastRefreshAt = Date()
         dataVersion &+= 1
-        if let stale = snap.overview.stale, stale {
+        if snap.overview.stale {
             // 数据过期时保留原始时间，由页面明确提示，不伪装成实时
         }
     }
