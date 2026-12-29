@@ -1,6 +1,6 @@
 # HANDOVER · 交接核心文件（最重要）
 
-> 更新：2026-12-29（`main` @ `c354a61`，PR #1–#16、#18–#25、#27–#30、#33–#61 已全部合入；#17 已 revert，#26 / #32 已关闭未合并；当前发布分支 `release/1.15.0`）· 所有信息已对仓库实际状态核实
+> 更新：2026-12-29（`main` 合入三方统一架构升级 PR #63–#68，基线 v1.15.0 @ `5ef88e3`；PR #1–#16、#18–#25、#27–#30、#33–#68 已全部合入；#17 已 revert，#26 / #32 已关闭未合并）· 所有信息已对仓库实际状态核实
 > **新 AI 助理：请从本文件"接力入口"开始；统一入口另见仓库根 `AGENTS.md`。**
 
 ## 1. 当前项目版本
@@ -28,7 +28,7 @@
 
 - 云端任务队列已部署（`deploy/deploy.sh`，systemd + Caddy，Bearer 令牌鉴权）；`deploy/proxy.sh` 为可选网络代理安装脚本；具体地址与凭据不写入文档。
 - 桌面端 `1.10.0` 已于 2026-12-24 在 Windows 打包并覆盖安装验证，原有用户数据完整（已备份），含云端队列面板与执行器启停管理（PR #9）；2026-12-25 在 PR #14 将 Electron 升级至 44.13.3 / electron-builder ^26.18.0 后，已重新打包、覆盖安装并启动验证通过（含 PR #10 项目切换器、PR #11 赛马/批注 UI）；打包版执行器启动 `spawn ENOENT` 问题已由 PR #16 修复（运行时解压到 `resources/executor-runtime/`，`spawn` 事件后才报告 running）。执行器空闲退出问题已由 PR #7 修复并合并。
-- 2026-12-29 验证基线（v1.15.0 实测）：`npm test` **22 套 994 项 / 0 失败**（`executor` 31/0、`ipc-contract` 91/0、`task-tier-routing` 13/0、`provider-panel` 34/0、`honest-gates` 32/0、`mcp` 34/0 等）；CDP `regression.test.js` **129/0**、`responsive.test.js` **17/0**（34 图 0 破图）；`ios/tools/api_contract_check.js` **44/44**；`ios/tools/check_swift.js` **30 个 Swift 文件 / 0 错误 / 0 警告**；`ai-bootstrap.js check` 通过；`5d1b856..HEAD` 隐私扫描 0 命中。本次未部署云端生产 VPS（`ssh farm` 零操作）。
+- 2026-12-29 验证基线（三方统一 P0–P4 实测）：`npm test` **25 套 1018 项 / 0 失败**（含 `member-registry` 9/0、`status-dict` 8/0、`topbar-engine` 7/0、`core` 231/0、`monitor` 152/0、`server` 110/0、`ipc-contract` 91/0、`provider-panel` 34/0、`mcp` 34/0、`honest-gates` 32/0、`executor` 31/0 等）；CDP `regression.test.js` **131/0**、`responsive.test.js` **17/0**（34 图 0 破图）；`ios/tools/api_contract_check.js` **44/44**；`ios/tools/check_swift.js` **30 个 Swift 文件 / 135 个类型 / 0 错误 / 0 警告**；`ai-bootstrap.js check` 通过。本次未部署云端生产 VPS（`ssh farm` 零操作），未修改 `%APPDATA%\AI 调度台`，未重打安装版桌面包（桌面端已装版本仍为 `1.15.0`）。
 - v1.13.0 已打包（NSIS 安装包 + 便携版）并在备份 `%APPDATA%\AI 调度台`（90 文件）与 `%APPDATA%\AI 调度台-开发`（544 文件）后静默覆盖安装验证：`app.asar` 与注册表版本均为 `1.13.0`，数据 `6/1/9` 完整，核心面板（首页/云端/画面/告警/成员 6 卡/模型供应商 6 卡/设置 About `1.13.0`）与奶蛙独立悬浮窗（`peek_right.webp` 512×512）正常。
 - iOS 云构建尚未首跑，无 Apple Secrets，未真机验证；PR #12 的 ATS 收紧、旧令牌迁移 Keychain 与后台隐私遮罩仅通过 Swift 静态检查（0 错误 0 警告）。
 
@@ -63,7 +63,7 @@
 
 ## 8. 改代码前检查
 
-- 改 Windows 核心前跑全量测试基线：`npm test` **22 套 976 项**、CDP regression **128** / responsive **17**（2026-12-29 实测，需 CDP 19230 与已安装依赖）、`check_swift.js` **30 文件 / 132 类型 / 0 错误 0 警告**、`api_contract_check.js` **44/44**。
+- 改 Windows 核心前跑全量测试基线：`npm test` **25 套 1018 项**、CDP regression **131** / responsive **17**（2026-12-29 实测，需 CDP 19230 与已安装依赖）、`check_swift.js` **30 文件 / 135 类型 / 0 错误 0 警告**、`api_contract_check.js` **44/44**。
 - 改 Swift 前：`node ios/tools/check_swift.js`（0 错误 0 警告基线）；增删文件重跑 `gen-xcodeproj.js`；`api_contract_check.js` 需监控服务运行。
 - 跑 regression/responsive 先启动开发实例 `npm start -- --remote-debugging-port=19230`；不要用真实数据目录做写入测试。
 - 涉及删除/覆盖用户数据、公开仓库内容、push：必须先获用户同意。
@@ -83,6 +83,9 @@
 | `src/core/executor-gemini.js` 加密 Key 与月度预算硬闸门（PR #42） | 密钥不落明文、超额不发起网络请求 |
 | `src/core/agy-direct.js` 只读直派与额度 delta（PR #45） | 只允许只读 `agy -p`，额度缺失标 `UNMEASURED` |
 | `src/core/readonly-monitor.js` 同 Wi-Fi 只读监看（PR #39） | 默认关闭、GET-only、需显式确认 |
+| `src/core/member-registry.js` 唯一成员注册中心（PR #64） | 不可变 `memberId`、`legacyNames` 兼容与禁密钥入库边界 |
+| `src/core/status-dict.js` 三维状态字典与根因遮罩（PR #65） | `config > connection > execution` 遮罩与 `FAIL > UNMEASURED > PASS` 诚实门禁 |
+| `src/renderer/topbar-engine.js` 顶栏异常优先引擎（PR #66） | 本地/云端拆分信号、6s 防抖与优先级顺序 |
 | `%APPDATA%\AI 调度台` 真实数据 | 含真实令牌/证书，绝不入库/删除 |
 
 ## 10. 接力入口（按顺序）

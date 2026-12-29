@@ -7,6 +7,21 @@
 
 ---
 
+## [Unreleased · 三方统一架构升级 P0–P4] · 2026-12-29（基于 `main` @ `5ef88e3`）
+
+**主题：一屏三域架构、成员唯一注册中心、三维正交状态字典与根因遮罩、Windows 原生单层 46px 异常优先顶栏（汇总 PR #63–#68）**
+
+- **三域功能映射表（PR #63）**：新增 `docs/architecture/three-domain-function-map.md`，定版成员域（本地 `T-xxx` / 赛马发起选胜）、模型域（通道与真实 Provider）、云端域（远端 `Q-xxx` / 只读画面监测）、iOS 心智同步及 `1040×660` 宽度预算。
+- **P0 成员唯一注册中心（PR #64）**：新增 `src/core/member-registry.js`（不可变 `memberId`、`displayName` 展示、改名写入 `legacyNames[]` 兼容历史任务与禁用列表、`assertNoSecretsInMember` 禁密钥入注册表、运行态与持久化分离）；从 `provider-panel.js` 剥离无公开直连凭据的 `workbuddy`/`gpt`/`metamuse` 回成员域（模型域仅保留 `gemini`/`antigravity`/`doubao`，新增 `readLegacyMemberCardNotes()` 只读兼容）；云端 `src/server/auth.js` 严格按不可变 `memberId` 鉴权。
+- **P1 三维正交状态字典与根因遮罩（PR #65）**：新增 `src/core/status-dict.js`（`config` / `connection` / `execution` 三维 + `FAIL > UNMEASURED > PASS` 诚实门禁 + `配置 > 连接 > 执行` 根因遮罩，下游置灰标「受阻」）；`agents.js` 升级至 `schemaVersion: 3`（全量保留 v2 旧字段）；iOS `Models.swift` 增量支持可选 `memberId` / `statusDimensions` 解码。
+- **P2 Windows 原生壳层与单层 46px 异常优先顶栏（PR #66）**：移除 macOS `.traffic` 伪按钮，主窗口启用 `titleBarStyle: 'hidden'` + Win11 `titleBarOverlay`（随深浅色及系统主题同步，`win:setTitleBarTheme` IPC）；合并双顶栏为单层 `46px` `#appTopbar`（右侧预留 `144px` Win11 Snap 安全区）；新增 `src/renderer/topbar-engine.js`（独立 `#gsExecutor` / `#gsCloud` 信号、优先级 `崩溃/断连 > 画面卡死/待确认 > FAIL > 阻断 UNMEASURED`、默认 6s 防抖钳制 5–10s、异常抽屉「定位 / 重试 / 忽略」）。
+- **P3 一屏三域布局与边界标识（PR #67）**：左侧 `48px` 图标栏 + `184px` 侧栏重组为「成员 · 本地 / 模型 · 通道 / 云端 · 远端」（保留全部 14 个 `data-page`）；新增 `status3DStrip` 三维状态条渲染于成员卡、真实 Provider 卡与设置页汇总；成员卡展示不可变 `memberId` 角标；模型服务页补充剥离成员域说明与跳转；清晰标注 `本地 · T-xxx`、`本地 · 成员域发起`、`远端 · Q-xxx` 与 `云端只读监看`；iOS `AgentsView.swift` 增量展示可选 3D 状态胶囊。
+- **P4 视觉收敛与文档验证（PR #68）**：清理遗留 `.titlebar` / `.traffic` / `.topbar` 死 CSS，更新 `body.folded` 选择器，对齐 8px 栅格与整数像素图标渲染；修复 `1040px` `新增 Agent` 按钮换行并确保 `#topbarExceptionBtn` 在 `1040/1400px` 均完整可见（隐藏与异常抽屉重复的 `#gsAlert` 于 `≤1640px`）；产出并人工目视核验 3 张开发态截图（`three-domain-light-1400.png`、`three-domain-dark-1400.png`、`three-domain-1040.png`）。
+- **测试验证（2026-12-29 实测）**：25 套纯 Node 单元测试 **1018 通过 / 0 失败**（新增 `member-registry` 9/0、`status-dict` 8/0、`topbar-engine` 7/0）；CDP `regression.test.js` **131/0**、`responsive.test.js` **17/0**（34 图 0 破图）；`ios/tools/api_contract_check.js` **44/44**；`ios/tools/check_swift.js` **30 个 Swift 文件 / 135 个类型 / 0 错误 / 0 警告**；`ai-bootstrap.js check` 通过；`5ef88e3..HEAD` 隐私扫描 0 命中。
+- **未验项与边界**：本轮未部署云端 VPS（`ssh farm` 零操作）、未改动 `%APPDATA%\AI 调度台` 生产数据、未重打安装版桌面包；安装版 Win11 原生 Snap Layout 悬停弹窗与 iOS Xcode 真机编译签名仍待后续验证。
+
+---
+
 ## v1.15.0 · 2026-12-29（`release/1.15.0`，基于 `main` @ `c354a61`）
 
 **主题：桌面执行器自动领活与断线重连、三路分工路由、Apple HIG 极简设置页与外部技术只读审计（汇总 PR #58–#61）**
