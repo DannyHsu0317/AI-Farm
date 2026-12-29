@@ -32,7 +32,7 @@ function makeFakeApp(gotLock) {
   };
 }
 
-function main() {
+async function main() {
   const app1 = makeFakeApp(true);
   const r1 = si.acquireSingleInstanceLock(app1, () => {});
   ok('主实例获得锁且绑定 second-instance 不退出',
@@ -112,8 +112,51 @@ function main() {
     setPathIdx > 0 && lockIdx > setPathIdx && guardIdx > lockIdx && whenReadyIdx > guardIdx && reuseIdx > 0,
     { setPathIdx, lockIdx, guardIdx, whenReadyIdx, reuseIdx });
 
+  // 跨开发版/正式版命名管道单实例锁与单奶蛙守卫
+  ok('isDualDebugAllowed 仅在显式调试参数或环境变量时允许双开',
+    si.isDualDebugAllowed([], {}) === false &&
+    si.isDualDebugAllowed(['--remote-debugging-port=19230'], {}) === true &&
+    si.isDualDebugAllowed([], { AI_FARM_ALLOW_DUAL_INSTANCE: '1' }) === true);
+
+  const appPipe = si.defaultPipeName(`ai-farm-test-app-${process.pid}-${Date.now()}`);
+  let focusHit = 0;
+  const cm1 = await si.acquireCrossModeLock({
+    pipeName: appPipe,
+    isPackaged: true,
+    allowDual: false,
+    onFocusRequest: () => { focusHit += 1; }
+  });
+  const cm2 = await si.acquireCrossModeLock({
+    pipeName: appPipe,
+    isPackaged: false,
+    allowDual: false
+  });
+  const cmDual = await si.acquireCrossModeLock({
+    pipeName: appPipe,
+    isPackaged: false,
+    allowDual: true
+  });
+  await new Promise(r => setTimeout(r, 80));
+  cm1.release();
+  const cm3 = await si.acquireCrossModeLock({ pipeName: appPipe, isPackaged: false, allowDual: false });
+  cm3.release();
+  ok('跨开发版/正式版单实例锁：常规双开通知主实例并退出，释放后可重拿锁',
+    cm1.isPrimary === true && cm2.isPrimary === false && cm2.notifiedPrimary === true &&
+    focusHit === 1 && cmDual.isPrimary === true && cmDual.dualDebug === true && cm3.isPrimary === true,
+    { cm1: cm1.isPrimary, cm2: cm2.isPrimary, notified: cm2.notifiedPrimary, focusHit, dual: cmDual.dualDebug, cm3: cm3.isPrimary });
+
+  const naiwaPipe = si.defaultPipeName(`ai-farm-test-naiwa-${process.pid}-${Date.now()}`);
+  const nl1 = await si.acquireNaiwaSingletonLock({ pipeName: naiwaPipe });
+  const nl2 = await si.acquireNaiwaSingletonLock({ pipeName: naiwaPipe });
+  nl1.release();
+  const nl3 = await si.acquireNaiwaSingletonLock({ pipeName: naiwaPipe });
+  nl3.release();
+  ok('奶蛙悬浮窗跨进程全局单实例锁：禁止双开两个奶蛙，释放后可重拿锁',
+    nl1.acquired === true && nl2.acquired === false && nl3.acquired === true,
+    { nl1: nl1.acquired, nl2: nl2.acquired, nl3: nl3.acquired });
+
   console.log(`\n结果: ${pass} 通过, ${fail} 失败`);
   process.exit(fail ? 1 : 0);
 }
 
-main();
+main().catch(err => { console.error(err); process.exit(1); });
