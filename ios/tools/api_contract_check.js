@@ -12,6 +12,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const http = require('http');
 const https = require('https');
 const tls = require('tls');
 const crypto = require('crypto');
@@ -22,8 +23,10 @@ const PROJ = path.dirname(IOS_DIR);
 const APP_DIR = path.join(PROJ, 'ai_dispatch');
 const { createMonitorServer } = require(path.join(APP_DIR, 'src', 'monitor', 'server.js'));
 const { encodeFrame, decodeFrames } = require(path.join(APP_DIR, 'src', 'monitor', 'ws.js'));
+const { createCloudServer } = require(path.join(APP_DIR, 'src', 'server', 'server.js'));
 
 const USE_FIXTURE = process.argv.includes('--fixture') || process.env.AIFARM_CONTRACT_FIXTURE === '1';
+const CLOUD_ONLY = process.argv.includes('--cloud-only');
 const USER_DATA = process.env.AIFARM_USER_DATA || path.join(process.env.APPDATA || '', 'AI 调度台');
 
 function buildFixtureUserData() {
@@ -316,7 +319,453 @@ function wsConnect(port, urlPath, token) {
   });
 }
 
+const CLOUD_SPEC = {
+  health: {
+    ok: 'bool', status: 'string', uptimeSec: 'number', now: 'number',
+    memberId: 'string', accessRole: 'string', workspace: 'string',
+    dispatchMode: 'string', openAlerts: 'number', queue: 'object'
+  },
+  queueCounts: {
+    total: 'number', pending: 'number', claimed: 'number', running: 'number',
+    done_unverified: 'number', verified: 'number', failed: 'number', cancelled: 'number'
+  },
+  ticketRequired: {
+    ticketId: 'string', taskId: 'string', sessionId: 'string', workdirKey: 'string',
+    targetExecutor: 'string', workspace: 'string', priority: 'number',
+    tier: 'string', createdAt: 'number'
+  },
+  routingBase: {
+    mode: 'string', status: 'string', actionable: 'bool', actionableReason: 'string',
+    allowlisted: 'bool', wouldDispatch: 'bool', dispatchEligible: 'bool',
+    targetExecutor: 'string', requestedPriority: 'number', priority: 'number',
+    blockReason: 'string', decidedAt: 'number'
+  },
+  watchdogFlagRequired: {
+    kind: 'string', flaggedAt: 'number', reason: 'string', requiresHumanAction: 'bool'
+  },
+  alertRequired: {
+    id: 'string', kind: 'string', severity: 'string', status: 'string',
+    taskId: 'string', workspace: 'string', workerId: 'string', ticketId: 'string',
+    sideEffectTask: 'bool', autoRerunBlocked: 'bool', requiresHumanAction: 'bool',
+    reason: 'string', message: 'string', createdAt: 'number'
+  }
+};
+
+function cloudRequest(baseUrl, urlPath, opts) {
+  const o = opts || {};
+  return new Promise((resolve, reject) => {
+    const u = new URL(baseUrl + urlPath);
+    const body = o.body !== undefined ? JSON.stringify(o.body) : '';
+    const headers = Object.assign({
+      Accept: 'application/json',
+      'User-Agent': 'AIFarmConsole-iOS'
+    }, o.headers || {});
+    if (o.token) headers.Authorization = 'Bearer ' + o.token;
+    if (body) {
+      headers['Content-Type'] = 'application/json; charset=utf-8';
+      headers['Content-Length'] = Buffer.byteLength(body);
+    }
+    const req = http.request({
+      hostname: u.hostname,
+      port: u.port,
+      path: u.pathname + u.search,
+      method: o.method || 'GET',
+      headers
+    }, res => {
+      const chunks = [];
+      res.on('data', c => chunks.push(c));
+      res.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
+        let json = null;
+        try { json = JSON.parse(text); } catch (e) { /* ignore */ }
+        resolve({ status: res.statusCode, headers: res.headers, json, text });
+      });
+    });
+    req.on('error', reject);
+    if (body) req.write(body);
+    req.end();
+  });
+}
+
+function stripSwiftComments(src) {
+  let out = '';
+  let i = 0;
+  let inStr = false;
+  let inMultiStr = false;
+  while (i < src.length) {
+    const c = src[i];
+    const c2 = src.substr(i, 2);
+    const c3 = src.substr(i, 3);
+    if (inMultiStr) {
+      out += c;
+      if (c === '\\' && i + 1 < src.length) { out += src[i + 1]; i += 2; continue; }
+      if (c3 === '"""') { out += '""'; inMultiStr = false; i += 3; continue; }
+      i++; continue;
+    }
+    if (inStr) {
+      out += c;
+      if (c === '\\' && i + 1 < src.length) { out += src[i + 1]; i += 2; continue; }
+      if (c === '"') inStr = false;
+      i++; continue;
+    }
+    if (c2 === '//') {
+      while (i < src.length && src[i] !== '\n') i++;
+      continue;
+    }
+    if (c2 === '/*') {
+      let depth = 1;
+      i += 2;
+      while (i < src.length && depth > 0) {
+        const n2 = src.substr(i, 2);
+        if (n2 === '/*') { depth++; i += 2; }
+        else if (n2 === '*/') { depth--; i += 2; }
+        else { if (src[i] === '\n') out += '\n'; i++; }
+      }
+      continue;
+    }
+    if (c3 === '"""') { out += c3; inMultiStr = true; i += 3; continue; }
+    if (c === '"') { out += c; inStr = true; i++; continue; }
+    out += c;
+    i++;
+  }
+  return out;
+}
+
+function extractSwiftStructStoredProps(swiftSource, structName) {
+  const clean = stripSwiftComments(swiftSource);
+  const re = new RegExp('\\bstruct\\s+' + structName + '\\b[^{]*\\{');
+  const m = re.exec(clean);
+  if (!m) return null;
+  const openIdx = m.index + m[0].length - 1;
+  let depth = 0;
+  let bodyEnd = -1;
+  let line = '';
+  const props = new Set();
+  for (let i = openIdx; i < clean.length; i++) {
+    const ch = clean[i];
+    if (ch === '{') {
+      if (depth === 1) {
+        const pm = /^\s*let\s+([A-Za-z_][A-Za-z0-9_]*)\s*:/.exec(line);
+        if (pm) props.add(pm[1]);
+        line = '';
+      }
+      depth++;
+      continue;
+    }
+    if (ch === '}') {
+      depth--;
+      if (depth === 0) { bodyEnd = i; break; }
+      line = '';
+      continue;
+    }
+    if (depth === 1) {
+      if (ch === '\n' || ch === ';') {
+        const pm = /^\s*let\s+([A-Za-z_][A-Za-z0-9_]*)\s*:/.exec(line);
+        if (pm) props.add(pm[1]);
+        line = '';
+      } else {
+        line += ch;
+      }
+    }
+  }
+  if (depth === 0 && bodyEnd >= 0) {
+    return props;
+  }
+  return null;
+}
+
+async function runCloudContractChecks() {
+  section('11. Cloud Server ↔ CloudConsoleModels.swift 契约校验（ticketId / blockReason / watchdogFlag）');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-farm-cloud-contract-'));
+  let clock = Date.now();
+  const admTok = 'ct-adm-' + crypto.randomBytes(20).toString('hex');
+  const engTok = 'ct-eng-' + crypto.randomBytes(20).toString('hex');
+  const exeTok = 'ct-exe-' + crypto.randomBytes(20).toString('hex');
+  const cloudSrv = await createCloudServer({
+    token: admTok,
+    memberTokens: {
+      [engTok]: { memberId: 'member-eng', accessRole: 'member', workspace: 'engineering' },
+      [exeTok]: { memberId: 'win-eng-01', accessRole: 'executor', workspace: 'engineering' }
+    },
+    dataDir: tmpDir,
+    host: '127.0.0.1',
+    port: 0,
+    dispatchMode: 'auto',
+    autoDispatchAllowlist: ['admin'],
+    sweepMs: 60000,
+    now: () => clock
+  });
+  console.log('临时云端服务（隔离夹具）：' + cloudSrv.url);
+
+  const observedKeys = {
+    ticket: new Set(),
+    routing: new Set(),
+    watchdogFlag: new Set(),
+    alert: new Set()
+  };
+  const collectKeys = (bucket, obj) => {
+    if (isObj(obj)) {
+      for (const k of Object.keys(obj)) bucket.add(k);
+    }
+  };
+
+  try {
+    // 11.0 /healthz
+    const hz = await cloudRequest(cloudSrv.url, '/healthz', { token: admTok });
+    let bad = validateObject('health', hz.json, CLOUD_SPEC.health);
+    if (hz.json && hz.json.queue) bad.push(...validateObject('health.queue', hz.json.queue, CLOUD_SPEC.queueCounts));
+    check('Cloud GET /healthz 匹配 CloudHealthResponse / CloudQueueCounts', hz.status === 200 && bad.length === 0, bad);
+
+    // 11A. pending_approval -> blockReason + plannedTicket.ticketId
+    const cPending = await cloudRequest(cloudSrv.url, '/api/tasks', {
+      method: 'POST',
+      token: engTok,
+      body: {
+        title: '契约测试-待审批任务',
+        workspace: 'engineering',
+        priority: 4,
+        payload: { description: '验证 blockReason 与 plannedTicket.ticketId', idempotent: false }
+      }
+    });
+    const pendingTask = cPending.json && cPending.json.task;
+    const pRouting = pendingTask && pendingTask.routing;
+    const pTicket = pRouting && pRouting.plannedTicket;
+    collectKeys(observedKeys.routing, pRouting);
+    collectKeys(observedKeys.ticket, pTicket);
+    bad = validateObject('pending.routing', pRouting, CLOUD_SPEC.routingBase)
+      .concat(validateObject('pending.plannedTicket', pTicket, CLOUD_SPEC.ticketRequired));
+    check('场景 A：pending_approval 返回 routing.blockReason="creator_not_in_allowlist" 且无旧 reason 字段',
+      cPending.status === 201 && bad.length === 0 &&
+      pRouting.status === 'pending_approval' &&
+      pRouting.blockReason === 'creator_not_in_allowlist' &&
+      pRouting.reason === undefined &&
+      /^TKT-Q-\d+-\d+$/.test(pTicket.ticketId) &&
+      pTicket.id === undefined,
+      bad.length ? bad : { status: cPending.status, routing: pRouting });
+
+    // 11B. approve -> ticket.ticketId & routing.ticket.ticketId
+    const appRes = await cloudRequest(cloudSrv.url, `/api/tasks/${encodeURIComponent(pendingTask.id)}/approve`, {
+      method: 'POST',
+      token: admTok,
+      body: { forceActionable: false }
+    });
+    const appTask = appRes.json && appRes.json.task;
+    const appRouting = appTask && appTask.routing;
+    collectKeys(observedKeys.routing, appRouting);
+    collectKeys(observedKeys.ticket, appTask && appTask.ticket);
+    collectKeys(observedKeys.ticket, appRouting && appRouting.ticket);
+    bad = validateObject('approved.routing', appRouting, CLOUD_SPEC.routingBase)
+      .concat(validateObject('approved.task.ticket', appTask && appTask.ticket, CLOUD_SPEC.ticketRequired))
+      .concat(validateObject('approved.routing.ticket', appRouting && appRouting.ticket, CLOUD_SPEC.ticketRequired));
+    check('场景 B：approve 后 task.ticket / routing.ticket 均含 ticketId（匹配 plannedTicket）且 blockReason 清空',
+      appRes.status === 200 && bad.length === 0 &&
+      appRouting.status === 'dispatched' &&
+      appRouting.blockReason === '' &&
+      appRouting.approvedBy === 'admin' &&
+      isNum(appRouting.approvedAt) &&
+      appTask.ticket.ticketId === pTicket.ticketId &&
+      appRouting.ticket.ticketId === pTicket.ticketId &&
+      appTask.ticket.id === undefined &&
+      appRouting.ticket.id === undefined,
+      bad.length ? bad : { status: appRes.status, routing: appRouting, ticket: appTask && appTask.ticket });
+
+    // 11C. Watchdog lease expiry -> task.watchdogFlag + CloudAlertItem.ticketId
+    const claimA = await cloudRequest(cloudSrv.url, '/api/tasks/claim', {
+      method: 'POST',
+      token: exeTok,
+      body: { workerId: 'win-eng-01', leaseMs: 1000 }
+    });
+    check('场景 C 前置：executor 成功领取已批准任务并拿到 leaseToken',
+      claimA.status === 200 && claimA.json && claimA.json.task &&
+      claimA.json.task.id === pendingTask.id && isStr(claimA.json.task.leaseToken),
+      claimA.json);
+
+    clock += 2000;
+    const detA = await cloudRequest(cloudSrv.url, `/api/tasks/${encodeURIComponent(pendingTask.id)}`, { token: admTok });
+    const listA = await cloudRequest(cloudSrv.url, '/api/tasks?limit=100&detail=1', { token: admTok });
+    const detTaskA = detA.json && detA.json.task;
+    const listTaskA = listA.json && Array.isArray(listA.json.tasks)
+      ? listA.json.tasks.find(t => t.id === pendingTask.id)
+      : null;
+    collectKeys(observedKeys.watchdogFlag, detTaskA && detTaskA.watchdogFlag);
+    bad = validateObject('leaseExpired.detail.watchdogFlag', detTaskA && detTaskA.watchdogFlag, CLOUD_SPEC.watchdogFlagRequired)
+      .concat(validateObject('leaseExpired.list.watchdogFlag', listTaskA && listTaskA.watchdogFlag, CLOUD_SPEC.watchdogFlagRequired));
+    const wfA = detTaskA && detTaskA.watchdogFlag;
+    check('场景 C：租约过期后 GET 详情/列表均返回完整 watchdogFlag（kind/flaggedAt/reason/requiresHumanAction）且无旧字段',
+      detA.status === 200 && listA.status === 200 && bad.length === 0 &&
+      detTaskA.status === 'failed' && listTaskA && listTaskA.status === 'failed' &&
+      wfA.kind === 'lease_expired' &&
+      wfA.reason === 'lease_expired_non_idempotent' &&
+      wfA.requiresHumanAction === true &&
+      wfA.alertId === undefined && wfA.message === undefined && wfA.autoRerunBlocked === undefined,
+      bad.length ? bad : { detailStatus: detTaskA && detTaskA.status, wfA });
+
+    const alertsRes = await cloudRequest(cloudSrv.url, '/api/alerts?status=open', { token: admTok });
+    const alertA = alertsRes.json && Array.isArray(alertsRes.json.alerts)
+      ? alertsRes.json.alerts.find(a => a.taskId === pendingTask.id)
+      : null;
+    collectKeys(observedKeys.alert, alertA);
+    bad = validateObject('alertA', alertA, CLOUD_SPEC.alertRequired);
+    check('场景 C：开放告警含 ticketId / workerId / reason / requiresHumanAction 且 ticketId 与工单一致',
+      alertsRes.status === 200 && bad.length === 0 &&
+      alertA.ticketId === appTask.ticket.ticketId &&
+      alertA.workerId === 'win-eng-01' &&
+      alertA.requiresHumanAction === true &&
+      alertA.autoRerunBlocked === true,
+      bad.length ? bad : alertA);
+
+    // 11D. Watchdog worker_abnormal_exit -> second watchdogFlag path
+    const cAdmin = await cloudRequest(cloudSrv.url, '/api/tasks', {
+      method: 'POST',
+      token: admTok,
+      body: {
+        title: '契约测试-异常退出任务',
+        workspace: 'engineering',
+        priority: 5,
+        payload: { description: '验证 abnormalExit watchdogFlag', idempotent: false }
+      }
+    });
+    const adminTask = cAdmin.json && cAdmin.json.task;
+    collectKeys(observedKeys.ticket, adminTask && adminTask.ticket);
+    const claimD = await cloudRequest(cloudSrv.url, '/api/tasks/claim', {
+      method: 'POST',
+      token: exeTok,
+      body: { workerId: 'win-eng-01', leaseMs: 60000 }
+    });
+    const tokD = claimD.json && claimD.json.task && claimD.json.task.leaseToken;
+    const startD = await cloudRequest(cloudSrv.url, `/api/tasks/${encodeURIComponent(adminTask.id)}/start`, {
+      method: 'POST',
+      token: exeTok,
+      body: { workerId: 'win-eng-01', leaseToken: tokD }
+    });
+    const failD = await cloudRequest(cloudSrv.url, `/api/tasks/${encodeURIComponent(adminTask.id)}/result`, {
+      method: 'POST',
+      token: exeTok,
+      body: {
+        workerId: 'win-eng-01',
+        leaseToken: tokD,
+        status: 'failed',
+        error: 'executor_shutdown',
+        abnormalExit: true
+      }
+    });
+    const wfD = failD.json && failD.json.task && failD.json.task.watchdogFlag;
+    collectKeys(observedKeys.watchdogFlag, wfD);
+    bad = validateObject('abnormalExit.watchdogFlag', wfD, CLOUD_SPEC.watchdogFlagRequired);
+    check('场景 D：worker_abnormal_exit 返回完整 watchdogFlag（kind/flaggedAt/reason/requiresHumanAction）',
+      cAdmin.status === 201 && claimD.status === 200 && startD.status === 200 && failD.status === 200 &&
+      bad.length === 0 &&
+      wfD.kind === 'worker_abnormal_exit' &&
+      wfD.reason === 'executor_shutdown' &&
+      wfD.requiresHumanAction === true,
+      bad.length ? bad : { failStatus: failD.status, wfD });
+
+    // 11E. observe_mode blockReason + releaseObserved releasedBy/releasedAt
+    const swObs = await cloudRequest(cloudSrv.url, '/api/dispatch-mode', {
+      method: 'POST',
+      token: admTok,
+      body: { mode: 'observe' }
+    });
+    const cObs = await cloudRequest(cloudSrv.url, '/api/tasks', {
+      method: 'POST',
+      token: admTok,
+      body: {
+        title: '契约测试-observe 放行',
+        workspace: 'engineering',
+        priority: 3,
+        payload: { description: '验证 observe_mode blockReason 与 releaseObserved' }
+      }
+    });
+    const obsTask = cObs.json && cObs.json.task;
+    const obsRouting = obsTask && obsTask.routing;
+    collectKeys(observedKeys.routing, obsRouting);
+    collectKeys(observedKeys.ticket, obsRouting && obsRouting.plannedTicket);
+    bad = validateObject('observe.routing', obsRouting, CLOUD_SPEC.routingBase)
+      .concat(validateObject('observe.plannedTicket', obsRouting && obsRouting.plannedTicket, CLOUD_SPEC.ticketRequired));
+    check('场景 E1：observe 模式返回 blockReason="observe_mode" 与 plannedTicket.ticketId',
+      swObs.status === 200 && cObs.status === 201 && bad.length === 0 &&
+      obsRouting.status === 'observed' &&
+      obsRouting.blockReason === 'observe_mode' &&
+      /^TKT-Q-\d+-\d+$/.test(obsRouting.plannedTicket.ticketId),
+      bad.length ? bad : obsRouting);
+
+    const swAuto = await cloudRequest(cloudSrv.url, '/api/dispatch-mode', {
+      method: 'POST',
+      token: admTok,
+      body: { mode: 'auto', releaseObserved: true }
+    });
+    const relRes = await cloudRequest(cloudSrv.url, `/api/tasks/${encodeURIComponent(obsTask.id)}`, { token: admTok });
+    const relTask = relRes.json && relRes.json.task;
+    const relRouting = relTask && relTask.routing;
+    collectKeys(observedKeys.routing, relRouting);
+    collectKeys(observedKeys.ticket, relTask && relTask.ticket);
+    bad = validateObject('released.routing', relRouting, CLOUD_SPEC.routingBase)
+      .concat(validateObject('released.ticket', relTask && relTask.ticket, CLOUD_SPEC.ticketRequired));
+    check('场景 E2：releaseObserved 放行后 blockReason 清空、含 releasedBy/releasedAt 与 task.ticket.ticketId',
+      swAuto.status === 200 && relRes.status === 200 && bad.length === 0 &&
+      relRouting.status === 'dispatched' &&
+      relRouting.blockReason === '' &&
+      isStr(relRouting.releasedBy) && relRouting.releasedBy.length > 0 &&
+      isNum(relRouting.releasedAt) &&
+      relTask.ticket.ticketId === obsRouting.plannedTicket.ticketId,
+      bad.length ? bad : { swAuto: swAuto.status, relRouting });
+
+    // 11F. Runtime JSON keys ↔ Swift struct stored properties cross-check
+    const modelsPath = path.join(IOS_DIR, 'AIFarmMonitor', 'AIFarmMonitor', 'Models', 'CloudConsoleModels.swift');
+    const modelsSrc = fs.readFileSync(modelsPath, 'utf8');
+    const structChecks = [
+      ['CloudTicketInfo', observedKeys.ticket],
+      ['CloudRoutingInfo', observedKeys.routing],
+      ['CloudWatchdogFlag', observedKeys.watchdogFlag],
+      ['CloudAlertItem', observedKeys.alert]
+    ];
+    for (const [structName, keySet] of structChecks) {
+      const props = extractSwiftStructStoredProps(modelsSrc, structName);
+      const missing = [];
+      if (props) {
+        for (const k of keySet) {
+          if (!props.has(k)) missing.push(k);
+        }
+      }
+      check(`Swift ${structName} 覆盖全部运行时字段（${keySet.size} 个）`,
+        props !== null && keySet.size > 0 && missing.length === 0,
+        props === null ? '未能解析结构体定义' : (missing.length ? { missing, emitted: Array.from(keySet).sort() } : undefined));
+    }
+
+    // 11G. Swift View 静态回归检查（防止回到旧失效字段）
+    const consoleViewClean = stripSwiftComments(
+      fs.readFileSync(path.join(IOS_DIR, 'AIFarmMonitor', 'AIFarmMonitor', 'Views', 'ConsoleView.swift'), 'utf8')
+    );
+    const detailViewClean = stripSwiftComments(
+      fs.readFileSync(path.join(IOS_DIR, 'AIFarmMonitor', 'AIFarmMonitor', 'Views', 'CloudTaskDetailView.swift'), 'utf8')
+    );
+    check('ConsoleView.swift 使用 effectiveBlockReason 且不再读取失效 routing?.reason',
+      consoleViewClean.includes('routing?.effectiveBlockReason') && !/routing\?\.reason\b/.test(consoleViewClean));
+    check('CloudTaskDetailView.swift 使用 effectiveTicketId / effectiveBlockReason / effectiveReason / effectiveRequiresHumanAction 且不再读取旧字段',
+      detailViewClean.includes('current.effectiveTicketId') &&
+      detailViewClean.includes('r.effectiveBlockReason') &&
+      detailViewClean.includes('flag.effectiveReason') &&
+      detailViewClean.includes('flag.effectiveRequiresHumanAction') &&
+      !/\br\.reason\b/.test(detailViewClean) &&
+      !/\bflag\.message\b/.test(detailViewClean) &&
+      !/\bflag\.autoRerunBlocked\b/.test(detailViewClean));
+  } finally {
+    await cloudSrv.close();
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+  }
+}
+
 async function main() {
+  if (CLOUD_ONLY) {
+    console.log('契约校验模式：--cloud-only（仅执行 Cloud Server ↔ CloudConsoleModels.swift 契约校验）');
+    await runCloudContractChecks();
+    console.log('\n========================================');
+    console.log('契约校验结果：' + pass + ' 通过，' + fail + ' 失败');
+    if (fail) { console.log('失败项：'); failures.forEach(f => console.log('  - ' + f)); }
+    console.log('========================================');
+    process.exit(fail ? 1 : 0);
+  }
+
   let fixtureDir = '';
   let userDataDir = USER_DATA;
   if (USE_FIXTURE) {
@@ -562,6 +1011,8 @@ async function main() {
       try { fs.rmSync(fixtureDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
     }
   }
+
+  await runCloudContractChecks();
 
   console.log('\n========================================');
   console.log('契约校验结果：' + pass + ' 通过，' + fail + ' 失败');

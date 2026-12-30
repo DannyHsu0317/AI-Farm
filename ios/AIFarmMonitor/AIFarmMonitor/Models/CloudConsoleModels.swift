@@ -37,33 +37,81 @@ struct CloudHealthResponse: Codable, Equatable {
 // MARK: - 路由 / 工单 / Watchdog 标记
 
 struct CloudTicketInfo: Codable, Equatable {
+    let ticketId: String?
+    let taskId: String?
+    let sessionId: String?
+    let workdirKey: String?
+    let targetExecutor: String?
+    let workspace: String?
+    let priority: Int?
+    let tier: String?
+    let createdAt: Double?
+    // 向后兼容旧字段名
     let id: String?
     let executorId: String?
-    let workdirKey: String?
-    let createdAt: Double?
+
+    var effectiveTicketId: String? {
+        if let tid = ticketId, !tid.isEmpty { return tid }
+        if let legacy = id, !legacy.isEmpty { return legacy }
+        return nil
+    }
+
+    var effectiveExecutorId: String? {
+        if let target = targetExecutor, !target.isEmpty { return target }
+        if let legacy = executorId, !legacy.isEmpty { return legacy }
+        return nil
+    }
 }
 
 struct CloudRoutingInfo: Codable, Equatable {
     let mode: String?
     let status: String?
     let actionable: Bool?
+    let actionableReason: String?
     let allowlisted: Bool?
     let wouldDispatch: Bool?
     let dispatchEligible: Bool?
     let targetExecutor: String?
+    let requestedPriority: Int?
     let priority: Int?
+    let blockReason: String?
+    // 向后兼容旧字段名
     let reason: String?
     let approvedBy: String?
     let approvedAt: Double?
+    let releasedBy: String?
+    let releasedAt: Double?
+    let decidedAt: Double?
+    let plannedTicket: CloudTicketInfo?
     let ticket: CloudTicketInfo?
+
+    var effectiveBlockReason: String? {
+        if let br = blockReason, !br.isEmpty { return br }
+        if let legacy = reason, !legacy.isEmpty { return legacy }
+        return nil
+    }
 }
 
 struct CloudWatchdogFlag: Codable, Equatable {
     let kind: String?
+    let flaggedAt: Double?
+    let reason: String?
+    let requiresHumanAction: Bool?
+    // 向后兼容旧字段名
     let alertId: String?
     let message: String?
-    let flaggedAt: Double?
     let autoRerunBlocked: Bool?
+
+    var effectiveReason: String? {
+        if let r = reason, !r.isEmpty { return r }
+        if let m = message, !m.isEmpty { return m }
+        return nil
+    }
+
+    var effectiveRequiresHumanAction: Bool {
+        if let req = requiresHumanAction { return req }
+        return autoRerunBlocked == true
+    }
 }
 
 // MARK: - 任务
@@ -104,6 +152,12 @@ struct CloudTaskItem: Codable, Identifiable, Equatable {
     var effectivePriority: Int {
         if let p = priority { return p }
         return routing?.priority ?? 3
+    }
+
+    var effectiveTicketId: String? {
+        if let tid = ticket?.effectiveTicketId { return tid }
+        if let rtid = routing?.ticket?.effectiveTicketId { return rtid }
+        return routing?.plannedTicket?.effectiveTicketId
     }
 
     enum CodingKeys: String, CodingKey {
@@ -272,12 +326,16 @@ struct CloudAlertItem: Codable, Identifiable, Equatable {
     let id: String
     let taskId: String?
     let workspace: String?
+    let workerId: String?
+    let ticketId: String?
     let kind: String?
     let severity: String?
     let status: String?
+    let reason: String?
     let message: String?
     let autoRerunBlocked: Bool?
     let sideEffectTask: Bool?
+    let requiresHumanAction: Bool?
     let createdAt: Double?
     let acknowledgedAt: Double?
     let acknowledgedBy: String?

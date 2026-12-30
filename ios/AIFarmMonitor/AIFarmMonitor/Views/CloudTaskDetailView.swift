@@ -192,8 +192,11 @@ struct CloudTaskDetailView: View {
             KeyValueRow(key: "模式", value: Fmt.orDash(r.mode))
             KeyValueRow(key: "状态", value: Fmt.orDash(r.status))
             KeyValueRow(key: "目标执行器", value: Fmt.orDash(r.targetExecutor))
-            if let reason = r.reason, !reason.isEmpty {
-                KeyValueRow(key: "判定原因", value: reason)
+            if let tid = current.effectiveTicketId {
+                KeyValueRow(key: "工单编号", value: tid)
+            }
+            if let reason = r.effectiveBlockReason, !reason.isEmpty {
+                KeyValueRow(key: "拦截原因", value: reason)
             }
             if let by = r.approvedBy, !by.isEmpty {
                 KeyValueRow(key: "批准人", value: by)
@@ -206,12 +209,17 @@ struct CloudTaskDetailView: View {
         return VStack(alignment: .leading, spacing: 6) {
             SectionHeader(title: "Watchdog 异常标记")
             KeyValueRow(key: "类型", value: Fmt.orDash(flag.kind), valueColor: Theme.bad)
-            if let msg = flag.message, !msg.isEmpty {
-                Text(msg)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(Theme.text)
+            if let reason = flag.effectiveReason, !reason.isEmpty {
+                KeyValueRow(key: "原因", value: reason)
             }
-            KeyValueRow(key: "禁止自动重跑", value: flag.autoRerunBlocked == true ? "是（待人工）" : "否")
+            if flag.flaggedAt != nil {
+                KeyValueRow(key: "标记时间", value: Fmt.full(flag.flaggedAt))
+            }
+            KeyValueRow(
+                key: "需人工处理",
+                value: flag.effectiveRequiresHumanAction ? "是（待人工）" : "否",
+                valueColor: flag.effectiveRequiresHumanAction ? Theme.bad : Theme.subtext
+            )
         }
         .card()
     }
