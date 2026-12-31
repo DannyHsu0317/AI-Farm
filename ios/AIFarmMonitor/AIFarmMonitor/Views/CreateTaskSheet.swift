@@ -76,7 +76,7 @@ struct CreateTaskSheet: View {
                         } label: {
                             HStack(spacing: 6) {
                                 if submitting {
-                                    ProgressView().tint(Theme.onBrand).scaleEffect(0.85)
+                                    ProgressView().tint(Theme.onAccent).scaleEffect(0.85)
                                 } else {
                                     Image(systemName: "paperplane.fill")
                                 }
@@ -84,10 +84,10 @@ struct CreateTaskSheet: View {
                                     .fontWeight(.bold)
                             }
                             .font(.system(size: 15))
-                            .foregroundStyle(Theme.onBrand)
+                            .foregroundStyle(Theme.onAccent)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 13)
-                            .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Theme.brand))
+                            .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Theme.accentFill))
                         }
                         .disabled(submitting)
                     }

@@ -127,11 +127,11 @@ function renderHome() {
   <div class="stat-strip" role="region" aria-label="任务统计">
     <div class="ss-item"><span class="ss-lbl">任务总数</span><strong class="ss-val">${s.total}</strong></div>
     <div class="ss-sep"></div>
-    <div class="ss-item"><span class="ss-lbl">运行中</span><strong class="ss-val" style="color:var(--accent)">${s.running}</strong></div>
+    <div class="ss-item"><span class="ss-lbl">运行中</span><strong class="ss-val" style="color:var(--accent-text)">${s.running}</strong></div>
     <div class="ss-sep"></div>
-    <div class="ss-item"><span class="ss-lbl">等待交接/确认</span><strong class="ss-val" style="color:var(--orange)">${s.handoff}</strong></div>
+    <div class="ss-item"><span class="ss-lbl">等待交接/确认</span><strong class="ss-val" style="color:var(--orange-text)">${s.handoff}</strong></div>
     <div class="ss-sep"></div>
-    <div class="ss-item"><span class="ss-lbl">已完成</span><strong class="ss-val" style="color:var(--green)">${s.done}</strong></div>
+    <div class="ss-item"><span class="ss-lbl">已完成</span><strong class="ss-val" style="color:var(--green-text)">${s.done}</strong></div>
   </div>
   <div class="card">
     <div class="sec-title"><h2>任务</h2><div class="spacer"></div>
@@ -1282,8 +1282,8 @@ function renderScreenPage() {
     <button type="button" class="btn sm" id="btnCloudRefresh" style="margin-left:auto">同步云端状态</button></div>
   <div id="cloudLiveRegion" class="visually-hidden" aria-live="polite"></div>
   <div class="grid g4" style="margin-bottom:16px">
-    <div class="stat"><div class="lbl">卡死告警</div><div class="val" style="color:${stalled.length ? 'var(--red)' : 'var(--title)'}">${stalled.length}</div></div>
-    <div class="stat"><div class="lbl">等待人工确认</div><div class="val" style="color:${waiting.length ? 'var(--orange)' : 'var(--title)'}">${waiting.length}</div></div>
+    <div class="stat"><div class="lbl">卡死告警</div><div class="val" style="color:${stalled.length ? 'var(--red-text)' : 'var(--title)'}">${stalled.length}</div></div>
+    <div class="stat"><div class="lbl">等待人工确认</div><div class="val" style="color:${waiting.length ? 'var(--orange-text)' : 'var(--title)'}">${waiting.length}</div></div>
     <div class="stat"><div class="lbl">监测状态</div><div class="val" style="font-size:16px">${stalled.length ? renderAlertKindBadge('screen_stalled', 'high') : (waiting.length ? renderAlertKindBadge('screen_waiting_confirm', 'warning') : (alertsData && alertsData.ok ? '<span class="tag gray">无画面告警</span>' : '<span class="tag gray">待查询</span>'))}</div></div>
     <div class="stat"><div class="lbl">本机采集</div><div class="val" style="font-size:16px">${(st && st.localScreenState && st.localScreenState.state && st.localScreenState.state.enabled) ? '<span class="tag green">已开启</span>' : '<span class="tag gray">默认关闭</span>'}</div></div>
   </div>

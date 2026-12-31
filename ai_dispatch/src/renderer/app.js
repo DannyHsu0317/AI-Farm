@@ -332,7 +332,7 @@ function bindPage() {
           await reload();
           toast('已退回，等待返工');
           return true;
-        });
+        }, null, { highRisk: true });
       return;
     }
     (async () => {
@@ -972,6 +972,8 @@ function bindCloud() {
       if ($('cloudConfirmOk')) $('cloudConfirmOk').textContent = okLabel || '确认';
       pendingDialogAction = action;
       dialog.showModal();
+      const cancelBtn = dialog.querySelector('button[value="cancel"]');
+      if (cancelBtn && typeof cancelBtn.focus === 'function') cancelBtn.focus();
     };
 
     const swMode = $('cloudDispatchSwitch');
@@ -1269,7 +1271,7 @@ async function wbAction(act, memberName) {
           await reload();
           toast('已退回：' + tid);
           return true;
-        });
+        }, null, { highRisk: true });
       break;
     }
 
@@ -1635,7 +1637,7 @@ function deleteProviderConfirm(id, name) {
       render();
       toast('已删除模型服务商 ' + id);
       return true;
-    });
+    }, null, { highRisk: true });
 }
 
 /** 工作台任务快捷过滤 */
@@ -1717,7 +1719,7 @@ function removeMember(name) {
       }
       toast('已删除 Agent：' + name);
       return true;
-    });
+    }, null, { highRisk: true });
 }
 
 /**
@@ -1912,7 +1914,7 @@ async function doHandoff(taskId, preferredMode) {
       };
       if (sel) sel.addEventListener('change', refreshDryTier);
       if (modelSel) modelSel.addEventListener('change', refreshDryTier);
-    });
+    }, { highRisk: true });
 }
 
 // ---------- 官方接口派发 ----------
@@ -1967,7 +1969,7 @@ async function doApiDispatch(taskId) {
       if (r.ok) toast(t.owner + ' 已返回结果，需人工审核后才能标记完成');
       else toast(r.error || '派发失败');
       return true;
-    });
+    }, null, { highRisk: true });
 }
 
 // ---------- 任务拆解 / 转交 / 重试 / 结果汇总 ----------
@@ -2023,7 +2025,7 @@ function transferTask(taskId) {
       await reload();
       toast('已转交给 ' + r.to + (r.resetStatus ? '（状态重置为空闲）' : ''));
       return true;
-    });
+    }, null, { highRisk: true });
 }
 
 /** 重试失败/已取消任务：回到空闲并累加 retryCount，可重新交接 */
@@ -2130,8 +2132,7 @@ function openRaceModal(taskId) {
               if (!sr.ok) { toast(sr.error || '写入失败'); return; }
               await reload();
               toast('已选定胜者并写入「等待人工确认」');
-              const mask = $('modalMask');
-              if (mask) mask.classList.remove('show');
+              closeModal();
             });
           });
         });
@@ -2199,7 +2200,7 @@ function openAnnotateModal(taskId) {
       const btn = modal.querySelector('#btnSplitParas');
       if (btn) btn.addEventListener('click', renderParas);
       renderParas();
-    });
+    }, { highRisk: true });
 }
 
 // ---------- 成员配置 / 新增 / 编辑 ----------
@@ -2462,8 +2463,8 @@ function doImportConfig() {
       }
       const rowsHtml = diffs.map((d, idx) => {
         const rejected = d.action === 'rejected_cleared';
-        const hostTag = d.hostChanged ? ' <b style="color:#c0392b">[域名变更]</b>' : '';
-        const adminTag = (d.kind === 'member.accessRole' || d.kind === 'member.permission') ? ' <b style="color:#c0392b">[高权限]</b>' : '';
+        const hostTag = d.hostChanged ? ' <b style="color:var(--red-text)">[域名变更]</b>' : '';
+        const adminTag = (d.kind === 'member.accessRole' || d.kind === 'member.permission') ? ' <b style="color:var(--red-text)">[高权限]</b>' : '';
         return '<label class="field" style="display:block;margin:4px 0">' +
           '<input type="checkbox" class="impDiffChk" data-key="' + esc(d.key) + '" ' + (rejected ? 'disabled' : '') + '> ' +
           esc(d.name || '') + ' · <code>' + esc(d.kind) + '</code>' + hostTag + adminTag +
@@ -2484,7 +2485,7 @@ function doImportConfig() {
           await reload();
           toast('配置已导入（已确认 ' + confirmedFields.length + ' 项敏感字段）');
           return true;
-        });
+        }, null, { highRisk: true });
     } catch (e) {
       toast('配置文件解析失败');
     }
@@ -2520,13 +2521,102 @@ async function loadSystemInfo() {
     '<span class="k">' + esc(k) + '</span><span class="v mono">' + esc(v) + '</span>').join('');
 }
 
-// ---------- 弹窗 ----------
-function showModal(title, bodyHtml, okText, onOk, afterShow) {
+// ---------- 弹窗（焦点进入、Tab 陷阱、Escape 关闭、焦点恢复、高风险防误触） ----------
+const HIGH_RISK_MODAL_RE = /删除|重置|恢复默认|清空|退回|返工|打回|拒绝|取消任务|确认导入|确认派发|确认转交|移除|销毁|覆写/;
+let modalState = { open: false, triggerEl: null, highRisk: false, blocking: false };
+
+function getModalFocusables(container) {
+  if (!container) return [];
+  const selector = 'button, [href], input:not([type="hidden"]), select, textarea, [tabindex]:not([tabindex="-1"])';
+  return Array.from(container.querySelectorAll(selector)).filter(el => {
+    if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+    if (el.hidden || el.closest('[hidden]')) return false;
+    const cs = window.getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+    return el.getClientRects().length > 0;
+  });
+}
+
+function setModalBackgroundInert(isInert) {
+  ['#appTopbar', '#topbarExceptionDrawer', '.compact', '.app'].forEach(sel => {
+    const el = document.querySelector(sel);
+    if (!el) return;
+    try { el.inert = isInert; } catch (_) {}
+    if (isInert) {
+      el.setAttribute('aria-hidden', 'true');
+    } else {
+      el.removeAttribute('aria-hidden');
+    }
+  });
+}
+
+function focusInitialModalElement(dialog, opts, onOk) {
+  if (!dialog) return;
+  if (opts && opts.initialFocus) {
+    const target = typeof opts.initialFocus === 'string'
+      ? dialog.querySelector(opts.initialFocus)
+      : opts.initialFocus;
+    if (target && dialog.contains(target) && typeof target.focus === 'function') {
+      target.focus();
+      return;
+    }
+  }
+  if (modalState.highRisk) {
+    const cancelBtn = $('mCancel');
+    if (cancelBtn && typeof cancelBtn.focus === 'function') {
+      cancelBtn.focus();
+      return;
+    }
+  }
+  if (onOk) {
+    const body = $('mBody');
+    const firstField = body
+      ? getModalFocusables(body).find(el => /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName))
+      : null;
+    if (firstField && typeof firstField.focus === 'function') {
+      firstField.focus();
+      return;
+    }
+  } else {
+    const okBtn = $('mOk');
+    if (okBtn && typeof okBtn.focus === 'function') {
+      okBtn.focus();
+      return;
+    }
+  }
+  const focusables = getModalFocusables(dialog);
+  if (focusables.length) focusables[0].focus();
+  else dialog.focus();
+}
+
+function showModal(title, bodyHtml, okText, onOk, afterShow, opts) {
+  const mask = $('modalMask');
+  const dialog = $('modalDialog') || mask.querySelector('.modal');
+  if (!modalState.open) {
+    modalState.triggerEl = document.activeElement && document.activeElement !== document.body
+      ? document.activeElement
+      : null;
+  }
+  const highRisk = opts && typeof opts.highRisk === 'boolean'
+    ? opts.highRisk
+    : Boolean(onOk && (HIGH_RISK_MODAL_RE.test(String(title || '')) || HIGH_RISK_MODAL_RE.test(String(okText || ''))));
+  const blocking = Boolean(opts && opts.blocking);
+  modalState.open = true;
+  modalState.highRisk = highRisk;
+  modalState.blocking = blocking;
+
   $('mTitle').textContent = title;
-  $('mSub').textContent = '';
+  $('mSub').textContent = (opts && opts.subtitle) ? String(opts.subtitle) : '';
   $('mBody').innerHTML = bodyHtml;
   $('mOk').textContent = okText || '确定';
-  $('modalMask').classList.add('show');
+  mask.classList.add('show');
+  mask.setAttribute('aria-hidden', 'false');
+  if (dialog) {
+    dialog.setAttribute('data-high-risk', highRisk ? 'true' : 'false');
+    dialog.setAttribute('data-blocking', blocking ? 'true' : 'false');
+  }
+  setModalBackgroundInert(true);
+
   // 交接弹窗额外加「复制 / 打开客户端」按钮
   const oldCopy = $('mBody').querySelector('.mcopy');
   if (oldCopy) oldCopy.remove();
@@ -2536,8 +2626,8 @@ function showModal(title, bodyHtml, okText, onOk, afterShow) {
     const bar = document.createElement('div');
     bar.className = 'row';
     bar.style.marginTop = '10px';
-    bar.innerHTML = '<button class="btn mcopy">复制提示词</button>' +
-      '<button class="btn mopen">打开客户端</button>';
+    bar.innerHTML = '<button type="button" class="btn mcopy">复制提示词</button>' +
+      '<button type="button" class="btn mopen">打开客户端</button>';
     $('mBody').appendChild(bar);
   }
   $('mOk').onclick = async () => {
@@ -2547,9 +2637,40 @@ function showModal(title, bodyHtml, okText, onOk, afterShow) {
   };
   $('mCancel').onclick = closeModal;
   if (afterShow) afterShow($('mBody'));
+  focusInitialModalElement(dialog, opts, onOk);
 }
-function closeModal() { $('modalMask').classList.remove('show'); }
-$('modalMask').onclick = e => { if (e.target === $('modalMask')) closeModal(); };
+function closeModal() {
+  const mask = $('modalMask');
+  const dialog = $('modalDialog') || mask.querySelector('.modal');
+  const trigger = modalState.triggerEl;
+  modalState = { open: false, triggerEl: null, highRisk: false, blocking: false };
+  mask.classList.remove('show');
+  mask.setAttribute('aria-hidden', 'true');
+  if (dialog) {
+    dialog.removeAttribute('data-high-risk');
+    dialog.removeAttribute('data-blocking');
+  }
+  setModalBackgroundInert(false);
+  if (trigger && trigger.isConnected && typeof trigger.focus === 'function') {
+    trigger.focus();
+  }
+}
+$('modalMask').onclick = e => {
+  if (e.target === $('modalMask') && !modalState.blocking) closeModal();
+};
+document.addEventListener('focusin', e => {
+  if (!modalState.open) return;
+  const mask = $('modalMask');
+  const dialog = $('modalDialog') || (mask && mask.querySelector('.modal'));
+  if (!dialog || !mask || !mask.classList.contains('show')) return;
+  if (dialog.contains(e.target)) return;
+  if (modalState.highRisk && $('mCancel')) {
+    $('mCancel').focus();
+  } else {
+    const focusables = getModalFocusables(dialog);
+    (focusables[0] || dialog).focus();
+  }
+});
 
 // ---------- 窗口与主题 ----------
 if ($('winClose')) $('winClose').onclick = () => window.api.hide();
@@ -2674,12 +2795,51 @@ if ($('topbarExceptionList')) {
   });
 }
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') {
-    const mask = $('modalMask');
-    if (mask && mask.classList.contains('show')) {
-      closeModal();
+  const mask = $('modalMask');
+  const modalOpen = Boolean(mask && mask.classList.contains('show'));
+  if (modalOpen) {
+    const dialog = $('modalDialog') || mask.querySelector('.modal');
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      if (!modalState.blocking) closeModal();
       return;
     }
+    if (e.key === 'Tab' && dialog) {
+      const focusables = getModalFocusables(dialog);
+      if (!focusables.length) {
+        e.preventDefault();
+        dialog.focus();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement;
+      if (!dialog.contains(active)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+        return;
+      }
+      if (e.shiftKey && (active === first || active === dialog)) {
+        e.preventDefault();
+        last.focus();
+        return;
+      }
+      if (!e.shiftKey && active === last) {
+        e.preventDefault();
+        first.focus();
+        return;
+      }
+    }
+    if (e.key === 'Enter' && modalState.highRisk) {
+      const active = document.activeElement;
+      if (active && active.tagName !== 'TEXTAREA' && active !== $('mCancel') && active !== $('mOk')) {
+        e.preventDefault();
+        return;
+      }
+    }
+    return;
+  }
+  if (e.key === 'Escape') {
     const drawer = $('topbarExceptionDrawer');
     if (drawer && !drawer.hidden) setExceptionDrawerOpen(false);
   }

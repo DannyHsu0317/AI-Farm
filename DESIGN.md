@@ -27,15 +27,15 @@
 | 浅层衬底 | `--surface-subtle` | `#F2F2F7` | `#323236` | 中性头像底、空态图标底 |
 | 主标题 | `--title` | `#1D1D1F` | `#F5F5F7` | 页面标题、卡片标题 |
 | 正文文本 | `--text` | `#2C2C2E` | `#E5E5EA` | 正文、表格内容（对比度 ≥ 4.5:1） |
-| 辅助文本 | `--sub` | `#636366` | `#A1A1A6` | 次要说明、键名、停用/受阻态 |
+| 辅助文本 | `--sub` | `#5C5C60` | `#AEAEB2` | 次要说明、键名、停用/受阻态（全表面 ≥ 4.5:1） |
 | 分割线 | `--line` | `rgba(60,60,67,.14)` | `rgba(255,255,255,.12)` | 1px 边框与分割线 |
-| 主强调色（系统蓝） | `--accent` / `--accent-fill` | `#0071E3` | `#0A84FF` / `#0A78E6` | 主按钮、侧栏选中态、聚焦环 |
+| 主强调色（系统蓝） | `--accent` / `--accent-fill` / `--accent-fg` / `--accent-text` | `#0071E3` / `#0066CC` / `#FFFFFF` / `#0055B3` | `#0A84FF` / `#0066CC` / `#FFFFFF` / `#6BB5FF` | 强调、实心主按钮、按钮文字、导航/标签文字（均 ≥ 4.5:1） |
 | 状态 · 运行中 | `--st-running` | `#0071E3` | `#0A84FF` | 运行中边框与状态点 |
-| 状态 · 待确认/UNMEASURED | `--status-yellow` / `--yellow-fg` | `#C78A00` / `#8A5D00` | `#FFD60A` / `#FFD60A` | 待确认、未实测黄标 |
-| 状态 · 已完成/PASS | `--st-done` / `--green` | `#248A3D` | `#30D158` | 完成、在线、健康 |
-| 状态 · 失败/FAIL | `--st-failed` / `--red` | `#D70015` | `#FF453A` | 活动故障、断连、紧急告警 |
+| 状态 · 待确认/UNMEASURED | `--status-yellow` / `--yellow-fg` | `#C78A00` / `#7A4F00` | `#FFD60A` / `#FFD60A` | 待确认、未实测黄标 |
+| 状态 · 已完成/PASS | `--st-done` / `--green` / `--green-text` | `#248A3D` / `#248A3D` / `#176B2C` | `#30D158` / `#30D158` / `#4CE06F` | 圆点/边框与文字色分离 |
+| 状态 · 失败/FAIL | `--st-failed` / `--red` / `--red-fill` / `--red-text` | `#D70015` / `#D70015` / `#C40014` / `#B00010` | `#FF453A` / `#FF453A` / `#C40014` / `#FF8982` | 圆点/告警徽标底与文字色分离 |
 
-iOS `Theme.swift` 对齐同一语义体系（`bg` `#F2F2F7`/`#000000`、`card` `#FFFFFF`/`#1C1C1E`、`accent` `#0071E3`/`#0A84FF`、`ok` `#248A3D`/`#30D158`、`warn` `#B25000`/`#FF9F0A`、`bad` `#D70015`/`#FF453A`），移除 `frogYellow`、`frogBelly`、`frogEye`、`frogPupil`。
+iOS `Theme.swift` 对齐同一语义体系并解耦文字色与实心填充色（`bg` `#F2F2F7`/`#000000`、`card` `#FFFFFF`/`#1C1C1E`、`cardSoft` `#F5F5F7`/`#2C2C2E`、`subtext` `#5C5C60`/`#AEAEB2`、`faint` `#6E6E73`/`#98989D`、`accent`/`info` `#0055B3`/`#6BB5FF`、`accentFill` `#0066CC` + `onAccent` `#FFFFFF`、`onAccentSecondary` `#ECF4FF`、`ok` `#176B2C`/`#30D158`、`okFill` `#1E7B34` + `onOk` `#FFFFFF`、`warn` `#9A4200`/`#FFB340`、`warnFill` `#9A4200` + `onWarn` `#FFFFFF`、`bad` `#B80012`/`#FF8982`、`badFill` `#C40014` + `onBad` `#FFFFFF`、`purple` `#7A349E`/`#DF9EFF`），移除 `frogYellow`、`frogBelly`、`frogEye`、`frogPupil`。
 
 ### 2.2 字体与行高
 

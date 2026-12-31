@@ -162,6 +162,7 @@ struct Pill: View {
     var color: Color = Theme.muted
     var icon: String? = nil
     var filled: Bool = false
+    var foreground: Color? = nil
 
     var body: some View {
         HStack(spacing: 4) {
@@ -172,7 +173,7 @@ struct Pill: View {
                 .font(.system(size: 12, weight: .semibold))
                 .lineLimit(1)
         }
-        .foregroundStyle(filled ? Color.white : color)
+        .foregroundStyle(foreground ?? (filled ? Theme.onAccent : color))
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
         .background(
@@ -342,10 +343,10 @@ struct EmptyStateView: View {
                 Button(action: a) {
                     Text(t)
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Theme.onBrand)
+                        .foregroundStyle(Theme.onAccent)
                         .padding(.horizontal, 18)
                         .padding(.vertical, 9)
-                        .background(Capsule().fill(Theme.brand))
+                        .background(Capsule().fill(Theme.accentFill))
                 }
                 .padding(.top, 4)
             }

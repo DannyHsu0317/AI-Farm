@@ -50,7 +50,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   ok('键值行比正文小（次要信息）', f.body2<f.body, f);
   ok('角标最小', f.badge<=f.xs, f);
 
-  console.log('--- 主题色一致性 ---');
+  console.log('--- 主题色一致性与渲染态 WCAG AA 对比度 ---');
   const cl=await evalJS(`(function(){
     var a=document.querySelector('.nav-item.active');
     var b=document.querySelector('.btn.primary');
@@ -64,7 +64,71 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   })()`);
   const c=JSON.parse(cl);
   ok('选中项使用系统蓝淡底而非旧橄榄绿', c.activeBg.indexOf('0, 113, 227')>=0 || c.activeBg.indexOf('10, 132, 255')>=0, c);
-  ok('主按钮使用系统蓝', c.primaryBg.indexOf('0, 113, 227')>=0 || c.primaryBg.indexOf('10, 120, 230')>=0 || c.primaryBg.indexOf('10, 132, 255')>=0, c);
+  ok('主按钮使用系统蓝', c.primaryBg.indexOf('0, 102, 204')>=0 || c.primaryBg.indexOf('0, 113, 227')>=0 || c.primaryBg.indexOf('10, 120, 230')>=0 || c.primaryBg.indexOf('10, 132, 255')>=0, c);
+
+  // 在真实 Chromium 中测量浅色 / 深色模式计算后前景与 Alpha 合成背景对比度
+  const measureContrastJS = `(function(){
+    function parse(s){
+      var m=String(s||'').match(/rgba?\\((\\d+(?:\\.\\d+)?),\\s*(\\d+(?:\\.\\d+)?),\\s*(\\d+(?:\\.\\d+)?)(?:,\\s*(\\d+(?:\\.\\d+)?))?\\)/);
+      if(!m) return null;
+      return {r:+m[1],g:+m[2],b:+m[3],a:m[4]===undefined?1:+m[4]};
+    }
+    function blend(f,b){ var a=f.a; return {r:f.r*a+b.r*(1-a),g:f.g*a+b.g*(1-a),b:f.b*a+b.b*(1-a),a:1}; }
+    function bgOf(el){
+      var chain=[];
+      var cur=el;
+      while(cur && cur!==document.documentElement){
+        var c=parse(getComputedStyle(cur).backgroundColor);
+        if(c && c.a>0) chain.push(c);
+        cur=cur.parentElement;
+      }
+      var base=parse(getComputedStyle(document.body).backgroundColor)||{r:255,g:255,b:255,a:1};
+      for(var i=chain.length-1;i>=0;i--) base=blend(chain[i],base);
+      return base;
+    }
+    function lum(c){
+      function ch(v){var s=v/255;return s<=0.03928?s/12.92:Math.pow((s+0.055)/1.055,2.4);}
+      return 0.2126*ch(c.r)+0.7152*ch(c.g)+0.0722*ch(c.b);
+    }
+    function cr(f,b){ var l1=lum(f),l2=lum(b); return (Math.max(l1,l2)+0.05)/(Math.min(l1,l2)+0.05); }
+    var probe=document.createElement('div');
+    probe.style.cssText='position:fixed;left:-9999px;top:0;background:var(--card-bg);padding:8px;display:flex;gap:6px';
+    probe.innerHTML='<span class="tag blue">蓝</span><span class="tag green">绿</span><span class="tag red">红</span><span class="tag orange">橙</span><span class="tag yellow">黄</span><span class="tag purple">紫</span><span class="dim-pill dim-pass"><span class="dim-k">配置</span><span class="dim-v">PASS</span></span>';
+    document.body.appendChild(probe);
+    var targets=[
+      ['primary', document.querySelector('.btn.primary')],
+      ['activeNav', document.querySelector('.nav-item.active')],
+      ['tagBlue', probe.querySelector('.tag.blue')],
+      ['tagGreen', probe.querySelector('.tag.green')],
+      ['tagRed', probe.querySelector('.tag.red')],
+      ['tagOrange', probe.querySelector('.tag.orange')],
+      ['tagYellow', probe.querySelector('.tag.yellow')],
+      ['tagPurple', probe.querySelector('.tag.purple')],
+      ['dimPass', probe.querySelector('.dim-pill.dim-pass')],
+      ['dimPassKey', probe.querySelector('.dim-pill.dim-pass .dim-k')]
+    ];
+    var out={};
+    targets.forEach(function(pair){
+      var el=pair[1];
+      if(!el){ out[pair[0]]=0; return; }
+      var bg=bgOf(el);
+      var fg=parse(getComputedStyle(el).color);
+      if(fg && fg.a<1) fg=blend(fg,bg);
+      out[pair[0]]=fg?Number(cr(fg,bg).toFixed(2)):0;
+    });
+    probe.remove();
+    return JSON.stringify(out);
+  })()`;
+  const origTheme = await evalJS(`localStorage.getItem('nb-theme')||'system'`);
+  for (const mode of ['light', 'dark']) {
+    await evalJS(`setTheme('${mode}')`);
+    await sleep(250);
+    const ratios = JSON.parse(await evalJS(measureContrastJS));
+    const low = Object.entries(ratios).filter(([, v]) => v < 4.5);
+    ok(`真实渲染 ${mode} 主题全部核心控件/标签对比度 >= 4.5:1`, low.length === 0, { ratios, low });
+  }
+  await evalJS(`setTheme(${JSON.stringify(origTheme)})`);
+  await sleep(150);
 
   console.log('--- 图标与头像渲染完整性 ---');
   const im=await evalJS(`(function(){

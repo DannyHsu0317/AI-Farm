@@ -94,12 +94,12 @@
   </div>
 </div>
 
-<div class="modal-mask" id="modalMask">
-  <div class="modal">
+<div class="modal-mask" id="modalMask" aria-hidden="true">
+  <div class="modal" id="modalDialog" role="dialog" aria-modal="true" aria-labelledby="mTitle" aria-describedby="mSub" tabindex="-1">
     <h3 id="mTitle">标题</h3>
     <div class="sub" id="mSub"></div>
     <div id="mBody"></div>
-    <div class="actions"><button class="btn" id="mCancel">取消</button><button class="btn primary" id="mOk">确定</button></div>
+    <div class="actions"><button type="button" class="btn" id="mCancel">取消</button><button type="button" class="btn primary" id="mOk">确定</button></div>
   </div>
 </div>
 

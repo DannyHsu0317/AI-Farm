@@ -32,24 +32,32 @@ enum Theme {
 
     // 文字层级
     static let text = Color(light: 0x1D1D1F, dark: 0xF5F5F7)
-    static let subtext = Color(light: 0x636366, dark: 0xAEAEB2)
-    static let faint = Color(light: 0x8E8E93, dark: 0x8E8E93)
+    static let subtext = Color(light: 0x5C5C60, dark: 0xAEAEB2)
+    static let faint = Color(light: 0x6E6E73, dark: 0x98989D)
 
-    // 语义状态色
-    static let ok = Color(light: 0x248A3D, dark: 0x30D158)
-    static let bad = Color(light: 0xD70015, dark: 0xFF453A)
-    static let warn = Color(light: 0xB25000, dark: 0xFF9F0A)
-    static let info = Color(light: 0x0071E3, dark: 0x0A84FF)
-    static let purple = Color(light: 0x8944AB, dark: 0xBF5AF2)
-    static let muted = Color(light: 0x8E8E93, dark: 0x8E8E93)
+    // 语义状态文字/图标色（在浅色/深色表面与 10%–14% 淡底上均 >= 4.5:1）
+    static let ok = Color(light: 0x176B2C, dark: 0x30D158)
+    static let bad = Color(light: 0xB80012, dark: 0xFF8982)
+    static let warn = Color(light: 0x9A4200, dark: 0xFFB340)
+    static let info = Color(light: 0x0055B3, dark: 0x6BB5FF)
+    static let purple = Color(light: 0x7A349E, dark: 0xDF9EFF)
+    static let muted = Color(light: 0x5C5C60, dark: 0xAEAEB2)
 
-    // 系统蓝强调色（V2.1 标准令牌）
+    // 实心按钮填充色与填充层前景色（与语义文字色、通用 onBrand 解耦）
     static let accent = info
+    static let accentFill = Color(light: 0x0066CC, dark: 0x0066CC)
     static let accentSoft = Color(light: 0xE5F1FC, dark: 0x12263A)
-    static let onAccent = Color.white
+    static let onAccent = Color(light: 0xFFFFFF, dark: 0xFFFFFF)
+    static let onAccentSecondary = Color(light: 0xECF4FF, dark: 0xECF4FF)
+    static let okFill = Color(light: 0x1E7B34, dark: 0x1E7B34)
+    static let onOk = Color(light: 0xFFFFFF, dark: 0xFFFFFF)
+    static let badFill = Color(light: 0xC40014, dark: 0xC40014)
+    static let onBad = Color(light: 0xFFFFFF, dark: 0xFFFFFF)
+    static let warnFill = Color(light: 0x9A4200, dark: 0x9A4200)
+    static let onWarn = Color(light: 0xFFFFFF, dark: 0xFFFFFF)
 
-    // 兼容既有视图调用名（统一映射到系统蓝令牌，已移除拟人化颜色）
-    static let brand = accent
+    // 兼容既有视图调用名（统一映射到高对比度系统蓝令牌，已移除拟人化颜色）
+    static let brand = accentFill
     static let brandDeep = accent
     static let brandSoft = accentSoft
     static let onBrand = onAccent
