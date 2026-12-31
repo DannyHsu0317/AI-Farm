@@ -802,6 +802,37 @@ async function main() {
     });
     ok('Gemini HTTPS 回归（无 resource 参数 + 1536 原始 state）全流程通过',
       gemAuth.status === 302 && extractRawQueryParam(gemLoc, 'state').raw === gemState && gemTok.status === 200);
+
+    // MCP farm_create_task 顶层 prompt / description / instructions 透传回归
+    const mcpPromptTaskRes = await httpReq(srv.url + '/mcp', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + gemTok.json.access_token },
+      body: {
+        jsonrpc: '2.0',
+        id: 301,
+        method: 'tools/call',
+        params: {
+          name: 'farm_create_task',
+          arguments: {
+            title: 'MCP prompt passthrough synthetic test',
+            workspace: 'engineering',
+            prompt: 'Synthetic MCP prompt body: MCP-CANARY-11',
+            instructions: 'Echo MCP-CANARY-11 verbatim'
+          }
+        }
+      }
+    });
+    const mcpPromptId = mcpPromptTaskRes.json.result && mcpPromptTaskRes.json.result.structuredContent &&
+      mcpPromptTaskRes.json.result.structuredContent.task && mcpPromptTaskRes.json.result.structuredContent.task.id;
+    const mcpStored = mcpPromptId ? srv.queue.get(mcpPromptId) : null;
+    ok('MCP farm_create_task 允许并完整透传顶层 prompt 与 instructions',
+      !mcpPromptTaskRes.json.result.isError &&
+      mcpStored &&
+      mcpStored.description.includes('MCP-CANARY-11') &&
+      mcpStored.description.includes('Echo MCP-CANARY-11 verbatim') &&
+      mcpStored.payload.prompt.includes('MCP-CANARY-11') &&
+      mcpStored.ticket && mcpStored.ticket.hasPrompt === true && mcpStored.ticket.promptChars > 0,
+      { err: mcpPromptTaskRes.json.result.structuredContent, stored: mcpStored && mcpStored.description });
   } finally {
     if (srv) await srv.close();
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }

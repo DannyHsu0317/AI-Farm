@@ -139,12 +139,33 @@ function selectTargetExecutor(task, executors) {
   return `executor:${ws}`;
 }
 
+function extractTaskPromptText(task) {
+  const t = (task && typeof task === 'object') ? task : {};
+  const payload = (t.payload && typeof t.payload === 'object' && !Array.isArray(t.payload)) ? t.payload : {};
+  const parts = [];
+  const seen = new Set();
+  for (const src of [payload, t]) {
+    for (const k of ['prompt', 'instructions', 'description', 'desc']) {
+      const val = src[k];
+      if (typeof val === 'string') {
+        const trimmed = val.trim();
+        if (trimmed && !seen.has(trimmed)) {
+          seen.add(trimmed);
+          parts.push(trimmed);
+        }
+      }
+    }
+  }
+  return parts.join('\n\n');
+}
+
 function buildTicket(task, opts) {
   const o = opts || {};
   const seq = Number.isFinite(Number(o.seq)) && Number(o.seq) > 0 ? Math.floor(Number(o.seq)) : 1;
   const taskId = String((task && task.id) || 'Q-0000');
   const now = Number.isFinite(Number(o.now)) ? Number(o.now) : Date.now();
   const suffix = crypto.randomBytes(2).toString('hex');
+  const promptText = extractTaskPromptText(task);
   return {
     ticketId: `TKT-${taskId}-${seq}`,
     taskId,
@@ -154,6 +175,8 @@ function buildTicket(task, opts) {
     workspace: String((task && task.workspace) || 'shared'),
     priority: Number.isFinite(Number(o.priority)) ? Number(o.priority) : Number((task && task.priority) || 5),
     tier: String((task && task.tier) || 'cheap'),
+    hasPrompt: promptText.length > 0,
+    promptChars: promptText.length,
     createdAt: now
   };
 }
@@ -262,6 +285,7 @@ module.exports = {
   isCreatorAllowlisted,
   evaluateActionable,
   selectTargetExecutor,
+  extractTaskPromptText,
   buildTicket,
   evaluateRoute
 };

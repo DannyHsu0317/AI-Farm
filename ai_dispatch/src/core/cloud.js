@@ -760,7 +760,10 @@ async function fetchCloudTaskDetail(userDataDir, safeStorage, params) {
       workspace: scrub(task.workspace),
       status: scrub(task.status),
       routingStatus: scrub(task.routing?.status),
-      description: scrub(task.description || task.payload?.description),
+      description: scrub(
+        task.description || task.prompt || task.instructions ||
+        task.payload?.prompt || task.payload?.instructions || task.payload?.description || task.payload?.desc
+      ),
       result: scrub(result),
       error: scrub(task.error)
     }

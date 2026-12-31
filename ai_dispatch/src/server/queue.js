@@ -259,6 +259,84 @@ function parseWorkspaceStrict(val) {
   return VALID_WORKSPACES.has(w) ? w : null;
 }
 
+function isPlainObject(val) {
+  return Boolean(val && typeof val === 'object' && !Array.isArray(val));
+}
+
+function appendUniqueText(out, seen, val) {
+  if (typeof val !== 'string') return;
+  const trimmed = val.trim();
+  if (!trimmed || seen.has(trimmed)) return;
+  seen.add(trimmed);
+  out.push(trimmed);
+}
+
+/**
+ * 统一归一化任务创建/预览中的提示词字段（兼容顶层与 payload 内字段，防止透传丢失）。
+ * - 不重复复制大文本到多个 payload 键（避免无谓放大 maxPayloadChars 占用）；
+ * - 仅在 payload.prompt 缺失或需要合并多段独立文本时写入规范化 payload.prompt。
+ */
+function normalizeTaskPromptPayload(input) {
+  const data = isPlainObject(input) ? input : {};
+  let payload;
+  if (data.payload === undefined || data.payload === null) {
+    payload = {};
+  } else if (isPlainObject(data.payload)) {
+    payload = Object.assign({}, data.payload);
+  } else if (typeof data.payload === 'string') {
+    payload = data.payload.trim() ? { prompt: data.payload } : {};
+  } else {
+    // 保留数组/原始值兼容性，仅从顶层提取 canonicalPrompt
+    const topParts = [];
+    const topSeen = new Set();
+    for (const k of ['prompt', 'instructions', 'description', 'desc']) {
+      appendUniqueText(topParts, topSeen, data[k]);
+    }
+    const canonicalPrompt = topParts.join('\n\n');
+    return {
+      payload: data.payload,
+      canonicalPrompt,
+      promptChars: canonicalPrompt.length,
+      hasPrompt: canonicalPrompt.length > 0
+    };
+  }
+
+  // 顶层 expect / basis 仅在 payload 未提供时补齐
+  for (const k of ['expect', 'basis']) {
+    if (payload[k] === undefined && typeof data[k] === 'string' && data[k].trim()) {
+      payload[k] = data[k].trim();
+    }
+  }
+  // 顶层 messages 仅在 payload.messages 缺失时补齐（受控工作区护栏在 server.js 前置校验）
+  if (payload.messages === undefined && Array.isArray(data.messages)) {
+    payload.messages = data.messages;
+  }
+
+  // 汇总并去重全部 prompt 类字段（优先保留 payload 内已传字段，补齐顶层缺失文本）
+  const parts = [];
+  const seen = new Set();
+  for (const src of [payload, data]) {
+    for (const k of ['prompt', 'instructions', 'description', 'desc']) {
+      appendUniqueText(parts, seen, src[k]);
+    }
+  }
+  const canonicalPrompt = parts.join('\n\n');
+  if (canonicalPrompt) {
+    // 若仅单个原始字段且已有完全一致文本，保持原有单键不翻倍膨胀；多段不同文本或无 payload.prompt 时写入规范键
+    const hasSingleMatchingPayloadField = parts.length === 1 &&
+      ['prompt', 'instructions', 'description', 'desc'].some(k => typeof payload[k] === 'string' && payload[k].trim() === canonicalPrompt);
+    if (!hasSingleMatchingPayloadField) {
+      payload.prompt = canonicalPrompt;
+    }
+  }
+  return {
+    payload,
+    canonicalPrompt,
+    promptChars: canonicalPrompt.length,
+    hasPrompt: canonicalPrompt.length > 0
+  };
+}
+
 class TaskQueue {
   /**
    * @param {object} options
@@ -714,7 +792,8 @@ class TaskQueue {
       workspace = parsedWs;
     }
 
-    const payload = data.payload !== undefined ? data.payload : {};
+    const normalizedPrompt = normalizeTaskPromptPayload(data);
+    const payload = normalizedPrompt.payload;
     let payloadStr = '';
     try {
       payloadStr = JSON.stringify(payload);
@@ -762,6 +841,7 @@ class TaskQueue {
         createdBy: String(data.createdBy || '').trim(),
         createdByRole: String(data.createdByRole || '').trim(),
         templateId: String(data.templateId || '').trim(),
+        description: normalizedPrompt.canonicalPrompt,
         payload,
         status: QUEUE_STATUS.PENDING,
         leaseMs: normalizeLeaseMs(data.leaseMs, this.defaultLeaseMs),
@@ -1198,6 +1278,7 @@ class TaskQueue {
     const tier = normalizeTier(d.tier || d.modelTier);
     const priority = clampPriority(d.priority);
     const now = this.now();
+    const normalizedPrompt = normalizeTaskPromptPayload(d);
     const fakeTask = {
       id: 'DRY-RUN',
       title,
@@ -1209,7 +1290,8 @@ class TaskQueue {
       createdBy: String(d.createdBy || '').trim(),
       createdByRole: String(d.createdByRole || '').trim(),
       templateId: String(d.templateId || '').trim(),
-      payload: d.payload || null
+      description: normalizedPrompt.canonicalPrompt,
+      payload: normalizedPrompt.payload
     };
     const routing = evaluateRoute(fakeTask, {
       dispatchMode: this.dispatchMode,
@@ -1676,6 +1758,7 @@ module.exports = {
   ROUTE_STATUS,
   ALERT_KIND,
   TaskQueue,
+  normalizeTaskPromptPayload,
   writeJsonAtomic,
   readQueueFile,
   sha256Hex,
