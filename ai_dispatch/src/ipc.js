@@ -2875,6 +2875,10 @@ ipc.handle('cloud:status', async () => {
   return res;
 });
 
+ipc.handle('cloud:taskDetail', async (e, payload) => {
+  return cloudMod.fetchCloudTaskDetail(paths.context().userDataDir, safeStorage, payload);
+});
+
 ipc.handle('cloud:alertAck', async (e, payload) => {
   const ctx = paths.context();
   const r = await cloudMod.ackCloudAlert(ctx.userDataDir, safeStorage, payload || {});

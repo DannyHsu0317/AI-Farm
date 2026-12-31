@@ -88,7 +88,6 @@ function renderHome() {
   }
   const ts = tasks();
   const s = stats();
-  const memberCount = (DATA.members || []).length;
   const qClassOf = t => {
     if (t.status === '运行中') return 'st-running';
     if (t.status === '已完成') return 'st-done';
@@ -96,7 +95,7 @@ function renderHome() {
     if (t.status === '等待人工确认' || t.status === '等待交接') return 'st-pending';
     return 'st-idle';
   };
-  const homeView = window.homeTaskView === 'phases' ? 'phases' : 'cards';
+  const homeView = window.homeTaskView || 'list';
   const phaseGroups = [
     { key: 'idle', title: '待派发', cls: 'st-idle', items: ts.filter(t => !t.status || t.status === '空闲') },
     { key: 'running', title: '执行中', cls: 'st-running', items: ts.filter(t => t.status === '运行中') },
@@ -113,26 +112,16 @@ function renderHome() {
             <div class="tq-meta"><span>${esc(t.owner || '—')}</span><span>${esc(t.workspace || 'shared')}</span></div>
           </div>`).join('') : '<div class="phase-empty">暂无任务</div>'}</div>
         </div>`).join('')}</div>`
-    : `<div class="task-queue-grid">${ts.slice(0, 12).map(t => `<div class="task-qcard ${qClassOf(t)}" data-task="${esc(t.id)}">
+    : `<div class="task-queue-grid">${ts.map(t => `<div class="task-qcard ${qClassOf(t)}" data-task="${esc(t.id)}">
       <div class="tq-head"><span class="mono">${esc(t.id)}</span>${statusTag(t.status || '空闲')}</div>
       <div class="tq-title">${esc(t.title || '未命名任务')}</div>
       <div class="tq-meta"><span>负责人：${esc(t.owner || '—')}</span><span>${esc(t.workspace || 'shared')}</span></div>
     </div>`).join('')}</div>`;
-  const queueCards = ts.length ? `<div class="card">
-    <div class="sec-title"><img src="${A}dispatch.png" alt=""><h2>任务视图</h2>
-      <div class="seg" style="margin-left:10px" role="tablist" aria-label="任务视图切换">
-        <button type="button" data-home-view="cards" class="${homeView === 'cards' ? 'active' : ''}">队列卡片</button>
-        <button type="button" data-home-view="phases" class="${homeView === 'phases' ? 'active' : ''}">阶段视图</button>
-      </div>
-      <span class="hint" style="margin-left:auto">${homeView === 'phases' ? '按生命周期阶段分组展示' : '边框色：运行蓝 · 待确认橙 · 完成绿 · 失败红'}</span></div>
-    ${queueBody}
-  </div>` : '';
   return `
   <div class="page-head">
     <img src="${A}dashboard.png" alt="">
     <div><h1>${esc(p.name)}${p.archived ? ' <span class="tag gray">已归档</span>' : ''} <span class="tag blue domain-tag">本地 · T-xxx</span></h1>
-      <div class="desc">${s.total} 项本地任务 · ${memberCount} 名成员 · 原件只读，产物写入输出目录（远端 Q-xxx 见云端域）</div></div>
-    <img class="hero-mini" src="${A}hero.png" alt="">
+      <div class="desc">当前项目的任务、负责人和验收状态</div></div>
   </div>
   ${archivedProjectBanner(p)}
   <div class="stat-strip" role="region" aria-label="任务统计">
@@ -144,10 +133,16 @@ function renderHome() {
     <div class="ss-sep"></div>
     <div class="ss-item"><span class="ss-lbl">已完成</span><strong class="ss-val" style="color:var(--green)">${s.done}</strong></div>
   </div>
-  ${queueCards}
   <div class="card">
-    <div class="sec-title"><img src="${A}dashboard.png" alt=""><h2>任务清单</h2></div>
-    ${ts.length ? `<div class="tablewrap"><table>
+    <div class="sec-title"><h2>任务</h2><div class="spacer"></div>
+      <label class="hint" for="homeTaskView">显示方式</label>
+      <select id="homeTaskView" class="view-select">
+        <option value="list" ${homeView === 'list' ? 'selected' : ''}>清单</option>
+        <option value="phases" ${homeView === 'phases' ? 'selected' : ''}>阶段</option>
+        <option value="cards" ${homeView === 'cards' ? 'selected' : ''}>卡片</option>
+      </select>
+    </div>
+    ${ts.length ? (homeView !== 'list' ? queueBody : `<div class="tablewrap"><table>
       <thead><tr><th>编号</th><th>设备编号</th><th>任务</th><th>负责人</th>
         <th>预期交付物</th><th>依据</th><th>审核状态</th><th>任务状态</th></tr></thead>
       <tbody>${ts.map(t => `
@@ -158,10 +153,10 @@ function renderHome() {
           <td>${esc(t.owner)}</td>
           <td class="wrap">${esc(t.expect || '—')}</td>
           <td class="wrap">${esc(t.basis || '—')}</td>
-          <td>${statusTag(t.review || '待确认')}</td>
+          <td>${(t.output || t.status === '等待人工确认') ? statusTag(t.review || '待确认') : '—'}</td>
           <td>${statusTag(t.status || '空闲')}</td>
-        </tr>`).join('')}</tbody></table></div>`
-      : emptyBlock('dashboard.png', '还没有任务', '点右上角「新建任务」开始，或在派发区领取')}
+        </tr>`).join('')}</tbody></table></div>`)
+      : emptyBlock('dashboard.png', '还没有任务', '点右上角「新建本地任务」开始')}
   </div>`;
 }
 
@@ -169,11 +164,21 @@ function renderHome() {
 
 function renderMembers() {
   const list = DATA.members || [];
+  const project = proj();
+  const disabled = new Set(project?.disabledMembers || []);
   return `
   <div class="page-head"><img src="${A}members.png" alt=""><div><h1>成员管理</h1>
-    <div class="desc">共 ${list.length} 个 Agent（数量不固定）· 支持新增 / 编辑 / 删除 / 启停 · 自定义名称、头像、角色、能力、连接方式与任务分配规则</div></div>
-    <button class="btn primary sm" id="btnAddMember" style="margin-left:auto">新增 Agent</button></div>
-  <div class="grid g3">${list.length ? list.map(m => memberCard(m)).join('') : emptyBlock('members.png', '还没有 Agent', '点击右上角「新增 Agent」创建第一个 Agent')}</div>`;
+    <div class="desc">${list.length} 名成员 · 接入与项目权限</div></div>
+    <div class="spacer"></div>
+    <details class="more-menu">
+      <summary class="btn sm">接入工具</summary>
+      <div class="more-menu-panel">
+        <button type="button" class="btn sm" id="btnProbe">探测接入通道</button>
+        <button type="button" class="btn sm" id="btnDetectClients">查找本机客户端</button>
+      </div>
+    </details>
+    <button class="btn primary sm" id="btnAddMember">新增成员</button></div>
+  <div class="grid g3">${list.length ? list.map(m => memberCard(m, project ? !disabled.has(m.name) : null)).join('') : emptyBlock('members.png', '还没有 Agent', '点击「新增成员」创建第一个成员')}</div>`;
 }
 
 // ============ 派发区 ============
@@ -305,7 +310,7 @@ function renderRunning() {
 function renderReview() {
   const p = proj();
   if (!p) return `<div class="page-head"><img src="${A}review.png" alt=""><div><h1>审核区</h1></div></div>` + noProjectBanner();
-  const ts = tasks().filter(t => t.output || (t.review && t.review !== '已确认'));
+  const ts = tasks().filter(t => t.output || t.status === '等待人工确认');
   return `
   <div class="page-head"><img src="${A}review.png" alt=""><div><h1>审核区</h1>
     <div class="desc">无依据的结论标为「待确认」，由你最终审核</div></div></div>
@@ -408,33 +413,7 @@ function renderLibrary() {
 // ============ 设置 ============
 
 function renderSettings() {
-  const p = proj();
-  const curProj = proj();
-  const disSet = new Set((curProj && Array.isArray(curProj.disabledMembers)) ? curProj.disabledMembers : []);
   const memList = DATA.members || [];
-  const enabledMemCount = memList.filter(m => m.enabled !== false).length;
-  const runningMemCount = memList.filter(m => m.status === '运行中').length;
-  const memberPills = memList.slice(0, 8).map(m => {
-    const dotCls = m.enabled === false ? 'gray' : (m.status === '运行中' ? 'blue' : (m.conn === '可用' ? 'green' : 'yellow'));
-    return `<span class="hig-pill"><span class="status-dot ${dotCls}"></span>${esc(m.name)}</span>`;
-  }).join('');
-
-  const memberRows = memList.map(m => {
-    const inProjOn = !disSet.has(m.name);
-    return `<tr>
-    <td>${esc(m.name)}${m.enabled === false ? ' <span class="tag gray">全局停用</span>' : (!inProjOn ? ' <span class="tag amber">本项目停用</span>' : '')}</td>
-    <td>${esc(m.type || '—')}</td>
-    <td class="wrap">${esc(m.duty)}</td>
-    <td>${statusTag(m.access)}</td>
-    <td>${statusTag(m.conn, m.connSource)}</td>
-    <td class="hint">${esc(m.connDetail || '')}</td>
-    <td style="white-space:nowrap">
-      ${curProj ? `<button class="btn sm" data-proj-member-toggle="${esc(m.name)}" data-enabled="${inProjOn ? '0' : '1'}">${inProjOn ? '本项目停用' : '本项目启用'}</button>` : ''}
-      <button class="btn sm" data-config="${esc(m.name)}">编辑</button>
-      <button class="btn sm" data-act="delete" data-mem="${esc(m.name)}">删除</button></td>
-  </tr>`;
-  }).join('');
-
   const sc = DATA.scheduler || {};
   const cc = DATA.cloudConfig || {};
   const execSt = DATA.cloudExecutor || { state: 'idle', running: false, connected: false };
@@ -451,64 +430,11 @@ function renderSettings() {
     : (execSt.state === 'crashed' ? 'red'
       : (execSt.state === 'reconnecting' || execSt.state === 'starting' || execSt.state === 'running' ? 'yellow' : 'gray'));
 
-  const ppCards = (DATA.providerPanel && Array.isArray(DATA.providerPanel.cards)) ? DATA.providerPanel.cards : [];
-  const cardById = id => ppCards.find(c => c && c.id === id) || null;
-  const doubaoCard = cardById('doubao');
-  const geminiCard = cardById('gemini');
-  const agyCard = cardById('antigravity');
-  const modelRow = (label, roleNote, card) => {
-    const keyOk = card && (card.keyConfigured || card.envKeyPresent || card.id === 'antigravity');
-    const gate = (card && card.quotaGateStatus) || 'UNMEASURED';
-    const cls = gate === 'PASS' ? 'green' : (gate === 'FAIL' ? 'red' : (keyOk ? 'yellow' : 'gray'));
-    const txt = gate === 'PASS' ? 'PASS' : (gate === 'FAIL' ? 'FAIL' : (card && card.keyConfigured ? 'Key已存' : 'UNMEASURED'));
-    return `<div class="hig-summary-row">
-      <div class="hig-summary-main"><b>${esc(label)}</b><span class="hint">${esc(roleNote)}</span>${card && card.statusDimensions ? status3DStrip(card.statusDimensions) : ''}</div>
-      <span class="tag ${cls}">${esc(txt)}</span>
-    </div>`;
-  };
-
   const coordOpts = '<option value="">（未指定）</option>' + memList.map(m =>
     `<option value="${esc(m.name)}" ${sc.coordinator === m.name ? 'selected' : ''}>${esc(m.name)}${m.enabled === false ? '（已停用）' : ''}</option>`).join('');
   return `
   <div class="page-head"><img src="${A}settings.png" alt=""><div><h1>设置</h1>
-    <div class="desc">聚焦三项核心配置：成员、模型服务、云端队列；低频选项已收纳到下方「更多设置」</div></div></div>
-
-  <div class="settings-primary-grid" id="settingsPrimaryGrid">
-    <section class="card hig-block" id="settingsBlockMembers" aria-labelledby="sbMembersTitle">
-      <div class="hig-block-head">
-        <img src="${A}members.png" alt="">
-        <h2 id="sbMembersTitle">成员</h2>
-        <span class="tag ${runningMemCount > 0 ? 'blue' : 'gray'}" style="margin-left:auto">${memList.length} 名 · ${enabledMemCount} 启用</span>
-      </div>
-      <div class="hig-metric-row">
-        <div class="hig-metric"><span class="hig-metric-val">${memList.length}</span><span class="hig-metric-lbl">总数</span></div>
-        <div class="hig-metric"><span class="hig-metric-val">${enabledMemCount}</span><span class="hig-metric-lbl">已启用</span></div>
-        <div class="hig-metric"><span class="hig-metric-val">${runningMemCount}</span><span class="hig-metric-lbl">运行中</span></div>
-      </div>
-      <div class="hig-pill-wrap">${memberPills || '<span class="hint">暂无成员</span>'}</div>
-      <div class="hig-block-foot">
-        <button type="button" class="btn sm primary" data-jump-page="members">管理成员</button>
-        <button type="button" class="btn sm" id="btnAddMember">新增 Agent</button>
-        <button type="button" class="btn sm" id="btnDetectClients">探测客户端</button>
-      </div>
-    </section>
-
-    <section class="card hig-block" id="settingsBlockModels" aria-labelledby="sbModelsTitle">
-      <div class="hig-block-head">
-        <img src="${A}mcp.png" alt="">
-        <h2 id="sbModelsTitle">模型服务</h2>
-        <span class="tag blue" style="margin-left:auto">三路分工</span>
-      </div>
-      <div class="hig-summary-list">
-        ${modelRow('豆包（火山方舟）', '轻活 · 20模型自动选 / 优先 Doubao-Seed-Evolving', doubaoCard)}
-        ${modelRow('Gemini API', '设计审查 · Flash Latest / 月限 HK$78', geminiCard)}
-        ${modelRow('Antigravity', '重活 · 高强度代码与架构', agyCard)}
-      </div>
-      <div class="hig-block-foot">
-        <button type="button" class="btn sm primary" data-jump-page="models">配置模型与 Key</button>
-        <button type="button" class="btn sm" id="btnSettingsOpenTier">调整分工规则</button>
-      </div>
-    </section>
+    <div class="desc">连接云端、调整调度与外观、管理备份</div></div></div>
 
     <section class="card hig-block hig-block-wide" id="settingsBlockCloud" aria-labelledby="sbCloudTitle">
       <div class="hig-block-head">
@@ -544,7 +470,7 @@ function renderSettings() {
         <button type="button" class="btn sm" id="btnCloudTestConn">测试连接</button>
         <button type="button" class="btn sm" id="btnSettingsExecStart">启动执行器</button>
         <button type="button" class="btn sm danger" id="btnSettingsExecStop">停止</button>
-        <button type="button" class="btn sm ghost" data-jump-page="cloud" style="margin-left:auto">查看云端队列 →</button>
+        <button type="button" class="btn sm ghost" data-jump-page="cloud" style="margin-left:auto">打开云端队列</button>
       </div>
       <details class="hig-sub-disclosure">
         <summary><span class="hig-disc-title">高级选项</span><span class="hig-disc-meta">管理员只读令牌 · handler 模式 · 自动刷新间隔</span></summary>
@@ -559,10 +485,9 @@ function renderSettings() {
         </div>
       </details>
     </section>
-  </div>
 
-  <details class="hig-disclosure" id="settingsMoreDetails">
-    <summary><span class="hig-disc-title">更多设置</span><span class="hig-disc-meta">主题外观 · 三路分工规则 · Gemini 预算 · 调度中心 · 奶蛙悬浮窗 · 成员明细 · 备份与关于</span></summary>
+  <details class="hig-disclosure" id="settingsMoreDetails" data-remember-details>
+    <summary><span class="hig-disc-title">更多设置</span><span class="hig-disc-meta">外观 · 调度与预算 · 备份与关于</span></summary>
     <div class="hig-disclosure-body">
 
   <div class="card"><div class="sec-title"><img src="${A}settings.png" alt=""><h2>外观与主题</h2></div>
@@ -682,13 +607,6 @@ function renderSettings() {
     <div class="note" style="margin-top:8px">${esc(sc.rulesDoc || '')}</div>
   </div>
 
-  <div class="card"><div class="sec-title"><img src="${A}members.png" alt=""><h2>成员接入明细</h2></div>
-    <div class="tablewrap"><table>
-      <thead><tr><th>成员</th><th>类型</th><th>职责</th><th>接入方式</th>
-        <th>连接状态</th><th>说明</th><th>操作</th></tr></thead>
-      <tbody>${memberRows}</tbody></table></div>
-  </div>
-
   <div class="card"><div class="sec-title"><img src="${A}library.png" alt=""><h2>配置备份与迁移</h2>
       <div class="spacer"></div>
       <details class="more-menu">
@@ -704,12 +622,6 @@ function renderSettings() {
       </details>
     </div>
     <div class="hint">导出的配置包不含任何密钥（只保存环境变量名）。导出/导入/备份与危险恢复操作已收进右上「更多」菜单。</div>
-  </div>
-
-  <div class="card"><div class="sec-title"><img src="${A}review.png" alt=""><h2>项目目录与权限</h2></div>
-    <div class="hint" style="margin-bottom:9px">
-      仅开放本项目目录：原件只读，输出目录可写。暂不接入外部生产系统、控制网络与公司邮箱。</div>
-    <table><tbody>${dirRows(p)}</tbody></table>
   </div>
 
   <div class="card" id="aboutCard"><div class="sec-title"><img src="${A}settings.png" alt=""><h2>关于与运行环境</h2></div>
@@ -1363,7 +1275,7 @@ function renderScreenPage() {
   <div class="grid g4" style="margin-bottom:16px">
     <div class="stat"><div class="lbl">卡死告警</div><div class="val" style="color:${stalled.length ? 'var(--red)' : 'var(--title)'}">${stalled.length}</div></div>
     <div class="stat"><div class="lbl">等待人工确认</div><div class="val" style="color:${waiting.length ? 'var(--orange)' : 'var(--title)'}">${waiting.length}</div></div>
-    <div class="stat"><div class="lbl">监测状态</div><div class="val" style="font-size:16px">${stalled.length ? renderAlertKindBadge('screen_stalled', 'high') : (waiting.length ? renderAlertKindBadge('screen_waiting_confirm', 'warning') : '<span class="tag green">正常</span>')}</div></div>
+    <div class="stat"><div class="lbl">监测状态</div><div class="val" style="font-size:16px">${stalled.length ? renderAlertKindBadge('screen_stalled', 'high') : (waiting.length ? renderAlertKindBadge('screen_waiting_confirm', 'warning') : (alertsData && alertsData.ok ? '<span class="tag gray">无画面告警</span>' : '<span class="tag gray">待查询</span>'))}</div></div>
     <div class="stat"><div class="lbl">本机采集</div><div class="val" style="font-size:16px">${(st && st.localScreenState && st.localScreenState.state && st.localScreenState.state.enabled) ? '<span class="tag green">已开启</span>' : '<span class="tag gray">默认关闭</span>'}</div></div>
   </div>
   ${renderScreenMonitorCardHtml()}`;
@@ -1421,7 +1333,6 @@ function renderCloud() {
   const h = (st && st.health) || null;
   const tasksData = (st && st.tasks) || null;
   const usageData = (st && st.usage) || null;
-  const alertsData = (st && st.alerts) || null;
   const modeData = (st && st.dispatchMode) || null;
   const currentMode = (modeData && modeData.mode) || (h && h.dispatchMode) || '';
   const isAuto = currentMode === 'auto';
@@ -1429,11 +1340,9 @@ function renderCloud() {
   const items = (tasksData && Array.isArray(tasksData.items)) ? tasksData.items : [];
   const pendingApprovals = items.filter(t => t && t.status === 'pending' && t.routing && t.routing.status === 'pending_approval');
   const unverifiedTasks = items.filter(t => t && t.status === 'done_unverified');
+  const showPending = window.cloudTaskView === 'pending';
+  const pendingCount = pendingApprovals.length + unverifiedTasks.length;
   const wdSelf = (h && h.watchdog) || null;
-  const gateInfo = (h && h.honestGate) || null;
-  const overallGate = gateInfo && gateInfo.status ? gateInfo.status : (h && h.ok ? 'PASS' : 'UNMEASURED');
-  const openAlerts = (alertsData && Array.isArray(alertsData.items)) ? alertsData.items : [];
-  const openAlertCount = alertsData && alertsData.ok ? alertsData.openCount : 0;
   const byProv = (usageData && usageData.byProvider) || {};
   const byTier = (usageData && usageData.byTier) || {};
   const provRows = Object.keys(byProv).map(k => {
@@ -1448,17 +1357,9 @@ function renderCloud() {
     <td class="mono">${esc(t.id)}</td>
     <td class="wrap">${esc(t.title || '—')}</td>
     <td>${esc(t.workspace || 'shared')}</td>
-    <td>${statusTag(t.status || '—')}</td>
+    <td>${statusTag(cloudTaskStatusLabel(t))}</td>
     <td>${fmtTime(t.createdAt)}</td>
-  </tr>`).join('');
-  const alertRows = openAlerts.map(a => `<tr>
-    <td class="mono">${esc(a.id)}</td>
-    <td>${renderAlertKindBadge(a.kind, a.severity)}</td>
-    <td class="mono">${esc(a.taskId || '—')}</td>
-    <td>${esc(a.workspace || 'shared')}</td>
-    <td class="wrap">${esc(a.message || a.reason || '—')}${a.autoRerunBlocked ? ' <span class="tag gray">已阻止自动重跑</span>' : ''}</td>
-    <td>${fmtTime(a.createdAt)}</td>
-    <td><button type="button" class="btn sm" data-alert-ack="${esc(a.id)}" aria-label="确认告警 ${esc(a.id)}">确认</button></td>
+    <td><button type="button" class="btn sm" data-cloud-task-detail="${escAttr(t.id)}">查看任务</button></td>
   </tr>`).join('');
   const approvalRows = pendingApprovals.map(t => `<tr>
     <td class="mono">${esc(t.id)}</td>
@@ -1477,10 +1378,8 @@ function renderCloud() {
     <td class="wrap">${esc(t.title || '—')}</td>
     <td>${esc(t.workspace || 'shared')}</td>
     <td>${esc(t.owner || '—')}</td>
-    <td>${statusTag(t.status)}</td>
     <td style="white-space:nowrap">
-      <button type="button" class="btn sm primary" data-verify-task="${esc(t.id)}" aria-label="复核通过 ${esc(t.id)}">通过（verified）</button>
-      <button type="button" class="btn sm" data-verify-reject="${esc(t.id)}" aria-label="退回重做 ${esc(t.id)}">退回（pending）</button>
+      <button type="button" class="btn sm primary" data-cloud-task-detail="${escAttr(t.id)}">查看结果与复核</button>
     </td>
   </tr>`).join('');
   const logsHtml = (ex.logs && ex.logs.length)
@@ -1489,22 +1388,89 @@ function renderCloud() {
 
   return `
   <div class="page-head"><img src="${A}dispatch.png" alt=""><div><h1>云端队列 <span class="tag purple domain-tag">远端 · Q-xxx</span></h1>
-    <div class="desc">管理远端云端队列健康状态、调度模式、Watchdog 告警、待审批任务与本机执行器子进程（本地 T-xxx 任务见成员域；渲染层不接触令牌明文）</div></div></div>
+    <div class="desc">查看任务队列，处理审批与复核</div></div>
+    <div class="spacer"></div>
+    <button type="button" class="btn sm" id="btnCloudGoSettings">连接设置</button>
+    <button type="button" class="btn sm primary" id="btnCloudRefresh">刷新队列</button></div>
   <div id="cloudLiveRegion" class="visually-hidden" aria-live="polite"></div>
 
-  <div class="grid g3" style="margin-bottom:12px">
-    <div class="stat"><div class="lbl">执行器在线状态</div><div class="val" style="font-size:16px;margin-top:8px">${cloudExecTag(ex.state)} ${ex.pid ? `<span class="mono hint">PID ${esc(ex.pid)}</span>` : ''}</div></div>
-    <div class="stat"><div class="lbl">本月用量 / 估算额度</div><div class="val" style="font-size:18px;margin-top:8px">${usageData && usageData.ok ? `${esc(usageData.totalTokens)} tok · $${esc(Number(usageData.estimatedCostUsd || 0).toFixed(4))}` : '—'}</div></div>
-    <div class="stat"><div class="lbl">连接与诚实门禁状态</div><div class="val" style="font-size:16px;margin-top:8px">${h && h.ok ? '<span class="tag green">云端在线</span>' : honestGateTag('UNMEASURED', '未连接或未查询')} ${honestGateTag(overallGate, 'FAIL > UNMEASURED > PASS')} ${currentMode ? `<span class="tag ${isAuto ? 'green' : 'orange'}">${esc(currentMode)}</span>` : ''}</div></div>
-  </div>
   <div id="cloudStatus3DWrap" style="margin-bottom:16px">${status3DStrip(resolveCloud3DStatus(cfg, st, ex))}</div>
 
+  <div class="seg cloud-task-scope" role="group" aria-label="云端任务视图">
+    <button type="button" data-cloud-view="all" aria-pressed="${!showPending}" class="${showPending ? '' : 'active'}">全部任务</button>
+    <button type="button" data-cloud-view="pending" aria-pressed="${showPending}" class="${showPending ? 'active' : ''}">待处理${pendingCount ? ' ' + pendingCount : ''}</button>
+  </div>
+
+  <div class="card" id="cloudApprovalCard" ${showPending ? '' : 'hidden'}>
+    <div class="sec-title"><img src="${A}dispatch.png" alt=""><h2>待审批</h2>
+      <span class="tag ${pendingApprovals.length > 0 ? 'orange' : 'gray'}" style="margin-left:6px">${esc(pendingApprovals.length)} 条</span>
+    </div>
+    ${pendingApprovals.length ? `<div class="tablewrap"><table>
+        <caption>非白名单或待人工确认任务，需管理员批准后才生成工单派发</caption>
+        <thead><tr><th scope="col">ID</th><th scope="col">标题</th><th scope="col">工作区</th><th scope="col">创建者</th><th scope="col">目标执行器</th><th scope="col">拦截原因</th><th scope="col">操作</th></tr></thead>
+        <tbody>${approvalRows}</tbody></table></div>`
+      : '<div class="hint">暂无待审批任务</div>'}
+  </div>
+
+  <div class="card" id="cloudVerifyCard" ${showPending ? '' : 'hidden'}>
+    <div class="sec-title"><img src="${A}review.png" alt=""><h2>待复核</h2>
+      <span class="tag ${unverifiedTasks.length > 0 ? 'yellow' : 'gray'}" style="margin-left:6px">${esc(unverifiedTasks.length)} 条</span>
+    </div>
+    ${unverifiedTasks.length ? `<div class="tablewrap"><table>
+        <thead><tr><th scope="col">ID</th><th scope="col">标题</th><th scope="col">工作区</th><th scope="col">负责人</th><th scope="col">操作</th></tr></thead>
+        <tbody>${verifyRows}</tbody></table></div>`
+      : '<div class="hint">暂无待复核任务</div>'}
+  </div>
+
+  <dialog id="cloudTaskDetailDialog" class="cloud-dialog" closedby="any" aria-labelledby="cloudTaskDetailTitle">
+    <h1 id="cloudTaskDetailTitle">任务详情</h1>
+    <p class="hint" id="cloudTaskDetailStatus" role="status"></p>
+    <div id="cloudTaskDetailDescription" class="task-detail-text" hidden></div>
+    <h2 id="cloudTaskDetailResultHeading" hidden>执行结果</h2>
+    <pre id="cloudTaskDetailResult" class="task-detail-text" hidden></pre>
+    <form method="dialog" class="actions">
+      <button type="submit" class="btn sm" value="close" autofocus>关闭</button>
+      <button type="submit" class="btn sm" value="reject" id="cloudDetailReject" hidden>退回队列</button>
+      <button type="submit" class="btn sm primary" value="approve" id="cloudDetailApprove" hidden>复核通过</button>
+    </form>
+  </dialog>
+
+  <dialog id="cloudConfirmDialog" class="cloud-dialog" closedby="any" aria-labelledby="cloudConfirmTitle">
+    <h1 id="cloudConfirmTitle">确认操作</h1>
+    <p id="cloudConfirmDesc" class="hint" style="margin-bottom:12px"></p>
+    <form method="dialog">
+      <div id="cloudConfirmReleaseWrap" style="display:none;margin-bottom:10px">
+        <label style="display:flex;align-items:center;gap:8px;font-size:var(--fs-sm)">
+          <input type="checkbox" id="cloudConfirmRelease" checked>
+          <span>同时放行当前已观察（observed）的白名单任务</span>
+        </label>
+      </div>
+      <div id="cloudConfirmReasonWrap" style="display:none;margin-bottom:10px">
+        <label class="field" for="cloudConfirmReason">备注（可选）</label>
+        <input type="text" id="cloudConfirmReason" maxlength="200" placeholder="填写复核依据或退回原因">
+      </div>
+      <div class="actions">
+        <button type="submit" class="btn sm" value="cancel" autofocus>取消</button>
+        <button type="submit" class="btn sm primary" id="cloudConfirmOk" value="confirm">确认</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="card" id="cloudTaskList" ${showPending ? 'hidden' : ''}>
+    <div class="sec-title"><img src="${A}dashboard.png" alt=""><h2>队列任务</h2></div>
+    ${tasksData && !tasksData.ok ? `<div class="note">${esc(tasksData.error || '任务列表查询失败')}</div>`
+      : (items.length ? `<div class="tablewrap"><table>
+          <thead><tr><th>ID</th><th>标题</th><th>工作区</th><th>状态</th><th>创建时间</th><th>查看</th></tr></thead>
+          <tbody>${taskRows}</tbody></table></div>`
+        : '<div class="hint">暂无云端任务（或尚未刷新）</div>')}
+  </div>
+
+  <details class="hig-disclosure" id="cloudConnectionDetails" data-remember-details>
+    <summary>连接与调度</summary>
   <div class="card">
     <div class="sec-title"><img src="${A}dashboard.png" alt=""><h2>连接状态与调度模式</h2>
       <div class="spacer"></div>
       <span class="hint" style="margin-right:8px">${cfg.autoRefresh ? `自动刷新：每 ${esc(cfg.refreshIntervalSec || 30)}s` : '自动刷新：关'}</span>
-      <button type="button" class="btn sm primary" id="btnCloudRefresh">立即刷新</button>
-      <button type="button" class="btn sm" id="btnCloudGoSettings">配置</button>
     </div>
     <div class="kv">
       <span class="k">服务器地址</span><span class="v mono">${esc(cfg.serverUrl || '（未配置）')}</span>
@@ -1522,64 +1488,10 @@ function renderCloud() {
       </span>
     </div>
   </div>
+  </details>
 
-  <div class="card" id="cloudAlertsCard">
-    <div class="sec-title"><img src="${A}review.png" alt=""><h2>Watchdog 未确认告警</h2>
-      <span class="tag ${openAlertCount > 0 ? 'red' : 'gray'}" style="margin-left:6px">${esc(openAlertCount)} 条</span>
-    </div>
-    ${alertsData && !alertsData.ok ? `<div class="note">${esc(alertsData.error || '告警列表查询失败')}</div>`
-      : (openAlerts.length ? `<div class="tablewrap"><table>
-          <caption>当前未确认的 Watchdog 异常告警（有副作用任务不自动重跑）</caption>
-          <thead><tr><th scope="col">ID</th><th scope="col">类型</th><th scope="col">任务</th><th scope="col">工作区</th><th scope="col">说明</th><th scope="col">时间</th><th scope="col">操作</th></tr></thead>
-          <tbody>${alertRows}</tbody></table></div>`
-        : '<div class="hint">当前无未确认告警</div>')}
-  </div>
-
-  <div class="card" id="cloudApprovalCard">
-    <div class="sec-title"><img src="${A}dispatch.png" alt=""><h2>待审批任务（pending_approval）</h2>
-      <span class="tag ${pendingApprovals.length > 0 ? 'orange' : 'gray'}" style="margin-left:6px">${esc(pendingApprovals.length)} 条</span>
-    </div>
-    ${pendingApprovals.length ? `<div class="tablewrap"><table>
-        <caption>非白名单或待人工确认任务，需管理员批准后才生成工单派发</caption>
-        <thead><tr><th scope="col">ID</th><th scope="col">标题</th><th scope="col">工作区</th><th scope="col">创建者</th><th scope="col">目标执行器</th><th scope="col">拦截原因</th><th scope="col">操作</th></tr></thead>
-        <tbody>${approvalRows}</tbody></table></div>`
-      : '<div class="hint">暂无待审批任务</div>'}
-  </div>
-
-  <div class="card" id="cloudVerifyCard">
-    <div class="sec-title"><img src="${A}review.png" alt=""><h2>待人工复核任务（done_unverified → verified）</h2>
-      <span class="tag ${unverifiedTasks.length > 0 ? 'yellow' : 'gray'}" style="margin-left:6px">${esc(unverifiedTasks.length)} 条</span>
-    </div>
-    ${unverifiedTasks.length ? `<div class="tablewrap"><table>
-        <caption>执行者报告完成仅进入 done_unverified，必须人工复核通过才转 verified</caption>
-        <thead><tr><th scope="col">ID</th><th scope="col">标题</th><th scope="col">工作区</th><th scope="col">负责人</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
-        <tbody>${verifyRows}</tbody></table></div>`
-      : '<div class="hint">暂无待复核任务</div>'}
-  </div>
-
-  ${renderScreenMonitorCardHtml()}
-
-  <dialog id="cloudConfirmDialog" class="cloud-dialog" closedby="any" aria-labelledby="cloudConfirmTitle">
-    <h1 id="cloudConfirmTitle">确认操作</h1>
-    <p id="cloudConfirmDesc" class="hint" style="margin-bottom:12px"></p>
-    <form method="dialog">
-      <div id="cloudConfirmReleaseWrap" style="display:none;margin-bottom:10px">
-        <label style="display:flex;align-items:center;gap:8px;font-size:var(--fs-sm)">
-          <input type="checkbox" id="cloudConfirmRelease" checked>
-          <span>同时放行当前已观察（observed）的白名单任务</span>
-        </label>
-      </div>
-      <div id="cloudConfirmReasonWrap" style="display:none;margin-bottom:10px">
-        <label class="field" for="cloudConfirmReason">拒绝原因（可选）</label>
-        <input type="text" id="cloudConfirmReason" maxlength="200" placeholder="例如：信息不完整或需人工补充">
-      </div>
-      <div class="actions">
-        <button type="submit" class="btn sm" value="cancel" autofocus>取消</button>
-        <button type="submit" class="btn sm primary" id="cloudConfirmOk" value="confirm">确认</button>
-      </div>
-    </form>
-  </dialog>
-
+  <details class="hig-disclosure" id="cloudExecutorDetails" data-remember-details>
+    <summary>Windows 执行器</summary>
   <div class="card">
     <div class="sec-title"><img src="${A}running.png" alt=""><h2>Windows 执行器</h2>
       <div class="spacer"></div>
@@ -1599,7 +1511,10 @@ function renderCloud() {
     <div class="hint" style="margin:10px 0 4px">最近日志（已自动脱敏，不显示令牌）</div>
     <pre class="workspace mono" id="cloudExecutorLogs" style="max-height:180px;overflow:auto;margin:0;white-space:pre-wrap">${esc(logsHtml)}</pre>
   </div>
+  </details>
 
+  <details class="hig-disclosure" id="cloudUsageDetails" data-remember-details>
+    <summary>本月用量</summary>
   <div class="card">
     <div class="sec-title"><img src="${A}review.png" alt=""><h2>本月用量（/api/usage）</h2></div>
     ${usageData && !usageData.ok ? `<div class="note">${esc(usageData.error || '用量查询失败')}</div>`
@@ -1617,15 +1532,7 @@ function renderCloud() {
           </div>
         </div>` : '<div class="hint">点击「立即刷新」获取本月用量</div>')}
   </div>
-
-  <div class="card">
-    <div class="sec-title"><img src="${A}dashboard.png" alt=""><h2>云端任务列表（/api/tasks）</h2></div>
-    ${tasksData && !tasksData.ok ? `<div class="note">${esc(tasksData.error || '任务列表查询失败')}</div>`
-      : (items.length ? `<div class="tablewrap"><table>
-          <thead><tr><th>ID</th><th>标题</th><th>工作区</th><th>状态</th><th>创建时间</th></tr></thead>
-          <tbody>${taskRows}</tbody></table></div>`
-        : '<div class="hint">暂无云端任务（或尚未刷新）</div>')}
-  </div>`;
+  </details>`;
 }
 
 // ============ 页面注册表 ============
@@ -1639,16 +1546,8 @@ const PAGES = {
 };
 
 const TITLES = {
-  home: '任务', members: '成员管理', dispatch: '派发区', running: '运行区',
-  cloud: '云端', screen: '画面监测', alerts: '告警',
-  review: '审核区', history: '历史记录', mcp: 'MCP 工具', library: '项目资料库',
+  home: '本地任务', members: '成员', dispatch: '派发与赛马', running: '执行中',
+  cloud: '云端队列', screen: '画面监测', alerts: '云端告警',
+  review: '审核与批注', history: '历史记录', mcp: 'MCP 工具', library: '项目资料',
   settings: '设置', workbench: '成员工作台', models: '模型服务'
 };
-
-/** 面包屑分组（三域定版 + 独立系统设置） */
-function groupOf(p) {
-  if (p === 'settings') return '系统 · 设置';
-  if (p === 'models' || p === 'mcp') return '模型域 · 通道';
-  if (p === 'cloud' || p === 'screen' || p === 'alerts') return '云端域 · 远端';
-  return '成员域 · 本地';
-}

@@ -19,7 +19,7 @@ flowchart LR
         QDATA[("云端数据\nqueue / alerts / logs / screenshots")]
     end
     subgraph iPhone["iPhone（纯云端 HTTPS）"]
-        APP["AIFarmMonitor.app\nSwiftUI（遥控台 / 画面 / 设置）"]
+        APP["AIFarmMonitor.app\nSwiftUI（任务 / 画面 / 设置）"]
     end
     UI --> IPC --> CORE
     CORE --> DATA
@@ -62,6 +62,12 @@ flowchart LR
 | `src/server/` | 云端任务队列 HTTP 服务（纯 Node，按成员 Bearer 令牌鉴权、多工作区、租约/释放、用量聚合） |
 | `src/executor/` | Windows 轮询执行器（claim → start → heartbeat → result，默认走三档模型路由，未接线 GUI 通道如实报错） |
 
+### 双端复核路径
+
+Windows 队列清单只使用任务摘要，任务详情通过 `cloud:taskDetail` 按需读云端详情。preload 暴露单一白名单方法，IPC 沿用可信主窗校验，云端 API 负责工作区权限。桌面详情只返回界面需要的字段，并对已配置令牌脱敏。
+
+iOS 的任务、画面、设置使用系统标签栏。两端复核都使用既有 `POST /api/tasks/:id/verify`，执行器提交 `done_unverified` 后由授权人员复核，服务器维护 `verified` 或退回 `pending` 的状态流转。
+
 ## 三、云端队列服务（`ai_dispatch/src/server/`）
 
 > 注：原桌面本地只读监控服务（`src/monitor/`、`readonly-monitor.js`、自签名证书脚本）已全仓移除，全部远端观测与派活收敛至云端队列服务。
@@ -79,7 +85,7 @@ flowchart LR
 ```
 AIFarmMonitor/
 ├── AIFarmMonitorApp.swift      入口（前台刷新 / 后台暂停与隐私遮罩 / aifarm:// 深链）
-├── App/   FarmStore(全局云端状态) RootView(3标签: 遥控台/画面/设置) Theme(明暗语义色) Components(卡片/奶蛙形象)
+├── App/   FarmStore(全局云端状态) RootView(3标签: 任务/画面/设置) Theme(明暗语义色) Components(卡片/奶蛙形象)
 ├── Models/ CloudConsoleModels.swift(含 ErrorBody) ScreenMonitorModels.swift FarmLiveActivityAttributes.swift
 ├── Services/ APIError.swift CloudConsoleClient.swift(HTTPS+Bearer) ServerConfig.swift(默认 https://farm.dannyhsu.top + Keychain 令牌) Formatters.swift LocalAlertNotifier.swift LiveActivityManager.swift
 ├── Views/  ConsoleView CloudTaskDetailView CreateTaskSheet ScreenMonitorView SettingsView(含 SetupView/SettingsTabView) FarmLiveActivityWidget

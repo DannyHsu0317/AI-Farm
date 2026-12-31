@@ -4,7 +4,6 @@ import SwiftUI
 struct SettingsForm: View {
     @EnvironmentObject var store: FarmStore
     var isOnboarding: Bool = false
-    var onSaved: (() -> Void)? = nil
 
     @State private var cloudURL: String = ConfigStore.defaultCloudURL
     @State private var cloudToken: String = ""
@@ -21,8 +20,8 @@ struct SettingsForm: View {
             // MARK: 云端遥控台配置（HTTPS 强制 + Keychain）
             VStack(alignment: .leading, spacing: 10) {
                 SectionHeader(
-                    title: "云端队列服务（HTTPS）",
-                    subtitle: "默认直连 \(ConfigStore.defaultCloudURL)，强制系统 CA 校验证书，令牌仅存 Keychain"
+                    title: "云端连接",
+                    subtitle: "使用 HTTPS，访问令牌保存在系统钥匙串"
                 )
                 VStack(alignment: .leading, spacing: 6) {
                     Text("云端服务器地址")
@@ -148,80 +147,82 @@ struct SettingsForm: View {
 
             // MARK: 当前云端连接状态
             if store.isCloudConfigured {
-                VStack(alignment: .leading, spacing: 8) {
-                    SectionHeader(title: "当前云端连接")
-                    KeyValueRow(
-                        key: "连接状态",
-                        value: store.cloudConnected ? "HTTPS 已连接" : "未连接",
-                        valueColor: store.cloudConnected ? Theme.ok : Theme.warn
-                    )
-                    KeyValueRow(key: "云端地址", value: Fmt.orDash(store.cloudURLString), mono: true)
-                    KeyValueRow(
-                        key: "当前身份",
-                        value: store.cloudHealth.map { "\($0.memberId ?? "—")（\($0.accessRole ?? "—")）" } ?? "—"
-                    )
-                    KeyValueRow(key: "工作区", value: Fmt.orDash(store.cloudHealth?.workspace))
-                    KeyValueRow(key: "调度模式", value: Fmt.orDash(store.cloudDispatchMode))
-                    KeyValueRow(key: "开放告警", value: "\(store.cloudOpenAlertCount)")
-                    KeyValueRow(
-                        key: "最近同步",
-                        value: store.cloudLastRefreshAt.map { Fmt.full($0.timeIntervalSince1970 * 1000) } ?? "—"
-                    )
+                DisclosureGroup("连接详情") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        KeyValueRow(
+                            key: "连接状态",
+                            value: store.cloudConnected ? "HTTPS 已连接" : "未连接",
+                            valueColor: store.cloudConnected ? Theme.ok : Theme.warn
+                        )
+                        KeyValueRow(
+                            key: "当前身份",
+                            value: store.cloudHealth.map { "\($0.memberId ?? "—")（\($0.accessRole ?? "—")）" } ?? "—"
+                        )
+                        KeyValueRow(key: "工作区", value: Fmt.orDash(store.cloudHealth?.workspace))
+                        KeyValueRow(key: "调度模式", value: Fmt.orDash(store.cloudDispatchMode))
+                        KeyValueRow(
+                            key: "最近同步",
+                            value: store.cloudLastRefreshAt.map { Fmt.full($0.timeIntervalSince1970 * 1000) } ?? "—"
+                        )
+                    }
+                    .padding(.top, 8)
                 }
                 .card()
             }
 
-            // MARK: 告警通知（本地轮询占位）
-            VStack(alignment: .leading, spacing: 10) {
-                SectionHeader(title: "告警通知（本地轮询占位）", subtitle: "发现新的开放 Watchdog 告警时发送系统本地通知")
-                KeyValueRow(
-                    key: "系统通知权限",
-                    value: store.localAlertAuthState.displayLabel,
-                    valueColor: store.localAlertAuthState.canDeliver ? Theme.ok : Theme.warn
-                )
-                Toggle(isOn: Binding(
-                    get: { store.localAlertNotificationsEnabled },
-                    set: { store.setLocalAlertNotificationsEnabled($0) }
-                )) {
-                    Text("开启前台轮询本地告警通知")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(Theme.text)
-                }
-                .tint(Theme.brandDeep)
-                Button {
-                    Task { await store.requestLocalAlertNotificationPermission() }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "bell.badge.fill")
-                        Text("请求系统通知权限")
-                            .fontWeight(.semibold)
+            if !isOnboarding {
+                // MARK: 前台告警通知
+                VStack(alignment: .leading, spacing: 10) {
+                    SectionHeader(title: "前台告警通知", subtitle: "发现新的开放 Watchdog 告警时发送系统本地通知")
+                    KeyValueRow(
+                        key: "系统通知权限",
+                        value: store.localAlertAuthState.displayLabel,
+                        valueColor: store.localAlertAuthState.canDeliver ? Theme.ok : Theme.warn
+                    )
+                    Toggle(isOn: Binding(
+                        get: { store.localAlertNotificationsEnabled },
+                        set: { store.setLocalAlertNotificationsEnabled($0) }
+                    )) {
+                        Text("发现新告警时通知我")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(Theme.text)
                     }
-                    .font(.system(size: 14))
-                    .foregroundStyle(Theme.info)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.info.opacity(0.10)))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.info.opacity(0.3), lineWidth: 1))
+                    .tint(Theme.brandDeep)
+                    Button {
+                        Task { await store.requestLocalAlertNotificationPermission() }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "bell.badge.fill")
+                            Text("请求系统通知权限")
+                                .fontWeight(.semibold)
+                        }
+                        .font(.system(size: 14))
+                        .foregroundStyle(Theme.info)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.info.opacity(0.10)))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.info.opacity(0.3), lineWidth: 1))
+                    }
+                    Text("应用在前台时检查新告警。")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Theme.faint)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Text("说明：当前仅支持前台本地轮询通知；后台远程推送需要 Apple Developer APNs 证书与服务端推送通道，暂未接入。")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(Theme.faint)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .card()
+                .card()
 
-            // MARK: 灵动岛状态（Live Activity）
-            LiveActivityStatusCard()
+                // MARK: 灵动岛状态（Live Activity）
+                LiveActivityStatusCard()
 
-            // MARK: 关于
-            VStack(alignment: .leading, spacing: 8) {
-                SectionHeader(title: "关于")
-                KeyValueRow(key: "应用", value: "AI Farm Monitor（纯云端遥控台）")
-                KeyValueRow(key: "应用版本", value: appVersion())
-                KeyValueRow(key: "连接方式", value: "强制 HTTPS + Keychain Bearer 令牌")
-                KeyValueRow(key: "默认云端", value: ConfigStore.defaultCloudURL, mono: true)
+                // MARK: 关于
+                VStack(alignment: .leading, spacing: 8) {
+                    SectionHeader(title: "关于")
+                    KeyValueRow(key: "应用", value: "AI Farm Monitor（纯云端遥控台）")
+                    KeyValueRow(key: "应用版本", value: appVersion())
+                    KeyValueRow(key: "连接方式", value: "强制 HTTPS + Keychain Bearer 令牌")
+                    KeyValueRow(key: "默认云端", value: ConfigStore.defaultCloudURL, mono: true)
+                }
+                .card()
             }
-            .card()
         }
         .onAppear {
             guard !loaded else { return }
@@ -235,7 +236,6 @@ struct SettingsForm: View {
                 store.clearCloudConfiguration()
                 cloudURL = ConfigStore.defaultCloudURL
                 cloudToken = ""
-                onSaved?()
             }
             Button("取消", role: .cancel) {}
         }
@@ -257,7 +257,6 @@ struct SettingsForm: View {
         cloudURL = store.cloudURLString
         cloudToken = store.cloudToken
         cloudInfo = "已保存到 Keychain，正在同步云端队列…"
-        onSaved?()
     }
 
     private func testCloudConnection() {
@@ -293,9 +292,7 @@ struct SettingsForm: View {
 
 // MARK: - 设置页（Tab 内联视图）
 
-struct SettingsTabView: View {
-    @EnvironmentObject var store: FarmStore
-
+struct SettingsView: View {
     var body: some View {
         ZStack {
             Theme.bg.ignoresSafeArea()
@@ -308,37 +305,6 @@ struct SettingsTabView: View {
         }
         .navigationTitle("设置")
         .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-// MARK: - 设置页（Sheet 弹出）
-
-struct SettingsView: View {
-    @EnvironmentObject var store: FarmStore
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            ZStack {
-                Theme.bg.ignoresSafeArea()
-                ScrollView {
-                    SettingsForm(isOnboarding: false, onSaved: {
-                        dismiss()
-                    })
-                    .padding(.horizontal, 16)
-                    .padding(.top, 12)
-                    .padding(.bottom, 28)
-                }
-            }
-            .navigationTitle("设置")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("完成") { dismiss() }
-                        .fontWeight(.semibold)
-                }
-            }
-        }
     }
 }
 
@@ -357,15 +323,9 @@ struct SetupView: View {
                         Text("AI Farm Monitor")
                             .font(.system(size: 26, weight: .heavy, design: .rounded))
                             .foregroundStyle(Theme.text)
-                        Text("AI Farm · iOS 云端遥控与画面监测")
-                            .font(.system(size: 14, weight: .medium))
+                        Text("连接云端，查看任务与执行画面")
+                            .font(.subheadline)
                             .foregroundStyle(Theme.subtext)
-                        HStack(spacing: 6) {
-                            Pill(text: "强制 HTTPS", color: Theme.ok, icon: "lock.shield.fill")
-                            Pill(text: "Keychain 令牌", color: Theme.info, icon: "key.fill")
-                            Pill(text: "云端队列", color: Theme.purple, icon: "cloud.fill")
-                        }
-                        .padding(.top, 2)
                     }
                     .padding(.top, 26)
                     .padding(.bottom, 6)

@@ -710,6 +710,35 @@ async function fetchCloudStatus(userDataDir, safeStorage, opts) {
   };
 }
 
+async function fetchCloudTaskDetail(userDataDir, safeStorage, params) {
+  const auth = resolveAdminAuth(userDataDir, safeStorage);
+  if (!auth.ok) return { ok: false, error: auth.error };
+  const taskId = String(params?.taskId || '').trim();
+  if (!/^Q-\d+$/.test(taskId)) return { ok: false, error: '任务编号无效' };
+  const { serverUrl, adminToken, executorToken } = auth.secrets;
+  const scrub = value => scrubSecrets(value, [adminToken, executorToken]);
+  const response = await httpGetJson(serverUrl, `/api/tasks/${encodeURIComponent(taskId)}`, adminToken);
+  if (!response.ok) return { ok: false, statusCode: response.statusCode, error: scrub(response.error) };
+  const task = response.data?.task;
+  if (task?.id !== taskId) return { ok: false, error: '云端未返回对应任务' };
+  const result = task.result == null || typeof task.result === 'string'
+    ? task.result
+    : JSON.stringify(task.result, null, 2);
+  return {
+    ok: true,
+    task: {
+      id: taskId,
+      title: scrub(task.title),
+      workspace: scrub(task.workspace),
+      status: scrub(task.status),
+      routingStatus: scrub(task.routing?.status),
+      description: scrub(task.description || task.payload?.description),
+      result: scrub(result),
+      error: scrub(task.error)
+    }
+  };
+}
+
 async function ackCloudAlert(userDataDir, safeStorage, params, opts) {
   const auth = resolveAdminAuth(userDataDir, safeStorage);
   if (!auth.ok) return { ok: false, error: auth.error };
@@ -916,6 +945,7 @@ module.exports = {
   fetchCloudScreenshots,
   fetchCloudScreenshotImage,
   fetchCloudStatus,
+  fetchCloudTaskDetail,
   ackCloudAlert,
   approveCloudTask,
   rejectCloudTask,

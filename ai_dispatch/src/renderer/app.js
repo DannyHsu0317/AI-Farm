@@ -9,6 +9,7 @@ let DATA = {
 };
 let cloudAutoTimer = null;
 let page = 'home';
+const openDetails = new Set();
 window.wbMember = '';
 const $ = id => document.getElementById(id);
 
@@ -24,6 +25,10 @@ function toast(msg) {
 
 function isCloudLikePage(p) {
   return p === 'cloud' || p === 'screen' || p === 'alerts';
+}
+
+function isCloudTaskDialogOpen() {
+  return $('cloudTaskDetailDialog')?.open || $('cloudConfirmDialog')?.open;
 }
 
 let lastAlertCountForMascot = 0;
@@ -99,13 +104,16 @@ function updateGlobalStatusBarAndBadges(opts) {
   const ts = tasks();
   const localRunning = ts.filter(t => t.status === '运行中').length;
   const localPending = ts.filter(t => t.status === '等待人工确认' || t.status === '等待交接').length;
+  const localAwaitingReview = ts.filter(task => task.status === '等待人工确认').length;
   const st = DATA.cloudStatus || null;
   const ex = DATA.cloudExecutor || null;
   const cloudTasks = (st && st.tasks && Array.isArray(st.tasks.items)) ? st.tasks.items : [];
   const cloudApprovals = cloudTasks.filter(t => t && t.status === 'pending' && t.routing && t.routing.status === 'pending_approval').length;
   const cloudRunning = cloudTasks.filter(t => t && t.status === 'running').length;
   const totalRunning = localRunning + cloudRunning;
-  const totalPending = localPending + cloudApprovals;
+  const cloudReviews = cloudTasks.filter(t => t && t.status === 'done_unverified').length;
+  const cloudPending = cloudApprovals + cloudReviews;
+  const totalPending = localPending + cloudPending;
 
   const ignoredSet = typeof getAlertIgnoredSet === 'function' ? getAlertIgnoredSet() : new Set();
   const openAlertsAll = (st && st.alerts && Array.isArray(st.alerts.items)) ? st.alerts.items : [];
@@ -115,8 +123,15 @@ function updateGlobalStatusBarAndBadges(opts) {
 
   const pendBadge = $('navPendingBadge');
   if (pendBadge) {
-    pendBadge.textContent = String(totalPending);
-    pendBadge.style.display = totalPending > 0 ? 'inline-block' : 'none';
+    pendBadge.textContent = String(localAwaitingReview);
+    pendBadge.style.display = localAwaitingReview > 0 ? 'inline-block' : 'none';
+    pendBadge.setAttribute('aria-label', localAwaitingReview + ' 项本地待审核');
+  }
+  const cloudPendingBadge = $('navCloudPendingBadge');
+  if (cloudPendingBadge) {
+    cloudPendingBadge.textContent = String(cloudPending);
+    cloudPendingBadge.style.display = cloudPending > 0 ? 'inline-block' : 'none';
+    cloudPendingBadge.setAttribute('aria-label', cloudPending + ' 项可见云端任务待处理');
   }
   const alertBadge = $('navAlertBadge');
   if (alertBadge) {
@@ -146,13 +161,13 @@ function updateGlobalStatusBarAndBadges(opts) {
   // 健康态收敛：计数为 0 时隐藏运行中/待确认胶囊，非 0 时自动显现
   const gsRun = $('gsRunning');
   if (gsRun) {
-    gsRun.innerHTML = `<span class="status-dot ${totalRunning > 0 ? 'blue' : 'gray'}" aria-hidden="true"></span><span>运行中：${totalRunning}</span>`;
-    gsRun.classList.toggle('pill-zero', totalRunning === 0);
+    gsRun.innerHTML = `<span class="status-dot ${localRunning > 0 ? 'blue' : 'gray'}" aria-hidden="true"></span><span>本地执行中：${localRunning}</span>`;
+    gsRun.classList.toggle('pill-zero', localRunning === 0);
   }
   const gsPend = $('gsPending');
   if (gsPend) {
-    gsPend.innerHTML = `<span class="status-dot ${totalPending > 0 ? 'amber' : 'gray'}" aria-hidden="true"></span><span>待确认：${totalPending}</span>`;
-    gsPend.classList.toggle('pill-zero', totalPending === 0);
+    gsPend.innerHTML = `<span class="status-dot ${localAwaitingReview > 0 ? 'amber' : 'gray'}" aria-hidden="true"></span><span>本地待审核：${localAwaitingReview}</span>`;
+    gsPend.classList.toggle('pill-zero', localAwaitingReview === 0);
   }
 
   if (window.NaiwaMascot) {
@@ -173,10 +188,27 @@ function updateGlobalStatusBarAndBadges(opts) {
 
 // ---------- 渲染 ----------
 function render() {
-  document.querySelectorAll('.nav-item').forEach(el =>
-    el.classList.toggle('active', el.dataset.page === page));
-  $('crumb').innerHTML = groupOf(page) + ' / <b>' + esc(TITLES[page]) + '</b>';
-  $('content').innerHTML = (PAGES[page] || renderHome)();
+  const parentPage = NAV_PARENT[page];
+  document.querySelectorAll('.nav-item').forEach(el => {
+    const current = el.dataset.page === page;
+    el.classList.toggle('active', current);
+    el.classList.toggle('parent-active', el.dataset.page === parentPage);
+    if (current) el.setAttribute('aria-current', 'page');
+    else el.removeAttribute('aria-current');
+  });
+  document.querySelectorAll('[data-nav-section]').forEach(el => {
+    el.hidden = el.dataset.navSection !== (parentPage || page);
+  });
+  $('crumb').textContent = parentPage ? TITLES[parentPage] + ' / ' + TITLES[page] : TITLES[page];
+  const content = $('content');
+  content.querySelectorAll('[data-remember-details]').forEach(details => {
+    if (details.open) openDetails.add(details.id);
+    else openDetails.delete(details.id);
+  });
+  content.innerHTML = (PAGES[page] || renderHome)();
+  content.querySelectorAll('[data-remember-details]').forEach(details => {
+    details.open = openDetails.has(details.id);
+  });
   $('navTaskCount').textContent = tasks().length;
   $('navMemberCount').textContent = (DATA.members || []).length;
   const p = proj();
@@ -190,13 +222,10 @@ function render() {
   renderCompact();
   updateGlobalStatusBarAndBadges();
   if (window.NaiwaMascot) window.NaiwaMascot.setPage(page);
-  if (typeof syncNavGroupsForPage === 'function') syncNavGroupsForPage(page);
   if (typeof renderRightInspector === 'function') renderRightInspector();
   // 设置页的外观分段按钮与实际主题保持一致
   document.querySelectorAll('[data-theme]').forEach(x =>
     x.classList.toggle('active', x.dataset.theme === themeOrder[themeIdx]));
-  document.querySelectorAll('[data-theme-pill]').forEach(x =>
-    x.classList.toggle('active', x.dataset.themePill === themeOrder[themeIdx]));
   if (page === 'settings') loadSystemInfo();
 }
 
@@ -231,18 +260,19 @@ function bindPage() {
       if (target) { page = target; render(); }
     }));
 
-  document.querySelectorAll('[data-home-view]').forEach(b =>
-    b.addEventListener('click', () => {
-      window.homeTaskView = b.dataset.homeView === 'phases' ? 'phases' : 'cards';
-      render();
-    }));
+  const homeView = $('homeTaskView');
+  if (homeView) homeView.addEventListener('change', () => {
+    window.homeTaskView = homeView.value;
+    render();
+    $('homeTaskView').focus();
+  });
 
-  const btnSettingsOpenTier = $('btnSettingsOpenTier');
-  if (btnSettingsOpenTier) btnSettingsOpenTier.addEventListener('click', () => {
-    const d = $('settingsMoreDetails');
-    if (d) d.open = true;
-    const card = $('tierRoutingCard');
-    if (card && typeof card.scrollIntoView === 'function') card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  document.querySelectorAll('[data-cloud-view]').forEach(button => {
+    button.addEventListener('click', () => {
+      window.cloudTaskView = button.dataset.cloudView;
+      render();
+      document.querySelector('[data-cloud-view][aria-pressed="true"]').focus();
+    });
   });
 
   const btnAddMember = $('btnAddMember');
@@ -376,6 +406,14 @@ function bindPage() {
     await window.api.resetProjects();
     await reload();
     toast('已恢复默认项目配置');
+  });
+
+  const btnProbe = $('btnProbe');
+  if (btnProbe) btnProbe.addEventListener('click', async () => {
+    toast('正在探测接入通道…');
+    await window.api.probe();
+    await reload();
+    toast('探测完成');
   });
 
   const btnDetect = $('btnDetectClients');
@@ -538,7 +576,7 @@ async function refreshCloudStatus(silent) {
     if (!silent) toast('云端查询失败');
   }
   updateGlobalStatusBarAndBadges();
-  if (isCloudLikePage(page)) render();
+  if (isCloudLikePage(page) && !isCloudTaskDialogOpen()) render();
 }
 
 function updateSettingsExecBadge(st) {
@@ -912,6 +950,14 @@ function bindCloud() {
           toast(msg);
           announceCloud(msg);
           await refreshCloudStatus(true);
+        } else if (action.type === 'verifyTask') {
+          const note = $('cloudConfirmReason')?.value.trim() || '';
+          const result = await window.api.cloudTaskVerify({ taskId: action.taskId, verdict: action.verdict, note });
+          const success = action.verdict === 'approve' ? '已复核通过 ' : '已退回队列 ';
+          const msg = result?.ok ? success + action.taskId : (result?.error || '复核失败');
+          toast(msg);
+          announceCloud(msg);
+          await refreshCloudStatus(true);
         }
       });
     }
@@ -1025,31 +1071,63 @@ function bindCloud() {
       });
     });
 
-    document.querySelectorAll('[data-verify-task]').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        const taskId = btn.dataset.verifyTask;
-        if (!taskId) return;
-        btn.disabled = true;
-        const r = await window.api.cloudTaskVerify({ taskId, verdict: 'approve' });
-        const msg = r && r.ok ? `已复核通过 ${taskId}（verified）` : ((r && r.error) || '复核失败');
-        toast(msg);
-        announceCloud(msg);
-        await refreshCloudStatus(true);
+    const taskDetail = $('cloudTaskDetailDialog');
+    if (taskDetail) {
+      let loadedTask = null;
+      let detailRequest = 0;
+      document.querySelectorAll('[data-cloud-task-detail]').forEach(button => {
+        button.addEventListener('click', async () => {
+          const taskId = button.dataset.cloudTaskDetail;
+          const request = ++detailRequest;
+          loadedTask = null;
+          $('cloudTaskDetailTitle').textContent = taskId;
+          $('cloudTaskDetailStatus').textContent = '正在读取云端任务…';
+          ['cloudTaskDetailDescription', 'cloudTaskDetailResultHeading', 'cloudTaskDetailResult',
+            'cloudDetailReject', 'cloudDetailApprove'].forEach(id => { $(id).hidden = true; });
+          taskDetail.returnValue = '';
+          taskDetail.showModal();
+          try {
+            const response = await window.api.cloudTaskDetail({ taskId });
+            if (request !== detailRequest || !taskDetail.open || taskDetail !== $('cloudTaskDetailDialog')) return;
+            if (!response?.ok) {
+              $('cloudTaskDetailStatus').textContent = response?.error || '读取云端任务失败';
+              return;
+            }
+            loadedTask = response.task;
+            $('cloudTaskDetailTitle').textContent = loadedTask.title ? taskId + ' · ' + loadedTask.title : taskId;
+            $('cloudTaskDetailStatus').textContent = [loadedTask.workspace, cloudTaskStatusLabel(loadedTask), loadedTask.error].filter(Boolean).join(' · ');
+            const description = $('cloudTaskDetailDescription');
+            description.textContent = loadedTask.description;
+            description.hidden = !loadedTask.description;
+            $('cloudTaskDetailResultHeading').hidden = false;
+            $('cloudTaskDetailResult').hidden = false;
+            $('cloudTaskDetailResult').textContent = loadedTask.result || '当前任务尚无结果正文';
+            const reviewable = loadedTask.status === 'done_unverified';
+            $('cloudDetailReject').hidden = !reviewable;
+            $('cloudDetailApprove').hidden = !reviewable;
+          } catch (error) {
+            if (request === detailRequest && taskDetail.open && taskDetail === $('cloudTaskDetailDialog')) {
+              $('cloudTaskDetailStatus').textContent = '读取云端任务失败';
+            }
+          }
+        });
       });
-    });
-
-    document.querySelectorAll('[data-verify-reject]').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        const taskId = btn.dataset.verifyReject;
-        if (!taskId) return;
-        btn.disabled = true;
-        const r = await window.api.cloudTaskVerify({ taskId, verdict: 'reject', note: '人工复核退回' });
-        const msg = r && r.ok ? `已退回任务 ${taskId}（pending）` : ((r && r.error) || '退回失败');
-        toast(msg);
-        announceCloud(msg);
-        await refreshCloudStatus(true);
+      taskDetail.addEventListener('close', () => {
+        detailRequest += 1;
+        const verdict = taskDetail.returnValue;
+        const taskId = loadedTask?.id;
+        if (!taskId || loadedTask.status !== 'done_unverified' || !['approve', 'reject'].includes(verdict)) return;
+        const approve = verdict === 'approve';
+        openCloudDialog({
+          title: approve ? '复核通过 ' + taskId : '退回队列 ' + taskId,
+          desc: approve ? '确认已检查执行结果及相关证据。' : '任务退回后可被执行器重新领取。',
+          showRelease: false,
+          showReason: true,
+          okLabel: approve ? '确认通过' : '确认退回',
+          action: { type: 'verifyTask', taskId, verdict }
+        });
       });
-    });
+    }
 
     const wdBtn = $('btnWatchdogSelfTest');
     if (wdBtn) {
@@ -2484,7 +2562,6 @@ if ($('cPin')) $('cPin').onclick = async () => {
 
 let themeIdx = 0;
 const themeOrder = ['system', 'light', 'dark'];
-const themeName = { system: '跟随系统', light: '浅色', dark: '深色' };
 
 function isEffectiveDark(t) {
   const mode = t || themeOrder[themeIdx] || 'system';
@@ -2504,11 +2581,8 @@ function setTheme(t) {
   else document.documentElement.dataset.force = t;
   localStorage.setItem('nb-theme', t);
   themeIdx = themeOrder.indexOf(t);
-  if ($('themeBtn')) $('themeBtn').textContent = '外观：' + themeName[t];
   document.querySelectorAll('[data-theme]').forEach(x =>
     x.classList.toggle('active', x.dataset.theme === t));
-  document.querySelectorAll('[data-theme-pill]').forEach(x =>
-    x.classList.toggle('active', x.dataset.themePill === t));
   syncNativeTitleBarTheme(t);
   if (window.NaiwaMascot) window.NaiwaMascot.syncThemeOutfit();
 }
@@ -2520,13 +2594,7 @@ if (window.matchMedia) {
     });
   }
 }
-if ($('themeBtn')) $('themeBtn').onclick = () => {
-  const t = themeOrder[(themeIdx + 1) % 3];
-  setTheme(t);
-};
-document.querySelectorAll('[data-theme-pill]').forEach(btn => {
-  btn.addEventListener('click', () => setTheme(btn.dataset.themePill));
-});
+
 
 // ---------- 顶栏异常优先抽屉交互 ----------
 function setExceptionDrawerOpen(open) {
@@ -2616,78 +2684,24 @@ document.addEventListener('click', e => {
   setExceptionDrawerOpen(false);
 });
 
-// ---------- 三域导航：成员 · 本地 / 模型 · 通道 / 云端 · 远端 ----------
-const NAV_GROUP_MAP = {
-  home: 'members', members: 'members', workbench: 'members', dispatch: 'members',
-  running: 'members', review: 'members', library: 'members', history: 'members',
-  models: 'models', mcp: 'models',
-  cloud: 'cloud', screen: 'cloud', alerts: 'cloud',
-  settings: 'settings'
+// 一级导航下仅显示当前工作区的操作。
+const NAV_PARENT = {
+  dispatch: 'home', running: 'home', review: 'home', library: 'home', history: 'home',
+  workbench: 'members', alerts: 'cloud', models: 'settings', mcp: 'settings'
 };
-const NAV_GROUP_FIRST = { members: 'home', models: 'models', cloud: 'cloud' };
 let selectedInspectorTaskId = '';
-
-function loadNavGroupState() {
-  try {
-    const raw = JSON.parse(localStorage.getItem('aifarm-nav-groups') || 'null');
-    if (raw && typeof raw === 'object') return raw;
-  } catch (e) { /* ignore */ }
-  return { members: true, models: true, cloud: true };
-}
-function saveNavGroupState(st) {
-  try { localStorage.setItem('aifarm-nav-groups', JSON.stringify(st)); } catch (e) { /* ignore */ }
-}
-function applyNavGroupState(st) {
-  document.querySelectorAll('.nav-group[data-group]').forEach(el => {
-    const g = el.dataset.group;
-    const isOpen = st[g] !== false;
-    el.classList.toggle('open', isOpen);
-    const btn = el.querySelector('.nav-group-head');
-    if (btn) btn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
-  });
-}
-function syncNavGroupsForPage(pg) {
-  const activeGroup = NAV_GROUP_MAP[pg] || 'members';
-  if (activeGroup !== 'settings') {
-    const st = loadNavGroupState();
-    if (st[activeGroup] === false) {
-      st[activeGroup] = true;
-      saveNavGroupState(st);
-    }
-    applyNavGroupState(st);
-  }
-  document.querySelectorAll('.rail-btn[data-rail-group]').forEach(b => {
-    b.classList.toggle('active', b.dataset.railGroup === activeGroup);
-  });
-}
-document.querySelectorAll('[data-toggle-group]').forEach(btn => {
-  btn.addEventListener('click', () => {
-    const g = btn.dataset.toggleGroup;
-    const st = loadNavGroupState();
-    st[g] = st[g] === false;
-    saveNavGroupState(st);
-    applyNavGroupState(st);
-  });
-});
-document.querySelectorAll('.rail-btn[data-rail-group]').forEach(btn => {
-  btn.addEventListener('click', () => {
-    const g = btn.dataset.railGroup;
-    const target = NAV_GROUP_FIRST[g] || 'home';
-    page = target;
-    render();
-  });
-});
 
 function setRightInspectorCollapsed(collapsed) {
   const panel = $('rightInspector');
   if (!panel) return;
   panel.classList.toggle('collapsed', collapsed);
-  try { localStorage.setItem('aifarm-right-panel', collapsed ? '0' : '1'); } catch (e) { /* ignore */ }
+  $('btnToggleRightPanel').setAttribute('aria-expanded', String(!collapsed));
+  try { localStorage.setItem('aifarm-task-inspector', collapsed ? '0' : '1'); } catch (e) { /* ignore */ }
 }
 function initRightInspector() {
   let saved = null;
-  try { saved = localStorage.getItem('aifarm-right-panel'); } catch (e) { /* ignore */ }
-  const collapsed = saved === '0';
+  try { saved = localStorage.getItem('aifarm-task-inspector'); } catch (e) { /* ignore */ }
+  const collapsed = saved !== '1';
   setRightInspectorCollapsed(collapsed);
 }
 function renderRightInspector() {
@@ -2722,34 +2736,6 @@ if ($('btnToggleRightPanel')) $('btnToggleRightPanel').onclick = () => {
   const panel = $('rightInspector');
   if (panel) setRightInspectorCollapsed(!panel.classList.contains('collapsed'));
 };
-if ($('railToggleRight')) $('railToggleRight').onclick = () => {
-  const panel = $('rightInspector');
-  if (panel) setRightInspectorCollapsed(!panel.classList.contains('collapsed'));
-};
-if ($('btnCloseRightPanel')) $('btnCloseRightPanel').onclick = () => setRightInspectorCollapsed(true);
-applyNavGroupState(loadNavGroupState());
-initRightInspector();
-
-// 顶栏「隐藏奶蛙」切换
-if ($('foldBtn')) $('foldBtn').onclick = () => {
-  const nw = window.Naiwa || window.NaiwaMascot;
-  if (nw && typeof nw.getPrefs === 'function') {
-    const cur = nw.getPrefs().enabled;
-    nw.setPrefs({ enabled: !cur });
-    $('foldBtn').textContent = cur ? '显示奶蛙' : '隐藏奶蛙';
-    toast(cur ? '已隐藏奶蛙' : '已显示奶蛙');
-  } else {
-    window.api.fold();
-  }
-};
-
-$('btnProbe').onclick = async () => {
-  toast('正在探测接入通道…');
-  await window.api.probe();
-  await reload();
-  toast('探测完成');
-};
-
 $('btnNewTask').onclick = async () => {
   const all = DATA.members || [];
   const members = all.filter(m => m.enabled !== false);
@@ -2854,7 +2840,7 @@ if (window.api.onExecutorStatus) {
     updateGlobalStatusBarAndBadges();
     updateSettingsExecBadge(st);
     if (isCloudLikePage(page)) {
-      if (prevState !== (st && st.state)) render();
+      if (prevState !== (st && st.state) && !isCloudTaskDialogOpen()) render();
       else {
         const pre = $('cloudExecutorLogs');
         if (pre) {

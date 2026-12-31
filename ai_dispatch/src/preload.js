@@ -112,6 +112,7 @@ contextBridge.exposeInMainWorld('api', {
   cloudConfigSave: patch => ipcRenderer.invoke('cloud:configSave', patch),
   cloudTestConnection: payload => ipcRenderer.invoke('cloud:testConnection', payload),
   cloudStatus: () => ipcRenderer.invoke('cloud:status'),
+  cloudTaskDetail: payload => ipcRenderer.invoke('cloud:taskDetail', payload),
   cloudAlertAck: payload => ipcRenderer.invoke('cloud:alertAck', payload),
   cloudTaskApprove: payload => ipcRenderer.invoke('cloud:taskApprove', payload),
   cloudTaskReject: payload => ipcRenderer.invoke('cloud:taskReject', payload),

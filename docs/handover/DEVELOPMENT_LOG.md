@@ -484,3 +484,12 @@ docs/18 存在一处与实际配置不符的描述）。
   - `ios/tools/api_contract_check.js --fixture`：**19/19 通过**；
   - `ai-bootstrap.js check` 通过；`git diff main` 隐私扫描 **0 命中**。
 - **未验项**：iOS 真机签名与实机运行（unsigned IPA 需经 Apple 签名或 Sideloadly 重签方可装机）、桌面正式版打包与静默覆盖安装、APNs 远程推送。
+
+## 双端工作入口与结果复核（2026-12-31，`feature/simplify-desktop-ios`）
+
+- Windows 收拢为五个主导航入口。原有派发、运行、审核、历史和高级工具保留在所属分组。模型、成员探测和云端连接回到各自管理页，画面和告警各有入口。
+- iOS 三个主标签为任务、画面和设置。全部任务与待处理共享工作区筛选，画面页集中展示执行器状态，设置页集中显示连接和实时活动。
+- Windows 新增 `cloud:taskDetail` 读取既有云端任务详情，返回展示需要的字段并清理已知令牌。Windows 与 iOS 复用云端复核接口和现有角色约束，在详情中展示现有结果，复核通过或退回都要二次确认。
+- 隔离实测：`npm test` 25 套 890 项、Electron 回归 133 项、响应式 17 项，均通过。Windows 实际打开两项合成任务结果，确认前任务均维持待复核，确认后分别更新为已复核与待执行。
+- `ai-bootstrap.js check` 通过。`npm run pack` 生成未签名 Windows 目录包，使用本机已安装的 Electron 44.13.3 分发文件。
+- iOS 静态自检 20 个文件、0 错误、0 警告，`--fixture` 和 `--cloud-only` 各 41 项通过。契约测试覆盖同工作区复核、执行器和跨工作区拒绝。当前 Windows 环境跳过 Swift 实际解码，待 macOS 编译、签名和真机验收。
