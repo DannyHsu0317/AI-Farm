@@ -3063,12 +3063,50 @@ function applyExecutorGeminiCard(cfg, cachedModels) {
   if (capInput && cfg.monthlyCapHkd !== undefined) capInput.value = cfg.monthlyCapHkd;
   if (enChk && cfg.enabled !== undefined) enChk.checked = cfg.enabled !== false;
 }
+function bindFreeProvidersQuickSave() {
+  if (!window.api || typeof window.api.providerPanelSave !== 'function') return;
+  document.querySelectorAll('[data-free-key-save]').forEach(btn => {
+    btn.onclick = async () => {
+      const id = btn.dataset.freeKeySave;
+      const input = $('freeKey-' + id);
+      const rawKey = input ? input.value.trim() : '';
+      if (!rawKey) { toast('请先粘贴 API Key'); return; }
+      btn.disabled = true;
+      const r = await window.api.providerPanelSave({ id, apiKey: rawKey });
+      btn.disabled = false;
+      if (input) input.value = '';
+      if (r && r.ok) {
+        if (r.snapshot) DATA.providerPanel = r.snapshot;
+        toast(`已加密保存 ${r.card ? r.card.name : id} API Key（safeStorage）`);
+        render();
+      } else {
+        toast((r && r.error) || '保存失败');
+      }
+    };
+  });
+  document.querySelectorAll('[data-free-key-ping]').forEach(btn => {
+    btn.onclick = async () => {
+      const id = btn.dataset.freeKeyPing;
+      if (typeof window.api.providerPanelPing !== 'function') return;
+      btn.disabled = true;
+      const r = await window.api.providerPanelPing({ id });
+      btn.disabled = false;
+      if (r && r.snapshot) DATA.providerPanel = r.snapshot;
+      if (r && r.ok) toast(`${r.card ? r.card.name : id} Ping 成功（${r.latencyMs || 0}ms）`);
+      else toast((r && r.error) || (r && r.status) || '未通过 / UNMEASURED');
+      render();
+    };
+  });
+}
+
 function bindExecutorGeminiCard() {
+  bindFreeProvidersQuickSave();
   if (!window.api || typeof window.api.executorGeminiGet !== 'function') return;
   Promise.all([
     window.api.executorGeminiGet(),
     (window.api.providerPanelGet ? window.api.providerPanelGet() : Promise.resolve(null))
   ]).then(([r, pp]) => {
+    if (pp && pp.ok && pp.snapshot) DATA.providerPanel = pp.snapshot;
     const gemCard = (pp && pp.ok && pp.snapshot && Array.isArray(pp.snapshot.cards))
       ? pp.snapshot.cards.find(c => c.id === 'gemini') : null;
     if (r && r.ok) applyExecutorGeminiCard(r.config, gemCard && gemCard.models);

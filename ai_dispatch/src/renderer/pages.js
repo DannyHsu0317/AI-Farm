@@ -496,8 +496,35 @@ function renderSettings() {
     </section>
 
   <details class="hig-disclosure" id="settingsMoreDetails" data-remember-details>
-    <summary><span class="hig-disc-title">更多设置</span><span class="hig-disc-meta">外观 · 调度与预算 · 备份与关于</span></summary>
+    <summary><span class="hig-disc-title">更多设置</span><span class="hig-disc-meta">外观 · 免费/赠金模型密钥 · 调度与预算 · 备份与关于</span></summary>
     <div class="hig-disclosure-body">
+
+  <section class="card" id="settingsBlockFreeProviders">
+    <div class="sec-title"><img src="${A}mcp.png" alt=""><h2>免费 / 赠金模型资源与密钥（safeStorage 加密）</h2>
+      <div class="spacer"></div>
+      <button type="button" class="btn sm ghost" data-jump-page="models">前往模型服务 →</button>
+    </div>
+    <div class="hint" style="margin-bottom:8px">资产清单（无公开余额 API 的平台统一标 <b>UNMEASURED</b>）：Adaption 1000 credits 永不过期（<code>qwen4-35b-a3b</code> 日常 / <code>glm-5.2</code> 代码 / <code>qwen3.5-397b</code> 难活）；豆包 Ark 约 1000 万；AMD 每日免费 14 模型；Groq 免费；Keenable 搜索；Google 赠金 HK$78/月。密钥由你本人粘贴，经系统 <code>safeStorage</code> 加密落盘，绝不进入仓库/日志/截图。</div>
+    <div class="cloud-compact-grid">
+      ${['adaption', 'amd', 'groq'].map(fid => {
+        const snapCards = (DATA.providerPanel && Array.isArray(DATA.providerPanel.cards)) ? DATA.providerPanel.cards : [];
+        const card = snapCards.find(x => x.id === fid) || {};
+        const label = fid === 'adaption' ? 'Adaption Labs（Responses API）' : (fid === 'amd' ? 'AMD Token Lab（14 模型）' : 'Groq Free（LPU）');
+        const configured = card.keyConfigured
+          ? '<span class="tag green">已配置（加密）</span>'
+          : (card.envKeyPresent ? '<span class="tag blue">环境变量</span>' : '<span class="tag gray">未配置</span>');
+        return `<div class="hig-field">
+          <label class="field" for="freeKey-${fid}">${label} ${configured}</label>
+          <div class="row" style="gap:6px">
+            <input type="password" id="freeKey-${fid}" class="mono" style="flex:1;min-width:140px" placeholder="粘贴 API Key，留空不修改" autocomplete="new-password" autocorrect="off" autocapitalize="none" spellcheck="false">
+            <button type="button" class="btn sm primary" data-free-key-save="${fid}">保存</button>
+            <button type="button" class="btn sm" data-free-key-ping="${fid}">Ping</button>
+          </div>
+        </div>`;
+      }).join('')}
+    </div>
+    <div class="hint" style="margin-top:8px">默认路由：轻任务 → Adaption <code>qwen4-35b-a3b</code> / 豆包；代码 → Adaption <code>glm-5.2</code>；难活 / 审查 → Gemini（超 HK$78/月阻止）→ Adaption <code>qwen3.5-397b</code> / Antigravity；失败自动降级并在结果头部标注。</div>
+  </section>
 
   <div class="card"><div class="sec-title"><img src="${A}settings.png" alt=""><h2>外观与主题</h2></div>
     <div class="hint" style="margin-bottom:8px">浅色为主、深色可选，切换即时生效并自动记住选择。</div>
@@ -908,38 +935,41 @@ function renderProviderPanelSection() {
   const cardsHtml = snap.cards.map(c => {
     const id = esc(c.id);
     const gate = c.gate || { status: 'UNMEASURED', label: '未实测' };
-    const isSelect = c.id === 'gemini' || c.id === 'antigravity' || c.id === 'doubao';
+    const isSelect = c.id === 'gemini' || c.id === 'antigravity' || c.id === 'doubao' || c.id === 'adaption' || c.id === 'amd' || c.id === 'groq';
     const isArk = c.id === 'doubao';
+    const isFreeMulti = c.id === 'adaption' || c.id === 'amd' || c.id === 'groq';
+    const hasCatalog = isArk || isFreeMulti;
     const models = Array.isArray(c.models) ? c.models : [];
     const hasCurrentInList = models.some(m => m && m.id === c.model);
     const modelControl = isSelect
-      ? `<select id="ppModel-${id}" name="model-${id}" class="mono"${isArk && c.endpoint ? ` aria-describedby="ppModelHelp-${id}"` : ''}>
+      ? `<select id="ppModel-${id}" name="model-${id}" class="mono"${hasCatalog && c.endpoint ? ` aria-describedby="ppModelHelp-${id}"` : ''}>
           ${!models.length ? `<option value="${esc(c.model || '')}">${esc(c.model || '尚未拉取（点击刷新）')}</option>` : ''}
-          ${(isArk && c.model && !hasCurrentInList) ? `<option value="${esc(c.model)}" selected>${esc(c.model)}（自定义接入点）</option>` : ''}
+          ${(hasCatalog && c.model && !hasCurrentInList) ? `<option value="${esc(c.model)}" selected>${esc(c.model)}（自定义模型）</option>` : ''}
           ${models.map(m => {
-            const label = isArk
-              ? `${m.displayName || m.id} [${m.family || 'Ark'}]${m.isDailyDefault ? ' ★日常首选' : ''}${m.endpointId ? ' · 已绑ep' : ''}`
+            const label = hasCatalog
+              ? `${m.displayName || m.id} [${m.family || c.name}]${m.isDailyDefault ? ' ★日常首选' : ''}${m.endpointId ? ' · 已绑ep' : ''}`
               : (m.deprecated
                 ? `${m.displayName || m.id} [已下线]`
                 : `${m.displayName || m.id}${m.inputTokenLimit ? ` (${fmtTokenCount(m.inputTokenLimit)})` : ''}`);
             return `<option value="${esc(m.id)}" ${m.id === c.model ? 'selected' : ''} class="${m.deprecated ? 'pp-deprecated' : ''}">${esc(label)}</option>`;
           }).join('')}
-        </select>${isArk && c.endpoint ? `<div class="hint mono" id="ppModelHelp-${id}" style="word-break:break-all">${esc(c.endpoint)}</div>` : ''}`
+        </select>${hasCatalog && c.endpoint ? `<div class="hint mono" id="ppModelHelp-${id}" style="word-break:break-all">${esc(c.endpoint)}</div>` : ''}`
       : `<input type="text" id="ppModel-${id}" name="model-${id}" class="mono" value="${esc(c.model || '')}" placeholder="手动填写模型名" autocorrect="off" autocapitalize="none" spellcheck="false">`;
 
     const selectedModelObj = models.find(m => m && m.id === c.model) || null;
-    const arkExtraHtml = isArk
+    const dailyHintLabel = isArk ? 'Doubao-Seed-Evolving' : (c.id === 'adaption' ? 'qwen4-35b-a3b / 代码 glm-5.2' : (c.id === 'amd' ? 'DeepSeek-V4-Flash' : 'gpt-oss-120b'));
+    const arkExtraHtml = hasCatalog
       ? `<div class="pp-field pp-full">
           <label for="ppMode-${id}">模型选择策略（总控自动选 / 人工手动选）</label>
           <select id="ppMode-${id}" name="mode-${id}">
-            <option value="auto" ${c.selectionMode !== 'manual' ? 'selected' : ''}>自动按任务选择（日常优先 Doubao-Seed-Evolving）</option>
+            <option value="auto" ${c.selectionMode !== 'manual' ? 'selected' : ''}>自动按任务选择（日常优先 ${dailyHintLabel}）</option>
             <option value="manual" ${c.selectionMode === 'manual' ? 'selected' : ''}>人工手动锁定当前所选模型</option>
           </select>
         </div>
-        <div class="pp-field pp-full">
+        ${isArk ? `<div class="pp-field pp-full">
           <label for="ppEndpoint-${id}">当前模型绑定推理接入点 ID（可选，如 ep-...）</label>
           <input type="text" id="ppEndpoint-${id}" name="endpoint-${id}" class="mono" value="${esc((selectedModelObj && selectedModelObj.endpointId) || (String(c.model || '').startsWith('ep-') ? c.model : ''))}" placeholder="留空则直接传模型 ID；填 ep-... 后自动映射到该模型" autocorrect="off" autocapitalize="none" spellcheck="false">
-        </div>
+        </div>` : ''}
         <div class="pp-field pp-full">
           <details class="pp-catalog">
             <summary>${esc(c.freeQuotaSummary || `语言模型目录（${models.length} 个）`)}</summary>
@@ -947,9 +977,9 @@ function renderProviderPanelSection() {
               ${models.map(m => `<div class="pp-catalog-row${m.id === c.model ? ' is-selected' : ''}">
                 <div class="pp-catalog-main">
                   <span class="mono pp-catalog-name">${esc(m.displayName || m.id)}</span>
-                  <span class="tag gray">${esc(m.family || 'Ark')}</span>
+                  <span class="tag gray">${esc(m.family || c.name)}</span>
                   ${m.isDailyDefault ? '<span class="tag green">日常首选</span>' : ''}
-                  <span class="tag yellow">标称 50万</span>
+                  ${isArk ? '<span class="tag yellow">标称 50万</span>' : ''}
                   ${m.endpointId ? `<span class="tag blue mono">${esc(m.endpointId)}</span>` : ''}
                   <div class="hint">${esc(m.purpose || '')}</div>
                 </div>
@@ -957,7 +987,7 @@ function renderProviderPanelSection() {
               </div>`).join('')}
             </div>
             <div class="pp-catalog-add">
-              <input type="text" id="ppAddModelId-${id}" placeholder="新增模型或 ep-... ID" autocorrect="off" autocapitalize="none" spellcheck="false">
+              <input type="text" id="ppAddModelId-${id}" placeholder="${isArk ? '新增模型或 ep-... ID' : '新增模型 ID'}" autocorrect="off" autocapitalize="none" spellcheck="false">
               <input type="text" id="ppAddModelPurpose-${id}" placeholder="用途说明（如：合同核对）">
               <button type="button" class="btn sm" data-pp-add-model="${id}">加入列表</button>
             </div>
@@ -972,8 +1002,8 @@ function renderProviderPanelSection() {
     const effortOpts = efforts.map(ef => `<option value="${esc(ef)}" ${c.thinkingEffort === ef ? 'selected' : ''}>${esc(ef)}</option>`).join('');
     const creditsHtml = c.id === 'gemini' && c.budget
       ? `<span class="mono">HK$${Number(c.budget.monthlySpentHkd || 0).toFixed(2)} · ${esc(c.budget.monthlyTokens || 0)} tok · ${esc(c.budget.monthlyCalls || 0)} 次</span>`
-      : (c.id === 'doubao'
-        ? `${honestGateTag('UNMEASURED', '官方剩余免费额度需在方舟控制台查看')}${c.localUsage && c.localUsage.monthlyCalls > 0 ? ` <span class="mono hint">本地 ${esc(c.localUsage.monthlyTokens || 0)} tok · ${esc(c.localUsage.monthlyCalls)} 次</span>` : ''}`
+      : (hasCatalog
+        ? `${honestGateTag('UNMEASURED', c.freeQuotaSummary || '无公开余额 API')}${c.localUsage && c.localUsage.monthlyCalls > 0 ? ` <span class="mono hint">本地 ${esc(c.localUsage.monthlyTokens || 0)} tok · ${esc(c.localUsage.monthlyCalls)} 次</span>` : ''}`
         : honestGateTag('UNMEASURED', '未实测'));
 
     const lastPing = c.lastPing;

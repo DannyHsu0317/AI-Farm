@@ -13,6 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const executorArkMod = require('./executor-ark');
+const freeProvidersMod = require('./executor-free-providers');
 
 const RULES_FILE = 'task-tier-rules.json';
 
@@ -79,6 +80,9 @@ function inferProviderIdForMember(memberName, explicitProviderId) {
   if (s.includes('gemini')) return 'gemini';
   if (s.includes('antigravity') || s === 'agy') return 'antigravity';
   if (s.includes('豆包') || s.includes('doubao')) return 'doubao';
+  if (s.includes('adaption')) return 'adaption';
+  if (s.includes('amd') || s.includes('tokenlab')) return 'amd';
+  if (s.includes('groq')) return 'groq';
   if (s.includes('workbuddy')) return 'workbuddy';
   if (s.includes('meta') || s.includes('muse')) return 'metamuse';
   if (s.includes('gpt') || s.includes('openai') || s.includes('chatgpt')) return 'gpt';
@@ -247,6 +251,14 @@ function enrichWithProviderPanel(target, options) {
     modelSelectionMode = picked.mode;
     modelSelectionReason = picked.reason;
     availableModels = picked.candidates || [];
+  } else if (card && freeProvidersMod.getSpec(card.id) && Array.isArray(card.models) && card.models.length) {
+    const picked = freeProvidersMod.selectModelForProvider(card.id, o.task || {}, card, { manualModel });
+    model = picked.model;
+    modelDisplayName = picked.displayName;
+    modelPurpose = picked.purpose;
+    modelSelectionMode = picked.mode;
+    modelSelectionReason = picked.reason;
+    availableModels = picked.candidates || [];
   } else if (manualModel) {
     model = manualModel;
     modelDisplayName = manualModel;
@@ -274,7 +286,7 @@ function enrichWithProviderPanel(target, options) {
     quotaSummary = `本地记账 HK$${Number(card.budget.monthlySpentHkd || 0).toFixed(2)} / HK$${Number(card.budget.monthlyCapHkd || 78).toFixed(2)}`;
   } else if (card && card.quota && Array.isArray(card.quota.buckets) && card.quota.buckets.length) {
     quotaSummary = card.quota.buckets.slice(0, 2).map(b => `${b.window || b.name}:${b.remainingPct}%`).join(' · ');
-  } else if (card && card.id === 'doubao' && card.freeQuotaSummary) {
+  } else if ((card && card.id === 'doubao' || (card && freeProvidersMod.getSpec(card.id))) && card.freeQuotaSummary) {
     quotaSummary = card.freeQuotaSummary;
   }
   return {

@@ -90,8 +90,8 @@ async function main() {
     const rejSave = pp.saveProviderCard(tmpDir, { id: 'workbuddy', model: 'x' }, safe, path.join(__dirname, '..'));
     const rejPing = await pp.pingProvider({ userDataDir: tmpDir, safeStorage: safe, appDir: path.join(__dirname, '..'), providerId: 'gpt' });
     const legacyNotes = pp.readLegacyMemberCardNotes(tmpDir);
-    ok('provider-panel 仅保留 gemini/antigravity/doubao 并剥离 workbuddy/gpt/metamuse（保留只读历史备注）',
-      JSON.stringify(cardIds) === JSON.stringify(['gemini', 'antigravity', 'doubao']) &&
+    ok('provider-panel 仅保留 6 个真实模型通道（含 Adaption / AMD / Groq）并剥离 workbuddy/gpt/metamuse（保留只读历史备注）',
+      JSON.stringify(cardIds) === JSON.stringify(['gemini', 'antigravity', 'doubao', 'adaption', 'amd', 'groq']) &&
       rejSave.ok === false && rejSave.migratedToMembers === true &&
       rejPing.ok === false && rejPing.migratedToMembers === true &&
       legacyNotes.workbuddy && legacyNotes.workbuddy.note === '历史备注保留',

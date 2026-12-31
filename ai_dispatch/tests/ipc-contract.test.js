@@ -932,9 +932,9 @@ async function main() {
       typeof exposedApi.providerPanelPing === 'function');
     const ppDeny = await handlers.get('providerPanel:get')({ senderFrame: { url: 'https://evil.example/' } });
     const ppGet = await handlers.get('providerPanel:get')(trustedEvent);
-    ok('providerPanel:get 拒绝未授权来源并返回 3 张真实 Provider 卡片且无明文密钥',
-      !ppDeny.ok && ppGet.ok && Array.isArray(ppGet.snapshot.cards) && ppGet.snapshot.cards.length === 3 &&
-      JSON.stringify(ppGet.snapshot.cards.map(c => c.id)) === JSON.stringify(['gemini', 'antigravity', 'doubao']) &&
+    ok('providerPanel:get 拒绝未授权来源并返回 6 张真实 Provider 卡片且无明文密钥',
+      !ppDeny.ok && ppGet.ok && Array.isArray(ppGet.snapshot.cards) && ppGet.snapshot.cards.length === 6 &&
+      JSON.stringify(ppGet.snapshot.cards.map(c => c.id)) === JSON.stringify(['gemini', 'antigravity', 'doubao', 'adaption', 'amd', 'groq']) &&
       !JSON.stringify(ppGet.snapshot).includes('apiKeyEnc'));
 
     console.log('\n--- 15. Antigravity（agy CLI）直派 IPC ---');

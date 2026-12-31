@@ -49,8 +49,11 @@ async function main() {
     });
     const hasArkEnv = Boolean(process.env.ARK_API_KEY || process.env.VOLCENGINE_ARK_API_KEY || process.env.DOUBAO_API_KEY);
     const hasGemEnv = Boolean(process.env.GEMINI_API_KEY);
+    const hasAdaptionEnv = Boolean(process.env.ADAPTION_API_KEY);
+    const hasAmdEnv = Boolean(process.env.AMD_API_KEY || process.env.AMD_TOKENLAB_API_KEY);
+    const hasGroqEnv = Boolean(process.env.GROQ_API_KEY);
     process.stdout.write(
-      `[executor] 处理器就绪：mode=default（真执行） · allowAgyDirect=${config.allowAgyDirect} · arkKey=${hasArkEnv} · geminiKey=${hasGemEnv}\n`
+      `[executor] 处理器就绪：mode=default（真执行） · allowAgyDirect=${config.allowAgyDirect} · adaptionKey=${hasAdaptionEnv} · arkKey=${hasArkEnv} · amdKey=${hasAmdEnv} · groqKey=${hasGroqEnv} · geminiKey=${hasGemEnv}\n`
     );
   }
 

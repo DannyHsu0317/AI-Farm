@@ -50,6 +50,8 @@ function normalizeProvider(raw) {
     id: String(p.id || '').trim(),
     name: p.name || '',
     baseUrl: String(p.baseUrl || '').trim(),
+    apiFormat: String(p.apiFormat || '').trim().toLowerCase() === 'responses' ? 'responses'
+      : (/\/responses\/?$/i.test(String(p.baseUrl || '').trim()) ? 'responses' : 'chat-completions'),
     apiKeyEnv: String(p.apiKeyEnv || '').trim(),   // 环境变量名（不是密钥本身）
     allowLocalHttp: p.allowLocalHttp === true,
     allowCustomHost: p.allowCustomHost === true,
@@ -416,13 +418,82 @@ function extractCompletion(json) {
   };
 }
 
+function isResponsesProvider(p) {
+  if (!p) return false;
+  return p.apiFormat === 'responses' || /\/responses\/?$/i.test(String(p.baseUrl || '').trim());
+}
+
+/** 构造 OpenAI Responses API 请求体（Adaption Labs 等使用） */
+function buildResponsesBody(messages, model, opts) {
+  const o = opts || {};
+  const list = Array.isArray(messages) ? messages : [];
+  const instrParts = [];
+  const input = [];
+  for (const m of list) {
+    if (!m || typeof m !== 'object') continue;
+    const role = String(m.role || 'user').trim().toLowerCase();
+    const content = typeof m.content === 'string' ? m.content
+      : (Array.isArray(m.content) ? m.content.map(c => (c && c.text) || '').join('') : '');
+    if (!content) continue;
+    if (role === 'system' || role === 'developer') {
+      instrParts.push(content);
+    } else {
+      input.push({ role: role === 'assistant' ? 'assistant' : 'user', content });
+    }
+  }
+  const body = {
+    model,
+    input: input.length ? input : [{ role: 'user', content: '' }]
+  };
+  if (instrParts.length) body.instructions = instrParts.join('\n\n');
+  if (Number.isFinite(o.temperature)) body.temperature = o.temperature;
+  if (Number.isFinite(o.maxTokens)) body.max_output_tokens = o.maxTokens;
+  if (o.tools && Array.isArray(o.tools) && o.tools.length) body.tools = o.tools;
+  return body;
+}
+
+/** 从 OpenAI Responses API 响应提取文本与 function_call（不自动执行任何工具） */
+function extractResponsesCompletion(json) {
+  if (!json || typeof json !== 'object') return { content: '', toolCalls: [], finishReason: '' };
+  const textParts = [];
+  if (typeof json.output_text === 'string' && json.output_text) {
+    textParts.push(json.output_text);
+  }
+  const toolCalls = [];
+  const output = Array.isArray(json.output) ? json.output : [];
+  for (const item of output) {
+    if (!item || typeof item !== 'object') continue;
+    if (item.type === 'function_call') {
+      toolCalls.push({
+        id: item.call_id || item.id || '',
+        type: 'function',
+        name: item.name || '',
+        arguments: typeof item.arguments === 'string' ? item.arguments : JSON.stringify(item.arguments || {})
+      });
+    } else if (!textParts.length && item.type === 'message' && Array.isArray(item.content)) {
+      for (const c of item.content) {
+        if (c && (c.type === 'output_text' || c.type === 'text') && typeof c.text === 'string') {
+          textParts.push(c.text);
+        }
+      }
+    }
+  }
+  return {
+    content: textParts.join(''),
+    toolCalls,
+    finishReason: String(json.status || json.stop_reason || '')
+  };
+}
+
 function extractUsage(json) {
   const u = (json && json.usage) || {};
-  return {
-    promptTokens: Number.isFinite(u.prompt_tokens) ? u.prompt_tokens : null,
-    completionTokens: Number.isFinite(u.completion_tokens) ? u.completion_tokens : null,
-    totalTokens: Number.isFinite(u.total_tokens) ? u.total_tokens : null
-  };
+  const promptTokens = Number.isFinite(u.prompt_tokens) ? u.prompt_tokens
+    : (Number.isFinite(u.input_tokens) ? u.input_tokens : null);
+  const completionTokens = Number.isFinite(u.completion_tokens) ? u.completion_tokens
+    : (Number.isFinite(u.output_tokens) ? u.output_tokens : null);
+  const totalTokens = Number.isFinite(u.total_tokens) ? u.total_tokens
+    : ((promptTokens !== null && completionTokens !== null) ? (promptTokens + completionTokens) : null);
+  return { promptTokens, completionTokens, totalTokens };
 }
 
 /** HTTP 状态 → 中文状态（探针 / 调用共用） */
@@ -466,12 +537,10 @@ async function probeProvider(provider, userDataDir) {
   const headers = noAuthLocal ? {} : { Authorization: 'Bearer ' + key.value };
   const t0 = Date.now();
   try {
-    const r = await postJson(p.baseUrl, headers, {
-      model: p.defaultModel,
-      messages: [{ role: 'user', content: 'ping' }],
-      max_tokens: 1,
-      stream: false
-    }, p.timeoutMs, null, p.allowLocalHttp === true);
+    const probeBody = isResponsesProvider(p)
+      ? buildResponsesBody([{ role: 'user', content: 'ping' }], p.defaultModel, { maxTokens: 16 })
+      : { model: p.defaultModel, messages: [{ role: 'user', content: 'ping' }], max_tokens: 1, stream: false };
+    const r = await postJson(p.baseUrl, headers, probeBody, p.timeoutMs, null, p.allowLocalHttp === true);
     const latencyMs = Date.now() - t0;
     const ok = r.status >= 200 && r.status < 300;
     const status = ok ? '可用' : statusFromHttp(r.status);
@@ -523,16 +592,25 @@ async function callModel(registry, userDataDir, params) {
   const model = params.modelOverride || p.defaultModel;
   if (!model) return { ok: false, error: '未指定模型（defaultModel 为空）', status: '未配置', providerId: p.id };
 
-  const body = {
-    model: model,
-    messages: Array.isArray(params.messages) ? params.messages : [],
-    stream: false
-  };
-  if (Number.isFinite(params.temperature)) body.temperature = params.temperature;
-  if (Number.isFinite(params.maxTokens)) body.max_tokens = params.maxTokens;
-  // Function Calling 仅在服务商声明支持时透传；返回的 tool_calls 由调度中心做权限检查后决定是否执行
-  if (params.tools && Array.isArray(p.capabilities) && p.capabilities.includes('function-calling')) body.tools = params.tools;
-  if (params.responseFormat) body.response_format = params.responseFormat;
+  const useResponses = isResponsesProvider(p);
+  const body = useResponses
+    ? buildResponsesBody(params.messages, model, {
+      temperature: params.temperature,
+      maxTokens: params.maxTokens,
+      tools: (params.tools && Array.isArray(p.capabilities) && p.capabilities.includes('function-calling')) ? params.tools : undefined
+    })
+    : {
+      model: model,
+      messages: Array.isArray(params.messages) ? params.messages : [],
+      stream: false
+    };
+  if (!useResponses) {
+    if (Number.isFinite(params.temperature)) body.temperature = params.temperature;
+    if (Number.isFinite(params.maxTokens)) body.max_tokens = params.maxTokens;
+    // Function Calling 仅在服务商声明支持时透传；返回的 tool_calls 由调度中心做权限检查后决定是否执行
+    if (params.tools && Array.isArray(p.capabilities) && p.capabilities.includes('function-calling')) body.tools = params.tools;
+    if (params.responseFormat) body.response_format = params.responseFormat;
+  }
 
   const maxAttempts = clampNum(p.retry && p.retry.maxAttempts, 1, 5, 1);
   const backoffMs = clampNum(p.retry && p.retry.backoffMs, 0, 30000, 500);
@@ -548,7 +626,7 @@ async function callModel(registry, userDataDir, params) {
       const r = await postJson(p.baseUrl, authHeaders, body, timeoutMs, params.signal, p.allowLocalHttp === true);
       const latencyMs = Date.now() - t0;
       if (r.status >= 200 && r.status < 300) {
-        const ext = extractCompletion(r.json);
+        const ext = useResponses ? extractResponsesCompletion(r.json) : extractCompletion(r.json);
         const usage = extractUsage(r.json);
         const pr = p.pricing || {};
         const inRate = Number(pr.inputPer1M) || 0;
@@ -592,6 +670,7 @@ function providerView(p, probe) {
     id: p.id,
     name: p.name,
     baseUrl: p.baseUrl,
+    apiFormat: isResponsesProvider(p) ? 'responses' : 'chat-completions',
     apiKeyEnv: key.env,
     apiKeyPresent: key.present,
     allowLocalHttp: p.allowLocalHttp === true,
@@ -616,5 +695,6 @@ module.exports = {
   apiKeyOf, keyStatusOf,
   appendUsage, readUsage, usageSummary, usageFile,
   probeProvider, callModel, providerView,
+  buildResponsesBody, extractResponsesCompletion, isResponsesProvider,
   extractCompletion, extractUsage, statusFromHttp
 };

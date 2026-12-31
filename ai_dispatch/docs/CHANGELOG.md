@@ -7,6 +7,20 @@
 
 ---
 
+## Unreleased · 2026-12-31（`feat/free-tier-providers-adaption-amd-groq`，基于 `main` @ `afe46d9`）
+
+**主题：接入 Adaption Labs（Responses API）、AMD Token Lab（14 免费模型）、Groq Free（LPU）三大免费/赠金模型服务商**
+
+- `ai_dispatch/src/core/net-guard.js`：登记 `adaption`（`api.prod.adaptionlabs.ai` / `ADAPTION_API_KEY`）、`amd`（`api.tokenlab.amd.com` / `AMD_API_KEY` 或 `AMD_TOKENLAB_API_KEY`）、`groq`（`api.groq.com` / `GROQ_API_KEY`）官方主机与环境变量白名单。
+- `ai_dispatch/src/core/models.js`：新增 OpenAI Responses API 协议支持（`buildResponsesBody`、`extractResponsesCompletion`、`isResponsesProvider`），`extractUsage` 兼容 `input_tokens`/`output_tokens`，`function_call` 仅上报不自动执行。
+- `ai_dispatch/src/core/executor-free-providers.js`（新增）：维护三大服务商模型目录与中文用途说明（Adaption：`qwen4-35b-a3b` 日常 / `glm-5.2` 代码 / `qwen3.5-397b` 难活 / `glm-5.3-flash`；AMD 每日免费池与 `/v1/models` 实时拉取；Groq LPU 模型与 `/openai/v1/models` 实时拉取）、自动/手动选模型、`safeStorage` 最小连通测试与脱敏。
+- `ai_dispatch/src/core/provider-panel.js`、`src/core/task-tier-routing.js`、`src/core/executor-manager.js`、`src/ipc.js`、`src/executor/index.js`：扩展为 6 张真实 Provider 卡片，统一 `safeStorage` 加密存取、日志脱敏与分档路由模型联动（保留手动选模型与用途说明）。
+- `ai_dispatch/src/executor/handlers.js` & `src/executor/executor.js`：白名单新增 `adaption-executor` / `amd-executor` / `groq-executor`；按轻任务→Adaption/豆包、代码→Adaption `glm-5.2`、审查/难活→Gemini/Adaption `qwen3.5-397b`/Antigravity 执行，运行失败自动降级下一已配置通道并在 `result.content` 与 `fallbackAttempts` 显式标注。
+- `ai_dispatch/src/renderer/pages.js`、`src/renderer/app.js`、`config/models.default.json`、`package.json`：模型服务面板与设置页「更多设置」增加免费/赠金模型密钥快捷录入（密钥由用户本人粘贴，仅加密落盘，资产余额无公开 API 一律标 `UNMEASURED`）。
+- 测试：新增 `ai_dispatch/tests/free-providers.test.js` 覆盖白名单、Responses API、路由、手动覆盖及本地 HTTP 合成端到端（Adaption/AMD/Groq/降级标注）。
+
+---
+
 ## Unreleased · 2026-12-31（`feat/executor-real-handler-no-fake-done`，基于 `main` @ `1bc6859`，合入 PR #83 后同步）
 
 **主题：执行器从 echo 切真执行（自动调 `agy` CLI / 模型路由）并加硬防假完成门禁**

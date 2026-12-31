@@ -8,9 +8,15 @@ const { QueueClient } = require('./client');
 const { isLoopbackServerUrl } = require('./config');
 const { ScreenCaptureAgent } = require('./screen-capture');
 
-const REAL_EXEC_MODES = new Set(['agy-direct', 'ark-executor', 'gemini-executor', 'model-router']);
+const REAL_EXEC_MODES = new Set([
+  'agy-direct', 'ark-executor', 'gemini-executor',
+  'adaption-executor', 'amd-executor', 'groq-executor',
+  'model-router'
+]);
 const ALLOWED_REMOTE_MODES = Object.freeze(new Set([
-  'agy-direct', 'ark-executor', 'gemini-executor', 'model-router', 'gui-agent-desktop'
+  'agy-direct', 'ark-executor', 'gemini-executor',
+  'adaption-executor', 'amd-executor', 'groq-executor',
+  'model-router', 'gui-agent-desktop'
 ]));
 
 /**
