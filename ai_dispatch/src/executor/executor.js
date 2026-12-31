@@ -5,7 +5,45 @@ const os = require('os');
 const path = require('path');
 const taskWorkdir = require('../core/task-workdir');
 const { QueueClient } = require('./client');
+const { isLoopbackServerUrl } = require('./config');
 const { ScreenCaptureAgent } = require('./screen-capture');
+
+const REAL_EXEC_MODES = new Set(['agy-direct', 'ark-executor', 'gemini-executor', 'model-router']);
+
+/**
+ * 防止假完成硬门禁：回写 done_unverified 前校验处理器产出。
+ */
+function validateResultBeforeReport(rawOut, opts) {
+  const serverUrl = (opts && opts.serverUrl) || '';
+  const resultObj = rawOut && rawOut.result !== undefined ? rawOut.result : rawOut;
+  if (resultObj === null || resultObj === undefined) {
+    throw new Error('处理器返回空结果（null/undefined），禁止回写 done_unverified 假完成');
+  }
+  if (typeof resultObj === 'string') {
+    if (!resultObj.trim()) {
+      throw new Error('处理器返回空字符串结果，禁止回写 done_unverified 假完成');
+    }
+    return resultObj;
+  }
+  if (typeof resultObj === 'object' && !Array.isArray(resultObj)) {
+    if (Object.keys(resultObj).length === 0) {
+      throw new Error('处理器返回空对象，禁止回写 done_unverified 假完成');
+    }
+    if (resultObj.mode === 'echo' && !isLoopbackServerUrl(serverUrl)) {
+      throw new Error('禁止向远端云端队列回写 echo 回显假完成结果（done_unverified）');
+    }
+    if (resultObj.ok === false || String(resultObj.gateStatus || '').toUpperCase() === 'FAIL') {
+      throw new Error('处理器返回 FAIL/ok=false 状态，禁止回写 done_unverified');
+    }
+    if (REAL_EXEC_MODES.has(resultObj.mode) || Object.prototype.hasOwnProperty.call(resultObj, 'content')) {
+      if (typeof resultObj.content !== 'string' || !resultObj.content.trim()) {
+        throw new Error('执行结果缺少有效非空 content 产出，禁止回写 done_unverified 假完成');
+      }
+    }
+    return resultObj;
+  }
+  return resultObj;
+}
 
 function sleep(ms) {
   // 注意：轮询等待的定时器不能 unref。空闲时它可能是事件循环里唯一的句柄，
@@ -173,11 +211,12 @@ class TaskExecutor {
           this.stats.failed += 1;
         }
       } else {
+        const verifiedResult = validateResultBeforeReport(out, { serverUrl: this.config.serverUrl });
         await this.client.reportResult(task.id, {
           workerId: effectiveWorkerId || undefined,
           leaseToken,
           status: 'done_unverified',
-          result: out && out.result !== undefined ? out.result : out,
+          result: verifiedResult,
           modelUsage: out && out.modelUsage !== undefined ? out.modelUsage : null
         });
         this.stats.done += 1;
@@ -274,4 +313,4 @@ class TaskExecutor {
   }
 }
 
-module.exports = { TaskExecutor };
+module.exports = { TaskExecutor, validateResultBeforeReport, REAL_EXEC_MODES };

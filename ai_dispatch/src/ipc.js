@@ -2779,8 +2779,15 @@ function startExecutorWithCurrentConfig(opts) {
   if (!secrets.serverUrl) return fail('尚未配置云端服务器 URL');
   if (secrets.decryptError && !secrets.executorToken) return fail(secrets.decryptError);
   if (!secrets.executorToken) return fail('尚未配置执行器令牌');
+  if (o.handlerMode === 'echo' && !cloudMod.isLoopbackUrl(secrets.serverUrl)) {
+    return fail('禁止对远端云端队列启动 echo 回显处理器（防假完成），请使用 default 真执行通道');
+  }
   const handlerMode = (o.handlerMode === 'echo' || o.handlerMode === 'default')
     ? o.handlerMode : secrets.handlerMode;
+  if (secrets.coercedFromEcho && !o.handlerMode) {
+    logger.record('执行器模式切换', '检测到远端队列旧配置 handler=echo，已自动切换为 default 真执行通道',
+      { level: logger.LEVEL.WARN });
+  }
   const gem = executorGeminiMod.getDecryptedKey(ctx.userDataDir, safeStorage);
   const arkApiKey = providerPanelMod.getCardDecryptedKey(ctx.userDataDir, 'doubao', safeStorage);
   const autoReconnect = o.autoReconnect !== undefined ? o.autoReconnect === true : secrets.autoClaim === true;

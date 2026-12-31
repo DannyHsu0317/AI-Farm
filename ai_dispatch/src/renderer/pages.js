@@ -438,6 +438,15 @@ function renderSettings() {
   const sc = DATA.scheduler || {};
   const cc = DATA.cloudConfig || {};
   const execSt = DATA.cloudExecutor || { state: 'idle', running: false, connected: false };
+  const isRemoteCloudUrl = (() => {
+    const raw = String(cc.serverUrl || 'https://farm.dannyhsu.top').trim();
+    if (!raw) return false;
+    try {
+      const h = new URL(raw).hostname.toLowerCase();
+      return !(h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]');
+    } catch (e) { return true; }
+  })();
+  const effHandlerMode = (isRemoteCloudUrl && cc.handlerMode === 'echo') ? 'default' : (cc.handlerMode || 'default');
   const connProbe = DATA.cloudConnProbe || null;
   const connBadge = connProbe
     ? `<span class="tag ${connProbe.gateStatus === 'PASS' ? 'green' : (connProbe.gateStatus === 'FAIL' ? 'red' : 'yellow')}" id="cloudConnStatusTag">${connProbe.gateStatus === 'PASS' ? `已连通 ${connProbe.latencyMs || 0}ms` : (connProbe.gateStatus === 'FAIL' ? '连接失败' : 'UNMEASURED')}</span>`
@@ -552,7 +561,7 @@ function renderSettings() {
           <div class="row wrap" style="align-items:flex-end;gap:12px">
             <div style="min-width:240px;flex:1"><label class="field" for="cloudAdminToken">管理员令牌 ${cc.adminTokenConfigured ? '<span class="tag green">已配置</span>' : '<span class="tag gray">未配置</span>'}</label><input type="password" id="cloudAdminToken" class="mono" style="width:100%" placeholder="输入新令牌以更新，留空不修改" autocomplete="off"></div>
             <label class="field" style="margin-bottom:6px"><input type="checkbox" id="cloudClearAdmin"> 清除管理员令牌</label>
-            <div><label class="field" for="cloudHandlerMode">默认 handler</label><select id="cloudHandlerMode"><option value="default" ${cc.handlerMode !== 'echo' ? 'selected' : ''}>default（三路模型路由）</option><option value="echo" ${cc.handlerMode === 'echo' ? 'selected' : ''}>echo（联调回显）</option></select></div>
+            <div><label class="field" for="cloudHandlerMode">默认 handler</label><select id="cloudHandlerMode"><option value="default" ${effHandlerMode !== 'echo' ? 'selected' : ''}>default（真执行：agy / 模型路由）</option><option value="echo" ${effHandlerMode === 'echo' ? 'selected' : ''} ${isRemoteCloudUrl ? 'disabled' : ''}>${isRemoteCloudUrl ? 'echo（仅限本机 127.0.0.1 联调，远端禁用）' : 'echo（联调回显）'}</option></select></div>
             <div><label class="field" for="cloudAutoRefresh">自动刷新状态</label><select id="cloudAutoRefresh"><option value="0" ${cc.autoRefresh ? '' : 'selected'}>关闭（推荐）</option><option value="1" ${cc.autoRefresh ? 'selected' : ''}>开启</option></select></div>
             <div><label class="field" for="cloudRefreshSec">间隔（秒，≥15）</label><input type="number" id="cloudRefreshSec" min="15" max="300" value="${esc(cc.refreshIntervalSec || 30)}" style="width:100px"></div>
           </div>
@@ -1418,6 +1427,15 @@ function renderCloud() {
   const cfg = DATA.cloudConfig || {};
   const st = DATA.cloudStatus || null;
   const ex = DATA.cloudExecutor || { state: 'idle', running: false, logs: [] };
+  const isRemoteCloudUrl = (() => {
+    const raw = String(cfg.serverUrl || '').trim();
+    if (!raw) return false;
+    try {
+      const h = new URL(raw).hostname.toLowerCase();
+      return !(h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]');
+    } catch (e) { return true; }
+  })();
+  const effCloudExecHandler = (isRemoteCloudUrl && (ex.handlerMode || cfg.handlerMode) === 'echo') ? 'default' : (ex.handlerMode || cfg.handlerMode || 'default');
   const h = (st && st.health) || null;
   const tasksData = (st && st.tasks) || null;
   const usageData = (st && st.usage) || null;
@@ -1584,8 +1602,8 @@ function renderCloud() {
     <div class="sec-title"><img src="${A}running.png" alt=""><h2>Windows 执行器</h2>
       <div class="spacer"></div>
       <select id="cloudExecHandlerSel" style="width:auto;min-width:175px" ${ex.running ? 'disabled' : ''}>
-        <option value="default" ${(ex.handlerMode || cfg.handlerMode) !== 'echo' ? 'selected' : ''}>default（模型路由）</option>
-        <option value="echo" ${(ex.handlerMode || cfg.handlerMode) === 'echo' ? 'selected' : ''}>echo（联调回显）</option>
+        <option value="default" ${effCloudExecHandler !== 'echo' ? 'selected' : ''}>default（真执行：agy / 模型路由）</option>
+        <option value="echo" ${effCloudExecHandler === 'echo' ? 'selected' : ''} ${isRemoteCloudUrl ? 'disabled' : ''}>${isRemoteCloudUrl ? 'echo（仅限本机 127.0.0.1 联调，远端禁用）' : 'echo（联调回显）'}</option>
       </select>
       <button class="btn sm primary" id="btnExecutorStart" ${ex.running ? 'disabled' : ''}>启动执行器</button>
       <button class="btn sm" id="btnExecutorStop" ${ex.running || ex.state === 'stopping' ? '' : 'disabled'}>停止执行器</button>

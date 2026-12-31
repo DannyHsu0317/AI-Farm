@@ -253,6 +253,17 @@ class ExecutorManager {
     if (Number.isFinite(Number(o.geminiMonthlyCapHkd)) && Number(o.geminiMonthlyCapHkd) > 0) {
       childEnv.AI_FARM_GEMINI_MONTHLY_CAP_HKD = String(Number(o.geminiMonthlyCapHkd));
     }
+    if (o.allowAgyDirect === true) {
+      childEnv.AI_FARM_ALLOW_AGY_DIRECT = '1';
+    } else if (o.allowAgyDirect === false) {
+      childEnv.AI_FARM_ALLOW_AGY_DIRECT = '0';
+    }
+    if (o.agyBin && String(o.agyBin).trim()) {
+      childEnv.AI_FARM_AGY_BIN = String(o.agyBin).trim();
+    }
+    if (Number.isFinite(Number(o.agyTimeoutSec)) && Number(o.agyTimeoutSec) >= 10) {
+      childEnv.AI_FARM_AGY_TIMEOUT_SEC = String(Math.round(Number(o.agyTimeoutSec)));
+    }
     delete childEnv.AI_FARM_TOKEN;
     delete childEnv.AI_FARM_MEMBER_TOKENS;
 

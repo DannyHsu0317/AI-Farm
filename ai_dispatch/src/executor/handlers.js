@@ -14,6 +14,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const modelsMod = require('../core/models');
 const routerMod = require('../core/router');
 const templatesMod = require('../core/templates');
@@ -21,6 +22,7 @@ const executorGeminiMod = require('../core/executor-gemini');
 const executorArkMod = require('../core/executor-ark');
 const tierRoutingMod = require('../core/task-tier-routing');
 const agyDirectMod = require('../core/agy-direct');
+const { scrubSecrets } = require('../core/cloud');
 
 function createEchoHandler() {
   return async function echoHandler(task, ctx) {
@@ -85,14 +87,21 @@ function readProviderPanelMeta(dataDir) {
   };
 }
 
+function hasUsableMessages(msgs) {
+  if (!Array.isArray(msgs) || msgs.length === 0) return false;
+  return msgs.some(m => m && typeof m === 'object' && typeof m.content === 'string' && m.content.trim().length > 0);
+}
+
 function buildTaskMessages(task) {
   const t = (task && typeof task === 'object') ? task : {};
   const payload = (t.payload && typeof t.payload === 'object') ? t.payload : {};
-  if (Array.isArray(payload.messages) && payload.messages.length > 0) {
+  if (hasUsableMessages(payload.messages)) {
     return { messages: payload.messages, synthesized: false };
   }
   const bodyParts = [];
-  const promptText = String(payload.prompt || payload.instructions || payload.desc || t.desc || '').trim();
+  const promptText = String(
+    payload.prompt || payload.instructions || payload.description || payload.desc || t.description || t.desc || ''
+  ).trim();
   const titleText = String(t.title || payload.title || '').trim();
   const expectText = String(payload.expect || t.expect || '').trim();
   const basisText = String(payload.basis || t.basis || '').trim();
@@ -112,15 +121,23 @@ function buildTaskMessages(task) {
   };
 }
 
+function resolveArkApiKeyEnv() {
+  for (const name of executorArkMod.ARK_ENV_KEYS) {
+    if (String(process.env[name] || '').trim()) return name;
+  }
+  return 'ARK_API_KEY';
+}
+
 function ensureArkProvider(registry, modelId) {
   const reg = registry || { schemaVersion: 1, tiers: { cheap: [], main: [], review: [] }, providers: [] };
+  const apiKeyEnv = resolveArkApiKeyEnv();
   let p = modelsMod.findProvider(reg, 'doubao');
   if (p) {
     return {
       registry: reg,
       provider: Object.assign({}, p, {
         baseUrl: p.baseUrl || executorArkMod.DEFAULT_ARK_ENDPOINT,
-        apiKeyEnv: p.apiKeyEnv || 'ARK_API_KEY',
+        apiKeyEnv: apiKeyEnv || p.apiKeyEnv || 'ARK_API_KEY',
         defaultModel: modelId || p.defaultModel || executorArkMod.DAILY_DEFAULT_ARK_MODEL,
         enabled: true
       })
@@ -130,7 +147,7 @@ function ensureArkProvider(registry, modelId) {
     id: 'doubao',
     name: '豆包（火山方舟）',
     baseUrl: executorArkMod.DEFAULT_ARK_ENDPOINT,
-    apiKeyEnv: 'ARK_API_KEY',
+    apiKeyEnv,
     defaultModel: modelId || executorArkMod.DAILY_DEFAULT_ARK_MODEL,
     models: executorArkMod.ARK_DEFAULT_MODELS.map(m => m.id),
     capabilities: ['chat', 'function-calling', 'json-output', 'long-context'],
@@ -143,6 +160,113 @@ function ensureArkProvider(registry, modelId) {
   return {
     registry: Object.assign({}, reg, { providers: reg.providers.concat([arkProvider]) }),
     provider: arkProvider
+  };
+}
+
+function activeSecretValues() {
+  return [
+    executorArkMod.getEnvArkKey(),
+    process.env.GEMINI_API_KEY,
+    process.env.AI_FARM_EXECUTOR_TOKEN
+  ].filter(Boolean);
+}
+
+function resolveAllowAgySetting(payloadAllow, optAllow, envAllow) {
+  if (typeof payloadAllow === 'boolean') return payloadAllow;
+  if (optAllow === true) return true;
+  if (optAllow === false) return false;
+  if (optAllow === 'auto') return 'auto';
+  const rawEnv = String(envAllow == null ? '' : envAllow).trim().toLowerCase();
+  if (/^(0|false|no|off)$/i.test(rawEnv)) return false;
+  if (/^(1|true|yes|on)$/i.test(rawEnv)) return true;
+  return 'auto';
+}
+
+function normalizePinnedProvider(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s === 'agy' || s === 'antigravity') return 'antigravity';
+  if (s === 'doubao' || s === 'ark' || s === 'volcengine') return 'doubao';
+  if (s === 'gemini') return 'gemini';
+  return '';
+}
+
+function writeExecutionArtifacts(ctx, task, meta, cleanContent) {
+  const outDir = ctx && ctx.workdir && ctx.workdir.output ? String(ctx.workdir.output) : '';
+  if (!outDir) return { artifactRelPath: '', evidenceRecordRelPath: '' };
+  try {
+    if (!fs.existsSync(outDir) || !fs.statSync(outDir).isDirectory()) {
+      return { artifactRelPath: '', evidenceRecordRelPath: '' };
+    }
+    const resultFile = path.join(outDir, 'result.md');
+    const recordFile = path.join(outDir, 'execution-record.json');
+    fs.writeFileSync(resultFile, cleanContent, 'utf8');
+    const record = {
+      schemaVersion: 1,
+      taskId: (task && task.id) || '',
+      mode: meta.mode,
+      providerId: meta.providerId,
+      model: meta.model,
+      tier: meta.tier || '',
+      gateStatus: meta.gateStatus || '',
+      executedAt: meta.executedAt,
+      latencyMs: meta.latencyMs,
+      agyConversationId: meta.agyConversationId || '',
+      contentSha256: meta.contentSha256,
+      contentChars: meta.contentChars,
+      usage: meta.usage || null,
+      fallbackFrom: meta.fallbackFrom || '',
+      fallbackReason: meta.fallbackReason || ''
+    };
+    fs.writeFileSync(recordFile, JSON.stringify(record, null, 2), 'utf8');
+    return {
+      artifactRelPath: 'output/result.md',
+      evidenceRecordRelPath: 'output/execution-record.json'
+    };
+  } catch (e) {
+    return { artifactRelPath: '', evidenceRecordRelPath: '' };
+  }
+}
+
+function finalizeRealResult(opts) {
+  const o = opts || {};
+  const rawContent = typeof o.content === 'string' ? o.content : '';
+  if (!rawContent.trim()) {
+    if (Array.isArray(o.toolCalls) && o.toolCalls.length > 0) {
+      throw new Error('模型仅返回了未执行的 tool_calls 且无有效文本产出，拒绝假完成');
+    }
+    throw new Error('执行通道返回空内容，拒绝假完成（done_unverified 需包含可核验产出）');
+  }
+  const cleanContent = scrubSecrets(rawContent, activeSecretValues());
+  const contentSha256 = crypto.createHash('sha256').update(cleanContent, 'utf8').digest('hex');
+  const contentChars = cleanContent.length;
+  const executedAt = Date.now();
+  const extra = (o.extra && typeof o.extra === 'object') ? o.extra : {};
+  const meta = Object.assign({
+    mode: o.mode,
+    gateStatus: o.gateStatus || 'PASS',
+    executed: true,
+    executedAt,
+    latencyMs: Number.isFinite(Number(o.latencyMs)) ? Number(o.latencyMs) : null,
+    tier: o.tier || '',
+    providerId: o.providerId || '',
+    model: o.model || '',
+    synthesizedPrompt: Boolean(o.synthesizedPrompt),
+    contentSha256,
+    contentChars
+  }, extra);
+  const art = writeExecutionArtifacts(o.ctx, o.task, Object.assign({}, meta, { usage: o.usage || null }), cleanContent);
+  if (art.artifactRelPath) meta.artifactRelPath = art.artifactRelPath;
+  if (art.evidenceRecordRelPath) meta.evidenceRecordRelPath = art.evidenceRecordRelPath;
+  meta.content = cleanContent;
+  return {
+    result: meta,
+    modelUsage: {
+      providerId: o.providerId || '',
+      model: o.model || '',
+      tier: o.tier || '',
+      usage: o.usage || null,
+      estimatedCostUsd: Number(o.estimatedCostUsd) || 0
+    }
   };
 }
 
@@ -207,7 +331,7 @@ function createDefaultHandler(options) {
   const appDir = o.appDir || '';
   const callFn = typeof o.callFn === 'function' ? o.callFn : undefined;
   const modelCallFn = typeof o.modelCallFn === 'function' ? o.modelCallFn : modelsMod.callModel;
-  const agyRunFn = typeof o.agyRunFn === 'function' ? o.agyRunFn : agyDirectMod.runAgyDirect;
+  const agyRunFn = typeof o.agyRunFn === 'function' ? o.agyRunFn : agyDirectMod.runAgyDirectTask;
   const guiHandler = typeof o.guiHandler === 'function' ? o.guiHandler : null;
 
   return async function defaultHandler(task, ctx) {
@@ -257,78 +381,115 @@ function createDefaultHandler(options) {
         callFn
       });
       if (!res.ok) throw new Error(res.error || '模型路由调用失败');
-      return {
-        result: {
-          mode: 'model-router',
-          content: res.content,
-          providerId: res.providerId,
-          model: res.model,
-          tier: res.tier,
-          synthesizedPrompt: built.synthesized
-        },
-        modelUsage: {
-          providerId: res.providerId,
-          model: res.model,
-          tier: res.tier,
-          usage: res.usage || null,
-          estimatedCostUsd: res.estimatedCostUsd || 0
-        }
-      };
+      return finalizeRealResult({
+        mode: 'model-router',
+        gateStatus: 'PASS',
+        content: res.content,
+        toolCalls: res.toolCalls,
+        providerId: res.providerId,
+        model: res.model,
+        tier: res.tier,
+        latencyMs: res.latencyMs,
+        usage: res.usage || null,
+        estimatedCostUsd: res.estimatedCostUsd || 0,
+        synthesizedPrompt: built.synthesized,
+        ctx,
+        task
+      });
     }
 
-    // 2) 真实执行：按三路分工路由（轻活→豆包方舟20模型、设计审查→Gemini、重活→Antigravity）
+    // 2) 真实执行：按三路分工路由（轻活→豆包方舟20模型、设计审查→Gemini、重活→Antigravity agy CLI）
+    const descForRouting = String(
+      task.desc || task.description || payload.desc || payload.description || payload.prompt || payload.instructions || ''
+    ).trim();
+    const routingTask = Object.assign({}, task, { desc: descForRouting });
     const tierRules = tierRoutingMod.loadTierRules(dataDir);
     const panelMeta = readProviderPanelMeta(dataDir);
     const tierInfo = tierRoutingMod.classifyTaskTier(
-      Object.assign({}, task, { desc: task.desc || payload.desc || payload.prompt || '' }),
+      routingTask,
       tierRules,
       payload.tierOverride,
       { providerPanel: panelMeta, manualModel: payload.model }
     );
+    const pinnedProvider = normalizePinnedProvider(payload.provider);
+    const preferredProvider = pinnedProvider || tierInfo.providerId;
+    const allowAgySetting = resolveAllowAgySetting(
+      payload.allowAgyDirect,
+      o.allowAgyDirect,
+      process.env.AI_FARM_ALLOW_AGY_DIRECT
+    );
 
-    const preferAgy = tierInfo.providerId === 'antigravity' &&
-      (payload.allowAgyDirect === true || process.env.AI_FARM_ALLOW_AGY_DIRECT === '1');
-    if (preferAgy) {
-      const promptText = messages.map(m => `[${m.role}] ${m.content}`).join('\n\n');
-      const agyRes = await agyRunFn({
-        userDataDir: dataDir,
-        prompt: promptText,
-        model: payload.model || tierInfo.model || undefined,
-        effort: tierInfo.thinkingEffort || 'high',
-        readonly: true
-      });
-      if (agyRes && agyRes.ok) {
-        return {
-          result: {
-            mode: 'agy-direct',
-            gateStatus: agyRes.gateStatus || 'UNMEASURED',
-            tier: tierInfo.tier,
-            providerId: 'antigravity',
-            model: agyRes.model || tierInfo.model || 'agy',
-            content: agyRes.response || '',
-            synthesizedPrompt: built.synthesized
-          },
-          modelUsage: {
-            providerId: 'antigravity',
-            model: agyRes.model || tierInfo.model || 'agy',
-            tier: tierInfo.tier,
-            usage: agyRes.usage || null,
-            estimatedCostUsd: 0
-          }
-        };
+    const tryAgy = async (fallbackFrom, fallbackReason) => {
+      if (ctx && ctx.signal && ctx.signal.aborted) {
+        throw new Error('executor_shutdown');
       }
-      // agy 直派失败且无 API 回退密钥时诚实报错
-      if (!hasArkKey && !hasGemKey) {
-        throw new Error((agyRes && agyRes.error) || 'Antigravity 直派不可用且未配置备用 API Key');
+      const promptText = messages.map(m => `[${m.role}] ${m.content}`).join('\n\n');
+      const agyModel = payload.model || (tierInfo.providerId === 'antigravity' ? tierInfo.model : '') || '';
+      const t0 = Date.now();
+      const agyRes = await agyRunFn({
+        prompt: promptText,
+        model: agyModel || undefined,
+        effort: tierInfo.thinkingEffort || 'high',
+        readonly: true,
+        timeoutSec: o.agyTimeoutSec || 90,
+        measureUsage: o.measureAgyUsage !== false,
+        agyBin: o.agyBin || undefined,
+        cwd: (ctx && ctx.workdir && ctx.workdir.root) || undefined,
+        signal: ctx && ctx.signal
+      });
+      if (ctx && ctx.signal && ctx.signal.aborted) {
+        throw new Error('executor_shutdown');
+      }
+      if (!agyRes || !agyRes.ok) {
+        const msg = (agyRes && agyRes.error) || 'Antigravity (agy) 直派执行失败';
+        const err = new Error(msg);
+        err.agyResult = agyRes || null;
+        throw err;
+      }
+      return finalizeRealResult({
+        mode: 'agy-direct',
+        gateStatus: agyRes.gateStatus || 'UNMEASURED',
+        tier: tierInfo.tier,
+        providerId: 'antigravity',
+        model: agyRes.model || agyModel || 'agy',
+        content: agyRes.response || '',
+        latencyMs: Number.isFinite(Number(agyRes.latencyMs)) ? Number(agyRes.latencyMs) : (Date.now() - t0),
+        usage: agyRes.usage || null,
+        estimatedCostUsd: 0,
+        synthesizedPrompt: built.synthesized,
+        ctx,
+        task,
+        extra: {
+          readonly: true,
+          agyConversationId: agyRes.conversationId || '',
+          numTurns: agyRes.numTurns != null ? agyRes.numTurns : null,
+          durationSeconds: agyRes.durationSeconds != null ? agyRes.durationSeconds : null,
+          quotaDelta: agyRes.quotaDelta || { gateStatus: 'UNMEASURED', buckets: [] },
+          fallbackFrom: fallbackFrom || '',
+          fallbackReason: fallbackReason || ''
+        }
+      });
+    };
+
+    let agyFallbackReason = '';
+    if (preferredProvider === 'antigravity' && allowAgySetting !== false) {
+      try {
+        return await tryAgy('', '');
+      } catch (agyErr) {
+        if (ctx && ctx.signal && ctx.signal.aborted) throw agyErr;
+        if (pinnedProvider === 'antigravity' || (!hasArkKey && !hasGemKey)) {
+          throw new Error(`Antigravity (agy) 执行失败：${agyErr.message || agyErr}`);
+        }
+        agyFallbackReason = scrubSecrets(String(agyErr.message || agyErr), activeSecretValues()).slice(0, 200);
       }
     }
 
     const doubaoCard = panelMeta.cards.find(c => c.id === 'doubao') || {};
-    const tryArk = async fallbackFrom => {
+    const tryArk = async (fallbackFrom, fallbackReason) => {
       const picked = executorArkMod.selectArkModelForTask(
-        Object.assign({}, task, { desc: task.desc || payload.desc || payload.prompt || '' }),
+        routingTask,
         doubaoCard,
-        { manualModel: payload.model && tierInfo.providerId === 'doubao' ? payload.model : '' }
+        { manualModel: payload.model && preferredProvider === 'doubao' ? payload.model : '' }
       );
       const arkEnv = ensureArkProvider(registry, picked.model);
       const callRes = await modelCallFn(arkEnv.registry, dataDir, {
@@ -343,36 +504,36 @@ function createDefaultHandler(options) {
       if (!callRes || !callRes.ok) {
         throw new Error((callRes && callRes.error) || '火山方舟调用失败');
       }
-      return {
-        result: {
-          mode: 'ark-executor',
-          gateStatus: 'PASS',
-          tier: tierInfo.tier,
-          providerId: 'doubao',
-          model: callRes.model || picked.model,
+      return finalizeRealResult({
+        mode: 'ark-executor',
+        gateStatus: 'PASS',
+        tier: tierInfo.tier,
+        providerId: 'doubao',
+        model: callRes.model || picked.model,
+        content: callRes.content,
+        toolCalls: callRes.toolCalls,
+        latencyMs: callRes.latencyMs,
+        usage: callRes.usage || null,
+        estimatedCostUsd: callRes.estimatedCostUsd || 0,
+        synthesizedPrompt: built.synthesized,
+        ctx,
+        task,
+        extra: {
           displayName: picked.displayName,
           purpose: picked.purpose,
           selectionReason: picked.reason,
           fallbackFrom: fallbackFrom || '',
-          synthesizedPrompt: built.synthesized,
-          content: callRes.content
-        },
-        modelUsage: {
-          providerId: 'doubao',
-          model: callRes.model || picked.model,
-          tier: tierInfo.tier,
-          usage: callRes.usage || null,
-          estimatedCostUsd: callRes.estimatedCostUsd || 0
+          fallbackReason: fallbackReason || ''
         }
-      };
+      });
     };
 
-    const tryGemini = async fallbackFrom => {
+    const tryGemini = async (fallbackFrom, fallbackReason) => {
       if (gemBudget.capReached) {
         throw new Error(`已达到本月 Gemini 费用上限（HK$${gemBudget.monthlyCapHkd}），拒绝执行 Gemini API 调用`);
       }
       const gemCard = panelMeta.cards.find(c => c.id === 'gemini') || {};
-      const modelId = (payload.model && tierInfo.providerId === 'gemini' ? payload.model : '') || gemCard.model || 'gemini-flash-latest';
+      const modelId = (payload.model && preferredProvider === 'gemini' ? payload.model : '') || gemCard.model || 'gemini-flash-latest';
       const gemEnv = ensureGeminiProvider(registry, modelId);
       const callRes = await modelCallFn(gemEnv.registry, dataDir, {
         providerId: 'gemini',
@@ -386,39 +547,47 @@ function createDefaultHandler(options) {
       if (!callRes || !callRes.ok) {
         throw new Error((callRes && callRes.error) || 'Gemini API 调用失败');
       }
-      return {
-        result: {
-          mode: 'gemini-executor',
-          gateStatus: 'PASS',
-          tier: tierInfo.tier,
-          providerId: 'gemini',
-          model: callRes.model || modelId,
+      return finalizeRealResult({
+        mode: 'gemini-executor',
+        gateStatus: 'PASS',
+        tier: tierInfo.tier,
+        providerId: 'gemini',
+        model: callRes.model || modelId,
+        content: callRes.content,
+        toolCalls: callRes.toolCalls,
+        latencyMs: callRes.latencyMs,
+        usage: callRes.usage || null,
+        estimatedCostUsd: callRes.estimatedCostUsd || 0,
+        synthesizedPrompt: built.synthesized,
+        ctx,
+        task,
+        extra: {
           fallbackFrom: fallbackFrom || '',
-          synthesizedPrompt: built.synthesized,
-          content: callRes.content
-        },
-        modelUsage: {
-          providerId: 'gemini',
-          model: callRes.model || modelId,
-          tier: tierInfo.tier,
-          usage: callRes.usage || null,
-          estimatedCostUsd: callRes.estimatedCostUsd || 0
+          fallbackReason: fallbackReason || ''
         }
-      };
+      });
     };
 
     // 根据三路分工首选执行，缺密钥时透明回退至已配置密钥通道
-    if (tierInfo.providerId === 'doubao' && hasArkKey) {
-      return await tryArk('');
+    if (preferredProvider === 'doubao' && hasArkKey) {
+      return await tryArk('', '');
     }
-    if (tierInfo.providerId === 'gemini' && hasGemKey) {
-      return await tryGemini('');
+    if (preferredProvider === 'gemini' && hasGemKey) {
+      return await tryGemini('', '');
     }
-    if (hasArkKey && tierInfo.providerId !== 'doubao') {
-      return await tryArk(tierInfo.providerId || 'default');
+    if (pinnedProvider === 'doubao' && !hasArkKey) {
+      throw new Error('任务指定使用豆包（火山方舟），但未配置 ARK_API_KEY');
     }
-    if (hasGemKey && tierInfo.providerId !== 'gemini') {
-      return await tryGemini(tierInfo.providerId || 'default');
+    if (pinnedProvider === 'gemini' && !hasGemKey) {
+      throw new Error(gemBudget.capReached
+        ? `已达到本月 Gemini 费用上限（HK$${gemBudget.monthlyCapHkd}），拒绝执行 Gemini API 调用`
+        : '任务指定使用 Gemini，但未配置 GEMINI_API_KEY');
+    }
+    if (hasArkKey && preferredProvider !== 'doubao') {
+      return await tryArk(preferredProvider || 'default', agyFallbackReason);
+    }
+    if (hasGemKey && preferredProvider !== 'gemini') {
+      return await tryGemini(preferredProvider || 'default', agyFallbackReason);
     }
 
     // 检查用户 models.json 是否配置了其它可用服务商密钥
@@ -435,28 +604,31 @@ function createDefaultHandler(options) {
         signal: ctx && ctx.signal
       });
       if (!res.ok) throw new Error(res.error || '模型路由调用失败');
-      return {
-        result: {
-          mode: 'model-router',
-          content: res.content,
-          providerId: res.providerId,
-          model: res.model,
-          tier: res.tier,
-          synthesizedPrompt: built.synthesized
-        },
-        modelUsage: {
-          providerId: res.providerId,
-          model: res.model,
-          tier: res.tier,
-          usage: res.usage || null,
-          estimatedCostUsd: res.estimatedCostUsd || 0
-        }
-      };
+      return finalizeRealResult({
+        mode: 'model-router',
+        gateStatus: 'PASS',
+        content: res.content,
+        toolCalls: res.toolCalls,
+        providerId: res.providerId,
+        model: res.model,
+        tier: res.tier,
+        latencyMs: res.latencyMs,
+        usage: res.usage || null,
+        estimatedCostUsd: res.estimatedCostUsd || 0,
+        synthesizedPrompt: built.synthesized,
+        ctx,
+        task
+      });
     }
 
     if (gemBudget.capReached && String(process.env.GEMINI_API_KEY || '').trim()) {
       throw new Error(`已达到本月 Gemini 费用上限（HK$${gemBudget.monthlyCapHkd}），且无其他可用密钥通道`);
     }
+
+    if (allowAgySetting === true && preferredProvider !== 'antigravity') {
+      return await tryAgy(preferredProvider || 'default', '未配置 API Key，按显式策略使用 agy CLI 执行');
+    }
+
     throw new Error('未配置已启用且含有效密钥的模型服务商（ARK_API_KEY / GEMINI_API_KEY），无法自动执行云端任务');
   };
 }

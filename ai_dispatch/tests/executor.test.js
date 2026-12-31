@@ -453,6 +453,171 @@ async function main() {
     await em.stop(500);
     ok('ExecutorManager stop() 取消重连定时器并切到 stopped',
       em.state === 'stopped' && em._reconnectTimer === null && em.connected === false, em.getStatus());
+
+    console.log('\n--- 8. 真执行切换（agy 默认直派、description 提取、防假完成门禁、远端禁 echo）---');
+    const { validateResultBeforeReport } = require('../src/executor/executor');
+    const { getDecryptedSecrets } = require('../src/core/cloud');
+
+    // 8.1 loadExecutorConfig 远端禁 echo，本机回环允许 echo
+    let remoteEchoErr = false;
+    try {
+      loadExecutorConfig({ AI_FARM_SERVER_URL: 'https://farm.dannyhsu.top', AI_FARM_EXECUTOR_TOKEN: 'tok', AI_FARM_HANDLER: 'echo' });
+    } catch (e) { remoteEchoErr = /echo/.test(e.message); }
+    const localEchoCfg = loadExecutorConfig({ AI_FARM_SERVER_URL: 'http://127.0.0.1:8787', AI_FARM_EXECUTOR_TOKEN: 'tok', AI_FARM_HANDLER: 'echo' });
+    ok('loadExecutorConfig 拒绝远端 echo 且允许本机回环 echo',
+      remoteEchoErr === true && localEchoCfg.handlerMode === 'echo', { remoteEchoErr, mode: localEchoCfg.handlerMode });
+
+    // 8.2 cloud.js 远端禁存 echo，且磁盘遗留远端 echo 自动纠偏为 default
+    const legacyCloudDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-farm-cloud-legacy-'));
+    try {
+      const rejRemote = saveCloudCfg(legacyCloudDir, { serverUrl: 'https://farm.dannyhsu.top', handlerMode: 'echo' }, fakeEnc);
+      fs.writeFileSync(path.join(legacyCloudDir, 'cloud-panel.json'), JSON.stringify({
+        version: 1,
+        serverUrl: 'https://farm.dannyhsu.top',
+        handlerMode: 'echo',
+        adminTokenEnc: '',
+        executorTokenEnc: ''
+      }), 'utf8');
+      const pubCoerced = getCloudPub(legacyCloudDir, fakeEnc);
+      const secCoerced = getDecryptedSecrets(legacyCloudDir, fakeEnc);
+      ok('cloud.js 拒绝远端保存 echo，遗留远端 echo 配置自动纠偏为 default',
+        rejRemote.ok === false &&
+        pubCoerced.handlerMode === 'default' && pubCoerced.coercedFromEcho === true &&
+        secCoerced.handlerMode === 'default' && secCoerced.coercedFromEcho === true,
+        { rejRemote, pubCoerced, secCoerced });
+    } finally {
+      try { fs.rmSync(legacyCloudDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+    }
+
+    // 8.3 buildTaskMessages 支持 payload.description 与 task.description
+    const descMsg1 = buildTaskMessages({ id: 'Q-DESC1', title: 'iOS派发任务', payload: { description: '用 description 传入说明' } });
+    const descMsg2 = buildTaskMessages({ id: 'Q-DESC2', title: '顶层描述任务', description: '顶层 description 内容' });
+    ok('buildTaskMessages 提取 payload.description 与 task.description',
+      descMsg1.messages[0].content.includes('用 description 传入说明') &&
+      descMsg2.messages[0].content.includes('顶层 description 内容'));
+
+    // 8.4 重活自动路由到 agy（无需显式 env opt-in），传 readonly:true 与 cwd，并落盘哈希一致的产出文件
+    let capturedAgyOpts = null;
+    const agyWdBase = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-farm-agy-wd-'));
+    try {
+      const agyHandler = createDefaultHandler({
+        dataDir: tmpDir,
+        measureAgyUsage: false,
+        agyRunFn: async opts => {
+          capturedAgyOpts = opts;
+          return {
+            ok: true,
+            status: 'SUCCESS',
+            gateStatus: 'PASS',
+            conversationId: 'conv-e2e-123',
+            model: 'gemini-test',
+            response: '已完成代码架构重构审查报告：3 项关键结论。',
+            latencyMs: 120,
+            durationSeconds: 0.12,
+            numTurns: 1,
+            usage: { inputTokens: 100, outputTokens: 20, totalTokens: 120 },
+            quotaDelta: { gateStatus: 'UNMEASURED', buckets: [] }
+          };
+        }
+      });
+      const qAgy = srv.queue.create({
+        title: '代码架构重构修复审查',
+        workspace: 'engineering',
+        payload: { description: '请审查当前调度器实现' }
+      }).task;
+      const exAgy = new TaskExecutor({ config: cfgRun, logger: quietLogger, handler: agyHandler, workdirBase: agyWdBase });
+      await exAgy.runOnce();
+      const gotAgy = srv.queue.get(qAgy.id);
+      const tkt = (gotAgy.routing && gotAgy.routing.ticket) || gotAgy.ticket || null;
+      const wdKey = (tkt && tkt.workdirKey) || gotAgy.id;
+      const resFile = path.join(agyWdBase, 'task-workdirs', wdKey, 'output', 'result.md');
+      const recFile = path.join(agyWdBase, 'task-workdirs', wdKey, 'output', 'execution-record.json');
+      const diskText = fs.existsSync(resFile) ? fs.readFileSync(resFile, 'utf8') : '';
+      const diskSha = diskText ? crypto.createHash('sha256').update(diskText, 'utf8').digest('hex') : '';
+      const recJson = fs.existsSync(recFile) ? JSON.parse(fs.readFileSync(recFile, 'utf8')) : null;
+      ok('重活任务自动走 agy（readonly:true + cwd）并落盘 output/result.md 与 SHA-256 证据回写 done_unverified',
+        gotAgy.status === 'done_unverified' &&
+        gotAgy.result.mode === 'agy-direct' &&
+        gotAgy.result.agyConversationId === 'conv-e2e-123' &&
+        gotAgy.result.executed === true &&
+        capturedAgyOpts && capturedAgyOpts.readonly === true && Boolean(capturedAgyOpts.cwd) &&
+        diskSha === gotAgy.result.contentSha256 &&
+        recJson && recJson.agyConversationId === 'conv-e2e-123',
+        { status: gotAgy.status, mode: gotAgy.result && gotAgy.result.mode, diskSha });
+
+      // 8.5 防假完成：agy 空内容 / 模型空内容 / 仅 tool_calls / FAIL 状态 均须诚实标 failed
+      const qAgyEmpty = srv.queue.create({ title: '代码架构空回复', workspace: 'engineering', payload: { description: '空回复' } }).task;
+      const exAgyEmpty = new TaskExecutor({
+        config: cfgRun,
+        logger: quietLogger,
+        handler: createDefaultHandler({
+          dataDir: tmpDir,
+          agyRunFn: async () => ({ ok: true, status: 'SUCCESS', gateStatus: 'PASS', response: '   ' })
+        })
+      });
+      await exAgyEmpty.runOnce();
+      ok('agy 返回空内容时拒绝假完成并回传 failed',
+        srv.queue.get(qAgyEmpty.id).status === 'failed' && /空内容/.test(srv.queue.get(qAgyEmpty.id).error || ''));
+
+      const origArkEnv = process.env.ARK_API_KEY;
+      const origVolcEnv = process.env.VOLCENGINE_ARK_API_KEY;
+      try {
+        delete process.env.ARK_API_KEY;
+        process.env.VOLCENGINE_ARK_API_KEY = 'fake-volc-key-test-only';
+        let capturedEnvName = '';
+        const qVolc = srv.queue.create({ title: '整理待办清单', workspace: 'shared', payload: { description: '用 VOLCENGINE_ARK_API_KEY 路由' } }).task;
+        const exVolc = new TaskExecutor({
+          config: cfgRun,
+          logger: quietLogger,
+          handler: createDefaultHandler({
+            dataDir: tmpDir,
+            modelCallFn: async (reg, _dir, p) => {
+              const found = reg.providers.find(x => x.id === p.providerId);
+              capturedEnvName = found ? found.apiKeyEnv : '';
+              return { ok: true, content: '火山环境变量解析成功', model: p.modelOverride, usage: { totalTokens: 12 } };
+            }
+          })
+        });
+        await exVolc.runOnce();
+        ok('VOLCENGINE_ARK_API_KEY 环境变量被 ensureArkProvider 正确解析',
+          srv.queue.get(qVolc.id).status === 'done_unverified' && capturedEnvName === 'VOLCENGINE_ARK_API_KEY',
+          { status: srv.queue.get(qVolc.id).status, capturedEnvName });
+
+        const qToolOnly = srv.queue.create({ title: '整理工具调用测试', workspace: 'shared', payload: { description: '只返回 tool_calls' } }).task;
+        const exToolOnly = new TaskExecutor({
+          config: cfgRun,
+          logger: quietLogger,
+          handler: createDefaultHandler({
+            dataDir: tmpDir,
+            modelCallFn: async (_reg, _dir, p) => ({
+              ok: true, content: '', toolCalls: [{ id: 'tc-1', name: 'noop' }], model: p.modelOverride
+            })
+          })
+        });
+        await exToolOnly.runOnce();
+        ok('仅返回未执行 tool_calls 且无文本产出时拒绝假完成并回传 failed',
+          srv.queue.get(qToolOnly.id).status === 'failed' && /tool_calls/.test(srv.queue.get(qToolOnly.id).error || ''));
+      } finally {
+        if (origArkEnv === undefined) delete process.env.ARK_API_KEY; else process.env.ARK_API_KEY = origArkEnv;
+        if (origVolcEnv === undefined) delete process.env.VOLCENGINE_ARK_API_KEY; else process.env.VOLCENGINE_ARK_API_KEY = origVolcEnv;
+      }
+
+      // 8.6 validateResultBeforeReport 单元断言
+      const rejects = (rawOut, serverUrl, re) => {
+        try { validateResultBeforeReport(rawOut, { serverUrl }); return false; }
+        catch (e) { return re.test(e.message); }
+      };
+      const validReal = validateResultBeforeReport({ result: { mode: 'agy-direct', content: '有效产出', gateStatus: 'PASS' } }, { serverUrl: 'https://farm.dannyhsu.top' });
+      ok('validateResultBeforeReport 拦截远端 echo/空对象/空串/空 content/FAIL 并放行有效真执行结果',
+        rejects({ result: { mode: 'echo' } }, 'https://farm.dannyhsu.top', /echo/) &&
+        rejects({ result: {} }, 'https://farm.dannyhsu.top', /空对象/) &&
+        rejects({ result: '   ' }, 'https://farm.dannyhsu.top', /空字符串/) &&
+        rejects({ result: { mode: 'ark-executor', content: '  ' } }, 'https://farm.dannyhsu.top', /content/) &&
+        rejects({ result: { mode: 'agy-direct', content: 'bad', gateStatus: 'FAIL' } }, 'https://farm.dannyhsu.top', /FAIL/) &&
+        validReal && validReal.content === '有效产出');
+    } finally {
+      try { fs.rmSync(agyWdBase, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+    }
   } finally {
     if (srv) await srv.close();
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }

@@ -5,6 +5,19 @@
 
 ---
 
+## 2026-12-31 · 执行器真执行切换与防假完成门禁（`feat/executor-real-handler-no-fake-done`，基于 `main` @ `1bc6859`）
+
+- **问题根因**：
+  1. `src/executor/handlers.js` 误调用不存在的 `agyDirectMod.runAgyDirect`（真实导出为 `runAgyDirectTask`）；
+  2. `buildTaskMessages` 未读取 iOS/MCP 投递的 `payload.description` / `task.description`；
+  3. `src/core/models.js` 的 `postJson` 不支持 HTTPS 代理 `CONNECT` 隧道，且错误文本未脱敏 API Key；
+  4. 远端队列允许配置/保存/启动 `echo` 回显处理器，`done_unverified` 上报前缺少产出非空与防假完成校验。
+- **改动文件**：`src/core/{agy-direct,models,cloud,executor-manager}.js`、`src/executor/{config,handlers,executor,index}.js`、`src/ipc.js`、`src/renderer/pages.js`、`tests/{agy-direct,executor,ipc-contract}.test.js`、`scripts/verify-executor-live.js`、`ai_dispatch/docs/CHANGELOG.md`、`docs/handover/{HANDOVER,DEVELOPMENT_LOG}.md`。
+- **验证结果**：25 套 `npm test` **898/0**；真实 `agy.exe` 1.6.7 端到端脚本 `verify-executor-live.js` **9/9**（`conversationId=055e8ce9-945b-4490-91d1-90abd4a1babe`、`contentSha256=aa6b90c3a00bcf491a85c8c779ca8accd0834ef27ba6d452081adfa9bd6d0a9b`、`totalTokens=15181`）；`check_swift.js` **0/0**；`api_contract_check.js --fixture` **38/0**；隐私扫描 **0 命中**。
+- **待复核与未验项**：独立 PR 待 **Codex** 复核与用户批准合并；未带真实 Ark/Gemini API Key 做线上实时调用；未部署 VPS、未重新打包 Windows NSIS 安装包。
+
+---
+
 ## v1.6.0（2026-12-22，交接起点之前的原始版本）
 
 **主题：新增第 6 名成员 Meta Muse（外部 AI Agent）**
