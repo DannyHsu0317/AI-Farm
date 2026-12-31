@@ -70,6 +70,7 @@ struct ScreenMonitorView: View {
                                 message: "Windows 执行器默认关闭截图采集，开启 AI_FARM_SCREEN_MONITOR_ENABLED 后将按周期上报。"
                             )
                         }
+                        executorsSection
                     }
                 }
                 .padding(.horizontal, 16)
@@ -121,6 +122,48 @@ struct ScreenMonitorView: View {
                 }
             }
         }
+    }
+
+    // MARK: 云端执行器
+
+    private var executorsSection: some View {
+        let items = store.cloudExecutors
+        return VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "执行器状态")
+            if items.isEmpty {
+                Text("当前无活跃执行器")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Theme.faint)
+            } else {
+                ForEach(items) { ex in
+                    HStack(spacing: 10) {
+                        Circle()
+                            .fill(ex.isBusy ? Theme.info : (ex.isOnline ? Theme.ok : Theme.muted))
+                            .frame(width: 9, height: 9)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(ex.name)
+                                    .font(.system(size: 13.5, weight: .bold))
+                                    .foregroundStyle(Theme.text)
+                                Pill(text: ex.source, color: Theme.muted)
+                            }
+                            if let tid = ex.currentTaskId, !tid.isEmpty {
+                                Text("当前任务：\(tid) \(ex.currentTaskTitle ?? "")")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(Theme.subtext)
+                                    .lineLimit(1)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                        Text(ex.stateLabel)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(ex.isBusy ? Theme.info : (ex.isOnline ? Theme.ok : Theme.muted))
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+        }
+        .card()
     }
 
     private var headerCard: some View {

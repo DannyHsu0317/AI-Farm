@@ -842,6 +842,33 @@ async function main() {
       !infoPlist.includes('NSAppTransportSecurity') &&
       infoPlist.includes('com.aifarm.monitor'));
 
+    // 本地夹具完成两条任务，用真实云端端点验证手机端复核和工作区权限。
+    section('结果复核契约');
+    const reviewFixture = title => {
+      const task = cloudSrv.queue.create({ title, workspace: 'engineering', createdBy: 'admin' }).task;
+      const claim = cloudSrv.queue.claim({ taskId: task.id, workerId: 'win-eng-01' }).task;
+      cloudSrv.queue.complete(task.id, {
+        workerId: 'win-eng-01',
+        leaseToken: claim.leaseToken,
+        status: 'done_unverified',
+        result: { content: '本地契约夹具产物' }
+      });
+      return '/api/tasks/' + encodeURIComponent(task.id) + '/verify';
+    };
+    const reviewPath = reviewFixture('iOS 复核通过夹具');
+    const rejectPath = reviewFixture('iOS 退回复核夹具');
+    const approve = { method: 'POST', body: { verdict: 'approve' } };
+    const executorReview = await cloudRequest(cloudSrv.url, reviewPath, { ...approve, token: exeTok });
+    const otherWorkspaceReview = await cloudRequest(cloudSrv.url, reviewPath, { ...approve, token: accTok });
+    check('复核接口拒绝执行器及其他工作区身份',
+      executorReview.status === 403 && otherWorkspaceReview.status === 403);
+    const approvedReview = await cloudRequest(cloudSrv.url, reviewPath, { ...approve, token: engTok });
+    check('同工作区成员复核通过，结果更新为 verified',
+      approvedReview.status === 200 && approvedReview.json?.task?.status === 'verified');
+    const rejectedReview = await cloudRequest(cloudSrv.url, rejectPath, { method: 'POST', token: admTok, body: { verdict: 'reject' } });
+    check('管理员退回复核，任务回到 pending',
+      rejectedReview.status === 200 && rejectedReview.json?.task?.status === 'pending');
+
     // 3. Runtime JSON wire keys + value types + Optionality + CodingKeys ↔ Swift struct cross-check
     section('3. Swift 结构体类型 / Optional / CodingKeys 静态匹配与负向自测');
     const modelsPath = path.join(IOS_DIR, 'AIFarmMonitor', 'AIFarmMonitor', 'Models', 'CloudConsoleModels.swift');

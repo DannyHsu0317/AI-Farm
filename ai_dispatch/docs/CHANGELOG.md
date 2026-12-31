@@ -7,7 +7,7 @@
 
 ---
 
-## Unreleased · 2026-12-31（`feat/executor-real-handler-no-fake-done`，基于 `main` @ `1bc6859`）
+## Unreleased · 2026-12-31（`feat/executor-real-handler-no-fake-done`，基于 `main` @ `1bc6859`，合入 PR #83 后同步）
 
 **主题：执行器从 echo 切真执行（自动调 `agy` CLI / 模型路由）并加硬防假完成门禁**
 
@@ -23,6 +23,16 @@
   - PR #82 P0/P1 加固（独立提交）：`parseAgyPrintJson` 对 `TEXT_FALLBACK` / 缺 `status` 改为 `ok:false / FAIL`；`handlers.js` `tryAgy` 严格要求 `SUCCESS`/`OK`；`src/server/queue.js` 与 `server.js` 默认禁收 `echo`/`FAIL`/`TEXT_FALLBACK` 回写 `done_unverified`（HTTP `400`）；`executor.js` 新增远端 `ALLOWED_REMOTE_MODES` 白名单与 `executed=true` 门禁；`config.js`/`cloud.js` 复用 `netGuard.isLoopbackHost` 规范化回环判定；`writeExecutionArtifacts` 改为原子写且目录异常/落盘失败显式告警并抛错（拒绝静默假完成）。
   - 新增 `ai_dispatch/scripts/verify-executor-live.js`（零 mock 端到端调用本机 `agy` 1.6.7 + 默认禁 `echo` 服务端负向实测）：**11/11 通过**，`Q-0001` 产出 SHA-256 `aa6b90c3...0a9b`（`usage.totalTokens=15182`），状态 `done_unverified -> verified`，`agyConversationId=128e2141-a3c5-4afd-b00d-4cf7fe2a3fba`。
   - 单元测试：`npm test` 25 套 **902 通过 / 0 失败**（`agy-direct.test.js`、`server.test.js`、`executor.test.js`、`ipc-contract.test.js`、`screen-monitor.test.js` 均已更新/补回归）；`check_swift.js` **20 文件 / 64 类型 / 56 审计类型 / 0 错误 0 警告**；`api_contract_check.js --fixture` **38/0**（Windows 无 `swiftc` 显式 SKIP）；隐私扫描 0 命中。
+
+---
+
+## Unreleased · 双端任务与复核入口（PR #83）
+
+- Windows 将 14 个页面归入五个一级入口。本地清单、阶段和卡片按需切换，成员项目启停回到成员卡，告警和画面各有工作入口。
+- Windows 云端队列提供「全部任务」和「待处理」视图。通过单任务详情读取执行结果，复核通过或退回队列需再次确认。
+- iOS 任务、画面、设置使用系统标签栏。待审批与待复核可从同一待处理列表查找，结果复核使用已有云端接口。
+- 修复串行任务拆解丢失工作区、输入文件和验收标准的问题。后续交接可引用显式依赖中已审核的结果摘要和文件。
+- 回归增加本地与云端计数隔离、任务详情鉴权及保密检查、复核通过和退回的 HTTP 契约校验。
 
 ---
 

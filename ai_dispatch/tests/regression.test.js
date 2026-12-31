@@ -9,7 +9,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   for(const p of pages){
     await evalJS(`document.querySelector('.nav-item[data-page="${p}"]').click()`);
     await sleep(400);
-    const c=await evalJS(`document.querySelector('.crumb b').innerText`);
+    const c=await evalJS(`document.querySelector('.crumb').innerText`);
     const has=await evalJS(`document.getElementById('content').innerHTML.length>200`);
     ok('跳转 '+p+' ('+c+')', has===true, c);
   }
@@ -524,7 +524,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   ok('编辑 Agent 支持改名与自定义头像', dj.updateOk===true && dj.renamed===true && dj.newAvatar===true, dyn);
   // 直接读取用户数据文件确认调度字段真实落盘
   const nfs=require('fs'), npath=require('path');
-  const membersRaw=JSON.parse(nfs.readFileSync(npath.join(process.env.APPDATA,'AI 调度台-开发','data','members.json'),'utf8'));
+  const membersRaw=JSON.parse(nfs.readFileSync(npath.join(sysInfo.baseDir,'data','members.json'),'utf8'));
   const savedB=(membersRaw.members||membersRaw)['回归测试AgentB']||{};
   ok('编辑后的优先级/并发/成本限制/专业领域字段落盘', savedB.schedulingPriority===9 && savedB.maxConcurrency===1 && savedB.costLimit && savedB.costLimit.monthlyTokens===100 && Array.isArray(savedB.specialties) && savedB.specialties.includes('回归测试'), savedB);
   ok('改名后旧名移除、Adapter 数量同步更新', dj.oldGone===true && dj.adaptersAfter===7, dyn);
@@ -550,7 +550,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   await evalJS(`document.querySelector('.nav-item[data-page="members"]').click()`);
   await sleep(500);
   const memHtml = await evalJS(`document.getElementById('content').innerHTML`);
-  ok('成员管理页含「新增 Agent」与「删除」入口', memHtml.includes('新增 Agent') && memHtml.includes('data-act="delete"'), '');
+  ok('成员页含「新增成员」与「删除」入口', memHtml.includes('新增成员') && memHtml.includes('data-act="delete"'), '');
   await evalJS(`document.querySelector('.nav-item[data-page="models"]').click()`);
   await sleep(500);
   const modHtml = await evalJS(`document.getElementById('content').innerHTML`);
@@ -572,16 +572,34 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
     raceModalText.includes('双模型赛马') && raceModalText.includes('绝不自动选胜'), raceModalText.slice(0, 120));
   await evalJS(`document.getElementById('mCancel').click()`);
   await sleep(200);
+  const annotationTaskId = await evalJS(`(async () => {
+    const { currentProjectId } = await window.api.load();
+    const created = await window.api.createTask({ title: '批注界面回归', owner: 'GPT' });
+    if (!created.ok) throw new Error(created.error);
+    const { id } = created.task;
+    const handoff = await window.api.markHandoff(currentProjectId, id, 'GPT', undefined, undefined, { confirm: true });
+    if (!handoff.ok) throw new Error(handoff.error);
+    const result = await window.api.importResult(currentProjectId, id, 'GPT', '批注界面夹具正文', '');
+    if (!result.ok) throw new Error(result.error);
+    await reload();
+    return id;
+  })()`);
   await evalJS(`document.querySelector('.nav-item[data-page="review"]').click()`);
   await sleep(400);
-  const revBtns = JSON.parse(await evalJS(`JSON.stringify({ race: !!document.querySelector('[data-race]'), ann: !!document.querySelector('[data-annotate]') })`));
+  const revBtns = await evalJS(`({
+    race: !!document.querySelector('[data-race="${annotationTaskId}"]'),
+    ann: !!document.querySelector('[data-annotate="${annotationTaskId}"]')
+  })`);
   ok('审核区含「双模型赛马」与「段落批注」入口', revBtns.race === true && revBtns.ann === true, revBtns);
-  await evalJS(`document.querySelector('[data-annotate]').click()`);
+  await evalJS(`document.querySelector('[data-annotate="${annotationTaskId}"]')?.click()`);
   await sleep(300);
   const annModalText = await evalJS(`document.getElementById('mTitle').innerText + ' ' + document.getElementById('mBody').innerText`);
   ok('段落批注弹窗正常打开且含按段落拆分按钮',
     annModalText.includes('段落批注') && annModalText.includes('按段落拆分'), annModalText.slice(0, 120));
-  await evalJS(`document.getElementById('mCancel').click()`);
+  await evalJS(`(async () => {
+    document.getElementById('mCancel').click();
+    await window.api.deleteTask(${JSON.stringify(annotationTaskId)});
+  })()`);
   console.log('--- 29. 项目文件夹切换器 ---');
   const projSw = JSON.parse(await evalJS(`(async()=>{
     var d0 = await window.api.load();
@@ -608,24 +626,57 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   console.log('--- 30. 云端告警、审批与调度模式 UI ---');
   await evalJS(`document.querySelector('.nav-item[data-page="cloud"]').click()`);
   await sleep(400);
-  const cloudUi = JSON.parse(await evalJS(`JSON.stringify({
-    hasAlertsCard: !!document.getElementById('cloudAlertsCard'),
+  const cloudUi = JSON.parse(await evalJS(`(function(){
+    const visibleInitially = !document.getElementById('cloudTaskList').hidden && document.getElementById('cloudApprovalCard').hidden;
+    document.querySelector('[data-cloud-view="pending"]').click();
+    const pendingOnly = !document.getElementById('cloudApprovalCard').hidden && !document.getElementById('cloudVerifyCard').hidden &&
+      document.getElementById('cloudTaskList').hidden;
+    document.querySelector('[data-cloud-view="all"]').click();
+    return JSON.stringify({
+      scopesExclusive: visibleInitially && pendingOnly,
+    hasSeparateAlerts: !document.getElementById('cloudAlertsCard') && !!document.querySelector('.nav-children:not([hidden]) [data-page="alerts"]'),
+    hasSeparateScreens: !document.getElementById('cloudScreenCard') && !!document.querySelector('.nav-primary[data-page="screen"]'),
     hasApprovalCard: !!document.getElementById('cloudApprovalCard'),
     hasSwitch: !!document.getElementById('cloudDispatchSwitch'),
     switchRole: (document.getElementById('cloudDispatchSwitch')||{}).getAttribute ? document.getElementById('cloudDispatchSwitch').getAttribute('role') : '',
     switchDisabled: !!(document.getElementById('cloudDispatchSwitch') && document.getElementById('cloudDispatchSwitch').disabled),
     hasDialog: !!(document.getElementById('cloudConfirmDialog') && document.getElementById('cloudConfirmDialog').tagName === 'DIALOG'),
-    hasLiveRegion: !!document.getElementById('cloudLiveRegion')
-  })`));
-  ok('云端队列页渲染告警卡、审批卡、无障碍开关（未配 admin 默认禁用）、原生 dialog 与 live region',
-    cloudUi.hasAlertsCard && cloudUi.hasApprovalCard && cloudUi.hasSwitch &&
+    hasLiveRegion: !!document.getElementById('cloudLiveRegion'),
+    hasResultDialog: document.getElementById('cloudTaskDetailDialog')?.tagName === 'DIALOG' &&
+      document.getElementById('cloudDetailApprove').hidden
+    });
+  })()`));
+  ok('云端队列独立于告警和画面，保留审批卡、无障碍开关（未配 admin 默认禁用）、原生 dialog 与 live region',
+    cloudUi.scopesExclusive && cloudUi.hasSeparateAlerts && cloudUi.hasSeparateScreens && cloudUi.hasApprovalCard && cloudUi.hasSwitch &&
     cloudUi.switchRole === 'switch' && cloudUi.switchDisabled === true &&
-    cloudUi.hasDialog && cloudUi.hasLiveRegion, cloudUi);
+    cloudUi.hasDialog && cloudUi.hasLiveRegion && cloudUi.hasResultDialog, cloudUi);
+
+  const statusScopes = await evalJS(`(() => {
+    const previous = DATA.cloudStatus;
+    try {
+      DATA.cloudStatus = { tasks: { items: [
+        { id: 'Q-AP', status: 'pending', routing: { status: 'pending_approval' } },
+        { id: 'Q-VF', status: 'done_unverified' },
+        { id: 'Q-RUN', status: 'running' }
+      ] } };
+      render();
+      const local = tasks().filter(task => task.status === '等待人工确认').length;
+      return document.getElementById('navCloudPendingBadge').textContent === '2' &&
+        document.getElementById('navPendingBadge').textContent === String(local) &&
+        document.getElementById('gsPending').dataset.jump === 'review' &&
+        document.getElementById('gsPending').textContent.endsWith(String(local));
+    } finally {
+      DATA.cloudStatus = previous;
+      render();
+    }
+  })()`);
+  ok('本地待审核与云端待处理各计各的任务，点击本地徽标进入审核', statusScopes === true);
 
   console.log('--- 31. 画面监测区与新告警类型图标 UI ---');
   const screenUi = JSON.parse(await evalJS(`(function(){
     var prevStatus = DATA.cloudStatus;
     var prevScreen = DATA.cloudScreen;
+    var prevPage = page;
     DATA.cloudStatus = Object.assign({}, prevStatus || {}, {
       ok: true,
       alerts: {
@@ -655,7 +706,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
       loadedFor: 'exec-mock:SCR-2',
       imageError: ''
     };
-    render();
+    document.querySelector('.nav-item[data-page="screen"]').click();
     var res = {
       hasCard: !!document.getElementById('cloudScreenCard'),
       hasRefresh: !!document.getElementById('btnCloudScreenRefresh'),
@@ -663,15 +714,18 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
       hasZoomBtn: !!document.getElementById('btnCloudScreenZoom'),
       hasLightbox: !!(document.getElementById('cloudScreenLightbox') && document.getElementById('cloudScreenLightbox').tagName === 'DIALOG'),
       lightboxClosedBy: (document.getElementById('cloudScreenLightbox')||{}).getAttribute ? document.getElementById('cloudScreenLightbox').getAttribute('closedby') : '',
-      timelineItems: document.querySelectorAll('#cloudScreenTimeline .screen-hist-item').length,
-      hasStalledBadge: !!document.querySelector('[data-alert-kind="screen_stalled"]'),
-      hasWaitingBadge: !!document.querySelector('[data-alert-kind="screen_waiting_confirm"]')
+      timelineItems: document.querySelectorAll('#cloudScreenTimeline .screen-hist-item').length
     };
+    document.querySelector('.nav-item[data-page="cloud"]').click();
+    document.querySelector('.nav-item[data-page="alerts"]').click();
+    res.hasStalledBadge = !!document.querySelector('[data-alert-kind="screen_stalled"]');
+    res.hasWaitingBadge = !!document.querySelector('[data-alert-kind="screen_waiting_confirm"]');
     var stalledSvg = document.querySelector('[data-alert-kind="screen_stalled"] svg');
     var waitingSvg = document.querySelector('[data-alert-kind="screen_waiting_confirm"] svg');
     res.distinctIcons = !!(stalledSvg && waitingSvg && stalledSvg.innerHTML !== waitingSvg.innerHTML);
     DATA.cloudStatus = prevStatus;
     DATA.cloudScreen = prevScreen;
+    page = prevPage;
     render();
     return JSON.stringify(res);
   })()`));
@@ -683,11 +737,11 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 
   console.log('--- 32. 桌面 UI 改版、导航徽标、主题切换与奶蛙独立悬浮窗桥接 ---');
   const uiRevamp = JSON.parse(await evalJS(`(async()=>{
-    var hasAllCoreNav = ['home','cloud','screen','alerts','settings'].every(function(pg){ return !!document.querySelector('.nav-item[data-page="'+pg+'"]'); });
+    var hasAllCoreNav = ['home','cloud','screen','members','settings'].every(function(pg){ return !!document.querySelector('.nav-primary[data-page="'+pg+'"]'); });
     var hasStatusBar = !!(document.getElementById('globalStatusBar') && document.getElementById('gsExecutor') && document.getElementById('gsCloud') && document.getElementById('topbarExceptionBtn') && !document.getElementById('gsAlert'));
     var hasNoInAppMascot = !document.getElementById('naiwaMascot');
     var hasNoCompact = !document.getElementById('compact');
-    var hasSideIcons = document.querySelectorAll('.sidebar .nav-item .navic').length >= 10;
+    var hasSideIcons = document.querySelectorAll('.sidebar .nav-primary .navic').length === 5;
     var hasNaiwaApi = !!(window.Naiwa && typeof window.Naiwa.setPage === 'function' && typeof window.Naiwa.setDockEdge === 'function' && typeof window.Naiwa.setPrefs === 'function');
     var noExprSystem = !(window.Naiwa && (window.Naiwa.setExpression || window.Naiwa.EXPR_ASSETS));
     var prevTheme = document.documentElement.dataset.force || 'auto';
@@ -734,8 +788,8 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
     var gsUnmeasured = !!(gsCloudEl && gsCloudEl.querySelector('.status-dot.yellow') && gsCloudEl.textContent.indexOf('UNMEASURED') >= 0 && gsExecEl && gsExecEl.textContent.indexOf('本地执行器') >= 0);
     // 2. statusTag 配色：UNMEASURED 与 done_unverified 标黄，verified 标绿
     var tagUnm = statusTag('UNMEASURED').indexOf('tag yellow') >= 0;
-    var tagDu = statusTag('done_unverified').indexOf('tag yellow') >= 0;
-    var tagVer = statusTag('verified').indexOf('tag green') >= 0;
+    var tagDu = statusTag(cloudTaskStatusLabel({ status: 'done_unverified' })).includes('tag yellow">待复核');
+    var tagVer = statusTag(cloudTaskStatusLabel({ status: 'verified' })).includes('tag green">已复核');
     // 3. 云端页渲染 Watchdog 自测行与 #cloudVerifyCard
     DATA.cloudStatus = {
       ok: true, configured: true, canSwitchDispatchMode: true,
@@ -754,7 +808,8 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
     await new Promise(function(r){ setTimeout(r, 60); });
     var hasWdBtn = !!document.getElementById('btnWatchdogSelfTest');
     var verifyCard = document.getElementById('cloudVerifyCard');
-    var hasVerifyCard = !!(verifyCard && verifyCard.querySelector('[data-verify-task="Q-9001"]') && verifyCard.querySelector('[data-verify-reject="Q-9001"]'));
+    var hasVerifyCard = !!(verifyCard && verifyCard.querySelector('[data-cloud-task-detail="Q-9001"]') &&
+      !verifyCard.querySelector('[data-verify-task], [data-verify-reject]'));
     // 4. 手动交接默认弹 dry-run 预览窗且不改变任务状态
     DATA.cloudStatus = origCloudStatus;
     DATA.cloudConfig = origCloudCfg;
@@ -854,37 +909,47 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   ok('设置页关于与运行环境卡片展示版本、Electron/Node 运行时与目录解耦说明',
     aboutUi.hasCard && aboutUi.hasVersion && aboutUi.hasRuntime && aboutUi.hasDecoupleNote, aboutUi);
 
-  console.log('--- 36. HIG 极简设置页一屏三块、低密度成员卡与首页阶段视图 ---');
+  console.log('--- 36. 设置去重、成员项目权限与任务视图互斥 ---');
   const higUi = JSON.parse(await evalJS(`(async()=>{
     document.querySelector('.nav-item[data-page="settings"]').click();
     await new Promise(function(r){ setTimeout(r, 200); });
-    var threeBlocks = !!(document.getElementById('settingsBlockMembers') &&
-      document.getElementById('settingsBlockModels') &&
-      document.getElementById('settingsBlockCloud'));
+    var onlyCloudSettings = !document.getElementById('settingsBlockMembers') &&
+      !document.getElementById('settingsBlockModels') &&
+      !!document.getElementById('settingsBlockCloud') &&
+      !document.getElementById('btnAddMember');
+    var toolsReachable = !!document.querySelector('[data-nav-section="settings"]:not([hidden]) [data-page="models"]') &&
+      !!document.querySelector('[data-nav-section="settings"]:not([hidden]) [data-page="mcp"]');
     var hasAutoClaim = !!document.getElementById('cloudAutoClaim');
     var hasMoreCollapsed = !!(document.getElementById('settingsMoreDetails') && !document.getElementById('settingsMoreDetails').open);
     var summaryNoHeading = !document.querySelector('#settingsMoreDetails > summary h1, #settingsMoreDetails > summary h2, #settingsMoreDetails > summary h3');
     document.querySelector('.nav-item[data-page="members"]').click();
     await new Promise(function(r){ setTimeout(r, 200); });
     var compactCards = document.querySelectorAll('.mcard.mcard-compact').length;
+    var memberProjectToggles = document.querySelectorAll('.mcard [data-proj-member-toggle]').length;
     var memberDetails = document.querySelectorAll('.mcard .mcard-details').length;
     document.querySelector('.nav-item[data-page="home"]').click();
     await new Promise(function(r){ setTimeout(r, 200); });
-    var phBtn = document.querySelector('[data-home-view="phases"]');
-    if (phBtn) phBtn.click();
-    await new Promise(function(r){ setTimeout(r, 150); });
+    const selectView = value => {
+      const select = document.getElementById('homeTaskView');
+      select.value = value;
+      select.dispatchEvent(new Event('change'));
+    };
+    selectView('phases');
     var phaseCols = document.querySelectorAll('#homePhaseBoard .phase-col').length;
-    var cardBtn = document.querySelector('[data-home-view="cards"]');
-    if (cardBtn) cardBtn.click();
+    var phaseOnly = !document.querySelector('#content table, .task-queue-grid');
+    selectView('cards');
+    var cardsOnly = !!document.querySelector('.task-queue-grid') && !document.querySelector('#content table, #homePhaseBoard');
+    selectView('list');
+    var listOnly = !!document.querySelector('#content table') && !document.querySelector('.task-queue-grid, #homePhaseBoard');
     return JSON.stringify({
-      threeBlocks: threeBlocks, hasAutoClaim: hasAutoClaim,
-      hasMoreCollapsed: hasMoreCollapsed, summaryNoHeading: summaryNoHeading,
-      compactCards: compactCards, memberDetails: memberDetails, phaseCols: phaseCols
+      onlyCloudSettings, toolsReachable, hasAutoClaim, hasMoreCollapsed, summaryNoHeading,
+      compactCards, memberDetails, memberProjectToggles, phaseCols, phaseOnly, cardsOnly, listOnly
     });
   })()`));
-  ok('HIG UI：设置页一屏三块+自动领活开关+更多设置默认折叠+成员卡降密度+首页阶段视图4列',
-    higUi.threeBlocks && higUi.hasAutoClaim && higUi.hasMoreCollapsed &&
-    higUi.summaryNoHeading && higUi.compactCards === 6 && higUi.memberDetails === 6 && higUi.phaseCols === 4, higUi);
+  ok('设置保留独立连接配置，成员权限回到成员卡，任务清单、阶段、卡片一次只显示一种',
+    higUi.onlyCloudSettings && higUi.toolsReachable && higUi.hasAutoClaim && higUi.hasMoreCollapsed &&
+    higUi.summaryNoHeading && higUi.compactCards === 6 && higUi.memberDetails === 6 && higUi.memberProjectToggles === 6 &&
+    higUi.phaseCols === 4 && higUi.phaseOnly && higUi.cardsOnly && higUi.listOnly, higUi);
 
   console.log('--- 37. P2 Windows 原生顶栏与单层 46px 异常优先抽屉 ---');
   const p2Ui = JSON.parse(await evalJS(`(async()=>{
@@ -928,11 +993,17 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 
   console.log('--- 38. P3 三域布局、memberId 角标、三维状态条与模型域剥离说明 ---');
   const p3Ui = JSON.parse(await evalJS(`(async()=>{
-    var railGroups = Array.from(document.querySelectorAll('.rail-btn[data-rail-group]')).map(function(b){ return b.dataset.railGroup; });
-    var sideGroups = Array.from(document.querySelectorAll('.nav-group[data-group]')).map(function(g){ return g.dataset.group; });
+    var primary = Array.from(document.querySelectorAll('.nav-primary')).map(b => b.dataset.page);
+    var navSections = Array.from(document.querySelectorAll('[data-nav-section]')).map(g => g.dataset.navSection);
     var navPages = Array.from(document.querySelectorAll('.nav-item[data-page]')).map(function(n){ return n.dataset.page; });
     document.querySelector('.nav-item[data-page="home"]').click();
     await new Promise(function(r){ setTimeout(r, 80); });
+    var visibleHomeSections = Array.from(document.querySelectorAll('[data-nav-section]:not([hidden])')).map(g => g.dataset.navSection);
+    document.querySelector('.nav-item[data-page="review"]').click();
+    var currentReview = document.querySelector('[data-page="review"][aria-current="page"]');
+    var activeParent = document.querySelector('[data-page="home"].parent-active');
+    var contextualReview = !!(currentReview && activeParent && !currentReview.closest('[hidden]'));
+    document.querySelector('.nav-item[data-page="home"]').click();
     var homeHasLocalTag = ((document.querySelector('.page-head') || {}).textContent || '').indexOf('T-xxx') >= 0;
     document.querySelector('.nav-item[data-page="members"]').click();
     await new Promise(function(r){ setTimeout(r, 120); });
@@ -950,28 +1021,30 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
     var screenHasReadonlyTag = ((document.querySelector('.page-head') || {}).textContent || '').indexOf('只读') >= 0;
     document.querySelector('.nav-item[data-page="home"]').click();
     return JSON.stringify({
-      railGroups: railGroups, sideGroups: sideGroups, navCount: navPages.length,
+      primary, navSections, visibleHomeSections, contextualReview, navCount: navPages.length,
       homeHasLocalTag: homeHasLocalTag, midBadges: midBadges, member3D: member3D,
       prov3D: prov3D, hasRedirectNote: hasRedirectNote,
       cloudHasRemoteTag: cloudHasRemoteTag, screenHasReadonlyTag: screenHasReadonlyTag
     });
   })()`));
-  ok('P3 三域布局：成员/模型/云端 3 域导航齐备、14 个页面保留、memberId/三维状态条渲染、本地 T-xxx/远端 Q-xxx/只读画面标签清晰、模型域剥离说明存在',
-    p3Ui.railGroups.join(',') === 'members,models,cloud' &&
-    p3Ui.sideGroups.join(',') === 'members,models,cloud' &&
+  ok('桌面导航：五个一级入口、只展开当前分组、14 个页面保留，且保留状态与任务域标识',
+    p3Ui.primary.join(',') === 'home,cloud,screen,members,settings' &&
+    p3Ui.navSections.join(',') === 'home,cloud,members,settings' &&
+    p3Ui.visibleHomeSections.join(',') === 'home' && p3Ui.contextualReview &&
     p3Ui.navCount === 14 &&
     p3Ui.homeHasLocalTag && p3Ui.midBadges === 6 && p3Ui.member3D === 6 &&
     p3Ui.prov3D === 3 && p3Ui.hasRedirectNote &&
     p3Ui.cloudHasRemoteTag && p3Ui.screenHasReadonlyTag, p3Ui);
 
-  console.log('--- 39. P5 验收修补：删重复 gsAlert、设置移至图标栏底部、云端三维条与胶囊字号 ≥11.5px ---');
+  console.log('--- 39. P5 验收修补：删重复 gsAlert、设置单入口、云端三维条与胶囊字号 ≥11.5px ---');
   const p5Ui = JSON.parse(await evalJS(`(async()=>{
     var noGsAlert = !document.getElementById('gsAlert');
-    var railSettings = !!(document.getElementById('iconRail') && document.getElementById('iconRail').querySelector('#railSettingsBtn[data-page="settings"]'));
+    var oneSettings = document.querySelectorAll('.nav-primary[data-page="settings"]').length === 1 &&
+      !document.getElementById('iconRail');
     document.querySelector('.nav-item[data-page="cloud"]').click();
     await new Promise(function(r){ setTimeout(r, 120); });
     var cloud3D = document.querySelectorAll('#cloudStatus3DWrap .status-3d-strip .dim-pill').length === 3;
-    document.querySelector('#railSettingsBtn').click();
+    document.querySelector('.nav-primary[data-page="settings"]').click();
     await new Promise(function(r){ setTimeout(r, 150); });
     var settings3D = document.querySelectorAll('#settingsCloud3DWrap .status-3d-strip .dim-pill').length === 3;
     var minCapsuleFs = 99;
@@ -983,13 +1056,13 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
     });
     document.querySelector('.nav-item[data-page="home"]').click();
     return JSON.stringify({
-      noGsAlert: noGsAlert, railSettings: railSettings,
+      noGsAlert: noGsAlert, oneSettings: oneSettings,
       cloud3D: cloud3D, settings3D: settings3D,
       minCapsuleFs: minCapsuleFs
     });
   })()`));
-  ok('P5 验收修补：无重复 gsAlert / 设置移至 icon-rail 底部 / 云端与设置页三维状态条 / 胶囊字号 >= 11.5px',
-    p5Ui.noGsAlert && p5Ui.railSettings && p5Ui.cloud3D && p5Ui.settings3D && p5Ui.minCapsuleFs >= 11.5, p5Ui);
+  ok('P5 验收修补：无重复 gsAlert / 设置单入口 / 云端与设置页三维状态条 / 胶囊字号 >= 11.5px',
+    p5Ui.noGsAlert && p5Ui.oneSettings && p5Ui.cloud3D && p5Ui.settings3D && p5Ui.minCapsuleFs >= 11.5, p5Ui);
 
   console.log('');
   console.log('回归结果: '+pass+' 通过, '+fail+' 失败');

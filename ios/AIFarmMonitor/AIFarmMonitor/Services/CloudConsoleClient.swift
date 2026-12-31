@@ -147,6 +147,12 @@ actor CloudConsoleClient {
         return try await send(method: "POST", path: "/api/tasks/\(seg)/approve", bodyData: data, as: CloudActionResponse.self)
     }
 
+    func verifyTask(id: String, verdict: CloudReviewVerdict) async throws -> CloudActionResponse {
+        let seg = encodeSegment(id)
+        let data = try JSONEncoder().encode(["verdict": verdict.rawValue])
+        return try await send(method: "POST", path: "/api/tasks/\(seg)/verify", bodyData: data, as: CloudActionResponse.self)
+    }
+
     func rejectTask(id: String, reason: String = "rejected_from_ios_console") async throws -> CloudActionResponse {
         let seg = encodeSegment(id)
         let data = try JSONEncoder().encode(["reason": reason])

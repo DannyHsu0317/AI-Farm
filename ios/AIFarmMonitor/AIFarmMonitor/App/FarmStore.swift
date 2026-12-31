@@ -261,6 +261,19 @@ final class FarmStore: ObservableObject {
         }
     }
 
+    func verifyCloudTask(id: String, verdict: CloudReviewVerdict) async throws -> CloudTaskItem {
+        guard let client = cloudClient else { throw APIError.empty("尚未配置云端连接") }
+        let response = try await client.verifyTask(id: id, verdict: verdict)
+        guard let updated = response.task else { throw APIError.empty("复核后未收到任务状态，请刷新确认") }
+        if let index = cloudTasks.firstIndex(where: { $0.id == id }) {
+            cloudTasks[index] = updated
+        }
+        cloudActionMessage = verdict == .approve ? "已复核通过 \(id)" : "已将 \(id) 退回队列"
+        cloudError = nil
+        refreshCloudConsole(silent: true)
+        return updated
+    }
+
     func ackCloudAlert(id: String, note: String = "") async -> String? {
         guard let client = cloudClient else { return "尚未配置云端遥控台" }
         do {
@@ -401,8 +414,12 @@ final class FarmStore: ObservableObject {
         return cloudAlerts.filter { ($0.status ?? "open") == "open" }
     }
 
+    var pendingReviewTasks: [CloudTaskItem] {
+        cloudTasks.filter { $0.status == "done_unverified" }
+    }
+
     var consoleBadgeCount: Int {
-        return pendingApprovalTasks.count + openCloudAlerts.count
+        pendingApprovalTasks.count + pendingReviewTasks.count + openCloudAlerts.count
     }
 
     /// 汇总云端队列活跃执行器与画面上报节点，如实展示在线、忙碌与当前任务

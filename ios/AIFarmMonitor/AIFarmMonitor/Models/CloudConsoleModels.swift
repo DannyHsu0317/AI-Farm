@@ -500,6 +500,11 @@ struct CloudAlertAckResponse: Codable {
     let alert: CloudAlertItem?
 }
 
+enum CloudReviewVerdict: String {
+    case approve
+    case reject
+}
+
 struct CloudActionResponse: Codable {
     let ok: Bool?
     let task: CloudTaskItem?

@@ -282,8 +282,17 @@ function handoffOptionsOf(proj, task, memberName, ms, ledger, requestedMode) {
   const m = (ms || project.loadMembers())[memberName] || null;
   const l = ledger || loadDispatchLedger();
   const exec = workflow.resolveExecMode(task, m, requestedMode, execOptionsOf(m));
+  const dependencies = Array.isArray(task.dependsOn) ? task.dependsOn : [];
+  const upstreamTasks = dependencies.map(id => tasks.findTask(proj, id)).filter(Boolean).map(dep => {
+    const entry = workflow.latestEntry(l, proj.id, dep.id);
+    if (entry?.status !== workflow.LEDGER.DONE || entry.reviewVerdict !== results.REVIEW.APPROVED) return dep;
+    return Object.assign({}, dep, {
+      output: dep.output || entry.resultFile,
+      lastResult: entry.resultPreview || dep.lastResult
+    });
+  });
   return {
-    upstreamTasks: proj.tasks || [],
+    upstreamTasks,
     previousResults: workflow.priorResults(l, proj.id, task.id, 3),
     execMode: exec.mode
   };
@@ -1116,6 +1125,8 @@ ipc.handle('task:split', (e, payload) => {
   const p = payload || {};
   const parent = tasks.findTask(proj, p.parentTaskId);
   if (!parent) return fail('父任务不存在：' + (p.parentTaskId || ''));
+  const access = assertTaskWorkspaceAccess(parent, p);
+  if (!access.ok) return fail(access.error);
   const rawSteps = Array.isArray(p.steps) ? p.steps : [];
   if (!rawSteps.length) return fail('至少填写一个子任务');
   if (rawSteps.length > 20) return fail('单次最多拆解 20 个子任务');
@@ -1123,6 +1134,7 @@ ipc.handle('task:split', (e, payload) => {
   const b = schedulerBundle();
   const ms = b.ms;
   const children = [];
+  const parentInput = Array.isArray(parent.input) ? parent.input.slice(0, 30) : [];
 
   for (let i = 0; i < rawSteps.length; i++) {
     const raw = typeof rawSteps[i] === 'string' ? { title: rawSteps[i] } : (rawSteps[i] || {});
@@ -1132,10 +1144,8 @@ ipc.handle('task:split', (e, payload) => {
     const basis = String(raw.basis || parent.basis || '待补充').trim();
     const taskType = String(raw.taskType || '').trim().slice(0, 40);
     const acceptance = String(raw.acceptance || p.acceptance || parent.acceptance || '').trim().slice(0, 1000);
-    const input = Array.isArray(raw.input) ? raw.input.map(String).filter(Boolean).slice(0, 30)
-      : ((parent.input || []).slice(0, 30));
+    const input = Array.isArray(raw.input) ? raw.input.map(String).filter(Boolean).slice(0, 30) : parentInput.slice();
     const execMode = workflow.normalizeExecMode(raw.execMode, '');
-    const dependsOn = Array.isArray(raw.dependsOn) ? raw.dependsOn.map(String).filter(Boolean).slice(0, 20) : [];
     const probeTask = { title: title, device: parent.device || '', expect: expect, basis: basis, taskType: taskType, status: config.TASK.IDLE };
     const text = [title, parent.device || '', expect, basis, taskType, acceptance].join(' ');
     let owner = String(raw.owner || '').trim();
@@ -1150,7 +1160,7 @@ ipc.handle('task:split', (e, payload) => {
       if (!best) return fail('子任务「' + title + '」找不到可用 Agent（可能全部停用/满载/命中规则），请手动指派');
       owner = best.name;
     }
-    children.push({ title, owner, expect, basis, taskType, acceptance, input, execMode, dependsOn, parentTaskId: parent.id });
+    children.push({ title, owner, expect, basis, taskType, acceptance, input, execMode });
   }
 
   let aggregateOwner = '';
@@ -1177,6 +1187,11 @@ ipc.handle('task:split', (e, payload) => {
     t.basis = c.basis;
     t.taskType = c.taskType;
     t.parentTaskId = parent.id;
+    t.workspace = parent.workspace || 'shared';
+    t.templateId = parent.templateId || '';
+    t.acceptance = c.acceptance;
+    t.input = c.input;
+    t.execMode = c.execMode;
     t.dependsOn = (mode === 'serial' && prevId) ? [prevId] : [];
     proj.tasks.push(t);
     created.push(t);
@@ -1192,13 +1207,17 @@ ipc.handle('task:split', (e, payload) => {
     aggregateTask.basis = parent.basis || '各子任务结果';
     aggregateTask.taskType = 'analyze';
     aggregateTask.parentTaskId = parent.id;
+    aggregateTask.workspace = parent.workspace || 'shared';
+    aggregateTask.templateId = parent.templateId || '';
+    aggregateTask.acceptance = String(p.acceptance || parent.acceptance || '').trim().slice(0, 1000);
+    aggregateTask.input = parentInput;
     aggregateTask.dependsOn = created.map(t => t.id);
     proj.tasks.push(aggregateTask);
   }
   saveProjects();
   logger.record('任务拆解',
     parent.id + ' → ' + created.map(t => t.id + ':' + t.owner).join('、') + (aggregateTask ? '；汇总 ' + aggregateTask.id + ':' + aggregateOwner : ''),
-    { taskId: parent.id, member: parent.owner, projectId: proj.id, level: logger.LEVEL.ACTION });
+    { taskId: parent.id, member: parent.owner, projectId: proj.id, workspace: parent.workspace || 'shared', level: logger.LEVEL.ACTION });
   return {
     ok: true, mode: mode,
     tasks: created.map(t => ({ id: t.id, title: t.title, owner: t.owner, dependsOn: t.dependsOn })),
@@ -1800,6 +1819,7 @@ ipc.handle('member:dispatch', async (e, payload) => {
     }
     curEntry.status = workflow.LEDGER.AWAITING_REVIEW;
     curEntry.resultPreview = content.slice(0, 300);
+    curEntry.resultFile = r.file;
     curEntry.resultAt = Date.now();
     const sr1 = safeSaveLedger(freshLedger);
     if (!sr1.ok) return fail(sr1.error);
@@ -1908,6 +1928,7 @@ ipc.handle('result:import', (e, payload) => {
   // 同步派发台账：结果回收后转为待审核，防止重复派发与覆盖
   active.status = workflow.LEDGER.AWAITING_REVIEW;
   active.resultPreview = String(content || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  active.resultFile = r.file;
   active.resultAt = Date.now();
   const sr = safeSaveLedger(ledger);
   if (!sr.ok) return fail(sr.error);
@@ -2880,6 +2901,10 @@ ipc.handle('cloud:status', async () => {
     res.statusDimensions = buildCloud3D(ctx.userDataDir, res);
   }
   return res;
+});
+
+ipc.handle('cloud:taskDetail', async (e, payload) => {
+  return cloudMod.fetchCloudTaskDetail(paths.context().userDataDir, safeStorage, payload);
 });
 
 ipc.handle('cloud:alertAck', async (e, payload) => {
