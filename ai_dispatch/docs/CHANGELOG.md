@@ -20,8 +20,9 @@
   - `src/executor/executor.js`：新增 `validateResultBeforeReport`，回写 `done_unverified` 前强制拒绝远端 `echo`、空串/空对象/空 `content`、`FAIL`/`ok=false`；`handlers.js` 新增 `finalizeRealResult` 拒绝空文本与仅 `tool_calls` 假完成，计算 `contentSha256`/`contentChars`，在隔离工作目录落盘 `output/result.md` 与 `output/execution-record.json`。
   - `src/core/executor-manager.js`、`src/executor/index.js`：透传 `allowAgyDirect`/`agyBin`/`agyTimeoutSec` 并打印无密钥布尔摘要。
 - **验证与新增脚本（2026-12-31 实测）**：
-  - 新增 `ai_dispatch/scripts/verify-executor-live.js`（零 mock 端到端调用本机 `agy` 1.6.7）：**9/9 通过**，`Q-0001` 产出 SHA-256 `aa6b90c3...0a9b`（`usage.totalTokens=15181`），状态 `done_unverified -> verified`，`agyConversationId=055e8ce9-945b-4490-91d1-90abd4a1babe`。
-  - 单元测试：`npm test` 25 套 **898 通过 / 0 失败**（`agy-direct.test.js`、`executor.test.js`、`ipc-contract.test.js` 均已补回归）；`check_swift.js` **20 文件 / 64 类型 / 56 审计类型 / 0 错误 0 警告**；`api_contract_check.js --fixture` **38/0**（Windows 无 `swiftc` 显式 SKIP）；隐私扫描 0 命中。
+  - PR #82 P0/P1 加固（独立提交）：`parseAgyPrintJson` 对 `TEXT_FALLBACK` / 缺 `status` 改为 `ok:false / FAIL`；`handlers.js` `tryAgy` 严格要求 `SUCCESS`/`OK`；`src/server/queue.js` 与 `server.js` 默认禁收 `echo`/`FAIL`/`TEXT_FALLBACK` 回写 `done_unverified`（HTTP `400`）；`executor.js` 新增远端 `ALLOWED_REMOTE_MODES` 白名单与 `executed=true` 门禁；`config.js`/`cloud.js` 复用 `netGuard.isLoopbackHost` 规范化回环判定；`writeExecutionArtifacts` 改为原子写且目录异常/落盘失败显式告警并抛错（拒绝静默假完成）。
+  - 新增 `ai_dispatch/scripts/verify-executor-live.js`（零 mock 端到端调用本机 `agy` 1.6.7 + 默认禁 `echo` 服务端负向实测）：**11/11 通过**，`Q-0001` 产出 SHA-256 `aa6b90c3...0a9b`（`usage.totalTokens=15182`），状态 `done_unverified -> verified`，`agyConversationId=128e2141-a3c5-4afd-b00d-4cf7fe2a3fba`。
+  - 单元测试：`npm test` 25 套 **902 通过 / 0 失败**（`agy-direct.test.js`、`server.test.js`、`executor.test.js`、`ipc-contract.test.js`、`screen-monitor.test.js` 均已更新/补回归）；`check_swift.js` **20 文件 / 64 类型 / 56 审计类型 / 0 错误 0 警告**；`api_contract_check.js --fixture` **38/0**（Windows 无 `swiftc` 显式 SKIP）；隐私扫描 0 命中。
 
 ---
 

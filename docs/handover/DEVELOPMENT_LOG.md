@@ -13,8 +13,9 @@
   3. `src/core/models.js` 的 `postJson` 不支持 HTTPS 代理 `CONNECT` 隧道，且错误文本未脱敏 API Key；
   4. 远端队列允许配置/保存/启动 `echo` 回显处理器，`done_unverified` 上报前缺少产出非空与防假完成校验。
 - **改动文件**：`src/core/{agy-direct,models,cloud,executor-manager}.js`、`src/executor/{config,handlers,executor,index}.js`、`src/ipc.js`、`src/renderer/pages.js`、`tests/{agy-direct,executor,ipc-contract}.test.js`、`scripts/verify-executor-live.js`、`ai_dispatch/docs/CHANGELOG.md`、`docs/handover/{HANDOVER,DEVELOPMENT_LOG}.md`。
-- **验证结果**：25 套 `npm test` **898/0**；真实 `agy.exe` 1.6.7 端到端脚本 `verify-executor-live.js` **9/9**（`conversationId=055e8ce9-945b-4490-91d1-90abd4a1babe`、`contentSha256=aa6b90c3a00bcf491a85c8c779ca8accd0834ef27ba6d452081adfa9bd6d0a9b`、`totalTokens=15181`）；`check_swift.js` **0/0**；`api_contract_check.js --fixture` **38/0**；隐私扫描 **0 命中**。
-- **待复核与未验项**：独立 PR 待 **Codex** 复核与用户批准合并；未带真实 Ark/Gemini API Key 做线上实时调用；未部署 VPS、未重新打包 Windows NSIS 安装包。
+- **验证结果**：25 套 `npm test` **902/0**；真实 `agy.exe` 1.6.7 端到端脚本 `verify-executor-live.js` **11/11**（`conversationId=128e2141-a3c5-4afd-b00d-4cf7fe2a3fba`、`contentSha256=aa6b90c3a00bcf491a85c8c779ca8accd0834ef27ba6d452081adfa9bd6d0a9b`、`totalTokens=15182`，含真实服务端默认 HTTP 400 拒 `echo`）；`check_swift.js` **0/0**；`api_contract_check.js --fixture` **38/0**；隐私扫描 **0 命中**。
+- **PR #82 P0/P1 加固（独立提交）**：关闭 `TEXT_FALLBACK` / 缺 `status` 假完成漏洞（`agy-direct.js` + `handlers.js`），服务端 `queue.js` / `server.js` 默认禁收 `echo`/`FAIL`/`TEXT_FALLBACK`，`executor.js` 增加远端 `ALLOWED_REMOTE_MODES` 白名单与 `executed=true` 校验，`config.js` / `cloud.js` 委托 `netGuard.isLoopbackHost`，`writeExecutionArtifacts` 原子落盘且失败显式告警抛错。
+- **待复核与未验项**：PR #82 与 PR #83（`feature/simplify-desktop-ios`）均待 **Gemini 复审**与用户批准合并；未带真实 Ark/Gemini API Key 做线上实时调用；未部署 VPS、未重新打包 Windows NSIS 安装包。
 
 ---
 

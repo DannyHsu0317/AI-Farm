@@ -53,8 +53,16 @@ async function main() {
     parsed.ok && parsed.response === 'OK' && parsed.usageMeasured && parsed.usage.totalTokens === 136 && parsed.gateStatus === 'PASS');
 
   const textFallback = agy.parseAgyPrintJson('OK plain text');
-  ok('纯文本输出回退标 UNMEASURED',
-    textFallback.ok && textFallback.usageMeasured === false && textFallback.gateStatus === 'UNMEASURED');
+  ok('纯文本非 JSON 输出（TEXT_FALLBACK）诚实拒绝假完成并标 FAIL',
+    !textFallback.ok && textFallback.status === 'TEXT_FALLBACK' &&
+    textFallback.usageMeasured === false && textFallback.gateStatus === 'FAIL' &&
+    textFallback.response === '',
+    JSON.stringify(textFallback));
+
+  const missingStatus = agy.parseAgyPrintJson(JSON.stringify({ response: 'hello without status' }));
+  ok('JSON 缺少 status 字段拒绝假完成并标 MISSING_STATUS / FAIL',
+    !missingStatus.ok && missingStatus.status === 'MISSING_STATUS' && missingStatus.gateStatus === 'FAIL',
+    JSON.stringify(missingStatus));
 
   // 3. 额度差值计算
   const delta = agy.computeUsageDelta(

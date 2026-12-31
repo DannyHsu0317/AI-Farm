@@ -489,6 +489,7 @@ async function main() {
       port: 0,
       dispatchMode: 'auto',
       autoDispatchAllowlist: '*',
+      allowEchoResult: true,
       sweepMs: 5000
     });
     const ipcMod = require('../src/ipc');

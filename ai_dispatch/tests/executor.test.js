@@ -63,6 +63,7 @@ async function main() {
       minHeartbeatIntervalMs: 0,
       dispatchMode: 'auto',
       autoDispatchAllowlist: '*',
+      allowEchoResult: true,
       sweepMs: 5000
     });
     const t1 = srv.queue.create({ title: '心跳保活任务', workspace: 'engineering' }).task;
@@ -602,19 +603,74 @@ async function main() {
         if (origVolcEnv === undefined) delete process.env.VOLCENGINE_ARK_API_KEY; else process.env.VOLCENGINE_ARK_API_KEY = origVolcEnv;
       }
 
-      // 8.6 validateResultBeforeReport 单元断言
+      // 8.5b agy 返回 TEXT_FALLBACK 时拒绝假完成并诚实回传 failed
+      const qAgyFallback = srv.queue.create({ title: '代码架构非JSON回退测试', workspace: 'engineering', payload: { description: 'TEXT_FALLBACK' } }).task;
+      const exAgyFallback = new TaskExecutor({
+        config: cfgRun,
+        logger: quietLogger,
+        handler: createDefaultHandler({
+          dataDir: tmpDir,
+          agyRunFn: async () => ({ ok: true, status: 'TEXT_FALLBACK', gateStatus: 'UNMEASURED', response: 'warning banner text' })
+        })
+      });
+      await exAgyFallback.runOnce();
+      ok('agy 返回 TEXT_FALLBACK 时拒绝假完成并诚实回传 failed',
+        srv.queue.get(qAgyFallback.id).status === 'failed' && /TEXT_FALLBACK/.test(srv.queue.get(qAgyFallback.id).error || ''),
+        srv.queue.get(qAgyFallback.id));
+
+      // 8.5c 产物落盘失败（输出目录不可写/非目录）必须抛错并诚实回传 failed，不静默忽略也不留 .tmp-
+      const badOutDirFile = path.join(agyWdBase, 'not-a-directory');
+      fs.writeFileSync(badOutDirFile, 'blocker', 'utf8');
+      let artErrThrown = false;
+      const artWarnLogs = [];
+      try {
+        const artFailHandler = createDefaultHandler({
+          dataDir: tmpDir,
+          measureAgyUsage: false,
+          agyRunFn: async () => ({
+            ok: true, status: 'SUCCESS', gateStatus: 'PASS', conversationId: 'conv-art-fail',
+            model: 'gemini-test', response: '有效输出但落盘失败', usage: { totalTokens: 10 }
+          })
+        });
+        await artFailHandler(
+          { id: 'Q-ART-FAIL', title: '代码架构落盘失败测试', workspace: 'engineering', payload: { description: '触发落盘异常' } },
+          { workdir: { output: badOutDirFile }, logger: { warn: m => artWarnLogs.push(m) } }
+        );
+      } catch (e) {
+        artErrThrown = /执行产物落盘失败/.test(e.message || '');
+      }
+      const leftoverTmp = fs.readdirSync(agyWdBase).filter(f => f.includes('.tmp-'));
+      ok('执行产物落盘失败时显式告警抛错（拒绝静默假完成）且不留临时文件',
+        artErrThrown === true && artWarnLogs.length >= 1 && leftoverTmp.length === 0,
+        { artErrThrown, artWarnLogs, leftoverTmp });
+
+      // 8.6 validateResultBeforeReport 单元断言（含远端 mode 白名单与 executed/TEXT_FALLBACK 校验）
       const rejects = (rawOut, serverUrl, re) => {
         try { validateResultBeforeReport(rawOut, { serverUrl }); return false; }
         catch (e) { return re.test(e.message); }
       };
-      const validReal = validateResultBeforeReport({ result: { mode: 'agy-direct', content: '有效产出', gateStatus: 'PASS' } }, { serverUrl: 'https://farm.dannyhsu.top' });
-      ok('validateResultBeforeReport 拦截远端 echo/空对象/空串/空 content/FAIL 并放行有效真执行结果',
+      const validReal = validateResultBeforeReport(
+        { result: { mode: 'agy-direct', executed: true, agyStatus: 'SUCCESS', content: '有效产出', gateStatus: 'PASS' } },
+        { serverUrl: 'https://farm.dannyhsu.top' }
+      );
+      const validGui = validateResultBeforeReport(
+        { result: { mode: 'gui-agent-desktop', action: 'snapshot', snapshotSummary: { elementCount: 3 } } },
+        { serverUrl: 'https://farm.dannyhsu.top' }
+      );
+      ok('validateResultBeforeReport 拦截远端 echo/ECHO/未列白名单/裸串/数组/缺 executed/TEXT_FALLBACK/FAIL 并放行合法真执行',
         rejects({ result: { mode: 'echo' } }, 'https://farm.dannyhsu.top', /echo/) &&
+        rejects({ result: { mode: 'ECHO' } }, 'https://farm.dannyhsu.top', /echo/) &&
+        rejects({ result: { mode: 'mock', content: 'fake' } }, 'https://farm.dannyhsu.top', /白名单/) &&
+        rejects({ result: 'bare-string' }, 'https://farm.dannyhsu.top', /白名单/) &&
+        rejects({ result: ['x'] }, 'https://farm.dannyhsu.top', /白名单/) &&
         rejects({ result: {} }, 'https://farm.dannyhsu.top', /空对象/) &&
         rejects({ result: '   ' }, 'https://farm.dannyhsu.top', /空字符串/) &&
-        rejects({ result: { mode: 'ark-executor', content: '  ' } }, 'https://farm.dannyhsu.top', /content/) &&
-        rejects({ result: { mode: 'agy-direct', content: 'bad', gateStatus: 'FAIL' } }, 'https://farm.dannyhsu.top', /FAIL/) &&
-        validReal && validReal.content === '有效产出');
+        rejects({ result: { mode: 'agy-direct', executed: false, content: 'x' } }, 'https://farm.dannyhsu.top', /executed/) &&
+        rejects({ result: { mode: 'agy-direct', executed: true, agyStatus: 'TEXT_FALLBACK', content: 'banner' } }, 'https://farm.dannyhsu.top', /TEXT_FALLBACK/) &&
+        rejects({ result: { mode: 'ark-executor', executed: true, content: '  ' } }, 'https://farm.dannyhsu.top', /content/) &&
+        rejects({ result: { mode: 'agy-direct', executed: true, content: 'bad', gateStatus: 'FAIL' } }, 'https://farm.dannyhsu.top', /FAIL/) &&
+        validReal && validReal.content === '有效产出' &&
+        validGui && validGui.mode === 'gui-agent-desktop');
     } finally {
       try { fs.rmSync(agyWdBase, { recursive: true, force: true }); } catch (e) { /* ignore */ }
     }

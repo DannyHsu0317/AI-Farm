@@ -23,6 +23,7 @@
 'use strict';
 
 const os = require('os');
+const netGuard = require('../core/net-guard');
 
 function clampNum(val, min, max, fallback) {
   if (val === undefined || val === null || String(val).trim() === '') return fallback;
@@ -46,8 +47,8 @@ function validateServerUrl(raw) {
 function isLoopbackServerUrl(rawUrl) {
   try {
     const u = new URL(String(rawUrl || '').trim());
-    const h = u.hostname.toLowerCase();
-    return h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]';
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    return netGuard.isLoopbackHost(u.hostname);
   } catch (e) {
     return false;
   }

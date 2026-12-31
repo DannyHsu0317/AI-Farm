@@ -28,9 +28,9 @@
 
 - 云端任务队列已部署（`deploy/deploy.sh`，systemd + Caddy，Bearer 令牌鉴权）；`deploy/proxy.sh` 为可选网络代理安装脚本；具体地址与凭据不写入文档。
 - 桌面端 `1.10.0` 已于 2026-12-24 在 Windows 打包并覆盖安装验证，原有用户数据完整（已备份），含云端队列面板与执行器启停管理（PR #9）；2026-12-25 在 PR #14 将 Electron 升级至 44.13.3 / electron-builder ^26.18.0 后，已重新打包、覆盖安装并启动验证通过（含 PR #10 项目切换器、PR #11 赛马/批注 UI）；打包版执行器启动 `spawn ENOENT` 问题已由 PR #16 修复（运行时解压到 `resources/executor-runtime/`，`spawn` 事件后才报告 running）。执行器空闲退出问题已由 PR #7 修复并合并。
-- 2026-12-31 验证基线（`feat/executor-real-handler-no-fake-done`，基于 `main` @ `1bc6859`）：
-  - `npm test`：**25 套 898 项 / 0 失败**（含远端禁 `echo`、`agy` 空回复/空 `content`/仅 `tool_calls` 防假完成、`VOLCENGINE_ARK_API_KEY` 与 `payload.description` 回归）；
-  - `node ai_dispatch/scripts/verify-executor-live.js`：**9/9 通过**（零 mock 实调本机 `agy` 1.6.7 只读端到端，产 `output/result.md` + `output/execution-record.json`、`done_unverified → verified`）；
+- 2026-12-31 验证基线（`feat/executor-real-handler-no-fake-done` PR #82 P0/P1 加固，基于 `main` @ `1bc6859`）：
+  - `npm test`：**25 套 902 项 / 0 失败**（含 `TEXT_FALLBACK`/缺 `status` 拒绝、服务端默认禁 `echo`/`FAIL`/`TEXT_FALLBACK`、远端 `ALLOWED_REMOTE_MODES` 白名单、原子产物落盘失败显式抛错）；
+  - `node ai_dispatch/scripts/verify-executor-live.js`：**11/11 通过**（零 mock 实调本机 `agy` 1.6.7 只读端到端 + 真实服务端 HTTP 400 拒 `echo` 负向实测）；
   - `ios/tools/check_swift.js`：**20 个纯云端 Swift 文件 / 64 个类型 / G1–G5 审计 56 类型 / 0 错误 / 0 警告**；
   - `ios/tools/api_contract_check.js`：纯云端 `--fixture` **38/0**（Windows 无 `swiftc` 显式 `SKIP`）；macOS CI 执行 `--fixture --require-swift-decode`；
   - 隐私扫描：0 命中。

@@ -152,7 +152,7 @@ function parseAgyPrintJson(stdout) {
   }
 
   if (obj) {
-    const status = String(obj.status || 'SUCCESS').trim().toUpperCase();
+    const status = String(obj.status || '').trim().toUpperCase();
     const rawUsage = (obj.usage && typeof obj.usage === 'object') ? obj.usage : null;
     const usageMeasured = !!(rawUsage && (
       Number.isFinite(Number(rawUsage.input_tokens)) ||
@@ -162,7 +162,7 @@ function parseAgyPrintJson(stdout) {
     const response = typeof obj.response === 'string' ? obj.response : '';
     const statusOk = status === 'SUCCESS' || status === 'OK';
     const hasContent = response.trim().length > 0;
-    const finalStatus = (statusOk && !hasContent) ? 'EMPTY_RESPONSE' : status;
+    const finalStatus = !status ? 'MISSING_STATUS' : ((statusOk && !hasContent) ? 'EMPTY_RESPONSE' : status);
     const ok = statusOk && hasContent;
     return {
       ok,
@@ -184,11 +184,12 @@ function parseAgyPrintJson(stdout) {
   }
 
   return {
-    ok: true,
+    ok: false,
     status: 'TEXT_FALLBACK',
-    gateStatus: GATE_STATUS.UNMEASURED,
+    gateStatus: GATE_STATUS.FAIL,
     conversationId: '',
-    response: text,
+    response: '',
+    rawPreview: text.slice(0, 200),
     durationSeconds: null,
     numTurns: null,
     usage: null,
@@ -361,7 +362,13 @@ async function runAgyDirectTask(opts) {
       quotaDelta,
       error: parsed.ok
         ? ''
-        : (parsed.status === 'EMPTY_RESPONSE' ? 'agy 返回空内容，拒绝标记完成' : ('agy 返回状态：' + parsed.status))
+        : (parsed.status === 'EMPTY_RESPONSE'
+          ? 'agy 返回空内容，拒绝标记完成'
+          : (parsed.status === 'TEXT_FALLBACK'
+            ? 'agy 未返回合法 JSON 结构化结果（TEXT_FALLBACK），拒绝假完成'
+            : (parsed.status === 'MISSING_STATUS'
+              ? 'agy JSON 缺少有效 SUCCESS 状态，拒绝假完成'
+              : ('agy 返回状态：' + parsed.status))))
     };
   } catch (err) {
     const latencyMs = Date.now() - t0;

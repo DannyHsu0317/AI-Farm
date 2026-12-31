@@ -23,6 +23,7 @@ const { createCloudServer } = require('../src/server/server');
 const { loadExecutorConfig } = require('../src/executor/config');
 const { createDefaultHandler } = require('../src/executor/handlers');
 const { TaskExecutor, validateResultBeforeReport } = require('../src/executor/executor');
+const { parseAgyPrintJson } = require('../src/core/agy-direct');
 const taskWorkdir = require('../src/core/task-workdir');
 
 function httpJson(url, opts) {
@@ -102,7 +103,11 @@ async function main() {
     }
     assertCheck('远端队列拒绝 echo 结果回写 done_unverified', remoteEchoResultRejected);
 
-    // 2. 启动隔离云端队列服务
+    const tfParsed = parseAgyPrintJson('plain non-json warning banner');
+    assertCheck('parseAgyPrintJson 拒绝 TEXT_FALLBACK 非结构化输出（ok=false, FAIL）',
+      tfParsed.ok === false && tfParsed.status === 'TEXT_FALLBACK' && tfParsed.gateStatus === 'FAIL', tfParsed);
+
+    // 2. 启动隔离云端队列服务（默认禁 echo）
     srv = await createCloudServer({
       token: adminToken,
       memberTokens: {
@@ -204,6 +209,28 @@ async function main() {
     assertCheck('独立复核 approve 后转入 verified',
       verifyResp.status === 200 && verifyResp.json && verifyResp.json.task && verifyResp.json.task.status === 'verified',
       verifyResp.status);
+
+    // 7. 服务端默认禁 echo 实测（真实 HTTP POST /api/tasks/:id/result 返回 400）
+    const negCreate = await httpJson(srv.url + '/api/tasks', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + adminToken },
+      body: { title: '服务端禁 echo 负向实测', workspace: 'engineering', payload: { description: 'negative test' } }
+    });
+    const negClaim = await httpJson(srv.url + '/api/tasks/claim', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + execToken },
+      body: { workerId: 'win-eng-live', leaseMs: 10000 }
+    });
+    const negTaskId = negClaim.json && negClaim.json.task && negClaim.json.task.id;
+    const negLease = negClaim.json && negClaim.json.task && negClaim.json.task.leaseToken;
+    const negRes = await httpJson(srv.url + `/api/tasks/${encodeURIComponent(negTaskId)}/result`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + execToken },
+      body: { workerId: 'win-eng-live', leaseToken: negLease, status: 'done_unverified', result: { mode: 'echo', taskId: negTaskId } }
+    });
+    assertCheck('真实服务端默认 HTTP 400 拒绝 echo 回写 done_unverified',
+      negCreate.status === 201 && negClaim.status === 200 && negRes.status === 400,
+      { create: negCreate.status, claim: negClaim.status, result: negRes.status });
 
     // 输出结构化证据摘要（不含任何令牌）
     console.log('\n=== LIVE E2E EVIDENCE SUMMARY ===');

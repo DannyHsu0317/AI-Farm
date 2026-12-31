@@ -190,16 +190,29 @@ function normalizePinnedProvider(raw) {
   return '';
 }
 
+function writeFileAtomic(filePath, content) {
+  const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
+  try {
+    fs.writeFileSync(tmp, content, 'utf8');
+    fs.renameSync(tmp, filePath);
+  } catch (err) {
+    try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch (e) { /* ignore */ }
+    throw err;
+  }
+}
+
 function writeExecutionArtifacts(ctx, task, meta, cleanContent) {
   const outDir = ctx && ctx.workdir && ctx.workdir.output ? String(ctx.workdir.output) : '';
   if (!outDir) return { artifactRelPath: '', evidenceRecordRelPath: '' };
+  let wroteResult = false;
+  const resultFile = path.join(outDir, 'result.md');
+  const recordFile = path.join(outDir, 'execution-record.json');
   try {
     if (!fs.existsSync(outDir) || !fs.statSync(outDir).isDirectory()) {
-      return { artifactRelPath: '', evidenceRecordRelPath: '' };
+      throw new Error('输出目录不存在或非目录');
     }
-    const resultFile = path.join(outDir, 'result.md');
-    const recordFile = path.join(outDir, 'execution-record.json');
-    fs.writeFileSync(resultFile, cleanContent, 'utf8');
+    writeFileAtomic(resultFile, cleanContent);
+    wroteResult = true;
     const record = {
       schemaVersion: 1,
       taskId: (task && task.id) || '',
@@ -211,19 +224,27 @@ function writeExecutionArtifacts(ctx, task, meta, cleanContent) {
       executedAt: meta.executedAt,
       latencyMs: meta.latencyMs,
       agyConversationId: meta.agyConversationId || '',
+      agyStatus: meta.agyStatus || '',
       contentSha256: meta.contentSha256,
       contentChars: meta.contentChars,
       usage: meta.usage || null,
       fallbackFrom: meta.fallbackFrom || '',
       fallbackReason: meta.fallbackReason || ''
     };
-    fs.writeFileSync(recordFile, JSON.stringify(record, null, 2), 'utf8');
+    writeFileAtomic(recordFile, JSON.stringify(record, null, 2));
     return {
       artifactRelPath: 'output/result.md',
       evidenceRecordRelPath: 'output/execution-record.json'
     };
   } catch (e) {
-    return { artifactRelPath: '', evidenceRecordRelPath: '' };
+    if (wroteResult) {
+      try { if (fs.existsSync(resultFile)) fs.unlinkSync(resultFile); } catch (rmErr) { /* ignore */ }
+    }
+    const cleanErr = scrubSecrets(String((e && e.message) || e), activeSecretValues()).slice(0, 200);
+    if (ctx && ctx.logger && typeof ctx.logger.warn === 'function') {
+      ctx.logger.warn(`执行产物落盘失败（task=${(task && task.id) || '—'}）：${cleanErr}`);
+    }
+    throw new Error(`执行产物落盘失败（拒绝静默忽略）：${cleanErr}`);
   }
 }
 
@@ -440,8 +461,12 @@ function createDefaultHandler(options) {
       if (ctx && ctx.signal && ctx.signal.aborted) {
         throw new Error('executor_shutdown');
       }
-      if (!agyRes || !agyRes.ok) {
-        const msg = (agyRes && agyRes.error) || 'Antigravity (agy) 直派执行失败';
+      const agyStatus = String((agyRes && agyRes.status) || '').trim().toUpperCase();
+      const agyStatusValid = agyStatus === 'SUCCESS' || agyStatus === 'OK';
+      if (!agyRes || agyRes.ok !== true || !agyStatusValid || String(agyRes.gateStatus || '').toUpperCase() === 'FAIL') {
+        const msg = (agyRes && agyRes.error) ||
+          (agyStatus === 'TEXT_FALLBACK' ? 'agy 未返回合法 JSON 结构化结果（TEXT_FALLBACK），拒绝假完成' :
+            (!agyStatusValid ? `agy 返回无效状态（${agyStatus || 'EMPTY'}），拒绝假完成` : 'Antigravity (agy) 直派执行失败'));
         const err = new Error(msg);
         err.agyResult = agyRes || null;
         throw err;
@@ -461,6 +486,7 @@ function createDefaultHandler(options) {
         task,
         extra: {
           readonly: true,
+          agyStatus,
           agyConversationId: agyRes.conversationId || '',
           numTurns: agyRes.numTurns != null ? agyRes.numTurns : null,
           durationSeconds: agyRes.durationSeconds != null ? agyRes.durationSeconds : null,
