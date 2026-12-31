@@ -15,6 +15,7 @@ private let consoleStatuses: [(String, String)] = [
     ("running", "执行中"),
     ("done_unverified", "待复核"),
     ("verified", "已复核"),
+    ("done", "已完成"),
     ("failed", "失败"),
     ("cancelled", "已取消")
 ]

@@ -9,7 +9,7 @@
     "build": "electron-builder --win",
     "dist": "electron-builder --win",
     "pack": "electron-builder --win --dir",
-    "test": "node tests/core.test.js && node tests/server.test.js && node tests/routing.test.js && node tests/workspaces.test.js && node tests/advanced.test.js && node tests/executor.test.js && node tests/ipc-contract.test.js && node tests/e2e.test.js && node tests/onboarding.test.js && node tests/workflow.test.js && node tests/superagent-gui.test.js && node tests/mcp.test.js && node tests/screen-monitor.test.js && node tests/honest-gates.test.js && node tests/naiwa-float.test.js && node tests/task-tier-routing.test.js && node tests/single-instance.test.js && node tests/executor-gemini.test.js && node tests/provider-panel.test.js && node tests/agy-direct.test.js && node tests/member-registry.test.js && node tests/status-dict.test.js && node tests/topbar-engine.test.js && node tests/ios-swift-audit.test.js",
+    "test": "node tests/core.test.js && node tests/server.test.js && node tests/routing.test.js && node tests/workspaces.test.js && node tests/advanced.test.js && node tests/executor.test.js && node tests/ipc-contract.test.js && node tests/e2e.test.js && node tests/onboarding.test.js && node tests/workflow.test.js && node tests/superagent-gui.test.js && node tests/mcp.test.js && node tests/screen-monitor.test.js && node tests/honest-gates.test.js && node tests/naiwa-float.test.js && node tests/task-tier-routing.test.js && node tests/single-instance.test.js && node tests/executor-gemini.test.js && node tests/provider-panel.test.js && node tests/agy-direct.test.js && node tests/member-registry.test.js && node tests/status-dict.test.js && node tests/topbar-engine.test.js && node tests/ios-swift-audit.test.js && node tests/legacy-cleanup.test.js",
     "test:naiwa": "node tests/naiwa-float.test.js",
     "test:tier": "node tests/task-tier-routing.test.js",
     "test:single-instance": "node tests/single-instance.test.js",
@@ -93,6 +93,7 @@
       "src/core/status-dict.js",
       "src/core/dispatch-preview.js",
       "src/core/naiwa-float.js",
+      "src/core/legacy-cleanup.js",
       "src/core/task-tier-routing.js",
       "src/core/single-instance.js",
       "src/core/executor-gemini.js",
@@ -194,7 +195,8 @@
         "zh_CN"
       ],
       "language": "2052",
-      "shortcutName": "AI 调度台"
+      "shortcutName": "AI 调度台",
+      "include": "scripts/installer.nsh"
     },
     "portable": {
       "artifactName": "AI调度台-便携版.exe"

@@ -434,16 +434,18 @@ final class FarmStore: ObservableObject {
                 ))
             }
         }
+        let nowMs = cloudHealth?.now ?? (Date().timeIntervalSince1970 * 1000.0)
         for sc in cloudScreenExecutors where !seen.contains(sc.executorId) {
             seen.insert(sc.executorId)
+            let isRecent = sc.latest?.isRecent(nowMs: nowMs) == true
             out.append(CloudExecutorSummary(
                 id: "screen:\(sc.executorId)",
                 name: sc.executorId,
                 source: "画面上报",
-                stateLabel: sc.latest != nil ? "已上报画面" : "空闲",
-                isOnline: sc.latest != nil,
+                stateLabel: isRecent ? "近期上报画面（空闲）" : (sc.latest != nil ? "离线（仅历史截图）" : "未活跃"),
+                isOnline: isRecent,
                 isBusy: false,
-                currentTaskId: sc.latest?.taskId,
+                currentTaskId: nil,
                 currentTaskTitle: nil,
                 workspace: sc.workspace
             ))

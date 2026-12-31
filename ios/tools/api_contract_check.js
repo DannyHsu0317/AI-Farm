@@ -732,119 +732,122 @@ async function main() {
       relTask.ticket.ticketId === obsRouting.plannedTicket.ticketId,
       bad.length ? bad : { swAuto: swAuto.status, relRouting });
 
-    // 2. 其余纯云端接口契约（取消 / 告警确认 / 画面监测 / 鉴权与工作区隔离 / ATS）
-    if (!CLOUD_ONLY) {
-      section('2. 取消任务 / 告警确认 / 画面监测 / 鉴权隔离 / 严格 ATS');
-      const cReject = await cloudRequest(cloudSrv.url, '/api/tasks', {
-        method: 'POST',
-        token: engTok,
-        body: {
-          title: 'iOS 契约待拒绝任务',
-          workspace: 'engineering',
-          priority: 2,
-          payload: { description: '用于校验取消接口' }
-        }
-      });
-      const rejRes = await cloudRequest(cloudSrv.url, `/api/tasks/${encodeURIComponent(cReject.json.task.id)}/cancel`, {
-        method: 'POST',
-        token: admTok,
-        body: { reason: 'rejected_from_ios_console' }
-      });
-      check('POST /api/tasks/:id/cancel 返回 CloudActionResponse 且状态转 cancelled',
-        cReject.status === 201 && rejRes.status === 200 && rejRes.json && rejRes.json.ok === true &&
-        rejRes.json.task && rejRes.json.task.status === 'cancelled',
-        rejRes.json);
-
-      const createdAlert = cloudSrv.queue.watchdog.recordAlert({
-        kind: 'screen_stalled',
-        taskId: pendingTask.id,
+    // 2. 其余纯云端接口契约（所有模式一律执行：取消 / 告警确认 / 画面监测 / 鉴权隔离 / 严格 ATS）
+    section('2. 取消任务 / 告警确认 / 画面监测 / 鉴权隔离 / 严格 ATS');
+    const cReject = await cloudRequest(cloudSrv.url, '/api/tasks', {
+      method: 'POST',
+      token: engTok,
+      body: {
+        title: 'iOS 契约待拒绝任务',
         workspace: 'engineering',
-        sideEffectTask: false,
-        autoRerunBlocked: true,
-        reason: 'consecutive_same_hash',
-        message: '连续 3 帧画面一致（契约校验）'
-      });
-      const ackRes = await cloudRequest(cloudSrv.url, `/api/alerts/${encodeURIComponent(createdAlert.id)}/ack`, {
-        method: 'POST',
-        token: admTok,
-        body: { note: 'iOS 遥控台已确认' }
-      });
-      bad = ackRes.json && ackRes.json.alert ? validateObject('ack.alert', ackRes.json.alert, CLOUD_SPEC.alertRequired) : ['alert 缺失'];
-      check('POST /api/alerts/:id/ack 匹配 CloudAlertAckResponse',
-        ackRes.status === 200 && ackRes.json.ok === true && bad.length === 0 && ackRes.json.alert.status === 'acknowledged',
-        bad);
+        priority: 2,
+        payload: { description: '用于校验取消接口' }
+      }
+    });
+    const rejRes = await cloudRequest(cloudSrv.url, `/api/tasks/${encodeURIComponent(cReject.json.task.id)}/cancel`, {
+      method: 'POST',
+      token: admTok,
+      body: { reason: 'rejected_from_ios_console' }
+    });
+    writeSwiftFixture('cancelled.json', rejRes.json);
+    check('POST /api/tasks/:id/cancel 返回 CloudActionResponse 且状态转 cancelled',
+      cReject.status === 201 && rejRes.status === 200 && rejRes.json && rejRes.json.ok === true &&
+      rejRes.json.task && rejRes.json.task.status === 'cancelled',
+      rejRes.json);
 
-      const fakeJpeg = Buffer.concat([
-        Buffer.from([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10]),
-        Buffer.from('JFIF\0\x01\x01\0\0\x01\0\x01\0\0contract-test-frame'),
-        Buffer.from([0xFF, 0xD9])
-      ]);
-      await cloudSrv.screenMonitor.ingest({
-        executorId: 'win-eng-01',
-        workspace: 'engineering',
-        jpegBuffer: fakeJpeg,
-        taskId: pendingTask.id,
-        captureTarget: 'window:AI Farm'
+    const createdAlert = cloudSrv.queue.watchdog.recordAlert({
+      kind: 'screen_stalled',
+      taskId: pendingTask.id,
+      workspace: 'engineering',
+      sideEffectTask: false,
+      autoRerunBlocked: true,
+      reason: 'consecutive_same_hash',
+      message: '连续 3 帧画面一致（契约校验）'
+    });
+    const ackRes = await cloudRequest(cloudSrv.url, `/api/alerts/${encodeURIComponent(createdAlert.id)}/ack`, {
+      method: 'POST',
+      token: admTok,
+      body: { note: 'iOS 遥控台已确认' }
+    });
+    writeSwiftFixture('alert_ack.json', ackRes.json);
+    bad = ackRes.json && ackRes.json.alert ? validateObject('ack.alert', ackRes.json.alert, CLOUD_SPEC.alertRequired) : ['alert 缺失'];
+    check('POST /api/alerts/:id/ack 匹配 CloudAlertAckResponse',
+      ackRes.status === 200 && ackRes.json.ok === true && bad.length === 0 && ackRes.json.alert.status === 'acknowledged',
+      bad);
+
+    const fakeJpeg = Buffer.concat([
+      Buffer.from([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10]),
+      Buffer.from('JFIF\0\x01\x01\0\0\x01\0\x01\0\0contract-test-frame'),
+      Buffer.from([0xFF, 0xD9])
+    ]);
+    await cloudSrv.screenMonitor.ingest({
+      executorId: 'win-eng-01',
+      workspace: 'engineering',
+      jpegBuffer: fakeJpeg,
+      taskId: pendingTask.id,
+      captureTarget: 'window:AI Farm'
+    });
+    const scList = await cloudRequest(cloudSrv.url, '/api/screenshots', { token: admTok });
+    writeSwiftFixture('screens_list.json', scList.json);
+    collectValueKinds(observedKinds.screensResp, scList.json);
+    bad = validateObject('screensResp', scList.json, CLOUD_SPEC.screensResp);
+    (scList.json && scList.json.executors || []).forEach((ex, i) => {
+      collectValueKinds(observedKinds.screenExecutor, ex);
+      bad.push(...validateObject(`executors[${i}]`, ex, CLOUD_SPEC.screenExecutor));
+      if (ex.latest) {
+        collectValueKinds(observedKinds.screenEntry, ex.latest);
+        bad.push(...validateObject(`executors[${i}].latest`, ex.latest, CLOUD_SPEC.screenEntry));
+      }
+      (ex.history || []).forEach((h, j) => {
+        collectValueKinds(observedKinds.screenEntry, h);
+        bad.push(...validateObject(`executors[${i}].history[${j}]`, h, CLOUD_SPEC.screenEntry));
       });
-      const scList = await cloudRequest(cloudSrv.url, '/api/screenshots', { token: admTok });
-      collectValueKinds(observedKinds.screensResp, scList.json);
-      bad = validateObject('screensResp', scList.json, CLOUD_SPEC.screensResp);
-      (scList.json && scList.json.executors || []).forEach((ex, i) => {
-        collectValueKinds(observedKinds.screenExecutor, ex);
-        bad.push(...validateObject(`executors[${i}]`, ex, CLOUD_SPEC.screenExecutor));
-        if (ex.latest) {
-          collectValueKinds(observedKinds.screenEntry, ex.latest);
-          bad.push(...validateObject(`executors[${i}].latest`, ex.latest, CLOUD_SPEC.screenEntry));
-        }
-        (ex.history || []).forEach((h, j) => {
-          collectValueKinds(observedKinds.screenEntry, h);
-          bad.push(...validateObject(`executors[${i}].history[${j}]`, h, CLOUD_SPEC.screenEntry));
-        });
-      });
-      check('GET /api/screenshots 匹配 CloudScreensListResponse / CloudScreenExecutor / CloudScreenEntry',
-        scList.status === 200 && bad.length === 0 && scList.json.executors.length === 1,
-        bad);
+    });
+    check('GET /api/screenshots 匹配 CloudScreensListResponse / CloudScreenExecutor / CloudScreenEntry',
+      scList.status === 200 && bad.length === 0 && scList.json.executors.length === 1,
+      bad);
 
-      const scImg = await cloudRequest(cloudSrv.url, '/api/screenshots/win-eng-01/latest', { token: admTok, accept: 'image/jpeg' });
-      check('GET /api/screenshots/win-eng-01/latest 返回合法 JPEG（FF D8 FF）且带元数据头',
-        scImg.status === 200 &&
-        String(scImg.headers['content-type'] || '').startsWith('image/jpeg') &&
-        scImg.buffer.length >= 4 && scImg.buffer[0] === 0xFF && scImg.buffer[1] === 0xD8 && scImg.buffer[2] === 0xFF &&
-        !!scImg.headers['x-screenshot-id'],
-        { status: scImg.status, ct: scImg.headers['content-type'], len: scImg.buffer.length });
+    const scImg = await cloudRequest(cloudSrv.url, '/api/screenshots/win-eng-01/latest', { token: admTok, accept: 'image/jpeg' });
+    check('GET /api/screenshots/win-eng-01/latest 返回合法 JPEG（FF D8 FF）且带元数据头',
+      scImg.status === 200 &&
+      String(scImg.headers['content-type'] || '').startsWith('image/jpeg') &&
+      scImg.buffer.length >= 4 && scImg.buffer[0] === 0xFF && scImg.buffer[1] === 0xD8 && scImg.buffer[2] === 0xFF &&
+      !!scImg.headers['x-screenshot-id'],
+      { status: scImg.status, ct: scImg.headers['content-type'], len: scImg.buffer.length });
 
-      const unauth = await cloudRequest(cloudSrv.url, '/healthz', { token: 'invalid-token-0000' });
-      check('错误令牌返回 401 且匹配 ErrorBody',
-        unauth.status === 401 && validateObject('error401', unauth.json, CLOUD_SPEC.errorBody).length === 0,
-        unauth.status);
-      const crossWs = await cloudRequest(cloudSrv.url, `/api/tasks/${encodeURIComponent(pendingTask.id)}`, { token: accTok });
-      check('跨工作区读取任务返回 403 且匹配 ErrorBody',
-        crossWs.status === 403 && validateObject('error403', crossWs.json, CLOUD_SPEC.errorBody).length === 0,
-        crossWs.status);
-      const notFound = await cloudRequest(cloudSrv.url, '/api/tasks/Q-999999', { token: admTok });
-      check('不存在任务返回 404 且匹配 ErrorBody',
-        notFound.status === 404 && validateObject('error404', notFound.json, CLOUD_SPEC.errorBody).length === 0,
-        notFound.status);
-      const queryTok = await cloudRequest(cloudSrv.url, '/api/tasks?token=' + admTok, {});
-      check('URL query 携带 token 被拒绝（400/401）', queryTok.status === 400 || queryTok.status === 401, queryTok.status);
+    const unauth = await cloudRequest(cloudSrv.url, '/healthz', { token: 'invalid-token-0000' });
+    writeSwiftFixture('error_401.json', unauth.json);
+    check('错误令牌返回 401 且匹配 ErrorBody',
+      unauth.status === 401 && validateObject('error401', unauth.json, CLOUD_SPEC.errorBody).length === 0,
+      unauth.status);
+    const crossWs = await cloudRequest(cloudSrv.url, `/api/tasks/${encodeURIComponent(pendingTask.id)}`, { token: accTok });
+    check('跨工作区读取任务返回 403 且匹配 ErrorBody',
+      crossWs.status === 403 && validateObject('error403', crossWs.json, CLOUD_SPEC.errorBody).length === 0,
+      crossWs.status);
+    const notFound = await cloudRequest(cloudSrv.url, '/api/tasks/Q-999999', { token: admTok });
+    check('不存在任务返回 404 且匹配 ErrorBody',
+      notFound.status === 404 && validateObject('error404', notFound.json, CLOUD_SPEC.errorBody).length === 0,
+      notFound.status);
+    const queryTok = await cloudRequest(cloudSrv.url, '/api/tasks?token=' + admTok, {});
+    check('URL query 携带 token 被拒绝（400/401）', queryTok.status === 400 || queryTok.status === 401, queryTok.status);
 
-      const serverCfgSwift = fs.readFileSync(path.join(IOS_DIR, 'AIFarmMonitor', 'AIFarmMonitor', 'Services', 'ServerConfig.swift'), 'utf8');
-      const infoPlist = fs.readFileSync(path.join(IOS_DIR, 'AIFarmMonitor', 'AIFarmMonitor', 'Resources', 'Info.plist'), 'utf8');
-      check('ServerConfig.swift 默认指向 https://farm.dannyhsu.top 且不含 Tailscale / allowInsecure / server.cer',
-        serverCfgSwift.includes('defaultCloudURL = "https://farm.dannyhsu.top"') &&
-        !/tailscale|allowInsecure|server\.cer/i.test(serverCfgSwift));
-      check('Info.plist 移除 NSAllowsLocalNetworking / NSLocalNetworkUsageDescription，保持严格 HTTPS ATS',
-        !infoPlist.includes('NSAllowsLocalNetworking') &&
-        !infoPlist.includes('NSLocalNetworkUsageDescription') &&
-        !infoPlist.includes('NSAppTransportSecurity') &&
-        infoPlist.includes('com.aifarm.monitor'));
-    }
+    const serverCfgSwift = fs.readFileSync(path.join(IOS_DIR, 'AIFarmMonitor', 'AIFarmMonitor', 'Services', 'ServerConfig.swift'), 'utf8');
+    const infoPlist = fs.readFileSync(path.join(IOS_DIR, 'AIFarmMonitor', 'AIFarmMonitor', 'Resources', 'Info.plist'), 'utf8');
+    check('ServerConfig.swift 默认指向 https://farm.dannyhsu.top 且不含 Tailscale / allowInsecure / server.cer',
+      serverCfgSwift.includes('defaultCloudURL = "https://farm.dannyhsu.top"') &&
+      !/tailscale|allowInsecure|server\.cer/i.test(serverCfgSwift));
+    check('Info.plist 移除 NSAllowsLocalNetworking / NSLocalNetworkUsageDescription，保持严格 HTTPS ATS',
+      !infoPlist.includes('NSAllowsLocalNetworking') &&
+      !infoPlist.includes('NSLocalNetworkUsageDescription') &&
+      !infoPlist.includes('NSAppTransportSecurity') &&
+      infoPlist.includes('com.aifarm.monitor'));
 
     // 3. Runtime JSON wire keys + value types + Optionality + CodingKeys ↔ Swift struct cross-check
     section('3. Swift 结构体类型 / Optional / CodingKeys 静态匹配与负向自测');
     const modelsPath = path.join(IOS_DIR, 'AIFarmMonitor', 'AIFarmMonitor', 'Models', 'CloudConsoleModels.swift');
     const modelsSrc = fs.readFileSync(modelsPath, 'utf8');
-    const screenModelsSrc = fs.readFileSync(path.join(IOS_DIR, 'AIFarmMonitor', 'AIFarmMonitor', 'Models', 'ScreenMonitorModels.swift'), 'utf8');
+    const screenModelsPath = path.join(IOS_DIR, 'AIFarmMonitor', 'AIFarmMonitor', 'Models', 'ScreenMonitorModels.swift');
+    const screenModelsSrc = fs.readFileSync(screenModelsPath, 'utf8');
 
     const structSpecs = [
       { src: modelsSrc, name: 'CloudQueueCounts', kinds: observedKinds.queueCounts, requireAllKeys: true },
@@ -853,16 +856,12 @@ async function main() {
       { src: modelsSrc, name: 'CloudWatchdogFlag', kinds: observedKinds.watchdogFlag, requireAllKeys: true },
       { src: modelsSrc, name: 'CloudAlertItem', kinds: observedKinds.alert, requireAllKeys: true },
       { src: modelsSrc, name: 'CloudTaskItem', kinds: observedKinds.task, requireAllKeys: false, nestedTypes: { routing: 'CloudRoutingInfo', ticket: 'CloudTicketInfo', watchdogFlag: 'CloudWatchdogFlag' } },
-      { src: modelsSrc, name: 'CloudHealthResponse', kinds: observedKinds.health, requireAllKeys: false, nestedTypes: { queue: 'CloudQueueCounts' } }
+      { src: modelsSrc, name: 'CloudHealthResponse', kinds: observedKinds.health, requireAllKeys: false, nestedTypes: { queue: 'CloudQueueCounts' } },
+      { src: modelsSrc, name: 'ErrorBody', kinds: new Map([['error', new Set(['string'])]]), requireAllKeys: true },
+      { src: screenModelsSrc, name: 'CloudScreenEntry', kinds: observedKinds.screenEntry, requireAllKeys: true },
+      { src: screenModelsSrc, name: 'CloudScreenExecutor', kinds: observedKinds.screenExecutor, requireAllKeys: true, nestedTypes: { latest: 'CloudScreenEntry' } },
+      { src: screenModelsSrc, name: 'CloudScreensListResponse', kinds: observedKinds.screensResp, requireAllKeys: false }
     ];
-    if (!CLOUD_ONLY) {
-      structSpecs.push(
-        { src: modelsSrc, name: 'ErrorBody', kinds: new Map([['error', new Set(['string'])]]), requireAllKeys: true },
-        { src: screenModelsSrc, name: 'CloudScreenEntry', kinds: observedKinds.screenEntry, requireAllKeys: true },
-        { src: screenModelsSrc, name: 'CloudScreenExecutor', kinds: observedKinds.screenExecutor, requireAllKeys: true, nestedTypes: { latest: 'CloudScreenEntry' } },
-        { src: screenModelsSrc, name: 'CloudScreensListResponse', kinds: observedKinds.screensResp, requireAllKeys: false }
-      );
-    }
     for (const sc of structSpecs) {
       const contract = extractSwiftStructContract(sc.src, sc.name);
       const res = checkRuntimeAgainstSwiftStruct(sc.name, contract, sc.kinds, {
@@ -911,6 +910,14 @@ async function main() {
       !/\bflag\.message\b/.test(detailViewClean) &&
       !/effectiveRequiresHumanAction/.test(detailViewClean));
 
+    const farmStoreClean = stripSwiftComments(
+      fs.readFileSync(path.join(IOS_DIR, 'AIFarmMonitor', 'AIFarmMonitor', 'App', 'FarmStore.swift'), 'utf8')
+    );
+    check('ConsoleView.swift 保留历史 done 状态筛选（与 done_unverified / verified 并存）',
+      consoleViewClean.includes('("done",'));
+    check('FarmStore.swift 执行器在线判定基于截图时效 isRecent(nowMs:) 而非仅看历史截图存在',
+      farmStoreClean.includes('isRecent(nowMs:') && !farmStoreClean.includes('isOnline: sc.latest != nil'));
+
     // 5. 真实 Swift JSONDecoder 解码验证
     section('4. 真实 Swift JSONDecoder 解码验证（swiftc）');
     const swiftProbe = spawnSync('swiftc', ['--version'], { encoding: 'utf8' });
@@ -918,7 +925,7 @@ async function main() {
     if (hasSwiftc) {
       const verifierSwift = path.join(IOS_DIR, 'tools', 'verify_cloud_decode.swift');
       const binPath = path.join(tmpDir, process.platform === 'win32' ? 'verify_cloud_decode.exe' : 'verify_cloud_decode');
-      const comp = spawnSync('swiftc', ['-parse-as-library', modelsPath, verifierSwift, '-o', binPath], {
+      const comp = spawnSync('swiftc', ['-parse-as-library', modelsPath, screenModelsPath, verifierSwift, '-o', binPath], {
         encoding: 'utf8'
       });
       if (comp.status !== 0) {
@@ -927,7 +934,7 @@ async function main() {
         const runBin = spawnSync(binPath, [swiftFixtureDir], { encoding: 'utf8' });
         if (runBin.stdout) process.stdout.write(runBin.stdout);
         if (runBin.stderr) process.stderr.write(runBin.stderr);
-        check('Swift JSONDecoder 真实解码实测（9 组云端响应 + 优先级/语义边界夹具）',
+        check('Swift JSONDecoder 真实解码实测（13 组云端响应 + 优先级/语义边界/截图时效夹具）',
           runBin.status === 0,
           runBin.status === 0 ? undefined : `exit=${runBin.status}`);
       }

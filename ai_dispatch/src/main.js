@@ -733,6 +733,15 @@ if (lockResult.isPrimary) {
     } catch (e) { /* ignore */ }
     migrateLegacy();
     logger.init({ eventsFile: FILES.history, logDir: LOG_DIR });
+    try {
+      const { cleanupLegacyMonitorAutostart } = require('./core/legacy-cleanup');
+      const cleanupRes = cleanupLegacyMonitorAutostart({ userDataDir: USER_DIR });
+      if (cleanupRes.vbsStatus === 'removed' || cleanupRes.taskStatus === 'removed') {
+        logger.record('升级清理', `已清理旧本地监控自启项（vbs=${cleanupRes.vbsStatus}, task=${cleanupRes.taskStatus}）`, { level: logger.LEVEL.INFO });
+      } else if (!cleanupRes.ok && !cleanupRes.skipped) {
+        logger.record('升级清理', `旧本地监控自启项未完全清理（vbs=${cleanupRes.vbsStatus}, task=${cleanupRes.taskStatus}），可手动执行：schtasks /Delete /TN AIFarmMonitor /F`, { level: logger.LEVEL.WARN });
+      }
+    } catch (e) { /* 升级清理异常不阻塞启动 */ }
     paths.init({ appDir: ROOT, baseDir: BASE, userDataDir: USER_DIR, dataDir: DATA_DIR, files: FILES });
     try {
       const cfgMod = require('./core/config');

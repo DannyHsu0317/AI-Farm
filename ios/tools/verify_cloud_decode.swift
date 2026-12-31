@@ -281,6 +281,72 @@ struct CloudDecodeVerifier {
             check("负向测试：CloudWatchdogFlag.flaggedAt 字符串抛出预期外错误", false, "\(error)")
         }
 
+        // 4. 取消 / 告警确认 / 画面监测 / 错误体 真实响应解码
+        do {
+            let cancelled = try decoder.decode(CloudActionResponse.self, from: loadData("cancelled.json"))
+            check("cancelled.json -> CloudActionResponse（status=cancelled）",
+                  cancelled.ok == true && cancelled.task?.status == "cancelled",
+                  "status=\(String(describing: cancelled.task?.status))")
+        } catch {
+            check("cancelled.json -> CloudActionResponse", false, "\(error)")
+        }
+
+        do {
+            let acked = try decoder.decode(CloudAlertAckResponse.self, from: loadData("alert_ack.json"))
+            check("alert_ack.json -> CloudAlertAckResponse（acknowledged / acknowledgedAt / acknowledgedBy）",
+                  acked.ok == true &&
+                  acked.alert?.status == "acknowledged" &&
+                  acked.alert?.acknowledgedAt != nil &&
+                  acked.alert?.acknowledgedBy == "admin",
+                  "alert=\(String(describing: acked.alert))")
+        } catch {
+            check("alert_ack.json -> CloudAlertAckResponse", false, "\(error)")
+        }
+
+        do {
+            let screens = try decoder.decode(CloudScreensListResponse.self, from: loadData("screens_list.json"))
+            let first = screens.executors?.first
+            check("screens_list.json -> CloudScreensListResponse（executors=1 / latest 元数据完整）",
+                  screens.ok == true &&
+                  screens.executors?.count == 1 &&
+                  first?.latest?.id != nil &&
+                  first?.latest?.executorId == "win-eng-01" &&
+                  first?.latest?.sizeBytes != nil,
+                  "executors=\(String(describing: screens.executors?.count))")
+        } catch {
+            check("screens_list.json -> CloudScreensListResponse", false, "\(error)")
+        }
+
+        do {
+            let errBody = try decoder.decode(ErrorBody.self, from: loadData("error_401.json"))
+            check("error_401.json -> ErrorBody（error 非空）",
+                  errBody.error != nil && !(errBody.error!.isEmpty),
+                  "error=\(String(describing: errBody.error))")
+        } catch {
+            check("error_401.json -> ErrorBody", false, "\(error)")
+        }
+
+        // 5. 执行器在线判定：CloudScreenEntry.isRecent(nowMs:) 时效性校验
+        let refNowMs: Double = 1_700_000_000_000
+        let freshEntry = CloudScreenEntry(
+            id: "s-fresh", executorId: "win-eng-01", workspace: "engineering",
+            sha256: "abc", sizeBytes: 1024, taskId: "Q-1",
+            captureTarget: "window", capturedAt: refNowMs - 40_000, uploadedAt: refNowMs - 30_000
+        )
+        let staleEntry = CloudScreenEntry(
+            id: "s-stale", executorId: "win-eng-01", workspace: "engineering",
+            sha256: "abc", sizeBytes: 1024, taskId: "Q-1",
+            captureTarget: "window", capturedAt: refNowMs - 600_000, uploadedAt: refNowMs - 600_000
+        )
+        let missingTsEntry = CloudScreenEntry(
+            id: "s-notime", executorId: "win-eng-01", workspace: "engineering",
+            sha256: "abc", sizeBytes: 1024, taskId: nil,
+            captureTarget: "window", capturedAt: nil, uploadedAt: nil
+        )
+        check("CloudScreenEntry.isRecent: 30s 前上报返回 true", freshEntry.isRecent(nowMs: refNowMs) == true)
+        check("CloudScreenEntry.isRecent: 10 分钟前历史截图返回 false", staleEntry.isRecent(nowMs: refNowMs) == false)
+        check("CloudScreenEntry.isRecent: 缺少时间戳返回 false", missingTsEntry.isRecent(nowMs: refNowMs) == false)
+
         print("Swift JSONDecoder 验证汇总：\(passed) 通过，\(failed) 失败")
         exit(failed == 0 ? 0 : 1)
     }
