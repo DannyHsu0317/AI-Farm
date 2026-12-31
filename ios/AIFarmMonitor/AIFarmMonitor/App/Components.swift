@@ -52,29 +52,70 @@ enum AssetMap {
         default: return "StatusIdle"
         }
     }
+
+    // V2.1：原生 SF Symbols 映射（替代奶蛙位图，保留旧资产名兼容入参）
+    static func symbolForAsset(_ asset: String) -> String {
+        switch asset {
+        case "StatusIdle": return "tray"
+        case "StatusWorking": return "gearshape.2"
+        case "StatusWaiting": return "clock"
+        case "StatusApproval": return "hand.raised"
+        case "StatusError": return "exclamationmark.triangle"
+        case "StatusOffline": return "wifi.slash"
+        case "StatusSuccess": return "checkmark.circle"
+        case "StatusConnecting": return "antenna.radiowaves.left.and.right"
+        case "StatusCelebration": return "checkmark.seal"
+        default: return "square.grid.2x2"
+        }
+    }
+
+    static func symbolColorForAsset(_ asset: String) -> Color {
+        switch asset {
+        case "StatusError": return Theme.bad
+        case "StatusApproval", "StatusWaiting": return Theme.warn
+        case "StatusSuccess", "StatusCelebration": return Theme.ok
+        case "StatusWorking", "StatusConnecting": return Theme.accent
+        default: return Theme.subtext
+        }
+    }
 }
 
-// MARK: - 奶蛙形象
+// MARK: - 统一原生 SF Symbols 图标徽章（V2.1）
+
+struct AppSymbolIcon: View {
+    let systemName: String
+    var size: CGFloat = 56
+    var color: Color = Theme.accent
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: size * 0.25, style: .continuous)
+                .fill(color.opacity(0.12))
+                .overlay(
+                    RoundedRectangle(cornerRadius: size * 0.25, style: .continuous)
+                        .stroke(color.opacity(0.22), lineWidth: 1)
+                )
+            Image(systemName: systemName)
+                .font(.system(size: size * 0.44, weight: .medium))
+                .foregroundStyle(color)
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: - 兼容图标视图（已切换为原生 SF Symbols，不再渲染拟人位图）
 
 struct MascotView: View {
     let asset: String
-    var size: CGFloat = 72
+    var size: CGFloat = 56
 
     var body: some View {
-        Group {
-            if AssetMap.exists(asset) {
-                Image(asset)
-                    .resizable()
-                    .interpolation(.high)
-                    .scaledToFit()
-            } else {
-                ZStack {
-                    Circle().fill(Theme.brandSoft)
-                    Image(systemName: "leaf.fill").font(.system(size: size * 0.4)).foregroundStyle(Theme.brandDeep)
-                }
-            }
-        }
-        .frame(width: size, height: size)
+        AppSymbolIcon(
+            systemName: AssetMap.symbolForAsset(asset),
+            size: size,
+            color: AssetMap.symbolColorForAsset(asset)
+        )
     }
 }
 
@@ -82,32 +123,26 @@ struct AvatarView: View {
     let name: String
     var avatar: String? = nil
     var state: String? = nil
-    var size: CGFloat = 52
+    var size: CGFloat = 48
     var showDot: Bool = true
 
-    private var asset: String? { AssetMap.avatarAsset(name: name, avatar: avatar) }
+    private var monogram: String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "AI" }
+        return String(trimmed.prefix(1)).uppercased()
+    }
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
-            Group {
-                if let a = asset, AssetMap.exists(a) {
-                    Image(a)
-                        .resizable()
-                        .interpolation(.high)
-                        .scaledToFill()
-                } else {
-                    ZStack {
-                        Circle().fill(Theme.brandSoft)
-                        Text(String(name.prefix(1)))
-                            .font(.system(size: size * 0.4, weight: .bold, design: .rounded))
-                            .foregroundStyle(Theme.brandDeep)
-                    }
-                }
+            ZStack {
+                Circle().fill(Theme.cardSoft)
+                Text(monogram)
+                    .font(.system(size: size * 0.4, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Theme.text)
             }
             .frame(width: size, height: size)
             .clipShape(Circle())
-            .overlay(Circle().stroke(StatusStyle.agentColor(state).opacity(showDot ? 0.85 : 0.25), lineWidth: showDot ? 2.5 : 1.5))
-            .background(Circle().fill(Theme.cardSoft))
+            .overlay(Circle().stroke(Theme.line, lineWidth: 1))
 
             if showDot {
                 Circle()
@@ -127,6 +162,7 @@ struct Pill: View {
     var color: Color = Theme.muted
     var icon: String? = nil
     var filled: Bool = false
+    var foreground: Color? = nil
 
     var body: some View {
         HStack(spacing: 4) {
@@ -137,7 +173,7 @@ struct Pill: View {
                 .font(.system(size: 12, weight: .semibold))
                 .lineLimit(1)
         }
-        .foregroundStyle(filled ? Color.white : color)
+        .foregroundStyle(foreground ?? (filled ? Theme.onAccent : color))
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
         .background(
@@ -291,8 +327,7 @@ struct EmptyStateView: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            MascotView(asset: asset, size: 96)
-                .opacity(0.95)
+            MascotView(asset: asset, size: 56)
             Text(title)
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(Theme.text)
@@ -308,10 +343,10 @@ struct EmptyStateView: View {
                 Button(action: a) {
                     Text(t)
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Theme.onBrand)
+                        .foregroundStyle(Theme.onAccent)
                         .padding(.horizontal, 18)
                         .padding(.vertical, 9)
-                        .background(Capsule().fill(Theme.brand))
+                        .background(Capsule().fill(Theme.accentFill))
                 }
                 .padding(.top, 4)
             }

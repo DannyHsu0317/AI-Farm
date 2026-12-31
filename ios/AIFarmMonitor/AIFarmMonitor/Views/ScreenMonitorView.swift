@@ -190,10 +190,10 @@ struct ScreenMonitorView: View {
                             } label: {
                                 Text("\(ex.executorId) (\(ex.workspace ?? "shared"))")
                                     .font(.system(size: 12, weight: selectedExecutorId == ex.executorId ? .bold : .medium))
-                                    .foregroundStyle(selectedExecutorId == ex.executorId ? Theme.onBrand : Theme.subtext)
+                                    .foregroundStyle(selectedExecutorId == ex.executorId ? Theme.onAccent : Theme.subtext)
                                     .padding(.horizontal, 11)
                                     .padding(.vertical, 6)
-                                    .background(Capsule().fill(selectedExecutorId == ex.executorId ? Theme.brand : Theme.cardSoft))
+                                    .background(Capsule().fill(selectedExecutorId == ex.executorId ? Theme.accentFill : Theme.cardSoft))
                             }
                             .buttonStyle(.plain)
                         }
@@ -292,14 +292,14 @@ struct ScreenMonitorView: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(Fmt.time(entry.uploadedAt ?? entry.capturedAt))
                                     .font(.system(size: 11.5, weight: .bold, design: .monospaced))
-                                    .foregroundStyle(isSel ? Theme.onBrand : Theme.text)
+                                    .foregroundStyle(isSel ? Theme.onAccent : Theme.text)
                                 Text("\(entry.shortHash.prefix(8)) · \(entry.sizeLabel)")
                                     .font(.system(size: 10.5))
-                                    .foregroundStyle(isSel ? Theme.onBrand.opacity(0.85) : Theme.subtext)
+                                    .foregroundStyle(isSel ? Theme.onAccentSecondary : Theme.subtext)
                             }
                             .padding(.horizontal, 10)
                             .padding(.vertical, 7)
-                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(isSel ? Theme.brand : Theme.cardSoft))
+                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(isSel ? Theme.accentFill : Theme.cardSoft))
                             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(isSel ? Color.clear : Theme.line, lineWidth: 1))
                         }
                         .buttonStyle(.plain)

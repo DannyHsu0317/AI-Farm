@@ -105,10 +105,11 @@ struct CloudTaskDetailView: View {
                 showReviewConfirm = true
             } label: {
                 Label("复核通过", systemImage: "checkmark.circle")
+                    .foregroundStyle(Theme.onAccent)
                     .frame(maxWidth: .infinity, minHeight: 44)
             }
             .buttonStyle(.borderedProminent)
-            .tint(Theme.brandDeep)
+            .tint(Theme.accentFill)
 
             Button {
                 reviewVerdict = .reject
@@ -219,10 +220,10 @@ struct CloudTaskDetailView: View {
                     Text("批准派发")
                 }
                 .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(Theme.onBrand)
+                .foregroundStyle(Theme.onOk)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 10)
-                .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Theme.ok))
+                .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Theme.okFill))
             }
             .disabled(acting)
 

@@ -3,41 +3,145 @@
 // 所有模块共用同一套组件，保证视觉与语义一致。
 'use strict';
 
-/** 资源根路径 */
+/** 历史兼容常量（PR-A 主窗口图标与成员头像已切换线性 SVG / 中性徽标，不再渲染该目录） */
 const A = 'assets/naiwa/';
 
-/** 成员头像：支持内置相对路径与受限大小的 base64 data URL，其它值回退默认图 */
-function avatarOf(member) {
-  let raw = (member && member.avatar) || '';
-  if (!raw && member && member.name) {
-    const m = memberMap[member.name];
-    if (m && m.avatar) raw = m.avatar;
-  }
-  raw = String(raw || '').trim();
-  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(raw) && raw.length <= 420000) return raw;
-  if (/^[A-Za-z0-9_-][A-Za-z0-9_./-]*$/.test(raw) && raw.indexOf('..') < 0 && raw.charAt(0) !== '/') return A + raw;
-  return A + 'status/idle.png';
+/** 统一图标库引用（浏览器取 window.Icons，Node 单元测试环境回退 require） */
+const _Icons = (typeof window !== 'undefined' && window.Icons)
+  ? window.Icons
+  : (typeof require === 'function' ? require('./icons') : null);
+
+function _renderIcon(name, opts) {
+  return _Icons ? _Icons.svg(name, opts) : '';
 }
 
-/** 任务状态 → 奶娃表情 */
+const MAX_CUSTOM_AVATAR_BYTES = 420000;
+
+function isCustomDataImage(raw) {
+  const s = String(raw || '').trim();
+  return /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(s) && s.length <= MAX_CUSTOM_AVATAR_BYTES;
+}
+
+function isLegacyNaiwaAvatarPath(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return true;
+  if (isCustomDataImage(s)) return false;
+  return true;
+}
+
+function memberMonogram(member) {
+  const m = member || {};
+  const label = String(m.displayName || m.name || '').trim();
+  if (!label) return 'AI';
+  const known = {
+    'GPT': 'GP',
+    'WorkBuddy': 'WB',
+    'Gemini': 'GM',
+    'Antigravity': 'AG',
+    'Meta Muse': 'MM',
+    '豆包': '豆'
+  };
+  if (known[label]) return known[label];
+  if (/[\u4e00-\u9fff]/.test(label)) return label.slice(0, 1);
+  const words = label.split(/[\s_-]+/).filter(Boolean);
+  if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
+  return label.slice(0, 2).toUpperCase();
+}
+
+function memberRoleIcon(member) {
+  const t = String((member && member.type) || '').trim();
+  if (t === '总指挥') return 'role-orchestrator';
+  if (t === '执行') return 'role-worker';
+  if (t === '审查') return 'role-reviewer';
+  if (t === '文案') return 'role-writer';
+  if (t === '外部 AI Agent') return 'role-external';
+  return 'role-default';
+}
+
+function memberToneClass(member) {
+  const m = member || {};
+  if (m.enabled === false) return 'gray';
+  const st = String(m.status || '');
+  const ag = String(m.agentState || '');
+  if (st === '运行中' || ag === '执行中') return 'blue';
+  if (st === '失败' || ag === '执行失败' || ag === '异常' || m.conn === '连接失败') return 'red';
+  if (st === '等待交接' || st === '等待人工确认' || ag === '等待授权') return 'amber';
+  if (st === '已完成' || ag === '在线' || m.conn === '可用') return 'green';
+  return 'gray';
+}
+
+/**
+ * 解析成员头像：仅允许合法且受限大小的 base64 data:image；
+ * 旧 members/*.png、status/*.png、空值或任何相对/越界路径一律安全回退为中性标识。
+ */
+function resolveMemberAvatar(member) {
+  let raw = (member && member.avatar) || '';
+  if (!raw && member && member.name && memberMap[member.name]) {
+    raw = memberMap[member.name].avatar || '';
+  }
+  raw = String(raw || '').trim();
+  const monogram = memberMonogram(member);
+  const roleIcon = memberRoleIcon(member);
+  const tone = memberToneClass(member);
+  if (isCustomDataImage(raw)) {
+    return { kind: 'image', src: raw, legacyFallback: false, originalAvatar: '', monogram, roleIcon, tone };
+  }
+  return {
+    kind: 'neutral',
+    src: '',
+    legacyFallback: Boolean(raw),
+    originalAvatar: raw,
+    monogram,
+    roleIcon,
+    tone
+  };
+}
+
+/** 成员头像 URL（供仅接受 <img src> 的预览场景使用；旧路径回退为中性 SVG Data URI，绝不指向 assets/naiwa/） */
+function avatarOf(member) {
+  const res = resolveMemberAvatar(member);
+  if (res.kind === 'image') return res.src;
+  return _Icons ? _Icons.neutralAvatarDataUri(res.monogram, res.roleIcon) : '';
+}
+
+/** 统一可复用成员标识组件（支持自定义图片与中性首字/线性图标回退 + 语义状态点） */
+function memberAvatarHtml(member, opts) {
+  const o = opts || {};
+  const size = Math.max(16, Math.min(96, Math.round(Number(o.size) || 48)));
+  const inline = Boolean(o.inline);
+  const showDot = Boolean(o.showStatusDot) && !inline;
+  const res = resolveMemberAvatar(member);
+  const dotHtml = showDot
+    ? `<span class="member-av-dot status-dot ${esc(res.tone)}" aria-hidden="true"></span>`
+    : '';
+  if (res.kind === 'image') {
+    return `<span class="mimg member-avatar has-img${inline ? ' inline' : ''}" style="--av-size:${size}px" data-avatar-kind="custom"><img src="${res.src}" alt="">${dotHtml}</span>`;
+  }
+  const inner = inline
+    ? _renderIcon(res.roleIcon, { size: Math.max(14, Math.round(size * 0.72)), className: 'member-av-ic' })
+    : `<span class="member-av-mono">${esc(res.monogram)}</span>`;
+  return `<span class="mimg member-avatar${inline ? ' inline' : ''}" style="--av-size:${size}px" data-avatar-kind="neutral" data-legacy-avatar="${esc(res.originalAvatar)}" aria-hidden="true">${inner}${dotHtml}</span>`;
+}
+
+/** 任务状态 → 线性 SVG 图标语义名（不加入 待复核 / 已复核 / UNMEASURED 以保持简洁标签结构） */
 const STATUS_ICON = {
-  '空闲': 'status/idle.png',
-  '等待交接': 'status/waiting.png',
-  '运行中': 'status/working.png',
-  '等待人工确认': 'status/approval.png',
-  '已完成': 'status/success.png',
-  '失败': 'status/error.png',
-  '已取消': 'status/offline.png',
-  '离线': 'status/offline.png',
-  '连接中': 'status/connecting.png',
-  '项目完成': 'status/celebration.png',
+  '空闲': 'status-idle',
+  '等待交接': 'status-waiting',
+  '运行中': 'status-running',
+  '等待人工确认': 'status-confirm',
+  '已完成': 'status-done',
+  '失败': 'status-error',
+  '已取消': 'status-offline',
+  '离线': 'status-offline',
+  '连接中': 'status-connecting',
+  '项目完成': 'status-done',
   // 外部 AI Agent 展示状态
-  '未连接': 'status/offline.png',
-  '在线': 'status/idle.png',
-  '执行中': 'status/working.png',
-  '等待授权': 'status/approval.png',
-  '执行失败': 'status/error.png',
-  '异常': 'status/error.png'
+  '未连接': 'status-offline',
+  '在线': 'status-done',
+  '执行中': 'status-running',
+  '等待授权': 'status-confirm',
+  '执行失败': 'status-error',
+  '异常': 'status-error'
 };
 
 /** 标签配色 */
@@ -73,7 +177,7 @@ function esc(s) {
  */
 function statusTag(s, source) {
   const color = TAG_COLOR[s] || 'gray';
-  const ic = STATUS_ICON[s] ? `<img src="${A}${STATUS_ICON[s]}" alt="">` : '';
+  const ic = STATUS_ICON[s] ? _renderIcon(STATUS_ICON[s], { size: 13, className: 'tag-ic' }) : '';
   const src = source ? `<span class="srcbadge">${esc(source)}</span>` : '';
   return `<span class="tag ${color}">${ic}${esc(s || '—')}${src}</span>`;
 }
@@ -188,10 +292,10 @@ function resolveCloud3DStatus(cloudConfig, cloudStatus, executorStatus) {
   return { schemaVersion: 3, overallGate, rootCause, config: cfg, connection: con, execution: exe };
 }
 
-/** 空态块 */
+/** 空态块（线性图标，自动兼容旧 *.png 图标名） */
 function emptyBlock(icon, title, hint, small) {
   return `<div class="empty${small ? ' small' : ''}">
-    <img src="${A}${icon}" alt="">
+    <div class="empty-ic-wrap" aria-hidden="true">${_renderIcon(icon, { size: small ? 24 : 32, className: 'empty-ic' })}</div>
     <div class="t">${esc(title)}</div>
     ${hint ? `<div class="hint">${esc(hint)}</div>` : ''}
   </div>`;
@@ -225,7 +329,7 @@ function fmtTime(ts) {
 function memberCard(m, projectEnabled) {
   const busy = m.status === '运行中';
   const external = m.type === '外部 AI Agent';
-  const av = `<img class="mimg" src="${avatarOf(m)}" alt="">`;
+  const av = memberAvatarHtml(m, { size: 48, showStatusDot: true });
   const connTag = external ? statusTag(m.agentState || '未连接') : statusTag(m.conn, m.connSource);
   const caps = (m.capabilities || []).length
     ? `<div class="caps">${m.capabilities.map(c => `<span class="cap">${esc(c)}</span>`).join('')}</div>` : '';
@@ -269,7 +373,7 @@ function memberCard(m, projectEnabled) {
         ${projectEnabled === false ? '<div class="note">本项目已停用该成员</div>' : ''}
         ${m.connDetail ? `<div class="note">${esc(m.connDetail)}</div>` : ''}
         <div class="ops">
-          ${typeof projectEnabled === 'boolean' ? '<button type="button" class="btn sm" data-proj-member-toggle="' + escAttr(m.name) + '" data-enabled="' + (projectEnabled ? '0' : '1') + '">' + (projectEnabled ? '在本项目停用' : '在本项目启用') + '</button>' : ''}
+          ${typeof projectEnabled === 'boolean' ? '<button type="button" class="btn sm" data-proj-member-toggle="' + esc(m.name) + '" data-enabled="' + (projectEnabled ? '0' : '1') + '">' + (projectEnabled ? '在本项目停用' : '在本项目启用') + '</button>' : ''}
           <button class="btn sm" data-act="history" data-mem="${esc(m.name)}">任务历史</button>
           ${m.result ? `<button class="btn sm" data-act="result" data-mem="${esc(m.name)}">结果</button>` : ''}
           ${m.log ? `<button class="btn sm" data-act="log" data-mem="${esc(m.name)}">日志</button>` : ''}
@@ -293,4 +397,30 @@ function dirRows(p) {
       <td class="mono">${esc(dir || '—')}</td>
       <td style="width:90px"><button class="btn sm" data-folder="${k}">打开</button></td></tr>
   `).join('');
+}
+
+if (typeof module === 'object' && module.exports) {
+  module.exports = {
+    isCustomDataImage,
+    isLegacyNaiwaAvatarPath,
+    memberMonogram,
+    memberRoleIcon,
+    memberToneClass,
+    resolveMemberAvatar,
+    avatarOf,
+    memberAvatarHtml,
+    STATUS_ICON,
+    TAG_COLOR,
+    esc,
+    statusTag,
+    cloudTaskStatusLabel,
+    honestGateTag,
+    status3DStrip,
+    resolveCloud3DStatus,
+    emptyBlock,
+    fmtDur,
+    fmtTime,
+    memberCard,
+    dirRows
+  };
 }

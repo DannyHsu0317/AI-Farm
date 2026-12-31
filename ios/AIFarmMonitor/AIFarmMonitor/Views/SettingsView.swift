@@ -88,10 +88,10 @@ struct SettingsForm: View {
                                 .fontWeight(.bold)
                         }
                         .font(.system(size: 15))
-                        .foregroundStyle(Theme.onBrand)
+                        .foregroundStyle(Theme.onAccent)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
-                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.brand))
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.accentFill))
                     }
 
                     Button {

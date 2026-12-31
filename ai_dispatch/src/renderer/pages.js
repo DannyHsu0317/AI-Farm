@@ -84,7 +84,7 @@ function stats() {
 function renderHome() {
   const p = proj();
   if (!p) {
-    return `<div class="page-head"><img src="${A}dashboard.png" alt=""><div><h1>项目工作台</h1><div class="desc">请选择或新建一个项目开始协作</div></div></div>` + noProjectBanner();
+    return `<div class="page-head">${uiIcon('dashboard', { size: 22, className: 'page-ic' })}<div><h1>项目工作台</h1><div class="desc">请选择或新建一个项目开始协作</div></div></div>` + noProjectBanner();
   }
   const ts = tasks();
   const s = stats();
@@ -119,7 +119,7 @@ function renderHome() {
     </div>`).join('')}</div>`;
   return `
   <div class="page-head">
-    <img src="${A}dashboard.png" alt="">
+    ${uiIcon('dashboard', { size: 22, className: 'page-ic' })}
     <div><h1>${esc(p.name)}${p.archived ? ' <span class="tag gray">已归档</span>' : ''} <span class="tag blue domain-tag">本地 · T-xxx</span></h1>
       <div class="desc">当前项目的任务、负责人和验收状态</div></div>
   </div>
@@ -127,11 +127,11 @@ function renderHome() {
   <div class="stat-strip" role="region" aria-label="任务统计">
     <div class="ss-item"><span class="ss-lbl">任务总数</span><strong class="ss-val">${s.total}</strong></div>
     <div class="ss-sep"></div>
-    <div class="ss-item"><span class="ss-lbl">运行中</span><strong class="ss-val" style="color:var(--accent)">${s.running}</strong></div>
+    <div class="ss-item"><span class="ss-lbl">运行中</span><strong class="ss-val" style="color:var(--accent-text)">${s.running}</strong></div>
     <div class="ss-sep"></div>
-    <div class="ss-item"><span class="ss-lbl">等待交接/确认</span><strong class="ss-val" style="color:var(--orange)">${s.handoff}</strong></div>
+    <div class="ss-item"><span class="ss-lbl">等待交接/确认</span><strong class="ss-val" style="color:var(--orange-text)">${s.handoff}</strong></div>
     <div class="ss-sep"></div>
-    <div class="ss-item"><span class="ss-lbl">已完成</span><strong class="ss-val" style="color:var(--green)">${s.done}</strong></div>
+    <div class="ss-item"><span class="ss-lbl">已完成</span><strong class="ss-val" style="color:var(--green-text)">${s.done}</strong></div>
   </div>
   <div class="card">
     <div class="sec-title"><h2>任务</h2><div class="spacer"></div>
@@ -167,7 +167,7 @@ function renderMembers() {
   const project = proj();
   const disabled = new Set(project?.disabledMembers || []);
   return `
-  <div class="page-head"><img src="${A}members.png" alt=""><div><h1>成员管理</h1>
+  <div class="page-head">${uiIcon('members', { size: 22, className: 'page-ic' })}<div><h1>成员管理</h1>
     <div class="desc">${list.length} 名成员 · 接入与项目权限</div></div>
     <div class="spacer"></div>
     <details class="more-menu">
@@ -185,15 +185,15 @@ function renderMembers() {
 
 function renderDispatch() {
   const p = proj();
-  if (!p) return `<div class="page-head"><img src="${A}dispatch.png" alt=""><div><h1>派发区</h1></div></div>` + noProjectBanner();
+  if (!p) return `<div class="page-head">${uiIcon('dispatch', { size: 22, className: 'page-ic' })}<div><h1>派发区</h1></div></div>` + noProjectBanner();
   const wsFilter = window.dispatchWorkspaceFilter || 'all';
   const ts = tasks().filter(t => wsFilter === 'all' || (t.workspace || 'shared') === wsFilter);
   const sc = DATA.scheduler || {};
   return `
-  <div class="page-head"><img src="${A}dispatch.png" alt=""><div><h1>派发与赛马 <span class="tag blue domain-tag">本地 · 成员域发起</span></h1>
+  <div class="page-head">${uiIcon('dispatch', { size: 22, className: 'page-ic' })}<div><h1>派发与赛马 <span class="tag blue domain-tag">本地 · 成员域发起</span></h1>
     <div class="desc">生成交接提示词 → 复制 → 打开客户端/网页入口 → 导入结果。双模型赛马在此发起（调用模型域真实 Provider），结果在审核区人工选胜。总调度官：${esc(sc.coordinator || '—')} · 全局并行上限：${esc(sc.parallelLimit || 2)}</div></div></div>
   <div class="card">
-    <div class="sec-title"><img src="${A}dispatch.png" alt=""><h2>任务与调度</h2>
+    <div class="sec-title">${uiIcon('dispatch', { size: 17, className: 'sec-ic' })}<h2>任务与调度</h2>
       <div class="spacer"></div>
       <select id="dispatchWorkspaceFilter" style="width:auto;min-width:120px">
         <option value="all"${wsFilter === 'all' ? ' selected' : ''}>全部工作区</option>
@@ -233,7 +233,7 @@ function renderDispatch() {
       }).join('')}</tbody></table></div>
   </div>
   <div class="card">
-    <div class="sec-title"><img src="${A}running.png" alt=""><h2>交接提示词预览</h2></div>
+    <div class="sec-title">${uiIcon('running', { size: 17, className: 'sec-ic' })}<h2>交接提示词预览</h2></div>
     <div class="workspace" id="promptView">派工默认 dry-run 预览（展示任务、执行者与预计额度），确认后才会正式派发并记录台账</div>
   </div>`;
 }
@@ -258,7 +258,7 @@ function renderRunning() {
     const ret = t.returnReason ? '退回原因：' + t.returnReason : '';
     return `<div class="mcard">
       <div class="mh">
-        <img class="mimg" src="${avatarOf(m || { name: t.owner })}" alt="">
+        ${memberAvatarHtml(m || { name: t.owner }, { size: 44, showStatusDot: true })}
         <div style="flex:1;min-width:0">
           <div class="mn">${esc(t.owner)}</div>
           <div class="mr">${esc(t.id)} · ${esc(t.title)}</div>
@@ -285,7 +285,7 @@ function renderRunning() {
   const memberCards = active.map(m => `
     <div class="mcard">
       <div class="mh">
-        <img class="mimg" src="${avatarOf(m)}" alt="">
+        ${memberAvatarHtml(m, { size: 44, showStatusDot: true })}
         <div style="flex:1;min-width:0">
           <div class="mn">${esc(m.name)}</div>
           <div class="mr">${esc(m.taskTitle || '无进行中任务')}</div>
@@ -299,7 +299,7 @@ function renderRunning() {
 
   const all = taskCards + memberCards;
   return `
-  <div class="page-head"><img src="${A}running.png" alt=""><div><h1>运行区</h1>
+  <div class="page-head">${uiIcon('running', { size: 22, className: 'page-ic' })}<div><h1>运行区</h1>
     <div class="desc">展示当前负责人、执行方式、闭环进度、阻塞原因与下一步操作；未回收的派发 ${activeDispatches} 项（不重复派发）。只有收到实际执行反馈才显示运行中。</div></div></div>
   ${all ? `<div class="grid g3">${all}</div>`
     : `<div class="card">${emptyBlock('status/idle.png', '当前没有进行中的任务', '在「派发区」选择任务开始交接')}</div>`}`;
@@ -309,13 +309,13 @@ function renderRunning() {
 
 function renderReview() {
   const p = proj();
-  if (!p) return `<div class="page-head"><img src="${A}review.png" alt=""><div><h1>审核区</h1></div></div>` + noProjectBanner();
+  if (!p) return `<div class="page-head">${uiIcon('review', { size: 22, className: 'page-ic' })}<div><h1>审核区</h1></div></div>` + noProjectBanner();
   const ts = tasks().filter(t => t.output || t.status === '等待人工确认');
   return `
-  <div class="page-head"><img src="${A}review.png" alt=""><div><h1>审核区</h1>
+  <div class="page-head">${uiIcon('review', { size: 22, className: 'page-ic' })}<div><h1>审核区</h1>
     <div class="desc">无依据的结论标为「待确认」，由你最终审核</div></div></div>
   <div class="card">
-    <div class="sec-title"><img src="${A}review.png" alt=""><h2>待审核产物</h2></div>
+    <div class="sec-title">${uiIcon('review', { size: 17, className: 'sec-ic' })}<h2>待审核产物</h2></div>
     ${ts.length ? `<div class="tablewrap"><table>
       <thead><tr><th>编号</th><th>任务</th><th>负责人</th><th>结果路径</th>
         <th>依据</th><th>审核状态</th><th>操作</th></tr></thead>
@@ -341,10 +341,10 @@ function renderReview() {
 function renderHistory() {
   const h = DATA.history || [];
   return `
-  <div class="page-head"><img src="${A}history.png" alt=""><div><h1>历史记录</h1>
+  <div class="page-head">${uiIcon('history', { size: 22, className: 'page-ic' })}<div><h1>历史记录</h1>
     <div class="desc">任务拆解、执行与验收的完整事件流</div></div></div>
   <div class="card">
-    <div class="sec-title"><img src="${A}history.png" alt=""><h2>事件流</h2>
+    <div class="sec-title">${uiIcon('history', { size: 17, className: 'sec-ic' })}<h2>事件流</h2>
       <div class="spacer"></div>
       <span class="hint">共 ${h.length} 条</span></div>
     ${h.length ? `<div class="tablewrap"><table>
@@ -365,10 +365,10 @@ function renderMcp() {
   const colorFor = s => (s === '可用' || s === '已连接') ? 'green'
     : (s === '未接入' ? 'red' : (s === '待验证' ? 'orange' : 'gray'));
   return `
-  <div class="page-head"><img src="${A}mcp.png" alt=""><div><h1>MCP 工具</h1>
+  <div class="page-head">${uiIcon('mcp', { size: 22, className: 'page-ic' })}<div><h1>MCP 工具</h1>
     <div class="desc">先查各客户端已有工具，缺什么再接什么，不要求五个成员重复安装</div></div></div>
   <div class="card">
-    <div class="sec-title"><img src="${A}mcp.png" alt=""><h2>能力清单</h2>
+    <div class="sec-title">${uiIcon('mcp', { size: 17, className: 'sec-ic' })}<h2>能力清单</h2>
       <div class="spacer"></div>
       <button class="btn sm" id="btnMcpAdd">登记能力</button>
       <button class="btn sm" id="btnMcpReset">恢复默认</button>
@@ -391,14 +391,14 @@ function renderMcp() {
 function renderLibrary() {
   const p = proj();
   return `
-  <div class="page-head"><img src="${A}library.png" alt=""><div><h1>项目资料库</h1>
+  <div class="page-head">${uiIcon('library', { size: 22, className: 'page-ic' })}<div><h1>项目资料库</h1>
     <div class="desc">原件只读，产物写入输出目录</div></div></div>
   <div class="card">
-    <div class="sec-title"><img src="${A}library.png" alt=""><h2>目录</h2></div>
+    <div class="sec-title">${uiIcon('library', { size: 17, className: 'sec-ic' })}<h2>目录</h2></div>
     <table><tbody>${dirRows(p)}</tbody></table>
   </div>
   <div class="card">
-    <div class="sec-title"><img src="${A}library.png" alt=""><h2>项目列表</h2></div>
+    <div class="sec-title">${uiIcon('library', { size: 17, className: 'sec-ic' })}<h2>项目列表</h2></div>
     <table><thead><tr><th>ID</th><th>名称</th><th>任务数</th><th>涉及标准</th><th>操作</th></tr></thead>
     <tbody>${((DATA.projects && DATA.projects.projects) || []).map(x => `<tr>
       <td class="mono">${esc(x.id)}</td>
@@ -442,12 +442,12 @@ function renderSettings() {
   const coordOpts = '<option value="">（未指定）</option>' + memList.map(m =>
     `<option value="${esc(m.name)}" ${sc.coordinator === m.name ? 'selected' : ''}>${esc(m.name)}${m.enabled === false ? '（已停用）' : ''}</option>`).join('');
   return `
-  <div class="page-head"><img src="${A}settings.png" alt=""><div><h1>设置</h1>
+  <div class="page-head">${uiIcon('settings', { size: 22, className: 'page-ic' })}<div><h1>设置</h1>
     <div class="desc">连接云端、调整调度与外观、管理备份</div></div></div>
 
     <section class="card hig-block hig-block-wide" id="settingsBlockCloud" aria-labelledby="sbCloudTitle">
       <div class="hig-block-head">
-        <img src="${A}dispatch.png" alt="">
+        ${uiIcon('dispatch', { size: 18, className: 'sec-ic' })}
         <h2 id="sbCloudTitle">云端队列</h2>
         <div class="row" style="margin-left:auto;gap:6px;flex-wrap:wrap">
           ${connBadge}
@@ -499,7 +499,7 @@ function renderSettings() {
     <summary><span class="hig-disc-title">更多设置</span><span class="hig-disc-meta">外观 · 调度与预算 · 备份与关于</span></summary>
     <div class="hig-disclosure-body">
 
-  <div class="card"><div class="sec-title"><img src="${A}settings.png" alt=""><h2>外观与主题</h2></div>
+  <div class="card"><div class="sec-title">${uiIcon('settings', { size: 17, className: 'sec-ic' })}<h2>外观与主题</h2></div>
     <div class="hint" style="margin-bottom:8px">浅色为主、深色可选，切换即时生效并自动记住选择。</div>
     <div class="seg">
       <button data-theme="system" class="active">跟随系统</button>
@@ -508,7 +508,7 @@ function renderSettings() {
     </div>
   </div>
 
-  <div class="card" id="mascotSettingsCard"><div class="sec-title"><img src="${A}dashboard.png" alt=""><h2>奶蛙悬浮窗设置</h2></div>
+  <div class="card" id="mascotSettingsCard"><div class="sec-title">${uiIcon('dashboard', { size: 17, className: 'sec-ic' })}<h2>奶蛙悬浮窗设置</h2></div>
     <div class="hint" style="margin-bottom:8px">独立置顶透明底奶蛙悬浮窗（主窗口内不再驻留）：支持拖动、四边贴边隐藏（靠近探出，移开 1 秒缩回）、单击呼出或隐藏主界面、右键菜单；平时静止托肚子，事件触发才动，无表情系统。</div>
     <div class="row wrap" style="align-items:center;gap:16px">
       <label class="cloud-switch-label" for="mascotEnabled">
@@ -529,7 +529,7 @@ function renderSettings() {
     </div>
   </div>
 
-  <div class="card" id="tierRoutingCard"><div class="sec-title"><img src="${A}dispatch.png" alt=""><h2>三路分工分档路由</h2>
+  <div class="card" id="tierRoutingCard"><div class="sec-title">${uiIcon('dispatch', { size: 17, className: 'sec-ic' })}<h2>三路分工分档路由</h2>
       <span class="tag gray" id="tierRuleStatusTag" style="margin-left:6px">加载中</span>
     </div>
     <div class="hint" style="margin-bottom:8px">默认规则：轻活走豆包（火山方舟 20 语言模型自动选，日常优先 Doubao-Seed-Evolving），设计审查走 Gemini（gemini-flash-latest），重活走 Antigravity。支持自定义成员、关键词、开关及人工手动覆盖。</div>
@@ -575,7 +575,7 @@ function renderSettings() {
     </div>
   </div>
 
-  <div class="card" id="executorGeminiCard"><div class="sec-title"><img src="${A}mcp.png" alt=""><h2>执行器 Gemini API 配置</h2>
+  <div class="card" id="executorGeminiCard"><div class="sec-title">${uiIcon('mcp', { size: 17, className: 'sec-ic' })}<h2>执行器 Gemini API 配置</h2>
       <span class="tag gray" id="geminiKeyStatusTag" style="margin-left:6px">未配置</span>
       <span class="tag yellow" id="geminiBudgetTag" style="margin-left:6px">本月 HK$0.00 / HK$78.00</span>
     </div>
@@ -605,7 +605,7 @@ function renderSettings() {
     <div class="hint" id="geminiTestResult" style="margin-top:8px">尚未运行连通测试。填入 Key 并保存后可点击「最小连通测试（1 token）」。</div>
   </div>
 
-  <div class="card"><div class="sec-title"><img src="${A}members.png" alt=""><h2>调度中心</h2></div>
+  <div class="card"><div class="sec-title">${uiIcon('members', { size: 17, className: 'sec-ic' })}<h2>调度中心</h2></div>
     <div class="hint" style="margin-bottom:8px">规则调度引擎（本地计算，不调用外部模型）：按任务类型、专业领域、能力标签、优先级、并发负载与 Token 成本限制推荐 Agent，推荐结果需你确认后才写入负责人。</div>
     <div class="row wrap" style="align-items:flex-end;gap:12px">
       <div><label class="field">总调度官</label><select id="schCoordinator" style="min-width:180px">${coordOpts}</select></div>
@@ -616,7 +616,7 @@ function renderSettings() {
     <div class="note" style="margin-top:8px">${esc(sc.rulesDoc || '')}</div>
   </div>
 
-  <div class="card"><div class="sec-title"><img src="${A}library.png" alt=""><h2>配置备份与迁移</h2>
+  <div class="card"><div class="sec-title">${uiIcon('library', { size: 17, className: 'sec-ic' })}<h2>配置备份与迁移</h2>
       <div class="spacer"></div>
       <details class="more-menu">
         <summary class="btn sm">更多 ▾</summary>
@@ -633,7 +633,7 @@ function renderSettings() {
     <div class="hint">导出的配置包不含任何密钥（只保存环境变量名）。导出/导入/备份与危险恢复操作已收进右上「更多」菜单。</div>
   </div>
 
-  <div class="card" id="aboutCard"><div class="sec-title"><img src="${A}settings.png" alt=""><h2>关于与运行环境</h2></div>
+  <div class="card" id="aboutCard"><div class="sec-title">${uiIcon('settings', { size: 17, className: 'sec-ic' })}<h2>关于与运行环境</h2></div>
     <div class="hint" style="margin-bottom:8px">版本号以 <code>package.json</code> 为唯一真值源；本地仓库目录建议统一命名为无版本号的 <code>AI-Farm</code>，用户数据独立存放在 <code>%APPDATA%\AI 调度台\</code>，改名或重装不会影响业务数据。</div>
     <div class="kv" id="sysInfo"><span class="k">加载中</span><span class="v">—</span></div>
   </div>
@@ -797,12 +797,12 @@ function renderWorkbench() {
     : '<div class="hint">暂无</div>';
 
   return `
-  <div class="page-head"><img src="${avatarOf(av)}" alt="" style="width:56px;height:56px"><div><h1>${esc(name)} · 工作台</h1>
+  <div class="page-head">${memberAvatarHtml(av, { size: 48, showStatusDot: true })}<div><h1>${esc(name)} · 工作台</h1>
     <div class="desc">${esc(av.role || '')} · ${esc(av.description || av.type || '')} · Provider：${esc(av.provider || '未识别（未直连平台 API）')}</div></div></div>
 
   <div class="ops" style="margin-bottom:12px;flex-wrap:wrap;gap:8px">${(DATA.adapters || []).map(a =>
     `<button class="btn sm ${a.displayName === name ? 'primary' : ''}" data-wb="${esc(a.displayName)}">
-      <img src="${avatarOf(a)}" style="width:20px;height:20px;vertical-align:-4px;border-radius:50%" alt=""> ${esc(a.displayName)}</button>`).join('')}</div>
+      ${memberAvatarHtml(a, { size: 18, inline: true })} ${esc(a.displayName)}</button>`).join('')}</div>
 
   <div class="grid g4" style="margin-bottom:12px">
     <div class="stat"><div class="lbl">模型服务状态</div><div class="val" style="font-size:15px">${statusTag(av.modelStatus || '未探测')}</div></div>
@@ -812,23 +812,23 @@ function renderWorkbench() {
   </div>
 
   <div class="card">
-    <div class="sec-title"><img src="${A}dispatch.png" alt=""><h2>专属操作</h2><span class="hint" style="margin-left:auto">灰色按钮 = 未接入（点击查看原因）</span></div>
+    <div class="sec-title">${uiIcon('dispatch', { size: 17, className: 'sec-ic' })}<h2>专属操作</h2><span class="hint" style="margin-left:auto">灰色按钮 = 未接入（点击查看原因）</span></div>
     <div class="ops" style="flex-wrap:wrap;gap:8px">${wbBtnRow(name)}</div>
   </div>
 
   <div class="card">
-    <div class="sec-title"><img src="${A}running.png" alt=""><h2>当前与排队</h2></div>
+    <div class="sec-title">${uiIcon('running', { size: 17, className: 'sec-ic' })}<h2>当前与排队</h2></div>
     ${taskRows(running.concat(queued, confirming))}
   </div>
 
   <div class="card">
-    <div class="sec-title"><img src="${A}history.png" alt=""><h2>历史任务</h2>
+    <div class="sec-title">${uiIcon('history', { size: 17, className: 'sec-ic' })}<h2>历史任务</h2>
       <span class="hint" style="margin-left:auto">完成 ${done.length} · 失败 ${failed.length} · 取消 ${cancelled.length}</span></div>
     ${taskRows(done.concat(failed, cancelled).slice(-20).reverse())}
   </div>
 
   <div class="card">
-    <div class="sec-title"><img src="${A}running.png" alt=""><h2>实时执行日志</h2>
+    <div class="sec-title">${uiIcon('running', { size: 17, className: 'sec-ic' })}<h2>实时执行日志</h2>
       <span class="hint" style="margin-left:auto">最近 ${logs.length} 条（事件流）</span></div>
     ${logs.length ? `<div class="tablewrap"><table><thead><tr><th>时间</th><th>类型</th><th>内容</th></tr></thead>
       <tbody>${logs.map(h => `<tr><td style="white-space:nowrap">${fmtTime(h.at)}</td><td>${esc(h.type || '')}</td>
@@ -837,7 +837,7 @@ function renderWorkbench() {
   </div>
 
   <div class="card">
-    <div class="sec-title"><img src="${A}members.png" alt=""><h2>使用统计与授权</h2></div>
+    <div class="sec-title">${uiIcon('members', { size: 17, className: 'sec-ic' })}<h2>使用统计与授权</h2></div>
     <div class="kv">
       <span class="k">任务总数</span><span class="v">${us.total || 0}</span>
       <span class="k">已完成</span><span class="v">${us.completed || 0}</span>
@@ -899,7 +899,7 @@ function renderProviderPanelSection() {
   const snap = DATA.providerPanel || null;
   if (!snap || !Array.isArray(snap.cards)) {
     return `<section class="card" id="providerPanelSection">
-      <div class="sec-title"><img src="${A}mcp.png" alt=""><h2>模型供应商实时管理面板</h2></div>
+      <div class="sec-title">${uiIcon('mcp', { size: 17, className: 'sec-ic' })}<h2>模型供应商实时管理面板</h2></div>
       <div class="hint">正在加载实时模型与额度状态…</div>
     </section>`;
   }
@@ -1051,7 +1051,7 @@ function renderProviderPanelSection() {
 
   return `<section id="providerPanelSection" style="margin-bottom:16px">
     <div class="card" style="margin-bottom:12px">
-      <div class="sec-title"><img src="${A}mcp.png" alt=""><h2>模型供应商实时管理面板</h2>
+      <div class="sec-title">${uiIcon('mcp', { size: 17, className: 'sec-ic' })}<h2>模型供应商实时管理面板</h2>
         <span class="tag yellow" style="margin-left:6px">FAIL &gt; UNMEASURED &gt; PASS</span>
         <div class="spacer"></div>
         <span class="hint" style="margin-right:8px">每 6 小时自动刷新 · 最后刷新：${snap.lastRefreshedAt ? fmtTime(snap.lastRefreshedAt) : '尚未刷新'}</span>
@@ -1070,7 +1070,7 @@ function renderProviderPanelSection() {
 function renderModels() {
   const md = DATA.models;
   if (!md) {
-    return `<div class="page-head"><img src="${A}mcp.png" alt=""><div><h1>模型服务</h1>
+    return `<div class="page-head">${uiIcon('mcp', { size: 22, className: 'page-ic' })}<div><h1>模型服务</h1>
       <div class="desc">Model Provider 适配层</div></div></div>
       ${renderProviderPanelSection()}
       <div class="card"><div class="hint">正在加载模型服务商配置…</div></div>`;
@@ -1078,7 +1078,7 @@ function renderModels() {
   const usage = md.usage || {};
   const byProvider = usage.byProvider || {};
   return `
-  <div class="page-head"><img src="${A}mcp.png" alt=""><div><h1>模型服务</h1>
+  <div class="page-head">${uiIcon('mcp', { size: 22, className: 'page-ic' })}<div><h1>模型服务</h1>
     <div class="desc">实时管理各程序模型与额度（UNMEASURED 优先于绿灯） · 统一 Model Provider 适配层</div></div>
     <button class="btn primary sm" data-mp="add" style="margin-left:auto">新增模型服务商</button>
     <button class="btn sm" data-mp="probe" style="margin-left:8px">探测全部</button>
@@ -1090,7 +1090,7 @@ function renderModels() {
   ${(md.providers || []).map(p => {
     const key = p.apiKeyPresent;
     return `<div class="card">
-      <div class="sec-title"><img src="${A}mcp.png" alt=""><h2>${esc(p.name)}（${esc(p.id)}）</h2>
+      <div class="sec-title">${uiIcon('mcp', { size: 17, className: 'sec-ic' })}<h2>${esc(p.name)}（${esc(p.id)}）</h2>
         <span style="margin-left:auto">${statusTag(p.modelStatus || (key ? '未探测' : '未配置密钥'))} ${(!p.modelStatus || p.modelStatus === '未探测' || p.modelStatus === '未配置密钥') ? honestGateTag('UNMEASURED', '未完成真实探针测量') : ''}
         ${p.enabled ? statusTag('已启用') : statusTag('未启用')}</span></div>
       <div class="kv">
@@ -1114,7 +1114,7 @@ function renderModels() {
   }).join('')}
 
   <div class="card">
-    <div class="sec-title"><img src="${A}history.png" alt=""><h2>本月各通道用量</h2>
+    <div class="sec-title">${uiIcon('history', { size: 17, className: 'sec-ic' })}<h2>本月各通道用量</h2>
       <span class="hint" style="margin-left:auto">${esc(usage.month || '本月')} · ${usage.monthlyCalls || 0} 次 · ${usage.monthlyTotalTokens || 0} tokens · 估算 $${Number(usage.monthlyEstimatedCostUsd || 0).toFixed(4)}</span></div>
     ${Object.keys(usage.monthlyByProvider || {}).length ? `<div class="tablewrap"><table><thead><tr><th>通道（Provider）</th><th>本月调用</th><th>本月 Tokens</th><th>失败</th><th>估算成本 (USD)</th></tr></thead>
       <tbody>${Object.keys(usage.monthlyByProvider || {}).map(pid => {
@@ -1125,7 +1125,7 @@ function renderModels() {
   </div>
 
   <div class="card">
-    <div class="sec-title"><img src="${A}history.png" alt=""><h2>Token 用量与调用日志</h2>
+    <div class="sec-title">${uiIcon('history', { size: 17, className: 'sec-ic' })}<h2>Token 用量与调用日志</h2>
       <span class="hint" style="margin-left:auto">累计 ${usage.calls || 0} 次调用 · ${usage.totalTokens || 0} tokens · 失败 ${usage.failures || 0}</span></div>
     ${(md.recent || []).length ? `<div class="tablewrap"><table><thead><tr><th>时间</th><th>服务商</th><th>模型</th><th>结果</th><th>耗时</th><th>Tokens</th><th>错误</th></tr></thead>
       <tbody>${md.recent.slice().reverse().map(u => `<tr>
@@ -1136,7 +1136,7 @@ function renderModels() {
   </div>
 
   <div class="card">
-    <div class="sec-title"><img src="${A}members.png" alt=""><h2>成员接口状态（来自统一 Adapter）</h2></div>
+    <div class="sec-title">${uiIcon('members', { size: 17, className: 'sec-ic' })}<h2>成员接口状态（来自统一 Adapter）</h2></div>
     <div class="tablewrap"><table><thead><tr><th>成员</th><th>连接类型</th><th>连接状态</th><th>模型状态</th><th>执行环境</th><th>Provider</th></tr></thead>
     <tbody>${(DATA.adapters || []).map(a => `<tr>
       <td>${esc(a.displayName)}</td><td>${esc(a.connectionType)}</td><td>${statusTag(a.connectionStatus)}</td>
@@ -1165,10 +1165,10 @@ function cloudExecTag(state) {
 function renderAlertKindBadge(kind, severity) {
   const k = String(kind || 'alert');
   if (k === 'screen_stalled') {
-    return `<span class="tag red alert-kind-badge" data-alert-kind="screen_stalled"><svg aria-hidden="true" viewBox="0 0 16 16" width="13" height="13"><path fill="currentColor" d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zm-.75 3.5h1.5v5h-1.5v-5zm0 6h1.5v1.5h-1.5v-1.5z"/></svg>画面疑似卡死</span>`;
+    return `<span class="tag red alert-kind-badge" data-alert-kind="screen_stalled">${uiIcon('alert-stalled', { size: 13 })}画面疑似卡死</span>`;
   }
   if (k === 'screen_waiting_confirm') {
-    return `<span class="tag orange alert-kind-badge" data-alert-kind="screen_waiting_confirm"><svg aria-hidden="true" viewBox="0 0 16 16" width="13" height="13"><path fill="currentColor" d="M8.5 1.5a1 1 0 0 1 1 1v4.2l.4-.2a1 1 0 0 1 1.4.4l.1.2c.2-.1.5-.1.7 0 .6.2.9.8.9 1.5V11a4 4 0 0 1-4 4H7.2a3.5 3.5 0 0 1-2.8-1.4L2.1 10.4a.9.9 0 0 1 1.3-1.2l1.6 1.3V4.5a1 1 0 0 1 2 0v2h.5v-4a1 1 0 0 1 1-1z"/></svg>疑似等待人工确认</span>`;
+    return `<span class="tag orange alert-kind-badge" data-alert-kind="screen_waiting_confirm">${uiIcon('alert-confirm', { size: 13 })}疑似等待人工确认</span>`;
   }
   const labels = {
     heartbeat_timeout: '心跳超时',
@@ -1226,7 +1226,7 @@ function renderScreenMonitorCardHtml() {
   const localSt = (localScreen && localScreen.available && localScreen.state) ? localScreen.state : null;
   return `
   <div class="card" id="cloudScreenCard">
-    <div class="sec-title"><img src="${A}running.png" alt=""><h2>画面监测</h2>
+    <div class="sec-title">${uiIcon('running', { size: 17, className: 'sec-ic' })}<h2>画面监测</h2>
       <span style="margin-left:6px">${renderOcrModeBadge(screenMeta && screenMeta.ocrMode)}</span>
       <div class="spacer"></div>
       ${screenExecs.length ? `<select id="cloudScreenExecSel" aria-label="选择执行器" style="width:auto;min-width:160px">${execOpts}</select>` : ''}
@@ -1277,13 +1277,13 @@ function renderScreenPage() {
   const stalled = openAlerts.filter(a => a && a.kind === 'screen_stalled');
   const waiting = openAlerts.filter(a => a && a.kind === 'screen_waiting_confirm');
   return `
-  <div class="page-head"><img src="${A}running.png" alt=""><div><h1>画面监测 <span class="tag gray domain-tag">云端只读监看</span></h1>
+  <div class="page-head">${uiIcon('running', { size: 22, className: 'page-ic' })}<div><h1>画面监测 <span class="tag gray domain-tag">云端只读监看</span></h1>
     <div class="desc">复用云端截图监测组件：大图预览、20 张历史时间轴、卡死与等待确认状态徽标（OCR 缺失恒标 UNMEASURED）</div></div>
     <button type="button" class="btn sm" id="btnCloudRefresh" style="margin-left:auto">同步云端状态</button></div>
   <div id="cloudLiveRegion" class="visually-hidden" aria-live="polite"></div>
   <div class="grid g4" style="margin-bottom:16px">
-    <div class="stat"><div class="lbl">卡死告警</div><div class="val" style="color:${stalled.length ? 'var(--red)' : 'var(--title)'}">${stalled.length}</div></div>
-    <div class="stat"><div class="lbl">等待人工确认</div><div class="val" style="color:${waiting.length ? 'var(--orange)' : 'var(--title)'}">${waiting.length}</div></div>
+    <div class="stat"><div class="lbl">卡死告警</div><div class="val" style="color:${stalled.length ? 'var(--red-text)' : 'var(--title)'}">${stalled.length}</div></div>
+    <div class="stat"><div class="lbl">等待人工确认</div><div class="val" style="color:${waiting.length ? 'var(--orange-text)' : 'var(--title)'}">${waiting.length}</div></div>
     <div class="stat"><div class="lbl">监测状态</div><div class="val" style="font-size:16px">${stalled.length ? renderAlertKindBadge('screen_stalled', 'high') : (waiting.length ? renderAlertKindBadge('screen_waiting_confirm', 'warning') : (alertsData && alertsData.ok ? '<span class="tag gray">无画面告警</span>' : '<span class="tag gray">待查询</span>'))}</div></div>
     <div class="stat"><div class="lbl">本机采集</div><div class="val" style="font-size:16px">${(st && st.localScreenState && st.localScreenState.state && st.localScreenState.state.enabled) ? '<span class="tag green">已开启</span>' : '<span class="tag gray">默认关闭</span>'}</div></div>
   </div>
@@ -1314,12 +1314,12 @@ function renderAlertsPage() {
            <button type="button" class="btn sm" data-alert-ignore="${esc(a.id)}">忽略</button>`)}</td>
   </tr>`).join('');
   return `
-  <div class="page-head"><img src="${A}review.png" alt=""><div><h1>告警中心</h1>
+  <div class="page-head">${uiIcon('review', { size: 22, className: 'page-ic' })}<div><h1>告警中心</h1>
     <div class="desc">统一查看卡死、等待确认与普通 Watchdog 告警（忽略仅作用于本机视图，不改动云端 API）</div></div>
     <button type="button" class="btn sm primary" id="btnCloudRefresh" style="margin-left:auto">刷新告警</button></div>
   <div id="cloudLiveRegion" class="visually-hidden" aria-live="polite"></div>
   <div class="card">
-    <div class="sec-title"><img src="${A}review.png" alt=""><h2>告警列表</h2>
+    <div class="sec-title">${uiIcon('review', { size: 17, className: 'sec-ic' })}<h2>告警列表</h2>
       <div class="spacer"></div>
       <div class="seg">
         <button type="button" data-alert-tab="open" class="${tab === 'open' ? 'active' : ''}">未确认（${activeOpen.length}）</button>
@@ -1405,7 +1405,7 @@ function renderCloud() {
     : '暂无执行器日志';
 
   return `
-  <div class="page-head"><img src="${A}dispatch.png" alt=""><div><h1>云端队列 <span class="tag purple domain-tag">远端 · Q-xxx</span></h1>
+  <div class="page-head">${uiIcon('dispatch', { size: 22, className: 'page-ic' })}<div><h1>云端队列 <span class="tag purple domain-tag">远端 · Q-xxx</span></h1>
     <div class="desc">查看任务队列，处理审批与复核</div></div>
     <div class="spacer"></div>
     <button type="button" class="btn sm" id="btnCloudGoSettings">连接设置</button>
@@ -1420,7 +1420,7 @@ function renderCloud() {
   </div>
 
   <div class="card" id="cloudApprovalCard" ${showPending ? '' : 'hidden'}>
-    <div class="sec-title"><img src="${A}dispatch.png" alt=""><h2>待审批</h2>
+    <div class="sec-title">${uiIcon('dispatch', { size: 17, className: 'sec-ic' })}<h2>待审批</h2>
       <span class="tag ${pendingApprovals.length > 0 ? 'orange' : 'gray'}" style="margin-left:6px">${esc(pendingApprovals.length)} 条</span>
     </div>
     ${pendingApprovals.length ? `<div class="tablewrap"><table>
@@ -1431,7 +1431,7 @@ function renderCloud() {
   </div>
 
   <div class="card" id="cloudVerifyCard" ${showPending ? '' : 'hidden'}>
-    <div class="sec-title"><img src="${A}review.png" alt=""><h2>待复核</h2>
+    <div class="sec-title">${uiIcon('review', { size: 17, className: 'sec-ic' })}<h2>待复核</h2>
       <span class="tag ${unverifiedTasks.length > 0 ? 'yellow' : 'gray'}" style="margin-left:6px">${esc(unverifiedTasks.length)} 条</span>
     </div>
     ${unverifiedTasks.length ? `<div class="tablewrap"><table>
@@ -1475,7 +1475,7 @@ function renderCloud() {
   </dialog>
 
   <div class="card" id="cloudTaskList" ${showPending ? 'hidden' : ''}>
-    <div class="sec-title"><img src="${A}dashboard.png" alt=""><h2>队列任务</h2></div>
+    <div class="sec-title">${uiIcon('dashboard', { size: 17, className: 'sec-ic' })}<h2>队列任务</h2></div>
     ${tasksData && !tasksData.ok ? `<div class="note">${esc(tasksData.error || '任务列表查询失败')}</div>`
       : (items.length ? `<div class="tablewrap"><table>
           <thead><tr><th>ID</th><th>标题</th><th>工作区</th><th>状态</th><th>创建时间</th><th>查看</th></tr></thead>
@@ -1486,7 +1486,7 @@ function renderCloud() {
   <details class="hig-disclosure" id="cloudConnectionDetails" data-remember-details>
     <summary>连接与调度</summary>
   <div class="card">
-    <div class="sec-title"><img src="${A}dashboard.png" alt=""><h2>连接状态与调度模式</h2>
+    <div class="sec-title">${uiIcon('dashboard', { size: 17, className: 'sec-ic' })}<h2>连接状态与调度模式</h2>
       <div class="spacer"></div>
       <span class="hint" style="margin-right:8px">${cfg.autoRefresh ? `自动刷新：每 ${esc(cfg.refreshIntervalSec || 30)}s` : '自动刷新：关'}</span>
     </div>
@@ -1511,7 +1511,7 @@ function renderCloud() {
   <details class="hig-disclosure" id="cloudExecutorDetails" data-remember-details>
     <summary>Windows 执行器</summary>
   <div class="card">
-    <div class="sec-title"><img src="${A}running.png" alt=""><h2>Windows 执行器</h2>
+    <div class="sec-title">${uiIcon('running', { size: 17, className: 'sec-ic' })}<h2>Windows 执行器</h2>
       <div class="spacer"></div>
       <select id="cloudExecHandlerSel" style="width:auto;min-width:175px" ${ex.running ? 'disabled' : ''}>
         <option value="default" ${effCloudExecHandler !== 'echo' ? 'selected' : ''}>default（真执行：agy / 模型路由）</option>
@@ -1534,7 +1534,7 @@ function renderCloud() {
   <details class="hig-disclosure" id="cloudUsageDetails" data-remember-details>
     <summary>本月用量</summary>
   <div class="card">
-    <div class="sec-title"><img src="${A}review.png" alt=""><h2>本月用量（/api/usage）</h2></div>
+    <div class="sec-title">${uiIcon('review', { size: 17, className: 'sec-ic' })}<h2>本月用量（/api/usage）</h2></div>
     ${usageData && !usageData.ok ? `<div class="note">${esc(usageData.error || '用量查询失败')}</div>`
       : (usageData ? `<div class="kv" style="margin-bottom:8px">
           <span class="k">月份</span><span class="v">${esc(usageData.month || '—')}</span>
