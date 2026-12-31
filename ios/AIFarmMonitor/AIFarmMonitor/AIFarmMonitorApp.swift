@@ -1,5 +1,5 @@
 // AI Farm Monitor · 应用入口
-// 前台优先：进入前台时恢复 WebSocket 并补一次 REST，进入后台时主动断开以省电
+// 前台优先：进入前台时刷新云端队列状态，进入后台时暂停轮询并启用隐私遮罩
 import SwiftUI
 
 @main

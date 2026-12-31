@@ -36,8 +36,6 @@ const netGuard = require('./core/net-guard');
 const workflow = require('./core/workflow');
 const cloudMod = require('./core/cloud');
 const { buildDispatchPreview } = require('./core/dispatch-preview');
-const { ReadonlyLanMonitor } = require('./core/readonly-monitor');
-const readonlyMonitor = new ReadonlyLanMonitor();
 const tierRoutingMod = require('./core/task-tier-routing');
 const executorGeminiMod = require('./core/executor-gemini');
 const providerPanelMod = require('./core/provider-panel');
@@ -154,7 +152,7 @@ function saveProjects() {
 // 身份口径说明：
 //   桌面端 IPC 属于单操作者本机可信模型（调用来源由 isTrustedIpcEvent 校验主窗口本地 index.html）。
 //   payload 中的 viewer / viewerRole / viewerWorkspace 仅用于本地 UI 视图过滤与派发规则提示，
-//   不构成多用户安全鉴权；真实的多成员工作区隔离由云端队列服务与监控服务的 Bearer 令牌强制执行。
+//   不构成多用户安全鉴权；真实的多成员工作区隔离由云端队列服务的 Bearer 令牌强制执行。
 
 function ledgerFile() {
   return path.join(paths.context().userDataDir, 'dispatch-ledger.json');
@@ -209,7 +207,7 @@ function closeDispatch(projectId, taskId, status, extra) {
   return { ok: true };
 }
 
-/** 仅用于本地 UI 视图过滤（非安全鉴权；真隔离在云端队列/监控令牌） */
+/** 仅用于本地 UI 视图过滤（非安全鉴权；真隔离在云端队列令牌） */
 function resolveViewerFromPayload(payload) {
   const p = payload || {};
   const raw = p.viewer || ((p.viewerRole || p.viewerWorkspace) ? {
@@ -3034,37 +3032,6 @@ if (ipcMain && typeof ipcMain.on === 'function') {
   });
 }
 
-// ============ iPad 同 Wi-Fi 只读监看 ============
-
-ipc.handle('readonlyMonitor:status', () => {
-  return readonlyMonitor.getPublicStatus();
-});
-
-ipc.handle('readonlyMonitor:start', async (e, payload) => {
-  const p = payload || {};
-  const r = await readonlyMonitor.start({
-    confirmed: p.confirmed === true,
-    port: p.port,
-    getSnapshot: () => {
-      const memsRaw = project.loadMembers();
-      const mems = Object.keys(memsRaw || {}).filter(k => k.charAt(0) !== '_').map(name => members.memberView(name, memsRaw[name]));
-      const projs = currentProjects().projects || [];
-      const evs = logger.recent ? logger.recent(30) : [];
-      return { members: mems, projects: projs, events: evs };
-    }
-  });
-  if (r.ok) {
-    logger.record('开启只读监看', 'port=' + r.port + ' · hosts=' + r.urls.length, { level: logger.LEVEL.ACTION });
-  }
-  return r;
-});
-
-ipc.handle('readonlyMonitor:stop', async () => {
-  const r = await readonlyMonitor.stop();
-  logger.record('关闭只读监看', '已停止服务并清空访问码', { level: logger.LEVEL.ACTION });
-  return r;
-});
-
 // ============ 轻活 / 重活分档路由 ============
 
 ipc.handle('tierRouting:get', () => {
@@ -3202,6 +3169,5 @@ module.exports = {
     if (providerRefreshHandle) { try { providerRefreshHandle.stop(); } catch (e) { /* ignore */ } providerRefreshHandle = null; }
     return executorManager.stop(3000);
   },
-  stopReadonlyMonitor: () => readonlyMonitor.stop(),
   _executorManager: executorManager
 };

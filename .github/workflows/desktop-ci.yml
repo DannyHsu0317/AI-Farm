@@ -1,6 +1,6 @@
 name: Desktop CI (Windows)
 
-# 自动测试：快、无外部服务依赖；Windows 安装包构建仅在手动触发时运行。
+# 自动测试：全量纯 Node 单测 + iOS 工程/Swift/云端 API 契约校验；Windows 安装包构建仅在手动触发时运行。
 on:
   push:
     branches: [main, develop]
@@ -18,7 +18,7 @@ on:
 
 jobs:
   test:
-    name: Core / Monitor / Swift checks
+    name: Desktop / Cloud Server / Swift checks
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -36,22 +36,15 @@ jobs:
         working-directory: ai_dispatch
         run: npm ci
 
-      - name: Core unit tests
+      - name: Desktop & Cloud Server unit tests
         working-directory: ai_dispatch
-        run: npm run test:core
+        run: npm test
 
-      - name: Monitor tests (real HTTPS/WS, needs OpenSSL)
-        working-directory: ai_dispatch
-        shell: pwsh
-        run: |
-          $openssl = 'C:\Program Files\Git\usr\bin\openssl.exe'
-          if (Test-Path $openssl) { $env:OPENSSL_BIN = $openssl }
-          npm run test:monitor
-
-      - name: iOS Swift static check
+      - name: iOS Swift static & cloud API contract check
         run: |
           node ios/tools/gen-xcodeproj.js
           node ios/tools/check_swift.js
+          node ios/tools/api_contract_check.js --fixture
 
   build-windows:
     name: Windows package (manual)

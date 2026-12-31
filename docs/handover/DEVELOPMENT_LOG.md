@@ -464,3 +464,23 @@ docs/18 存在一处与实际配置不符的描述）。
 - **汇总合入 PR #63–#69**：在 P0–P4 基础上完成 **PR #69（`fix/p5-three-party-acceptance`）** 三方验收修补：`evaluateCloud3DStatus` 接入云端/设置页三维条、顶栏健康态收敛并删除重复 `#gsAlert`、`topbar-engine.js` trailing-edge 防抖/故障指纹聚合/恢复自动解除忽略、`member-registry.js` 深层递归密钥扫描/持久化 `memberId` 不可变/改名复用 `preferLegacy`、停用≠故障与历史失败分离、`settings` 移至 `icon-rail` 底部、非 Win `frame: true`、胶囊字号 ≥ `11.5px`、`DESIGN.md` 同步 v1.16.0、`api_contract_check.js --fixture`（45/45 零 SKIP）。
 - **全量验证（2026-12-29 实测）**：25 套纯 Node 单元测试 **1030 通过 / 0 失败**；CDP `regression.test.js` **132/0**、`responsive.test.js` **17/0**（34 图 0 破图）；`api_contract_check.js` live **44/0** / `--fixture` **45/0**；`check_swift.js` **30 文件 / 135 类型 / 0 错误 / 0 警告**；`ai-bootstrap.js check` 通过；`5ef88e3..HEAD` 隐私扫描 0 命中。
 - **打包与安装验证**：详见 GitHub Release `v1.16.0` 与发布汇报（云端 VPS `ssh farm` 未部署）。
+
+
+## 全仓清理 Tailscale 与本地只读监控通道（2026-12-29，`chore/remove-tailscale-cloud-only`，基于 `main` @ `8692694`）
+
+- **目标**：全仓删除桌面端本地只读监控通道（`src/monitor/*`、`readonly-monitor.js`）、`server.cer` 与自签名证书脚本（`monitor-cert.js`、`monitor-autostart.ps1`、`start-monitor.bat`）及 Tailscale IP 配置；桌面端与 iOS App 全面指向公开云端 HTTPS 服务 `https://farm.dannyhsu.top`。
+- **桌面端改动**：
+  - 删除 `ai_dispatch/src/monitor/`、`src/core/readonly-monitor.js`、`scripts/monitor-cert.js`、`scripts/monitor-autostart.ps1`、`start-monitor.bat`、`tests/monitor.test.js`、`tests/readonly-monitor.test.js`。
+  - 清理 `src/main.js`、`src/ipc.js`、`src/preload.js`、`src/renderer/pages.js`、`src/renderer/app.js`、`package.json`（含移除 `monitor-src/*` 打包资源）、`scripts/ai-bootstrap.js` 及 `tests/{e2e,routing,workspaces,ipc-contract,onboarding,ios-swift-audit}.test.js`。
+  - `src/core/cloud.js` 导出 `DEFAULT_SERVER_URL = 'https://farm.dannyhsu.top'`，设置页 `#cloudServerUrl` 默认预填 `https://farm.dannyhsu.top`；`ipc-contract.test.js` 增加负向断言防止 `readonlyMonitor:*` 回流。
+- **iOS 端改动（纯云端 HTTPS）**：
+  - 删除 11 个旧本地监控 Swift 文件（`APIClient`、`WebSocketClient`、`Models`、`OverviewView`、`AgentsView`、`TasksView`、`TaskDetailView`、`LogsView`、`ResultsView`、`FilePreviewView`、`SystemView`）。
+  - 新增 `Services/APIError.swift`，将 `ErrorBody` 移至 `CloudConsoleModels.swift`；`ServerConfig.swift` 预置 `defaultCloudURL = "https://farm.dannyhsu.top"` 并在启动时清理历史遗留本地监控 UserDefaults/Keychain 项；`RootView.swift` 收敛为 3 个云端标签（遥控台 / 画面 / 设置）；`SettingsView.swift` 移除 Windows 主机 IP、Tailscale、`server.cer` 引导与明文 HTTP 调试开关；`Info.plist` 移除 `NSAppTransportSecurity`（`NSAllowsLocalNetworking`）与 `NSLocalNetworkUsageDescription`，采用系统标准严格 ATS，`CFBundleURLName` 对齐为 `com.aifarm.monitor`。
+  - 重写 `ios/tools/api_contract_check.js` 对接云端队列服务（`src/server/server.js`），更新 `.github/workflows/desktop-ci.yml` 与全套文档。
+- **实测结果（2026-12-29）**：
+  - `npm test`：**24 套 869 通过 / 0 失败**（无需 OpenSSL）；
+  - CDP `regression.test.js`：**132/0**、`responsive.test.js`：**17/0**（34 图 0 破图）；
+  - `ios/tools/gen-xcodeproj.js` + `check_swift.js`：**20 文件 / 64 类型 / G1–G5 审计 56 类型 / 0 错误 / 0 警告**；
+  - `ios/tools/api_contract_check.js --fixture`：**19/19 通过**；
+  - `ai-bootstrap.js check` 通过；`git diff main` 隐私扫描 **0 命中**。
+- **未验项**：iOS 真机签名与实机运行（unsigned IPA 需经 Apple 签名或 Sideloadly 重签方可装机）、桌面正式版打包与静默覆盖安装、APNs 远程推送。

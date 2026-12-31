@@ -145,7 +145,6 @@ let savedBounds = null;
 let savedTopmost = false;
 let isPin = true;
 let isQuitting = false;
-let monitorBeat = null;
 let crossModeLock = null;
 let naiwaSingletonLock = null;
 
@@ -734,6 +733,11 @@ if (lockResult.isPrimary) {
     } catch (e) { /* ignore */ }
     migrateLegacy();
     logger.init({ eventsFile: FILES.history, logDir: LOG_DIR });
+    try {
+      const { cleanupLegacyMonitorAutostart, logLegacyCleanupResult } = require('./core/legacy-cleanup');
+      const cleanupRes = cleanupLegacyMonitorAutostart({ userDataDir: USER_DIR });
+      logLegacyCleanupResult(cleanupRes, logger.record, logger.LEVEL);
+    } catch (e) { /* 升级清理异常不阻塞启动 */ }
     paths.init({ appDir: ROOT, baseDir: BASE, userDataDir: USER_DIR, dataDir: DATA_DIR, files: FILES });
     try {
       const cfgMod = require('./core/config');
@@ -742,9 +746,6 @@ if (lockResult.isPrimary) {
         logger.record('成员ID冲突', JSON.stringify(idCheck.duplicates), { level: logger.LEVEL.WARN });
       }
     } catch (e) { /* ignore */ }
-
-    // 只读监控服务心跳：每 5 秒写一次，供 AI Farm Monitor 判断调度台是否在运行
-    monitorBeat = require('./monitor/heartbeat').start({ dataDir: DATA_DIR, version: app.getVersion() });
 
     // 项目目录骨架（原件只读 / 输出可写 / 交接记录 / 待确认）
     require('./project').ensureDirs();
@@ -778,9 +779,7 @@ if (lockResult.isPrimary) {
     destroyNaiwaWindow();
     if (naiwaSingletonLock) { try { naiwaSingletonLock.release(); } catch (e) { /* 忽略 */ } naiwaSingletonLock = null; }
     if (crossModeLock) { try { crossModeLock.release(); } catch (e) { /* 忽略 */ } crossModeLock = null; }
-    if (monitorBeat) { try { monitorBeat.stop(); } catch (e) { /* 忽略 */ } monitorBeat = null; }
     try { require('./ipc').stopExecutor(); } catch (e) { /* 忽略 */ }
-    try { require('./ipc').stopReadonlyMonitor(); } catch (e) { /* 忽略 */ }
   });
 }
 

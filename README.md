@@ -1,6 +1,6 @@
 # AI Farm · AI 调度台
 
-开放式、可由任何用户自行安装与扩展的多 AI 协作平台：**云端队列 24 小时排队派发，Windows 桌面端与执行器负责执行，iPhone 只读监督**。支持动态 Agent、可插拔模型服务商、开放式平台适配器、多成员工作区隔离与三档模型路由；默认保留 6 个成员作为示例，成员数量不固定。
+开放式、可由任何用户自行安装与扩展的多 AI 协作平台：**云端队列（默认 `https://farm.dannyhsu.top`）24 小时排队派发与远端监看，Windows 桌面端与执行器负责执行，iPhone 纯云端 HTTPS 遥控与画面监测**。支持动态 Agent、可插拔模型服务商、开放式平台适配器、多成员工作区隔离与三档模型路由；默认保留 6 个成员作为示例，成员数量不固定。
 
 > 当前版本：**v1.16.0**（2026-12-29，基于 `main` @ `65c180c`；PR #1–#16、#18–#25、#27–#30、#33–#69 已合入，#17 已 revert，#26 / #32 已关闭未合并）。本地仓库目录统一建议使用不带版本号的 **`AI-Farm`**（版本号只在 `ai_dispatch/package.json`、`README.md` 与桌面端「设置 → 关于与运行环境」维护；用户数据独立保存在 `%APPDATA%\AI 调度台\`，改名仓库目录不影响任何数据）。仓库地址：`https://github.com/DannyHsu0317/AI-Farm`。开源与隐私事项见 [docs/OPEN_SOURCE_CHECKLIST.md](docs/OPEN_SOURCE_CHECKLIST.md)；外部技术只读审计评估见 [docs/audits/2026-12-external-tech-audit.md](docs/audits/2026-12-external-tech-audit.md)。
 
@@ -12,8 +12,8 @@
 | 奶蛙悬浮窗（Naiwa Float） | 已实现（PR #36、#41、#50、#54） | 独立透明悬浮窗口承载奶蛙，四边无缝停靠与 4 张专属边缘探头 WebP（`peek_left / peek_right / hang / sit_edge`），悬停零裁切高亮不缩放不换装，拖出站立露奶肚；跨开发版/正式版命名管道单实例锁保证全局最多一个奶蛙 |
 | 实时模型供应商面板 | 已实现（PR #42、#51、#53、#55） | 6 张程序卡片；Gemini 默认 `gemini-flash-latest` 与加密 API Key 配置（月上限 HK$78）；豆包（火山方舟）接入 OpenAI 兼容 API 与真实 Ping，内置 20 个语言模型（各标称 50 万免费 tokens 与用途说明，日常优先 `Doubao-Seed-Evolving` 自动路由 + 人工覆盖）；`agy` 模型/额度同步；无公开额度 API 恒标 `UNMEASURED` |
 | agy 只读直派 | 已实现（PR #45） | 安全只读 `agy -p` 直派通道，前后额度采样计算 delta；非法思考强度/空提示词拒绝，额度缺失标 `UNMEASURED`，CLI 异常返回 FAIL |
-| 分档任务路由 | 已实现（PR #40） | 可配置轻活/重活分档路由与 dry-run 覆盖，联动对应模型与思考强度 |
-| 同 Wi-Fi 只读监看（iPad） | 已实现（PR #39） | 独立局域网只读监看（默认关闭、GET-only、需显式确认），仅绑定适当网卡，非只读操作一律拒绝 |
+| 分档任务路由 | 已实现（PR #40、#58） | 可配置三路分工路由（轻活豆包方舟 20 模型 / 设计审查 Gemini / 重活 Antigravity）与 dry-run 覆盖 |
+| 桌面本地只读监控 / Tailscale | **已下线清理** | 已彻底移除桌面本地只读监控通道、同 Wi-Fi 监看、自签名证书与 Tailscale 依赖；桌面端与 iOS App 统一指向云端 HTTPS 服务 `https://farm.dannyhsu.top` |
 | 动态 Agent 管理 | 已实现 | 新增 / 编辑 / 删除 / 启用 / 停用；名称、头像、角色、专业领域、能力标签、任务类型、权限、接入方式、优先级、并发、Token 成本限制 |
 | 默认六成员示例 | 已实现 | GPT、WorkBuddy、Gemini、Antigravity、豆包、Meta Muse；可删除，不会被自动补回 |
 | 模型服务商（Model Provider） | 已实现 | 内置 GLM / DeepSeek / OpenAI / Gemini 四家 OpenAI 兼容配置；可新增 / 编辑 / 删除自定义 Provider；API Key 只存环境变量名，不落盘 |
@@ -22,11 +22,10 @@
 | AI 自主安装引导 | 已实现（脚本级） | `scripts/ai-bootstrap.js`：`check` / `template` / `init`，根据问答生成成员、模型、调度配置与调度方案，不写任何密钥 |
 | 云端任务队列服务 | 已实现（可自托管部署；分支待复核增量） | 纯 Node HTTP 服务（`src/server/`），可按 `deploy/` 示例自行部署（systemd + Caddy），按成员 Bearer 令牌鉴权、多工作区隔离、租约领取与释放、用量聚合；待复核分支 `feat/superagent-gui-channel` 新增 Router/Worker 两级路由（默认 `observe`）、白名单准入、Watchdog 告警与算存分离日志存储；部署地址与网络代理脚本不在文档中记录具体值 |
 | Windows 执行器 | 已实现（含可选 GUI 通道骨架） | 出站轮询领取云端任务（`src/executor/`），claim → start → heartbeat → result，API 模型通道可用；打包版由 PR #16 将执行器运行时解压到 `resources/executor-runtime/`，子进程触发 `spawn` 事件后才报告运行中；待复核分支新增独立任务工作目录隔离与可选 `agent-desktop` GUI 后端（`AI_FARM_HANDLER=gui`，默认 `observe` 仅 `snapshot`，交互动作须人工审批，未安装显式报错）；未启用时如实报错不伪造 |
-| 三档模型路由 | 已实现 | cheap / main / review 分档与升级链、估算成本、月度通道用量（桌面端、监控与云端 `/api/usage`） |
+| 三档模型路由 | 已实现 | cheap / main / review 分档与升级链、估算成本、月度通道用量（桌面端与云端 `/api/usage`） |
 | 多成员工作区与模板 | 已实现 | admin / member 角色与多工作区隔离；内置可扩展的示例任务模板（资料清单跟踪、清单核对、月度任务包、审核清单）与模板护栏规则 |
 | 进阶协作 | 已实现（含桌面 UI，PR #11） | 单任务独立工作目录、双模型赛马并排对比（人工点选胜者，系统不自动选）、逐段批注打回修订（按段落同意/质疑/改写要求，保留最近 20 轮批注） |
-| 只读监控服务 | 已实现 | 独立于 Electron 的 HTTPS/WSS 服务，Bearer 令牌，仅 GET，仅绑定本机 / 局域网 / Tailscale 网卡 |
-| iOS 只读监控端（SwiftUI） | 已实现（未真机验证） | 6 个只读页；工程文件由脚本生成；需 macOS / GitHub Actions 编译；默认强制 HTTPS（仅保留本地网络例外，PR #12）、旧版明文令牌迁移至 Keychain 并清除、后台隐私遮罩、外部链接校验 |
+| iOS 云端遥控与画面监测（SwiftUI） | 已实现（云构建出 unsigned IPA；待真机签名验证） | 纯云端 3 标签（遥控台 / 画面 / 设置），默认指向 `https://farm.dannyhsu.top`，强制系统 CA 校验 HTTPS（无 `NSAllowsLocalNetworking`）+ Keychain Bearer 令牌 + 后台隐私遮罩 + 灵动岛 Live Activity 占位 |
 | 桌面端自动构建 CI | 已实现 | `.github/workflows/desktop-ci.yml`：Windows 跑全部 Node 测试、Swift 静态检查；手动触发打包 |
 | 模型真实调用 / 自动拆解与执行 | 部分实现 | 调用链已实现，但未配置任何真实 API Key；没有密钥或未启用 Provider 时界面与接口如实报错，不伪造结果 |
 | WorkBuddy 桌面/窗口/截图/脚本执行、APNs 推送 | 未实现 | 工作台按钮与相关界面明确标注"未接入 / 未实现" |
@@ -65,16 +64,15 @@ AI-Farm/
 │   ├── GIT_WORKFLOW.md       分支、版本与协作流程
 │   ├── OPEN_SOURCE_CHECKLIST.md 开源前检查清单
 │   └── ADAPTER_DEV.md        Adapter / Provider 扩展开发指南
-├── ai_dispatch/              Windows Electron 桌面端 + 监控服务 + 测试 + 初始化脚本
+├── ai_dispatch/              Windows Electron 桌面端 + 云端队列服务 + 执行器 + 测试 + 初始化脚本
 │   ├── config/               默认示例配置（members / models / scheduler / platforms）
 │   ├── scripts/ai-bootstrap.js
 │   ├── src/core/             业务核心（scheduler / platforms / models / agents / tasks / router / workspaces / templates ...）
-│   ├── src/server/           云端任务队列服务（纯 Node，按成员令牌鉴权）
+│   ├── src/server/           云端任务队列服务（纯 Node，按成员令牌鉴权、MCP OAuth 2.1、画面监测）
 │   ├── src/executor/         Windows 轮询执行器客户端
-│   ├── src/monitor/          只读监控服务
 │   ├── src/renderer/         桌面 UI（奶蛙视觉）
 │   └── tests/                纯 Node 自动测试 + CDP 集成测试
-├── ios/AIFarmMonitor/        iOS 只读监控端（SwiftUI）
+├── ios/AIFarmMonitor/        iOS 纯云端遥控与画面监测端（SwiftUI，强制 HTTPS）
 ├── ios/tools/                xcodeproj 生成、Swift 静态检查、资源与契约脚本
 ├── deploy/                   VPS 部署示例（systemd / Caddy / env 模板）
 └── .github/workflows/        desktop-ci.yml（Windows）、ios-build.yml（iOS 云构建）
@@ -84,16 +82,17 @@ AI-Farm/
 
 ```powershell
 cd ai_dispatch
-npm test                 # 22 套单元测试共 976 项（2026-12-29 实测；含 Codex/Gemini OAuth、火山方舟 20 模型路由、跨模式单实例锁与 Gemini 默认最新模型）
+npm test                 # 24 套纯 Node 单元测试（无需 OpenSSL / 本地监控）
 npm start -- --remote-debugging-port=19230               # 另开终端后（需先安装依赖）：
-npm run test:regression  # 128 项（CDP 19230，2026-12-29 实测）
-npm run test:responsive  # 17 项（2026-12-29 实测，需开发实例）
+npm run test:regression  # CDP 19230 集成回归
+npm run test:responsive  # CDP 19230 视觉一致性
 npm run build            # electron-builder：NSIS 安装包 + 便携版
-cd ..; node ios/tools/check_swift.js          # Swift 静态检查（30 文件 / 132 类型 / 0 错误 0 警告）
-cd ..; node ios/tools/api_contract_check.js   # iOS 数据契约校验（44/44，需监控服务运行；PR #38 修复客户端帧掩码后全过）
+cd ..; node ios/tools/gen-xcodeproj.js                   # 同步 Xcode 工程文件
+cd ..; node ios/tools/check_swift.js                     # Swift 静态检查（20 文件 / 0 错误 0 警告）
+cd ..; node ios/tools/api_contract_check.js --fixture    # iOS ↔ 云端 API 契约校验（隔离临时云端服务）
 ```
 
-详细命令、监控服务、iOS 打包与签名见 [docs/handover/BUILD_GUIDE.md](docs/handover/BUILD_GUIDE.md) 与 [ios/AIFarmMonitor/CI.md](ios/AIFarmMonitor/CI.md)。
+详细命令、云端部署、iOS 打包与签名见 [docs/handover/BUILD_GUIDE.md](docs/handover/BUILD_GUIDE.md) 与 [ios/AIFarmMonitor/CI.md](ios/AIFarmMonitor/CI.md)。
 
 ## 云端部署（Debian VPS + systemd + Caddy）
 
@@ -261,15 +260,15 @@ npm run start:executor
   - **可选 `agent-desktop` GUI 后端**：支持 CLI 与 stdio MCP 调用方式，先探针检测安装/版本/权限（未安装明确报错）；默认 `observe` 只 `snapshot` 不点击，交互动作须通过人工审批卡单步执行；`snapshot` 原文视作敏感数据不写公开日志、不回传云端全文；`STALE_REF` 强制重新 `snapshot` 后再解析新 `ref`，硬编码重试上限 `MAX_GUI_RETRIES = 2`。
 - **明确不做的边界**：不安装/不依赖 DeepSeek Harness；不引入 `danger-full-access` 全盘/无人值守权限；不为 agent 创建独立 GitHub 账号；不监听外部平台消息自动开工；不做无人值守多步点击。
 
-### 6.2 iOS 云端遥控台 v1（`feat/ios-console`，已合入 main）
+### 6.2 iOS 纯云端遥控台（强制 HTTPS）
 
-- 现有 `ios/AIFarmMonitor/` 保留桌面端只读监控能力，并新增「遥控」标签页连接云端队列 API：
-  - **执行器 / Agent 状态**：合并云端活跃执行器（`running` / `claimed` 及当前任务）与监控端 Agent 状态，按事实展示。
-  - **任务流与详情**：按 `workspace`（`engineering` / `accounting` / `shared`）与状态过滤，查看路由判定、Watchdog 标记与可复制结果文本。
+- `ios/AIFarmMonitor/` 已全面切换为**纯云端 HTTPS 架构**（默认指向 `https://farm.dannyhsu.top`），彻底移除本地桌面监控通道、自签名证书与 Tailscale 依赖，底部提供 3 个核心标签（遥控台 / 画面 / 设置）：
+  - **执行器状态**：合并云端队列活跃执行器（`running` / `claimed` 及当前任务）与画面上报节点，按事实展示。
+  - **任务流与详情**：按 `workspace`（`engineering` / `accounting` / `shared`）与状态（含 `pending_approval` / `done_unverified` / `verified`）过滤，查看路由判定、Watchdog 标记与可复制结果文本。
   - **手机派任务**：标题 + 描述 + 工作区 + 优先级（`1–5`），走 `POST /api/tasks`。
   - **审批卡与告警**：`pending_approval` 任务批准（`POST /api/tasks/:id/approve`）/ 拒绝取消（`POST /api/tasks/:id/cancel`）；Watchdog 开放告警列表与确认（`POST /api/alerts/:id/ack`）。
-- **安全边界**：云端令牌仅存系统 Keychain（不落 `UserDefaults` 明文），默认并强制 `https://`（拒绝任何明文 `http://` 地址、userinfo 与 fragment），保留 `Info.plist` ATS 加固与后台隐私遮罩。
-- **验证说明**：Windows 本机无 Xcode，仅通过 `node ios/tools/check_swift.js` 与工程文件再生（`gen-xcodeproj.js`）；**尚未在 macOS Xcode 或真机编译签名验证**。
+- **安全边界**：云端令牌仅存系统 Keychain（不落 `UserDefaults` 明文），启动自动清理旧版遗留本地监控配置；强制 `https://`（拒绝明文 `http://`、userinfo 与 fragment），`Info.plist` 移除 `NSAllowsLocalNetworking` 与本地网络权限，保留系统标准 ATS 与后台隐私遮罩。
+- **验证说明**：已通过 GitHub Actions `macos-latest` 真实 `xcodebuild archive` 构建出 unsigned IPA（不能未经签名直接装机；真机签名安装待配置 Apple 开发者证书或 Sideloadly 重签验证）。
 
 ### 6.3 iOS 画面监测与本地轮询告警通知（`feat/ios-screen-monitor`，已合入 main）
 
@@ -297,7 +296,7 @@ cd ai_dispatch
 npm run test:e2e
 ```
 
-覆盖：双成员令牌工作区隔离与 403 越权拦截 → 各自执行器领取并回传结果（写入用量）→ 监控服务 `GET /api/monitor/usage` 汇总本月各通道与档位用量 → 队列服务重启后任务不丢失。
+覆盖：双成员令牌工作区隔离与 403 越权拦截 → 各自执行器领取并回传结果（写入用量）→ 本地与云端 `GET /api/usage` 汇总本月各通道与档位用量 → 队列服务重启后任务不丢失。
 
 ## 协作与开发
 

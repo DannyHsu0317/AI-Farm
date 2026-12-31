@@ -63,7 +63,7 @@ function runCheck(opts) {
     npm: { ok: !!npmVer, version: npmVer || '', note: '用于 npm ci / npm start / npm run dist' },
     dependencies: { ok: !!electronVer, version: electronVer || '', note: electronVer ? 'node_modules 已安装' : '请先在 ai_dispatch 目录运行 npm ci' },
     git: { ok: !!gitVer, version: gitVer || '', note: '可选：用于版本管理' },
-    openssl: { ok: !!openssl, version: openssl || '', note: '可选：iOS 监控端 HTTPS 自签证书需要（Windows 可安装 Git for Windows 或设置 OPENSSL_BIN）' }
+    openssl: { ok: !!openssl, version: openssl || '', note: '可选：签名证书导出等工具使用（纯云端架构无需本机自签名证书）' }
   };
   return {
     ok: checks.node.ok,
@@ -195,7 +195,7 @@ function buildProfilePlan(rawProfile) {
     budgetLevel,
     dataSensitivity,
     privacyMode,
-    monitorBind: privacyMode ? '127.0.0.1' : 'auto',
+    localOnly: privacyMode,
     needMobileMonitor,
     needCloudQueue,
     cloudQueueRecommended: !privacyMode && needCloudQueue,
@@ -490,7 +490,7 @@ function initFromAnswers(answers, opts) {
   const schedulerFile = path.join(userDataDir, 'scheduler.json');
   const localTemplatesFile = path.join(userDataDir, templatesMod.LOCAL_TEMPLATES_FILE);
   const planFile = path.join(userDataDir, 'scheduling-plan.md');
-  const monitorConfigFile = path.join(userDataDir, 'monitor', 'config.json');
+  const privacyPolicyFile = path.join(userDataDir, 'privacy-policy.json');
   const hasProvidersKey = Array.isArray(ans.providers);
   const hasLocalTemplates = !!(built.profilePlan && built.profilePlan.localTemplates.length > 0);
   const privacyMode = !!(built.profilePlan && built.profilePlan.privacyMode === true);
@@ -499,7 +499,7 @@ function initFromAnswers(answers, opts) {
   const targetFiles = [membersFile]
     .concat(hasProvidersKey ? [modelsFile] : [])
     .concat(hasLocalTemplates ? [localTemplatesFile] : [])
-    .concat(privacyMode ? [monitorConfigFile] : [])
+    .concat(privacyMode ? [privacyPolicyFile] : [])
     .concat([schedulerFile, planFile]);
   const existingFiles = targetFiles.filter(f => fs.existsSync(f));
 
@@ -543,7 +543,7 @@ function initFromAnswers(answers, opts) {
     plan.push('');
     plan.push('- 场景定位：' + (pp.skippedOccupation ? '通用（已跳过职业填写）' : pp.occupation));
     plan.push('- 工作区划分：' + pp.workspaces.join(' / '));
-    plan.push('- 数据敏感程度：' + pp.dataSensitivity + (pp.privacyMode ? '（已启用隐私模式：纯本地，监控仅绑 127.0.0.1，不建议启用云端队列）' : ''));
+    plan.push('- 数据敏感程度：' + pp.dataSensitivity + (pp.privacyMode ? '（已启用隐私模式：纯本地运行，不建议启用云端队列）' : ''));
     plan.push('- 预算档位：' + pp.budgetLevel + '（cheap=' + pp.tierRecommendations.cheap + '；main=' + pp.tierRecommendations.main + '；review=' + pp.tierRecommendations.review + '）');
     plan.push('- 本地专属模板数量：' + pp.localTemplates.length);
     plan.push('');
@@ -590,12 +590,10 @@ function initFromAnswers(answers, opts) {
       });
     }
     if (privacyMode) {
-      const monDir = path.dirname(monitorConfigFile);
-      if (!fs.existsSync(monDir)) fs.mkdirSync(monDir, { recursive: true, mode: 0o700 });
-      const prevMon = fs.existsSync(monitorConfigFile) ? (config.readJSON(monitorConfigFile, {}) || {}) : {};
-      const nextMon = Object.assign({}, prevMon, { bind: '127.0.0.1' });
-      fs.writeFileSync(monitorConfigFile, JSON.stringify(nextMon, null, 2), { encoding: 'utf8', mode: 0o600 });
-      try { fs.chmodSync(monitorConfigFile, 0o600); } catch (e) { /* ignore on Windows */ }
+      const prevPol = fs.existsSync(privacyPolicyFile) ? (config.readJSON(privacyPolicyFile, {}) || {}) : {};
+      const nextPol = Object.assign({}, prevPol, { localOnly: true, cloudQueueDisabled: true });
+      fs.writeFileSync(privacyPolicyFile, JSON.stringify(nextPol, null, 2), { encoding: 'utf8', mode: 0o600 });
+      try { fs.chmodSync(privacyPolicyFile, 0o600); } catch (e) { /* ignore on Windows */ }
     }
     schedulerMod.saveScheduler(userDataDir, {
       coordinator: built.scheduler.coordinator,

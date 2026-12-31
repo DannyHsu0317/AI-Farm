@@ -73,7 +73,7 @@ actor CloudConsoleClient {
             data = d
             response = r
         } catch let error as URLError {
-            throw APIClient.mapURLError(error)
+            throw APIError.mapURLError(error)
         } catch {
             throw APIError.network(error.localizedDescription)
         }
@@ -86,7 +86,7 @@ actor CloudConsoleClient {
             do {
                 return try JSONDecoder().decode(T.self, from: data)
             } catch {
-                throw APIError.decoding(APIClient.describeDecoding(error))
+                throw APIError.decoding(APIError.describeDecoding(error))
             }
         case 400:
             throw APIError.server(400, decodeErrorBody(data) ?? "请求参数不正确")
@@ -194,7 +194,7 @@ actor CloudConsoleClient {
             data = d
             response = r
         } catch let error as URLError {
-            throw APIClient.mapURLError(error)
+            throw APIError.mapURLError(error)
         } catch {
             throw APIError.network(error.localizedDescription)
         }

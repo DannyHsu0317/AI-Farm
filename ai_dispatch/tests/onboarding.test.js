@@ -46,9 +46,9 @@ function main() {
     ok('dry-run 返回 profilePlan 且不写盘',
       dry.ok && dry.dryRun === true && dry.wouldOverwrite === false &&
       !!dry.profilePlan && !fs.existsSync(path.join(tmpDir, 'data', 'members.json')));
-    ok('高敏感模式自动开启隐私模式（纯本地、监控 127.0.0.1、禁用云端队列推荐）',
+    ok('高敏感模式自动开启隐私模式（纯本地、禁用云端队列推荐）',
       dry.profilePlan.privacyMode === true &&
-      dry.profilePlan.monitorBind === '127.0.0.1' &&
+      dry.profilePlan.localOnly === true &&
       dry.profilePlan.cloudQueueRecommended === false &&
       dry.profilePlan.needCloudQueue === false);
     ok('多人隔离生成多工作区与 admin/member 角色',
@@ -64,12 +64,12 @@ function main() {
 
     const written = bootstrap.initFromAnswers(answersHigh, { userDataDir: tmpDir });
     const tplFile = path.join(tmpDir, templatesMod.LOCAL_TEMPLATES_FILE);
-    const monCfgFile = path.join(tmpDir, 'monitor', 'config.json');
-    const monCfg = fs.existsSync(monCfgFile) ? JSON.parse(fs.readFileSync(monCfgFile, 'utf8')) : null;
+    const polFile = path.join(tmpDir, 'privacy-policy.json');
+    const polCfg = fs.existsSync(polFile) ? JSON.parse(fs.readFileSync(polFile, 'utf8')) : null;
     ok('init 写入 templates.local.json 到用户数据目录',
       written.ok && fs.existsSync(tplFile) && written.localTemplateCount === 3);
-    ok('隐私模式真实写入 monitor/config.json 且 bind=127.0.0.1',
-      !!monCfg && monCfg.bind === '127.0.0.1', monCfg);
+    ok('隐私模式真实写入 privacy-policy.json（localOnly + cloudQueueDisabled）',
+      !!polCfg && polCfg.localOnly === true && polCfg.cloudQueueDisabled === true, polCfg);
 
     console.log('\n--- 2. 本地模板合并、防覆盖、护栏追加、校验与缺字段降级 ---');
     const merged = templatesMod.listTemplates(adminViewer, { userDataDir: tmpDir });
@@ -135,7 +135,7 @@ function main() {
       fs.readdirSync(tmpDir).some(f => f.startsWith('scheduler.json.bak-')) &&
       fs.readdirSync(tmpDir).some(f => f.startsWith('scheduling-plan.md.bak-')) &&
       fs.readdirSync(tmpDir).some(f => f.startsWith('templates.local.json.bak-')) &&
-      fs.readdirSync(path.join(tmpDir, 'monitor')).some(f => f.startsWith('config.json.bak-')),
+      fs.readdirSync(tmpDir).some(f => f.startsWith('privacy-policy.json.bak-')),
       forced.backups);
 
     console.log('\n--- 4. 跳过职业、文本长度上限、损坏与超限本地模板 ---');

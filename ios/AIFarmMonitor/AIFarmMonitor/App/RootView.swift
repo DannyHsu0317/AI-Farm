@@ -1,51 +1,40 @@
-// AI Farm Monitor · 根视图
-// 未配置时显示引导页；已配置时显示 6 个页面 + 自定义底部导航（避免原生 TabView 第 6 个标签被折叠进「更多」）
+// AI Farm Monitor · 根视图（纯云端架构）
+// 未配置时显示云端连接引导页（默认预填 https://farm.dannyhsu.top）；
+// 已配置时提供 3 个核心云端标签：遥控台、画面监测、设置。
 import SwiftUI
 
 enum AppTab: Int, CaseIterable, Identifiable {
-    case overview = 0
-    case console
-    case agents
-    case tasks
-    case logs
-    case results
-    case system
+    case console = 0
+    case screens
+    case settings
 
     var id: Int { rawValue }
 
     var title: String {
         switch self {
-        case .overview: return "总览"
-        case .console: return "遥控"
-        case .agents: return "成员"
-        case .tasks: return "任务"
-        case .logs: return "日志"
-        case .results: return "结果"
-        case .system: return "系统"
+        case .console: return "遥控台"
+        case .screens: return "画面"
+        case .settings: return "设置"
         }
     }
 
     var icon: String {
         switch self {
-        case .overview: return "square.grid.2x2.fill"
         case .console: return "paperplane.circle.fill"
-        case .agents: return "person.3.fill"
-        case .tasks: return "checklist"
-        case .logs: return "text.alignleft"
-        case .results: return "doc.text.fill"
-        case .system: return "waveform.path.ecg"
+        case .screens: return "photo.on.rectangle.angled"
+        case .settings: return "gearshape.fill"
         }
     }
 }
 
 struct RootView: View {
     @EnvironmentObject var store: FarmStore
-    @State private var tab: AppTab = .overview
+    @State private var tab: AppTab = .console
     @State private var showSettings = false
 
     var body: some View {
         Group {
-            if store.hasAnyConfiguration {
+            if store.isCloudConfigured {
                 mainView
             } else {
                 SetupView()
@@ -66,26 +55,14 @@ struct RootView: View {
         ZStack {
             Theme.bg.ignoresSafeArea()
 
-            layer(.overview) {
-                OverviewView(showSettings: $showSettings, goToTab: { tab = $0 })
-            }
             layer(.console) {
                 ConsoleView(showSettings: $showSettings)
             }
-            layer(.agents) {
-                AgentsView()
+            layer(.screens) {
+                ScreenMonitorView()
             }
-            layer(.tasks) {
-                TasksView()
-            }
-            layer(.logs) {
-                LogsView()
-            }
-            layer(.results) {
-                ResultsView()
-            }
-            layer(.system) {
-                SystemView(showSettings: $showSettings)
+            layer(.settings) {
+                SettingsTabView()
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -126,10 +103,10 @@ struct CustomTabBar: View {
                                 if selection == t {
                                     Capsule()
                                         .fill(Theme.brand.opacity(0.24))
-                                        .frame(width: 36, height: 26)
+                                        .frame(width: 44, height: 26)
                                 }
                                 Image(systemName: t.icon)
-                                    .font(.system(size: 15, weight: selection == t ? .bold : .regular))
+                                    .font(.system(size: 16, weight: selection == t ? .bold : .regular))
                                     .foregroundStyle(selection == t ? Theme.brandDeep : Theme.faint)
                             }
                             if t == .console && consoleBadge > 0 {
@@ -144,7 +121,7 @@ struct CustomTabBar: View {
                         }
                         .frame(height: 26)
                         Text(t.title)
-                            .font(.system(size: 10, weight: selection == t ? .bold : .medium))
+                            .font(.system(size: 10.5, weight: selection == t ? .bold : .medium))
                             .foregroundStyle(selection == t ? Theme.text : Theme.faint)
                     }
                     .frame(maxWidth: .infinity)
@@ -157,7 +134,7 @@ struct CustomTabBar: View {
                 .accessibilityAddTraits(selection == t ? .isSelected : [])
             }
         }
-        .padding(.horizontal, 4)
+        .padding(.horizontal, 8)
         .background(
             ZStack {
                 Rectangle().fill(.ultraThinMaterial)

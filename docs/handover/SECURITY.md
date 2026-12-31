@@ -7,20 +7,20 @@
 
 | 密钥 | 位置 | 形态 |
 | --- | --- | --- |
-| 监控服务访问令牌 | `%APPDATA%\AI 调度台\monitor\config.json` 的 `token` 字段 | 48 位 hex，首次启动自动生成 |
-| 监控 TLS 证书/私钥 | `%APPDATA%\AI 调度台\monitor\certs\`（server.crt / server.key / server.cer） | 自签名，SAN 含本机地址 |
-| iOS 令牌 | iPhone Keychain（service `com.aifarm.monitor`） | Keychain 项；旧版 UserDefaults/配置 JSON 中的明文令牌首次加载时迁移到 Keychain 并立即清除明文（PR #12） |
-| 模型 API Key | **不存在任何文件里**——配置只存环境变量名（`apiKeyEnv`/成员 `env`），运行时读 `process.env` | 环境变量 |
-| GitHub Actions 签名材料 | 仓库 Secrets（见 §六） | GitHub 加密存储 |
+| 云端队列访问令牌（桌面端） | `%APPDATA%\AI 调度台\cloud-panel.json` | 经 Electron `safeStorage` 加密（mode 0600），禁止明文落盘 |
+| 云端服务令牌（VPS） | `/etc/ai-farm/ai-farm.env` | `root:aifarm 640`，按成员签发 `AI_FARM_MEMBER_TOKENS` |
+| iOS 云端访问令牌 | iPhone Keychain（service `com.aifarm.monitor`，account `cloud-console-token`） | 仅存 Keychain，启动时自动清理历史遗留本地监控配置 |
+| 模型 API Key | 环境变量或 `safeStorage` 加密文件（`provider-panel-secrets.json` / `executor-gemini.json`） | 绝不以明文入库或回传渲染层 |
+| GitHub Actions 签名材料 | 仓库 Secrets（见 §八） | GitHub 加密存储 |
 
 **成员配置的 `env` / `apiKeyEnv` 字段是环境变量名（如 ZHIPUAI_API_KEY），不是密钥本身。**
 `config.js` 的导出断言（looksLikeSecret / stripUrlCredentials）会在导出时清洗误填的密钥并写 warnings。
 
 ## 二、本地用户数据目录
 
-- 安装版：`%APPDATA%\AI 调度台\`（data / logs / backups / projects / monitor）
+- 安装版：`%APPDATA%\AI 调度台\`（data / logs / backups / projects / cloud-panel.json）
 - 开发版：`%APPDATA%\AI 调度台-开发\`（与安装版隔离，测试专用）
-- iOS 沙盒：App 自身 Documents（只存 ServerConfig + Keychain 令牌）
+- iOS 沙盒：仅保存 `CloudServerConfig`（UserDefaults）与 Keychain 云端令牌
 - **这些目录永远不进 git、不进归档 zip、不进安装包。**
 
 ## 三、Git 忽略规则（仓库根 `.gitignore`）
@@ -37,21 +37,19 @@ p12_base64.txt  profile_base64.txt
 
 再加一道人工防线：提交/发布前对 staged 文件 grep 真实令牌与 `BEGIN.*PRIVATE KEY`（本机已执行过，结果为空）。
 
-## 四、API 认证方式（监控服务）
+## 四、API 认证方式（云端队列服务）
 
-- HTTP：`Authorization: Bearer <token>`（也接受 `X-Monitor-Token` 头或 `?token=` 查询参数）
-- 比较使用 SHA-256 + 常量时间比较（`tokenEquals`），防时序侧信道
-- 单 IP 60 秒内 20 次鉴权失败 → 429 限流
-- 访问日志 `monitor/access.log` 记录 ip/method/path/status/ua，**token 值与查询串中的 token 被清洗**
-- WebSocket：升级请求时用同一套鉴权；失败同样计限流
+- HTTP：`Authorization: Bearer <token>`（按成员签发，禁止 URL query `?token=` / `?access_token=`）
+- 比较使用 SHA-256 + 常量时间比较（`timingSafeEqual`），防时序侧信道
+- 单 IP 令牌桶限流与鉴权失败限流 → `429 Too Many Requests`
+- 审计日志脱敏，不记录令牌、任务全文或截图内容
 
-## 五、iOS 只读限制
+## 五、iOS 纯云端 HTTPS 安全边界
 
-- iOS 端没有任务创建/派发/停止/控制成员/执行脚本/写文件/发邮件/提交表单/修改设置的任何入口。
-- 真正防线在服务端：监控服务只注册 GET 路由（其余方法 405）+ 文件预览白名单
-  （仅项目 02_输出_可写 / 03_交接记录 / 04_待确认，realpath 校验拒绝穿越与符号链接逃逸）。
-- iOS 端不实现任何证书绕过；HTTPS 依赖系统信任的 server.cer。
-- PR #12（2026-12-24）：`Info.plist` 移除 `NSAllowsArbitraryLoads`，仅保留 `NSAllowsLocalNetworking`，应用默认强制 HTTPS/WSS；仅 localhost / `.local` / `::1` / RFC1918 / Tailscale CGNAT 主机在调试开关下允许 HTTP（`isLocalOrLanHost`）；`normalizeBaseURL` 拒绝空白/控制字符、userinfo、fragment；外部链接经 `validateExternalWebURL` 校验，必须 HTTPS 且拒绝回环/私网/链路本地/CGNAT/保留/元数据地址；应用非活跃时覆盖隐私遮罩，避免任务切换器快照泄露任务标题与用量。
+- 桌面本地只读监控通道、本地 HTTP 调试开关与自定义证书安装流程已全仓移除。
+- `Info.plist` 不配置任何 ATS 放宽项（已移除 `NSAllowsLocalNetworking` 与 `NSLocalNetworkUsageDescription`），应用强制系统 CA 校验公开 HTTPS 证书（默认指向 `https://farm.dannyhsu.top`）。
+- `ServerConfig.swift` 拒绝任何明文 `http://`、空白/控制字符、userinfo 与 `#` 片段；外部链接经 `validateExternalWebURL` 拒绝回环/私网/链路本地/CGNAT/保留/元数据地址。
+- `CloudConsoleClient.swift` 使用 `URLSessionConfiguration.ephemeral` + `Cache-Control: no-store`，不缓存响应与截图；应用非活跃时覆盖隐私遮罩。
 
 ## 六、Windows 权限校验
 
@@ -66,12 +64,11 @@ p12_base64.txt  profile_base64.txt
 - 双模型赛马（PR #11）：`models:race` 仅允许最多 2 个候选并做工作区访问校验；赛马结果并排展示但系统绝不自动选胜，只有人工调用 `task:raceSelect` 才写入结果与台账；批注退回（`task:annotateReturn`）校验任务状态与归档只读。
 - 渲染层：`preload.js` 白名单桥，禁止 nodeIntegration 泄漏。
 
-## 七、Tailscale 网络边界
+## 七、云端网络边界（取代早期私有组网方案）
 
-- 监控服务只绑定 127.0.0.1 + Tailscale 接口地址 + 局域网私有地址；**不开放公网端口**。
-- 不配置 Exit Node / Subnet Router / 不改公司防火墙。
-- iPhone 必须加入同一 Tailnet 才能访问；iOS 端到端仍需 Bearer 令牌 + 系统信任的证书。
-- 网络可达 ≠ 服务存在：主机断电/监控停止时，iOS 显示离线或"调度服务已停止"，绝不伪装。
+- 云端队列服务仅监听 VPS 回环地址 `127.0.0.1:8787`，由 Caddy 终结公开 HTTPS（Let's Encrypt 自动证书），不暴露未加密 HTTP 端口。
+- 桌面执行器采用**出站 HTTPS 轮询**主动连云端，Windows 电脑无需开放入站端口、无需安装私有组网客户端、无需自签名证书。
+- iOS 与桌面端均经标准 CA 证书验证 + 按成员签发 Bearer 令牌访问；网络中断或服务离线时如实提示，绝不伪装在线。
 
 ## 八、GitHub Actions Secrets 使用方式
 
@@ -85,7 +82,7 @@ p12_base64.txt  profile_base64.txt
 
 > 以下为原始开发阶段列出的检查项；在 v1.9.0 独立发行版本中，工作区文本已全部脱敏，旧历史只保留在原始开发仓库，发行仓库使用全新 Git 历史。当前剩余确认项见 §十与根 `docs/OPEN_SOURCE_CHECKLIST.md`。
 
-1. **文档脱敏**：原始开发仓库的旧文档/日志含真实内网 IP、主机名、本机路径；发行版本已排除旧内部文档与日志，其余文档已替换为 `<TAILSCALE_IP>` / `<LAN_IP>` / `<HOSTNAME>` / `<USER>` 或通用示例。
+1. **文档脱敏**：公开仓库文档一律使用 `<SERVER_IP>` / `<YOUR_DOMAIN>` / `<HOSTNAME>` / `<USER>` 占位符，不含真实服务器 IP、内网地址或个人凭据。
 2. **配置复审**：`config/members.default.json` 与 `config/models.default.json` 只含示例配置和环境变量名，无真实密钥或 url/model/env 私密值；`backup/*.json`、`legacy/*` 未进入发行版本。
 3. **历史提交**：发行仓库仅含脱敏后的单一初始提交；原始开发仓库（旧历史）保留在独立目录，不得推送到发行仓库。
 4. **CI 工作流**：`.github/workflows/ios-build.yml` 与 `desktop-ci.yml` 不含任何 Secret 值。
@@ -99,9 +96,9 @@ p12_base64.txt  profile_base64.txt
 ### 已执行的清理
 - `.gitignore` 已包含：`dist/ build/ out/ generated-images/ searched-images/ screenshots/ *.zip *.exe *.blockmap *.msi *.dmg *.ipa *.app`、`node_modules/`、`*.log`、`logs/**/*.log`、`data/ backups/ certs/`、`*.local`、`*.local.json`、`.env` / `.env.*`（允许 `.env.example`）、`*.p12 *.mobileprovision *.cer *.crt *.pem *.key *.pfx *.p8 *.jks *.keystore *.ppk id_rsa* *.token *.secret`、`p12_base64.txt`、`profile_base64.txt`、`*.miora`、`.workbuddy/`。
 - 已取消 Git 跟踪（本机文件保留）：`.workbuddy/memory/*`（个人助手记忆）；已移除旧运行数据 `ai_dispatch/agents.json`、`ai_dispatch/projects.json`；`修改 ai_dispatch 界面与主窗口折叠功能.miora` 取消跟踪。
-- 工作区 19 个文件 48 处真实内网 IP/主机名/用户名已替换为 `<TAILSCALE_IP>` / `<LAN_IP>` / `<HOSTNAME>` / `<USER>` 占位符；`tests/monitor.test.js` 改用合成测试 IP（100.64.0.10 / 192.168.1.10）。
+- 历史敏感占位符已完成全仓脱敏，且桌面本地只读监控与私网直连代码已于 2026-12-29 彻底下线移除。
 - `main.js` 已移除从程序根目录复制旧 `agents.json/projects.json` 到用户目录的迁移逻辑，只保留 userData 旧版迁移与 `config/` 默认初始化。
-- 密钥与证书仍只存在于 `%APPDATA%\AI 调度台(-开发)\monitor\` 等用户目录，不在仓库内；Provider 配置只保存环境变量名并通过 `validateProvider` 拒绝疑似密钥值；成员调用受月度/单次 Token 限制。
+- 加密令牌与本地配置只存在于 `%APPDATA%\AI 调度台(-开发)\` 等用户目录，不在仓库内；Provider 配置只保存环境变量名并通过 `validateProvider` 拒绝疑似密钥值；成员调用受月度/单次 Token 限制。
 - `scripts/ai-bootstrap.js` 不写入任何密钥值字段。
 
 ### 仍需人工确认 / 已公开后的持续事项

@@ -99,7 +99,7 @@ struct CloudTaskDetailView: View {
                 Text(current.id)
                     .font(.system(size: 13, weight: .bold, design: .monospaced))
                     .foregroundStyle(Theme.info)
-                Pill(text: st, color: st == "done" ? Theme.ok : (st == "failed" ? Theme.bad : Theme.warn))
+                Pill(text: st, color: (st == "done" || st == "verified") ? Theme.ok : (st == "failed" ? Theme.bad : Theme.warn))
                 Pill(text: current.workspace ?? "shared", color: Theme.purple)
                 Pill(text: "P\(current.effectivePriority)", color: Theme.info)
             }

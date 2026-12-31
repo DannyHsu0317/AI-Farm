@@ -167,8 +167,7 @@ async function main() {
       'src/ipc.js',
       'src/preload.js',
       'src/server/index.js',
-      'src/executor/index.js',
-      'src/monitor/server.js'
+      'src/executor/index.js'
     ];
     const visited = new Set();
     const missing = [];
@@ -858,14 +857,16 @@ async function main() {
     ok('naiwa-float.html 包含 CSP 且无手绘 SVG',
       floatHtml.includes('Content-Security-Policy') && !/<svg/i.test(floatHtml));
 
-    console.log('\n--- 11. iPad 同 Wi-Fi 只读监看 IPC ---');
-    ok('preload 暴露 readonlyMonitorStatus / Start / Stop',
-      typeof exposedApi.readonlyMonitorStatus === 'function' &&
-      typeof exposedApi.readonlyMonitorStart === 'function' &&
-      typeof exposedApi.readonlyMonitorStop === 'function');
-    const roInit = await handlers.get('readonlyMonitor:status')(trustedEvent);
-    const roDeny = await handlers.get('readonlyMonitor:start')(trustedEvent, { confirmed: false });
-    ok('只读监看默认关闭且未确认拒绝开启', roInit.ok && roInit.running === false && !roDeny.ok);
+    console.log('\n--- 11. 桌面只读监控通道已彻底下线（全云端架构）---');
+    ok('preload 不再暴露 readonlyMonitorStatus / Start / Stop',
+      typeof exposedApi.readonlyMonitorStatus === 'undefined' &&
+      typeof exposedApi.readonlyMonitorStart === 'undefined' &&
+      typeof exposedApi.readonlyMonitorStop === 'undefined');
+    ok('IPC 不再注册 readonlyMonitor:* 通道且默认云端地址指向 https://farm.dannyhsu.top',
+      !handlers.has('readonlyMonitor:status') &&
+      !handlers.has('readonlyMonitor:start') &&
+      !handlers.has('readonlyMonitor:stop') &&
+      require('../src/core/cloud').DEFAULT_SERVER_URL === 'https://farm.dannyhsu.top');
 
     console.log('\n--- 12. 轻活/重活分档路由 IPC ---');
     ok('preload 暴露 tierRoutingGet / Save / Classify',

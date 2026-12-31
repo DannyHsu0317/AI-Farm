@@ -7,27 +7,27 @@
 
 开放式多 AI 协作平台：任何用户都可以自行安装、配置成员与模型、扩展平台并调度协作；**Windows 负责执行与调度，iPhone 只读监督**。
 
-- Windows 桌面端（Electron）：动态 Agent 管理、规则化智能调度、任务派发/拆解/转交/重试/汇总、手动交接与结果审核、模型服务商、本机能力（Native Bridge）中心。
-- Windows 后台只读监控服务：HTTPS REST + WebSocket，供远程监督。
-- iOS 原生 App：通过 Tailscale 等私有网络**只读**查看状态，不能控制。
+- Windows 桌面端（Electron）：动态 Agent 管理、规则化智能调度、任务派发/拆解/转交/重试/汇总、手动交接与结果审核、模型服务商、云端队列面板与执行器启停、本机能力（Native Bridge）中心。
+- 云端队列服务（纯 Node + Caddy HTTPS，默认 `https://farm.dannyhsu.top`）：24 小时任务排队派发、Watchdog 告警、画面监测与 MCP OAuth 2.1 接入。
+- iOS 原生 App：纯云端 HTTPS 遥控台与画面监测（强制 HTTPS + Keychain，零本地监控与零私有组网依赖）。
 - AI 安装与接力：`AGENTS.md`、`INSTALL_AI.md`、`QUICKSTART.md`、`scripts/ai-bootstrap.js`、`docs/handover/`。
 
 ## 二、当前版本与发展历程
 
 - **v1.10.0**（2026-12-24，基于 v1.9.0；2026-12-25 更新）：云端任务队列（按成员令牌鉴权、多工作区隔离、租约、用量聚合）、三档模型路由、Windows 轮询执行器、协作闭环 workflow-loop、云端队列面板与执行器启停管理（PR #9）、项目文件夹切换器与多项目隔离/归档只读（PR #10）、双模型赛马与段落批注桌面 UI（PR #11）、iOS ATS/Keychain/隐私遮罩/URL 校验加固（PR #12）、Electron 44.13.3 / electron-builder ^26.18.0 升级（PR #14，已重新打包、覆盖安装并启动验证通过）、打包版执行器运行时解压与 spawn 时机修复（PR #16）；仓库已公开于 GitHub，PR #1–#16 均已合并。
 - **v1.9.0**（2026-12-22）：动态 Agent + 自定义模型服务商 + 智能调度中心 + 平台适配器目录 + AI 自主安装脚本 + 隐私脱敏 + 开源交付文档；已作为公开仓库的干净发行起点（全新 Git 历史）。
-- v1.8.0：统一 Agent Adapter、六个成员工作台、模型服务层、`/api/v1/monitor/*` 版本化 API、任务取消/依赖。
-- v1.7.0：只读监控服务 + iOS 工程骨架 + 证书/自启脚本。
+- v1.8.0：统一 Agent Adapter、六个成员工作台、模型服务层、任务取消/依赖。
+- v1.7.0：早期监控与 iOS 工程骨架（2026-12-29 已升级为纯云端 HTTPS 架构）。
 - v1.6.0：新增第 6 名成员 Meta Muse、分配规则、工作台折叠窗。
 - v1.5.0：基线整理与缺陷修复。
 
 详细见 `ai_dispatch/docs/CHANGELOG.md` 与 `docs/handover/DEVELOPMENT_LOG.md`。
 
-## 三、Windows 桌面端与 iOS 的关系
+## 三、Windows 桌面端、云端队列与 iOS 的关系
 
-- 共享同一数据事实源：Windows 用户数据目录（成员/项目任务/事件流/日志）。
-- iOS 无独立业务逻辑：数据来自监控 REST 快照 + WSS 增量；只读边界由服务端强制（仅 GET，非 GET 405，文件预览白名单），iOS 无控制入口。
-- `schemaVersion`（当前 2）与 `featureFlags` 做版本协商。
+- 桌面端、执行器与 iOS App 统一对接云端 HTTPS 队列服务（默认 `https://farm.dannyhsu.top`）。
+- 桌面端承担本地项目（`T-xxx`）与执行器出站轮询领活；iOS 端负责云端任务（`Q-xxx`）遥控、审批、Watchdog 告警确认与执行器画面只读查看。
+- 鉴权与工作区隔离统一由云端 `src/server/auth.js` 强制执行，桌面端本地只读监控通道已全面下线。
 
 ## 四、成员模型（v1.9.0 起不再固定 6 个）
 
@@ -41,16 +41,16 @@
 | 层 | 技术 |
 | --- | --- |
 | Windows 桌面端 | Electron 44.13.3 + 原生 JavaScript/CSS（CommonJS），运行期零第三方依赖 |
-| 监控后台 | Node 内置模块 + 手写 RFC6455 WebSocket 子集 |
-| iOS | Swift 5 + SwiftUI（iOS 16+），零第三方依赖 |
+| 云端队列服务 | Node 内置模块 + Caddy HTTPS（Let's Encrypt） |
+| iOS | Swift 5 + SwiftUI（iOS 16+），零第三方依赖，强制 HTTPS + Keychain |
 | 测试 | 纯 Node 断言 + CDP 连接真实 Electron 实例 |
-| 构建 | electron-builder ^26.18.0（NSIS + 便携版）；iOS 用 GitHub Actions（macos-14 + Xcode） |
+| 构建 | electron-builder ^26.18.0（NSIS + 便携版）；iOS 用 GitHub Actions（`macos-latest` + Xcode） |
 
 ## 六、开发/运行环境
 
-- Node.js ≥ 22.12（Electron 44 依赖要求）、npm；Windows 10/11；监控测试需 OpenSSL（Git 自带）。
+- Node.js ≥ 22.12（Electron 44 依赖要求）、npm；Windows 10/11；无需 OpenSSL。
 - 安装版用户数据：`%APPDATA%\AI 调度台\`；开发版：`%APPDATA%\AI 调度台-开发\`；均不在仓库内。
-- 用户数据文件：`data/members.json`、`data/projects.json`、`data/history.json`、`data/mcp.json`、`data/model-usage.json`、`models.json`、`scheduler.json`、`scheduling-plan.md`、`platforms.json`（可选用户扩展）、`dispatch-ledger.json`、`cloud-panel.json`（safeStorage 加密令牌）、`logs/`、`monitor/`、`projects/`、`backups/`。
+- 用户数据文件：`data/members.json`、`data/projects.json`、`data/history.json`、`data/mcp.json`、`data/model-usage.json`、`models.json`、`scheduler.json`、`scheduling-plan.md`、`platforms.json`（可选用户扩展）、`dispatch-ledger.json`、`cloud-panel.json`（safeStorage 加密令牌）、`logs/`、`projects/`、`backups/`。
 - 本机无 macOS/Xcode；桌面端 1.10.0 于 2026-12-24 打包安装（PR #9 后）；2026-12-25 在 PR #14 升级 Electron 44.13.3 / electron-builder ^26.18.0 后已重新打包、覆盖安装并启动验证通过；打包版执行器启动 `spawn ENOENT` 问题由 PR #16 修复。
 
 ## 七、核心设计原则（新 AI 必须遵守）

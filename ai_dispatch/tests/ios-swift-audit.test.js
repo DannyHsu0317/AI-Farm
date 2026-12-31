@@ -146,7 +146,7 @@ console.log('=== iOS Swift 类型级审计回归测试 ===');
   const srcDir = path.resolve(__dirname, '..', '..', 'ios', 'AIFarmMonitor', 'AIFarmMonitor');
   const entries = collectSwift(srcDir, srcDir, []);
   const r = auditSwiftSources(entries);
-  ok(`真实 iOS 源码树审计零错误（${entries.length} 文件 / ${r.typesCount} 类型）`, entries.length >= 30 && r.errors.length === 0, r.errors);
+  ok(`真实 iOS 源码树审计零错误（${entries.length} 文件 / ${r.typesCount} 类型）`, entries.length >= 15 && r.errors.length === 0, r.errors);
 }
 
 console.log(`\n结果: ${pass} 通过, ${fail} 失败`);

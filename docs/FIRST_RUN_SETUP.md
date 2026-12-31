@@ -49,17 +49,10 @@ setx OPENAI_API_KEY "你自己的密钥"
 - 自动推荐（`autoRecommend`）：开启后派发区显示规则推荐。
 - 推荐依据：停用/命中不适合规则/并发已满/月度 Token 超限/全局并行已满会被排除；其余按任务类型、专业领域、能力标签、适合任务、优先级、总调度官加分排序，返回可解释打分。
 
-## 5. 可选：监控服务与 iOS
+## 5. 云端队列与 iOS 端
 
-```powershell
-cd ai_dispatch
-node scripts/monitor-cert.js        # 首次生成自签证书（存于用户数据目录 monitor\certs）
-start-monitor.bat                   # 或 node src/monitor/server.js
-node src/monitor/server.js --print-token
-```
-
-- 令牌/证书仅存于 `%APPDATA%\AI 调度台(-开发)\monitor\`，属于敏感数据，不入库、不共享。
-- iOS 端只读：在 iPhone 安装你的自签证书、Keychain 保存令牌、连接同一 Tailscale 网络；无 Tailscale 时仅本机/局域网可访问（默认绑定本机、局域网私有地址、Tailscale 地址，不开放公网）。
+- **桌面端连云端**：打开「设置 → 云端队列」，服务器地址默认预填 `https://farm.dannyhsu.top`（自托管可改写为你的 HTTPS 域名），填入执行器令牌（经系统 `safeStorage` 加密保存在 `%APPDATA%\AI 调度台(-开发)\cloud-panel.json`，不进仓库）并按需开启「自动领活」。
+- **iOS 端**：首次启动预填 `https://farm.dannyhsu.top`，填入成员或管理员 Bearer 令牌（存系统 Keychain），强制系统 CA 校验 HTTPS，无需安装自定义证书或额外组网工具。
 
 ## 6. 用 AI 初始化（可选）
 

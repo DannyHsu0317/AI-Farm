@@ -8,19 +8,19 @@
 2. 读取 `docs/handover/` 全部 10 份文档，重点 `HANDOVER.md`、`ARCHITECTURE.md`、`DEVELOPMENT_LOG.md`、`DECISIONS.md`、`KNOWN_ISSUES.md`、`SECURITY.md`。
 3. 核对现场：`git status`、`git log -5`、`ai_dispatch/package.json` 版本、抽查关键源码。
 4. 跑基线测试并记录数字：
-   - `cd ai_dispatch && node tests/core.test.js`
-   - 设置 `OPENSSL_BIN` 后 `node tests/monitor.test.js`
+   - `cd ai_dispatch && npm test`
    - `npm start -- --remote-debugging-port=19230` 后 `node tests/regression.test.js`、`node tests/responsive.test.js`
    - `node ios/tools/check_swift.js`
+   - `node ios/tools/api_contract_check.js --fixture`
 5. 向用户汇报现场与差异；等用户指定任务后再改代码（除非用户已明确要求直接执行）。
 
 ## 2. 开发中
 
-- 增量修改现有代码，不重写项目；保留 Windows 桌面端、iOS 只读端、奶蛙视觉、任务/成员/结果/历史功能。
+- 增量修改现有代码，不重写项目；保留 Windows 桌面端、iOS 云端遥控端、奶蛙视觉、任务/成员/结果/历史功能。
 - 遵守 `AGENTS.md` 的规范与高危区约束。
-- 新功能遵循：核心逻辑放 `src/core` → IPC/白名单暴露 → 渲染层调用 → 测试覆盖；涉及 iOS 数据契约时同步 `Models.swift` 与 `api_contract_check.js`。
+- 新功能遵循：核心逻辑放 `src/core` → IPC/白名单暴露 → 渲染层调用 → 测试覆盖；涉及云端与 iOS 数据契约时同步 `CloudConsoleModels.swift` / `ScreenMonitorModels.swift` 与 `api_contract_check.js`。
 - 平台/模型扩展优先走配置与统一接口（`docs/ADAPTER_DEV.md`），不得虚构平台自动控制能力。
-- 不在仓库写入任何密钥、令牌、证书、真实 IP、主机名、个人路径；需要时用占位符 `<TAILSCALE_IP>`、`<LAN_IP>`、`<HOSTNAME>`、`<USER>`。
+- 不在仓库写入任何密钥、令牌、证书、真实服务器 IP、主机名、个人路径；需要时用占位符 `<SERVER_IP>`、`<YOUR_DOMAIN>`、`<HOSTNAME>`、`<USER>`。
 
 ## 3. 收尾流程（每次开发都必须做）
 

@@ -6,9 +6,8 @@
 - Node.js ≥ 22.12（Electron 44 依赖要求；推荐 22 LTS 或更新；`node -v` 检查）
 - npm（随 Node 安装）
 - Git（可选，用于版本管理）
-- 运行监控服务测试时需要 OpenSSL（Git for Windows 自带 `usr\bin\openssl.exe`）
 
-不需要 Python、不需要全局安装额外工具，也**不需要原开发者的电脑、账号或网络**。
+不需要 Python、不需要 OpenSSL、不需要 Tailscale 或本机自签名证书，也**不需要原开发者的电脑、账号或网络**。
 
 ## 2. 获取代码并安装依赖
 
@@ -44,9 +43,7 @@ npm start
 
 ```powershell
 cd ai_dispatch
-node tests/core.test.js
-$env:OPENSSL_BIN="C:\Program Files\Git\usr\bin\openssl.exe"   # 按本机实际路径
-node tests/monitor.test.js
+npm test
 ```
 
 集成与视觉测试（先用开发数据启动实例）：
@@ -59,8 +56,6 @@ node tests/regression.test.js
 node tests/responsive.test.js
 ```
 
-基线（2026-12-25 实测）：`npm test` 11 套 725 项（core 231、monitor 152、ipc-contract 67 等）、`node ios/tools/check_swift.js` 0 错误 0 警告；CDP regression 122 项、responsive 17 项（需先 `npm install` 并启动开发实例）。
-
 ## 7. 打包 Windows 安装包（可选）
 
 ```powershell
@@ -70,20 +65,18 @@ npm run dist
 
 产物输出到仓库根 `dist/`（已在 `.gitignore` 中忽略）：NSIS 安装包与便携版。
 
-## 8. iOS 监控端（可选）
+## 8. iOS 云端遥控端（可选）
 
-iOS 端只读，用于手机查看农场状态。本机没有 macOS 时走 GitHub Actions（需先把仓库推到你自己的仓库，并手动触发工作流）：
+iOS 端纯云端架构，默认指向 `https://farm.dannyhsu.top`（强制系统 CA 校验证书 HTTPS + Keychain Bearer 令牌，无需安装任何证书或 Tailscale）。本机没有 macOS 时走 GitHub Actions（`.github/workflows/ios-build.yml`）：
 
 - 说明：`ios/AIFarmMonitor/README.md`、`ios/AIFarmMonitor/CI.md`
-- 监控服务：`cd ai_dispatch && start-monitor.bat`，首次会生成自签名证书与访问令牌（保存在 `%APPDATA%\AI 调度台\monitor\`，**敏感，不入库**）
-- 令牌查看：`node src/monitor/server.js --print-token`
-- 打印 iOS 工程与静态检查：`node ios/tools/gen-xcodeproj.js`、`node ios/tools/check_swift.js`
+- 工程生成、Swift 静态自检与云端契约校验：
+  `node ios/tools/gen-xcodeproj.js`、`node ios/tools/check_swift.js`、`node ios/tools/api_contract_check.js --fixture`
 
-注意：iOS 云构建尚未首次运行、真机安装未验证（PR #12 的 ATS/Keychain/隐私遮罩改动仅通过 Swift 静态检查）；详见 `docs/handover/KNOWN_ISSUES.md`。
+注意：GitHub Actions 在未配置 Apple 签名 Secrets 时产出 unsigned IPA（需经 Apple 签名或 Sideloadly 重签后方可安装到真机）；详见 `docs/handover/KNOWN_ISSUES.md`。
 
 ## 9. 常见问题
 
 - **npm install 慢**：配置 npm 镜像或代理；Electron 二进制可设置 `ELECTRON_MIRROR`。
 - **集成测试连不上**：确认已用 `--remote-debugging-port=19230` 启动开发实例，且只运行一个实例。
-- **监控测试报缺证书/OpenSSL**：设置环境变量 `OPENSSL_BIN` 指向本机 openssl.exe。
 - **界面显示"未接入 / 未配置密钥 / 未验证"**：这是如实状态，不是 bug；配置对应环境变量或改用支持手动交接的流程即可。
