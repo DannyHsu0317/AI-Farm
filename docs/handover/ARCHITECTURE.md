@@ -121,6 +121,7 @@ tools/  gen-xcodeproj.js(生成pbxproj) check_swift.js(静态自检 + G1–G5) b
 - 写入唯一入口 `applyPatch`（PATCHABLE 白名单 + status 中文归一 + finishedAt 自动维护）。
 - 派发路径：`handoff:prompt`（生成提示词→落盘交接记录）→ `handoff:mark`（置等待交接）
   或 `member:dispatch`（CLI 官方派发，未授权则如实失败）；
+- 串行拆解继承父任务工作区和输入。交接上下文筛选显式依赖，只携带本工作区或共享工作区已审核成果的引用与摘要。新回收的结果文件引用记录在派发台账中，旧条目可以缺少该字段。
   三处入口都强制 `dependenciesReady` 与 `canTransition` 校验。
 - 交接闭环：导入结果（`result:import`，可写输出目录+authRecord）→ `result:review`（已确认/退回）。
 - 双模型赛马：`models:race` 并行调用最多 2 个候选并排展示；`task:raceSelect` 仅在人工点选后写入胜者结果，进入「等待人工确认」并记录 `raceHistory` 与台账；系统绝不自动选胜。
