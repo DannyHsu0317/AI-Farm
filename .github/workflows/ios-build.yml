@@ -36,6 +36,11 @@ jobs:
           node ios/tools/gen-xcodeproj.js
           node ios/tools/check_swift.js
 
+      # 云端 API 契约 + 真实 Swift JSONDecoder 解码验证（macOS 具备 swiftc，强制执行）
+      - name: Cloud API contract & Swift JSONDecoder check
+        run: |
+          node ios/tools/api_contract_check.js --cloud-only --require-swift-decode
+
       # 1) 无签名构建：验证代码可编译，产出 unsigned IPA（不能直接装机，
       #    但可交给 Windows 上的 Sideloadly / 爱思助手用个人 Apple ID 重签安装）
       - name: Build (unsigned)

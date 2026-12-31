@@ -265,7 +265,7 @@ struct ConsoleView: View {
                     Text(task.title ?? "未命名任务")
                         .font(.system(size: 14.5, weight: .bold))
                         .foregroundStyle(Theme.text)
-                    if let reason = task.routing?.reason, !reason.isEmpty {
+                    if let reason = task.routing?.effectiveBlockReason, !reason.isEmpty {
                         Text("拦截原因：\(reason)")
                             .font(.system(size: 12))
                             .foregroundStyle(Theme.subtext)

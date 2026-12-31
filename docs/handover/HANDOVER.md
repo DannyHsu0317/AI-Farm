@@ -1,11 +1,11 @@
 # HANDOVER · 交接核心文件（最重要）
 
-> 更新：2026-12-29（分支 `chore/remove-tailscale-cloud-only`，基于 `main` @ `8692694`）· 所有信息已对仓库实际状态核实
+> 更新：2026-12-31（分支 `chore/remove-tailscale-cloud-only`，已合入 `main` @ `0b36acc` / PR #81）· 所有信息已对仓库实际状态核实
 > **新 AI 助理：请从本文件"接力入口"开始；统一入口另见仓库根 `AGENTS.md`。**
 
 ## 1. 当前项目版本
 
-- **v1.16.0**（`ai_dispatch/package.json` = 1.16.0；当前纯云端清理 PR 分支 `chore/remove-tailscale-cloud-only` 基于 `main` @ `8692694`）
+- **v1.16.0**（`ai_dispatch/package.json` = 1.16.0；当前纯云端清理 PR #80 分支 `chore/remove-tailscale-cloud-only` 已合入 `main` @ `0b36acc` / PR #81）
 
 ## 2. 目录
 
@@ -28,12 +28,11 @@
 
 - 云端任务队列已部署（`deploy/deploy.sh`，systemd + Caddy，Bearer 令牌鉴权）；`deploy/proxy.sh` 为可选网络代理安装脚本；具体地址与凭据不写入文档。
 - 桌面端 `1.10.0` 已于 2026-12-24 在 Windows 打包并覆盖安装验证，原有用户数据完整（已备份），含云端队列面板与执行器启停管理（PR #9）；2026-12-25 在 PR #14 将 Electron 升级至 44.13.3 / electron-builder ^26.18.0 后，已重新打包、覆盖安装并启动验证通过（含 PR #10 项目切换器、PR #11 赛马/批注 UI）；打包版执行器启动 `spawn ENOENT` 问题已由 PR #16 修复（运行时解压到 `resources/executor-runtime/`，`spawn` 事件后才报告 running）。执行器空闲退出问题已由 PR #7 修复并合并。
-- 2026-12-29 验证基线（`chore/remove-tailscale-cloud-only` 全仓清理 Tailscale / 本地只读监控通道后实测）：
+- 2026-12-31 验证基线（`chore/remove-tailscale-cloud-only` 合入 `main` @ `0b36acc` / PR #81 后实测）：
   - `npm test`：**24 套 869 项 / 0 失败**（移除 `monitor.test.js` 与 `readonly-monitor.test.js` 后全绿，无需 OpenSSL）；
-  - CDP `regression.test.js` **132/0**、`responsive.test.js` **17/0**（34 图 0 破图）；
   - `ios/tools/gen-xcodeproj.js` + `check_swift.js`：**20 个纯云端 Swift 文件 / 64 个类型 / G1–G5 审计 56 类型 / 0 错误 / 0 警告**；
-  - `ios/tools/api_contract_check.js --fixture`：**19/19**（隔离临时云端服务 + Info.plist 严格 ATS 校验）；
-  - `ai-bootstrap.js check` 通过；隐私扫描 0 命中。
+  - `ios/tools/api_contract_check.js`：纯云端 `--fixture` **36/0**、`--cloud-only` **22/0**（Windows 无 `swiftc` 显式 `SKIP`）；macOS CI 执行 `--cloud-only --require-swift-decode`（真实 `swiftc` + `JSONDecoder` 24 项夹具）；
+  - Tailscale / `server.cer` / 本地监控代码残留扫描：仅保留 `net-guard.js:87` 的 RFC 6598 CGNAT SSRF 防护；隐私扫描 0 命中。
 - iOS 云构建：已于 `main` @ `8692694` 首跑成功（Run `52476359194`），本 PR 触发最新云构建产出纯云端 unsigned IPA（需经 Apple 签名或 Sideloadly 重签方可真机安装）。
 
 ## 5. 历史阶段验证记录（`feat/cloud-ready`，2026-12-23，当时测试数字）
