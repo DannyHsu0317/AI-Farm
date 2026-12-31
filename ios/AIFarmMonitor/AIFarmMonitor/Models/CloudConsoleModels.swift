@@ -1,6 +1,10 @@
 // AI Farm Monitor · 云端遥控台数据模型（与 src/server HTTP API 对应）
 import Foundation
 
+struct ErrorBody: Decodable {
+    let error: String?
+}
+
 // MARK: - 健康检查
 
 struct CloudQueueCounts: Codable, Equatable {
@@ -37,33 +41,224 @@ struct CloudHealthResponse: Codable, Equatable {
 // MARK: - 路由 / 工单 / Watchdog 标记
 
 struct CloudTicketInfo: Codable, Equatable {
+    let ticketId: String?
+    let taskId: String?
+    let sessionId: String?
+    let workdirKey: String?
+    let targetExecutor: String?
+    let workspace: String?
+    let priority: Int?
+    let tier: String?
+    let createdAt: Double?
+    // 向后兼容旧字段名（仅当对应新字段在 JSON 中不存在时才回退）
     let id: String?
     let executorId: String?
-    let workdirKey: String?
-    let createdAt: Double?
+
+    private let hasTicketIdKey: Bool
+    private let hasTargetExecutorKey: Bool
+
+    var effectiveTicketId: String? {
+        if hasTicketIdKey {
+            if let tid = ticketId, !tid.isEmpty { return tid }
+            return nil
+        }
+        if let legacy = id, !legacy.isEmpty { return legacy }
+        return nil
+    }
+
+    var effectiveExecutorId: String? {
+        if hasTargetExecutorKey {
+            if let target = targetExecutor, !target.isEmpty { return target }
+            return nil
+        }
+        if let legacy = executorId, !legacy.isEmpty { return legacy }
+        return nil
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case ticketId, taskId, sessionId, workdirKey, targetExecutor
+        case workspace, priority, tier, createdAt
+        case id, executorId
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        hasTicketIdKey = c.contains(.ticketId)
+        hasTargetExecutorKey = c.contains(.targetExecutor)
+        ticketId = try c.decodeIfPresent(String.self, forKey: .ticketId)
+        taskId = try c.decodeIfPresent(String.self, forKey: .taskId)
+        sessionId = try c.decodeIfPresent(String.self, forKey: .sessionId)
+        workdirKey = try c.decodeIfPresent(String.self, forKey: .workdirKey)
+        targetExecutor = try c.decodeIfPresent(String.self, forKey: .targetExecutor)
+        workspace = try c.decodeIfPresent(String.self, forKey: .workspace)
+        priority = try c.decodeIfPresent(Int.self, forKey: .priority)
+        tier = try c.decodeIfPresent(String.self, forKey: .tier)
+        createdAt = try c.decodeIfPresent(Double.self, forKey: .createdAt)
+        id = try c.decodeIfPresent(String.self, forKey: .id)
+        executorId = try c.decodeIfPresent(String.self, forKey: .executorId)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        if hasTicketIdKey {
+            try c.encode(ticketId, forKey: .ticketId)
+        }
+        try c.encodeIfPresent(taskId, forKey: .taskId)
+        try c.encodeIfPresent(sessionId, forKey: .sessionId)
+        try c.encodeIfPresent(workdirKey, forKey: .workdirKey)
+        if hasTargetExecutorKey {
+            try c.encode(targetExecutor, forKey: .targetExecutor)
+        }
+        try c.encodeIfPresent(workspace, forKey: .workspace)
+        try c.encodeIfPresent(priority, forKey: .priority)
+        try c.encodeIfPresent(tier, forKey: .tier)
+        try c.encodeIfPresent(createdAt, forKey: .createdAt)
+        try c.encodeIfPresent(id, forKey: .id)
+        try c.encodeIfPresent(executorId, forKey: .executorId)
+    }
 }
 
 struct CloudRoutingInfo: Codable, Equatable {
     let mode: String?
     let status: String?
     let actionable: Bool?
+    let actionableReason: String?
     let allowlisted: Bool?
     let wouldDispatch: Bool?
     let dispatchEligible: Bool?
     let targetExecutor: String?
+    let requestedPriority: Int?
     let priority: Int?
+    let blockReason: String?
+    // 向后兼容旧字段名（仅当 blockReason 在 JSON 中不存在时才回退）
     let reason: String?
     let approvedBy: String?
     let approvedAt: Double?
+    let releasedBy: String?
+    let releasedAt: Double?
+    let decidedAt: Double?
+    let plannedTicket: CloudTicketInfo?
     let ticket: CloudTicketInfo?
+
+    private let hasBlockReasonKey: Bool
+
+    var effectiveBlockReason: String? {
+        if hasBlockReasonKey {
+            if let br = blockReason, !br.isEmpty { return br }
+            return nil
+        }
+        if let legacy = reason, !legacy.isEmpty { return legacy }
+        return nil
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case mode, status, actionable, actionableReason, allowlisted
+        case wouldDispatch, dispatchEligible, targetExecutor
+        case requestedPriority, priority, blockReason, reason
+        case approvedBy, approvedAt, releasedBy, releasedAt, decidedAt
+        case plannedTicket, ticket
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        hasBlockReasonKey = c.contains(.blockReason)
+        mode = try c.decodeIfPresent(String.self, forKey: .mode)
+        status = try c.decodeIfPresent(String.self, forKey: .status)
+        actionable = try c.decodeIfPresent(Bool.self, forKey: .actionable)
+        actionableReason = try c.decodeIfPresent(String.self, forKey: .actionableReason)
+        allowlisted = try c.decodeIfPresent(Bool.self, forKey: .allowlisted)
+        wouldDispatch = try c.decodeIfPresent(Bool.self, forKey: .wouldDispatch)
+        dispatchEligible = try c.decodeIfPresent(Bool.self, forKey: .dispatchEligible)
+        targetExecutor = try c.decodeIfPresent(String.self, forKey: .targetExecutor)
+        requestedPriority = try c.decodeIfPresent(Int.self, forKey: .requestedPriority)
+        priority = try c.decodeIfPresent(Int.self, forKey: .priority)
+        blockReason = try c.decodeIfPresent(String.self, forKey: .blockReason)
+        reason = try c.decodeIfPresent(String.self, forKey: .reason)
+        approvedBy = try c.decodeIfPresent(String.self, forKey: .approvedBy)
+        approvedAt = try c.decodeIfPresent(Double.self, forKey: .approvedAt)
+        releasedBy = try c.decodeIfPresent(String.self, forKey: .releasedBy)
+        releasedAt = try c.decodeIfPresent(Double.self, forKey: .releasedAt)
+        decidedAt = try c.decodeIfPresent(Double.self, forKey: .decidedAt)
+        plannedTicket = try c.decodeIfPresent(CloudTicketInfo.self, forKey: .plannedTicket)
+        ticket = try c.decodeIfPresent(CloudTicketInfo.self, forKey: .ticket)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(mode, forKey: .mode)
+        try c.encodeIfPresent(status, forKey: .status)
+        try c.encodeIfPresent(actionable, forKey: .actionable)
+        try c.encodeIfPresent(actionableReason, forKey: .actionableReason)
+        try c.encodeIfPresent(allowlisted, forKey: .allowlisted)
+        try c.encodeIfPresent(wouldDispatch, forKey: .wouldDispatch)
+        try c.encodeIfPresent(dispatchEligible, forKey: .dispatchEligible)
+        try c.encodeIfPresent(targetExecutor, forKey: .targetExecutor)
+        try c.encodeIfPresent(requestedPriority, forKey: .requestedPriority)
+        try c.encodeIfPresent(priority, forKey: .priority)
+        if hasBlockReasonKey {
+            try c.encode(blockReason, forKey: .blockReason)
+        }
+        try c.encodeIfPresent(reason, forKey: .reason)
+        try c.encodeIfPresent(approvedBy, forKey: .approvedBy)
+        try c.encodeIfPresent(approvedAt, forKey: .approvedAt)
+        try c.encodeIfPresent(releasedBy, forKey: .releasedBy)
+        try c.encodeIfPresent(releasedAt, forKey: .releasedAt)
+        try c.encodeIfPresent(decidedAt, forKey: .decidedAt)
+        try c.encodeIfPresent(plannedTicket, forKey: .plannedTicket)
+        try c.encodeIfPresent(ticket, forKey: .ticket)
+    }
 }
 
 struct CloudWatchdogFlag: Codable, Equatable {
     let kind: String?
+    let flaggedAt: Double?
+    let reason: String?
+    let requiresHumanAction: Bool?
+    // 向后兼容旧字段名（reason 存在时不再回退 message；autoRerunBlocked 不再推导 requiresHumanAction）
     let alertId: String?
     let message: String?
-    let flaggedAt: Double?
     let autoRerunBlocked: Bool?
+
+    private let hasReasonKey: Bool
+
+    var effectiveReason: String? {
+        if hasReasonKey {
+            if let r = reason, !r.isEmpty { return r }
+            return nil
+        }
+        if let m = message, !m.isEmpty { return m }
+        return nil
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case kind, flaggedAt, reason, requiresHumanAction
+        case alertId, message, autoRerunBlocked
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        hasReasonKey = c.contains(.reason)
+        kind = try c.decodeIfPresent(String.self, forKey: .kind)
+        flaggedAt = try c.decodeIfPresent(Double.self, forKey: .flaggedAt)
+        reason = try c.decodeIfPresent(String.self, forKey: .reason)
+        requiresHumanAction = try c.decodeIfPresent(Bool.self, forKey: .requiresHumanAction)
+        alertId = try c.decodeIfPresent(String.self, forKey: .alertId)
+        message = try c.decodeIfPresent(String.self, forKey: .message)
+        autoRerunBlocked = try c.decodeIfPresent(Bool.self, forKey: .autoRerunBlocked)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(kind, forKey: .kind)
+        try c.encodeIfPresent(flaggedAt, forKey: .flaggedAt)
+        if hasReasonKey {
+            try c.encode(reason, forKey: .reason)
+        }
+        try c.encodeIfPresent(requiresHumanAction, forKey: .requiresHumanAction)
+        try c.encodeIfPresent(alertId, forKey: .alertId)
+        try c.encodeIfPresent(message, forKey: .message)
+        try c.encodeIfPresent(autoRerunBlocked, forKey: .autoRerunBlocked)
+    }
 }
 
 // MARK: - 任务
@@ -104,6 +299,12 @@ struct CloudTaskItem: Codable, Identifiable, Equatable {
     var effectivePriority: Int {
         if let p = priority { return p }
         return routing?.priority ?? 3
+    }
+
+    var effectiveTicketId: String? {
+        if let t = ticket { return t.effectiveTicketId }
+        if let rt = routing?.ticket { return rt.effectiveTicketId }
+        return routing?.plannedTicket?.effectiveTicketId
     }
 
     enum CodingKeys: String, CodingKey {
@@ -272,12 +473,16 @@ struct CloudAlertItem: Codable, Identifiable, Equatable {
     let id: String
     let taskId: String?
     let workspace: String?
+    let workerId: String?
+    let ticketId: String?
     let kind: String?
     let severity: String?
     let status: String?
+    let reason: String?
     let message: String?
     let autoRerunBlocked: Bool?
     let sideEffectTask: Bool?
+    let requiresHumanAction: Bool?
     let createdAt: Double?
     let acknowledgedAt: Double?
     let acknowledgedBy: String?
@@ -293,6 +498,11 @@ struct CloudAlertsResponse: Codable {
 struct CloudAlertAckResponse: Codable {
     let ok: Bool?
     let alert: CloudAlertItem?
+}
+
+enum CloudReviewVerdict: String {
+    case approve
+    case reject
 }
 
 struct CloudActionResponse: Codable {

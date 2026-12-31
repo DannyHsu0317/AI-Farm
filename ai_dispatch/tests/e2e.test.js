@@ -4,7 +4,7 @@
 //   1. 临时目录起纯 Node 云端队列服务（随机临时成员令牌，零真实密钥）
 //   2. 分别为 engineering / accounting 成员创建任务，验证工作区隔离与 403 越权拦截
 //   3. 两个执行器（经由可插拔路由处理器桩）各自领取并完成所属工作区任务，写入 model-usage.json
-//   4. 起只读监控服务验证 GET /api/monitor/usage 汇总本月各通道与档位用量
+//   4. 验证本地用量汇总与云端队列 GET /api/usage 按工作区聚合本月各通道与档位用量
 //   5. 重启云端队列服务，验证任务与结果持久化不丢失
 'use strict';
 
@@ -18,7 +18,7 @@ const { createCloudServer } = require('../src/server/server');
 const { loadExecutorConfig } = require('../src/executor/config');
 const { createDefaultHandler } = require('../src/executor/handlers');
 const { TaskExecutor } = require('../src/executor/executor');
-const { createMonitorServer } = require('../src/monitor/server');
+const modelsMod = require('../src/core/models');
 const templates = require('../src/core/templates');
 
 let pass = 0;
@@ -101,7 +101,6 @@ async function main() {
 
   const quiet = { info: () => {}, warn: () => {}, error: () => {} };
   let srv = null;
-  let monSrv = null;
 
   try {
     console.log('--- 1. 启动临时云端队列服务 ---');
@@ -178,27 +177,16 @@ async function main() {
       engAfter.json.task.status === 'done_unverified' && engAfter.json.task.modelUsage.providerId === 'demo_cheap' &&
       accAfter.json.task.status === 'done_unverified' && accAfter.json.task.modelUsage.providerId === 'demo_main');
 
-    console.log('\n--- 4. 监控服务验证本月通道用量 ---');
-    monSrv = await createMonitorServer({
-      userDataDir: tmpDir,
-      dataDir,
-      port: 0,
-      bindList: ['127.0.0.1'],
-      insecure: true,
-      processCheck: false,
-      pollMs: 60000
-    });
-    const monUsage = await reqJson(`http://127.0.0.1:${monSrv.port}/api/monitor/usage`, {
-      headers: { Authorization: 'Bearer ' + monSrv.token }
-    });
-    ok('监控服务汇总本月各通道与档位用量（totalTokens=3000）',
-      monUsage.status === 200 && monUsage.json.totalTokens === 3000 &&
-      !!monUsage.json.byProvider.demo_cheap && !!monUsage.json.byProvider.demo_main &&
-      !!monUsage.json.byTier.cheap && !!monUsage.json.byTier.main, monUsage.json);
+    console.log('\n--- 4. 验证本地与云端本月通道用量 ---');
+    const localUsage = modelsMod.usageSummary(tmpDir);
+    ok('本地 model-usage 汇总本月各通道与档位用量（totalTokens=3000）',
+      localUsage.monthlyTotalTokens === 3000 &&
+      !!localUsage.monthlyByProvider.demo_cheap && !!localUsage.monthlyByProvider.demo_main &&
+      !!localUsage.monthlyByTier.cheap && !!localUsage.monthlyByTier.main, localUsage);
 
     const cloudUsageEng = await reqJson(srv.url + '/api/usage', { headers: hEng });
     const cloudUsageAdm = await reqJson(srv.url + '/api/usage', { headers: hAdm });
-    ok('云端 /api/usage 按工作区聚合且结构与监控端一致',
+    ok('云端 /api/usage 按工作区聚合本月各通道与档位用量',
       cloudUsageEng.status === 200 && cloudUsageEng.json.totalTokens === 1500 && !!cloudUsageEng.json.byProvider.demo_cheap &&
       cloudUsageAdm.status === 200 && cloudUsageAdm.json.totalTokens === 3000 && !!cloudUsageAdm.json.byProvider.demo_main,
       cloudUsageAdm.json);
@@ -211,7 +199,6 @@ async function main() {
       afterRestart.status === 200 && afterRestart.json.tasks.length === 2 &&
       afterRestart.json.tasks.every(t => t.status === 'done_unverified'));
   } finally {
-    if (monSrv) await monSrv.close();
     if (srv) await srv.close();
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   }

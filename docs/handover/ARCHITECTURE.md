@@ -1,34 +1,35 @@
 # ARCHITECTURE · 架构说明
 
-> 交接文件 · 与仓库实际代码核对（2026-12-25，`main` @ `ae7b9a5`，含 PR #10–#16 增量）
+> 交接文件 · 与仓库实际代码核对（2026-12-29，纯云端 HTTPS 架构，桌面本地只读监控与 Tailscale 已全仓下线）
 
 ## 一、整体架构
 
 ```mermaid
 flowchart LR
-    subgraph Windows["Windows 主机（执行中心）"]
+    subgraph Windows["Windows 桌面端与执行器"]
         UI["Electron 桌面端\nai_dispatch/src/main + renderer"]
-        CORE["业务核心层\nsrc/core (config/members/tasks/results/logger/agents/models/bridge/mcp/ai)"]
+        CORE["业务核心层\nsrc/core (config/members/tasks/results/logger/agents/models/cloud/bridge/mcp/ai)"]
         IPC["IPC 层\nsrc/ipc.js + src/preload.js (白名单)"]
-        MON["只读监控服务\nsrc/monitor/server.js (HTTPS/WSS :8443)"]
-        STORE["只读数据层\nsrc/monitor/store.js"]
-        DATA[("用户数据\n%APPDATA%\\AI 调度台\ndata/*.json + logs + projects + monitor")]
-        HB["心跳\nmonitor-heartbeat.json (5s)"]
+        EXEC["轮询执行器\nsrc/executor/index.js"]
+        DATA[("用户数据\n%APPDATA%\\AI 调度台\ndata/*.json + logs + projects + cloud-panel.json")]
     end
-    subgraph iPhone["iPhone（同一 Tailscale 内网）"]
-        APP["AIFarmMonitor.app\nSwiftUI 只读"]
+    subgraph Cloud["云端队列服务（默认 https://farm.dannyhsu.top）"]
+        CADDY["Caddy TLS 终结\nLet's Encrypt HTTPS"]
+        SRV["纯 Node HTTP 服务\nai_dispatch/src/server/server.js"]
+        QDATA[("云端数据\nqueue / alerts / logs / screenshots")]
+    end
+    subgraph iPhone["iPhone（纯云端 HTTPS）"]
+        APP["AIFarmMonitor.app\nSwiftUI（任务 / 画面 / 设置）"]
     end
     UI --> IPC --> CORE
     CORE --> DATA
-    UI --> HB
-    MON --> STORE --> DATA
-    APP -- "REST GET /api/v1/monitor/*" --> MON
-    APP -- "WSS /ws/monitor (hello+snapshot+事件)" --> MON
-    MON -. "只读：非 GET 405 / 白名单预览" .-> DATA
+    UI -- "HTTPS Bearer (经主进程 cloud.js)" --> CADDY
+    EXEC -- "HTTPS Bearer 出站轮询领活" --> CADDY
+    APP -- "HTTPS Bearer (/healthz /api/tasks /api/alerts /api/screenshots)" --> CADDY
+    CADDY --> SRV --> QDATA
 ```
 
-关键点：**监控服务不经过 Electron**，直接读用户数据文件（与桌面端共享同一份事实）；
-桌面端通过心跳文件声明"自己在运行"，监控服务据此判定调度状态。
+关键点：桌面端与 iOS App 全部通过标准公开 HTTPS 域名（默认 `https://farm.dannyhsu.top`）连接云端队列服务，彻底移除本地只读监控通道（`src/monitor/`、`readonly-monitor.js`）、自签名证书与 Tailscale 依赖。
 
 ## 二、Windows 桌面端结构（`ai_dispatch/`）
 
@@ -61,33 +62,36 @@ flowchart LR
 | `src/server/` | 云端任务队列 HTTP 服务（纯 Node，按成员 Bearer 令牌鉴权、多工作区、租约/释放、用量聚合） |
 | `src/executor/` | Windows 轮询执行器（claim → start → heartbeat → result，默认走三档模型路由，未接线 GUI 通道如实报错） |
 
-## 三、Windows 后台服务（`ai_dispatch/src/monitor/`）
+### 双端复核路径
+
+Windows 队列清单只使用任务摘要，任务详情通过 `cloud:taskDetail` 按需读云端详情。preload 暴露单一白名单方法，IPC 沿用可信主窗校验，云端 API 负责工作区权限。桌面详情只返回界面需要的字段，并对已配置令牌脱敏。
+
+iOS 的任务、画面、设置使用系统标签栏。两端复核都使用既有 `POST /api/tasks/:id/verify`，执行器提交 `done_unverified` 后由授权人员复核，服务器维护 `verified` 或退回 `pending` 的状态流转。
+
+## 三、云端队列服务（`ai_dispatch/src/server/`）
+
+> 注：原桌面本地只读监控服务（`src/monitor/`、`readonly-monitor.js`、自签名证书脚本）已全仓移除，全部远端观测与派活收敛至云端队列服务。
 
 | 文件 | 职责 |
 | --- | --- |
-| `server.js` | createMonitorServer()（可被测试直接调用）；HTTPS/WSS；Bearer 鉴权（常量时间比较）+ 限流；只读强制；v1 路由；WS 会话管理（1s 轮询指纹 → 增量广播） |
-| `store.js` | MonitorStore：_readCore（缓存）+ overview/agents/adapters/agentById/tasks/taskDetail/logs/history/system/results/filePreview；心跳文件与进程双检测 |
-| `ws.js` | RFC6455 帧编解码（encodeFrame/decodeFrames），无第三方依赖 |
-| `config.js` | 令牌生成/加载（48 hex）、TLS 加载（缺证书 NO_CERT 拒绝启动）、bind 解析（127.0.0.1/Tailscale/LAN） |
-| `heartbeat.js` | 心跳文件写入器（供 main.js 集成） |
-
-REST 端点：`/api/monitor/*`（旧）与 `/api/v1/monitor/*`（版本化，响应带
-apiVersion/schemaVersion/featureFlags）——同实现双路径。
-WS 协议：连接即鉴权 → `hello`（版本协商）→ `snapshot` 全量 → `event`（overview/agent/task/log/system）
-增量 → `heartbeat`；客户端可发 `ping`（→pong）与 `resync`（→重发 hello+snapshot）。
+| `server.js` | `createCloudServer()`：HTTPS 背后（Caddy 反代）的纯 Node HTTP 服务；`/healthz`、`/api/tasks*`、`/api/alerts*`、`/api/screenshots*`、`/api/usage`、`/api/dispatch*`、`/mcp`、`/oauth/*` |
+| `auth.js` | 按成员签发的 Bearer 令牌鉴权（SHA-256 + `timingSafeEqual`）、不可变 `memberId` 与工作区隔离 |
+| `queue.js` / `router.js` / `watchdog.js` | 队列持久化（原子写 0600）、Router/Worker 路由、租约/重试与 Watchdog 守卫告警 |
+| `screen-monitor.js` | 执行器 JPEG 画面接收（≤500KB，每节点保留 20 张）、卡死与待确认检测、按工作区只读查看 |
+| `oauth.js` / `mcp.js` | OAuth 2.1（PKCE S256、8192 raw state、RFC 8707/8252）与 MCP Streamable HTTP 桥 |
 
 ## 四、iOS SwiftUI 项目（`ios/AIFarmMonitor/`）
 
 ```
 AIFarmMonitor/
-├── AIFarmMonitorApp.swift      入口（前台恢复/后台断开；非活跃状态覆盖隐私遮罩）
-├── App/   FarmStore(全局状态，含旧令牌迁移与缺失提示) RootView(6页+自定义TabBar) Theme(明暗语义色) Components(卡片/头像/奶蛙形象)
-├── Models/Models.swift         全部 Codable（与监控 API 一一对应，兼容旧字段）
-├── Services/ APIClient(REST+getV1) WebSocketClient(重连/心跳/看门狗) ServerConfig(Keychain 令牌 + 旧版迁移 + HTTPS/本地网络/外部链接校验) Formatters
-├── Views/  Overview Agents(+Detail) Tasks(+Detail) Logs Results FilePreview System Settings
-└── Resources/ Info.plist（仅 NSAllowsLocalNetworking，默认强制 HTTPS/WSS）+ Assets.xcassets(奶蛙 AppIcon/头像/状态)
+├── AIFarmMonitorApp.swift      入口（前台刷新 / 后台暂停与隐私遮罩 / aifarm:// 深链）
+├── App/   FarmStore(全局云端状态) RootView(3标签: 任务/画面/设置) Theme(明暗语义色) Components(卡片/奶蛙形象)
+├── Models/ CloudConsoleModels.swift(含 ErrorBody) ScreenMonitorModels.swift FarmLiveActivityAttributes.swift
+├── Services/ APIError.swift CloudConsoleClient.swift(HTTPS+Bearer) ServerConfig.swift(默认 https://farm.dannyhsu.top + Keychain 令牌) Formatters.swift LocalAlertNotifier.swift LiveActivityManager.swift
+├── Views/  ConsoleView CloudTaskDetailView CreateTaskSheet ScreenMonitorView SettingsView(含 SetupView/SettingsTabView) FarmLiveActivityWidget
+└── Resources/ Info.plist（标准严格 ATS，无 NSAllowsLocalNetworking / 本地网络权限）+ Assets.xcassets
 Config/*.xcconfig               Bundle ID com.aifarm.monitor / iOS 16 / Swift 5
-tools/  gen-xcodeproj.js(生成pbxproj) check_swift.js(静态自检) build_assets.py api_contract_check.js
+tools/  gen-xcodeproj.js(生成pbxproj) check_swift.js(静态自检 + G1–G5) build_assets.py api_contract_check.js(云端契约校验)
 ```
 
 ## 五、Agent Adapter（`src/core/agents.js`）
@@ -97,7 +101,7 @@ tools/  gen-xcodeproj.js(生成pbxproj) check_swift.js(静态自检) build_asset
   + **三态状态**（connectionStatus/modelStatus/executionEnvironmentStatus）
   + 运行态（currentTask/heartbeatAt/lastError/lastCompletedTask）
   + usageStatistics（来自任务记录）+ permissionScope + schemaVersion=2。
-- 消费方：桌面工作台（`data:load.adapters`）、监控 API（`/api/v1/monitor/agents*`）、iOS。
+- 消费方：桌面工作台（`data:load.adapters`）与规则调度中心。
 
 ## 六、Model Provider（`src/core/models.js`）
 
@@ -117,6 +121,7 @@ tools/  gen-xcodeproj.js(生成pbxproj) check_swift.js(静态自检) build_asset
 - 写入唯一入口 `applyPatch`（PATCHABLE 白名单 + status 中文归一 + finishedAt 自动维护）。
 - 派发路径：`handoff:prompt`（生成提示词→落盘交接记录）→ `handoff:mark`（置等待交接）
   或 `member:dispatch`（CLI 官方派发，未授权则如实失败）；
+- 串行拆解继承父任务工作区和输入。交接上下文筛选显式依赖，只携带本工作区或共享工作区已审核成果的引用与摘要。新回收的结果文件引用记录在派发台账中，旧条目可以缺少该字段。
   三处入口都强制 `dependenciesReady` 与 `canTransition` 校验。
 - 交接闭环：导入结果（`result:import`，可写输出目录+authRecord）→ `result:review`（已确认/退回）。
 - 双模型赛马：`models:race` 并行调用最多 2 个候选并排展示；`task:raceSelect` 仅在人工点选后写入胜者结果，进入「等待人工确认」并记录 `raceHistory` 与台账；系统绝不自动选胜。
@@ -134,9 +139,6 @@ tools/  gen-xcodeproj.js(生成pbxproj) check_swift.js(静态自检) build_asset
 │   ├── mcp.json            MCP 能力登记
 │   └── model-usage.json    模型调用/用量（JSON 行）
 ├── logs\app-YYYYMMDD.log   运行日志（与 history.json 双写）
-├── monitor\config.json     监控令牌与 TLS 配置（**敏感**）
-├── monitor\certs\          server.crt/key/cer（**敏感**）
-├── monitor\access.log      访问日志（token 已清洗）
 ├── projects\<项目>\        01_原件_只读 / 02_输出_可写 / 03_交接记录 / 04_待确认
 ├── backups\                完整备份
 ├── cloud-panel.json        云端队列面板配置（safeStorage 加密的管理员/执行器令牌；mode 0600）

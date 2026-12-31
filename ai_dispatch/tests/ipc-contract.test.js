@@ -167,8 +167,7 @@ async function main() {
       'src/ipc.js',
       'src/preload.js',
       'src/server/index.js',
-      'src/executor/index.js',
-      'src/monitor/server.js'
+      'src/executor/index.js'
     ];
     const visited = new Set();
     const missing = [];
@@ -456,7 +455,7 @@ async function main() {
 
     console.log('\n--- 7. 云端队列面板与执行器启停（阶段一 + 阶段二）---');
     const cloudPreload = [
-      'cloudConfigGet', 'cloudConfigSave', 'cloudStatus',
+      'cloudConfigGet', 'cloudConfigSave', 'cloudStatus', 'cloudTaskDetail',
       'cloudAlertAck', 'cloudTaskApprove', 'cloudTaskReject', 'cloudSetDispatchMode',
       'cloudScreenshots', 'cloudScreenshotImage', 'cloudLocalScreenState',
       'cloudExecutorStatus', 'cloudExecutorStart', 'cloudExecutorStop', 'onExecutorStatus'
@@ -466,7 +465,7 @@ async function main() {
       cloudPreload.filter(k => !exposedApi || typeof exposedApi[k] !== 'function'));
 
     const cloudChannels = [
-      'cloud:configGet', 'cloud:configSave', 'cloud:status',
+      'cloud:configGet', 'cloud:configSave', 'cloud:status', 'cloud:taskDetail',
       'cloud:alertAck', 'cloud:taskApprove', 'cloud:taskReject', 'cloud:setDispatchMode',
       'cloud:screenshots', 'cloud:screenshotImage', 'cloud:localScreenState',
       'cloud:executorStatus', 'cloud:executorStart', 'cloud:executorStop'
@@ -490,6 +489,7 @@ async function main() {
       port: 0,
       dispatchMode: 'auto',
       autoDispatchAllowlist: '*',
+      allowEchoResult: true,
       sweepMs: 5000
     });
     const ipcMod = require('../src/ipc');
@@ -512,7 +512,11 @@ async function main() {
         !rawDisk.includes(cloudAdmTok) && !rawDisk.includes(cloudExecTok),
         { config: getRes.config });
 
-      const createdTask = cloudSrv.queue.create({ title: '云端面板测试任务', workspace: 'shared' }).task;
+      const createdTask = cloudSrv.queue.create({
+        title: '云端面板测试任务',
+        workspace: 'shared',
+        payload: { description: '复核依据 Bearer ' + cloudAdmTok }
+      }).task;
       const stRes = await handlers.get('cloud:status')(trustedEvent);
       const leaked = [saveRes, getRes, stRes].some(obj => {
         const s = JSON.stringify(obj || {});
@@ -523,6 +527,13 @@ async function main() {
         stRes.tasks.items.some(t => t.id === createdTask.id) && !leaked,
         { ok: stRes.ok, h: stRes.health && stRes.health.status, tCount: stRes.tasks && stRes.tasks.items.length, leaked });
 
+      const detail = await handlers.get('cloud:taskDetail')(trustedEvent, { taskId: createdTask.id });
+      ok('云端任务详情读到真实任务与依据，脱敏令牌且不回传原始载荷',
+        detail.ok && detail.task.id === createdTask.id && detail.task.description === '复核依据 Bearer [REDACTED]' &&
+        !('payload' in detail.task) && !JSON.stringify(detail).includes(cloudAdmTok));
+      const brokenDetail = await handlers.get('cloud:taskDetail')(trustedEvent, { taskId: 'invalid' });
+      ok('云端任务详情拒绝无效编号', !brokenDetail.ok && brokenDetail.error === '任务编号无效');
+
       // 令牌错误与网络错误如实回报，不伪造数据
       const wrongTok = 'cp-bad-' + crypto.randomBytes(18).toString('hex');
       await handlers.get('cloud:configSave')(trustedEvent, { adminToken: wrongTok });
@@ -531,6 +542,10 @@ async function main() {
       ok('管理员令牌错误如实返回 401 且不泄漏令牌',
         !st401.ok && st401.health.statusCode === 401 && !s401Str.includes(wrongTok),
         { ok: st401.ok, code: st401.health && st401.health.statusCode });
+
+      const detail401 = await handlers.get('cloud:taskDetail')(trustedEvent, { taskId: createdTask.id });
+      ok('云端任务详情保留服务端 401 并脱敏',
+        !detail401.ok && detail401.statusCode === 401 && !JSON.stringify(detail401).includes(wrongTok));
 
       // 恢复管理员令牌，启动真实 echo 子进程，验证防重入、完成任务、日志脱敏与停止
       await handlers.get('cloud:configSave')(trustedEvent, { adminToken: cloudAdmTok });
@@ -543,6 +558,11 @@ async function main() {
         if (cur && cur.status === 'done_unverified') { doneTask = cur; break; }
       }
       const exSt = await handlers.get('cloud:executorStatus')(trustedEvent);
+      const detailWithResult = await handlers.get('cloud:taskDetail')(trustedEvent, { taskId: createdTask.id });
+      ok('云端任务详情读到已执行但待复核的任务产物',
+        detailWithResult.ok && detailWithResult.task.status === 'done_unverified' &&
+        JSON.parse(detailWithResult.task.result).mode === 'echo');
+
       const exStop = await handlers.get('cloud:executorStop')(trustedEvent);
       const exLogsStr = JSON.stringify([exStart1, exStartDup, exSt, exStop]);
       ok('executor 一键启停真实执行 echo 任务、防重入且日志不含令牌',
@@ -858,14 +878,16 @@ async function main() {
     ok('naiwa-float.html 包含 CSP 且无手绘 SVG',
       floatHtml.includes('Content-Security-Policy') && !/<svg/i.test(floatHtml));
 
-    console.log('\n--- 11. iPad 同 Wi-Fi 只读监看 IPC ---');
-    ok('preload 暴露 readonlyMonitorStatus / Start / Stop',
-      typeof exposedApi.readonlyMonitorStatus === 'function' &&
-      typeof exposedApi.readonlyMonitorStart === 'function' &&
-      typeof exposedApi.readonlyMonitorStop === 'function');
-    const roInit = await handlers.get('readonlyMonitor:status')(trustedEvent);
-    const roDeny = await handlers.get('readonlyMonitor:start')(trustedEvent, { confirmed: false });
-    ok('只读监看默认关闭且未确认拒绝开启', roInit.ok && roInit.running === false && !roDeny.ok);
+    console.log('\n--- 11. 桌面只读监控通道已彻底下线（全云端架构）---');
+    ok('preload 不再暴露 readonlyMonitorStatus / Start / Stop',
+      typeof exposedApi.readonlyMonitorStatus === 'undefined' &&
+      typeof exposedApi.readonlyMonitorStart === 'undefined' &&
+      typeof exposedApi.readonlyMonitorStop === 'undefined');
+    ok('IPC 不再注册 readonlyMonitor:* 通道且默认云端地址指向 https://farm.dannyhsu.top',
+      !handlers.has('readonlyMonitor:status') &&
+      !handlers.has('readonlyMonitor:start') &&
+      !handlers.has('readonlyMonitor:stop') &&
+      require('../src/core/cloud').DEFAULT_SERVER_URL === 'https://farm.dannyhsu.top');
 
     console.log('\n--- 12. 轻活/重活分档路由 IPC ---');
     ok('preload 暴露 tierRoutingGet / Save / Classify',
@@ -952,6 +974,24 @@ async function main() {
       !!(exStartRes && exStartRes.statusDimensions && exStartRes.statusDimensions.schemaVersion === 3 &&
          exStopRes && exStopRes.statusDimensions && exStopRes.statusDimensions.schemaVersion === 3),
       { exStartDims: exStartRes && exStartRes.statusDimensions, exStopDims: exStopRes && exStopRes.statusDimensions });
+
+    // 远端队列严禁保存或启动 echo 模式（防假完成）
+    const remoteEchoSave = await handlers.get('cloud:configSave')(trustedEvent, {
+      serverUrl: 'https://farm.dannyhsu.top',
+      handlerMode: 'echo'
+    });
+    const remoteDefaultSave = await handlers.get('cloud:configSave')(trustedEvent, {
+      serverUrl: 'https://farm.dannyhsu.top',
+      handlerMode: 'default'
+    });
+    const remoteEchoStart = await handlers.get('cloud:executorStart')(trustedEvent, {
+      handlerMode: 'echo'
+    });
+    ok('远端队列云端地址拒绝保存或启动 echo 模式（防假完成）',
+      remoteEchoSave && remoteEchoSave.ok === false && /echo/.test(remoteEchoSave.error || '') &&
+      remoteDefaultSave && remoteDefaultSave.ok === true &&
+      remoteEchoStart && remoteEchoStart.ok === false && /echo/.test(remoteEchoStart.error || ''),
+      { remoteEchoSave, remoteDefaultSave, remoteEchoStart });
   } finally {
     Module._load = origLoad;
     void mainStubPath;

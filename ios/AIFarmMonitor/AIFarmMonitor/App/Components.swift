@@ -382,38 +382,6 @@ struct StaleBanner: View {
     }
 }
 
-// MARK: - 连接状态
-
-struct ConnectionPill: View {
-    let state: WebSocketClient.ConnectionState
-
-    private var color: Color {
-        switch state {
-        case .online: return Theme.ok
-        case .connecting: return Theme.info
-        case .reconnecting: return Theme.warn
-        case .unauthorized: return Theme.bad
-        case .offline: return Theme.bad
-        case .idle: return Theme.muted
-        }
-    }
-
-    private var icon: String {
-        switch state {
-        case .online: return "dot.radiowaves.left.and.right"
-        case .connecting: return "arrow.triangle.2.circlepath"
-        case .reconnecting: return "arrow.clockwise"
-        case .unauthorized: return "lock.slash.fill"
-        case .offline: return "wifi.slash"
-        case .idle: return "minus.circle"
-        }
-    }
-
-    var body: some View {
-        Pill(text: state.shortLabel, color: color, icon: icon)
-    }
-}
-
 // MARK: - 能力标签横向滚动
 
 struct TagScroll: View {

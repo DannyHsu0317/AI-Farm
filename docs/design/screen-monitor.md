@@ -33,7 +33,7 @@
 | N4 | 连续录屏 / 视频 | 不上传视频、不做屏幕录像 |
 | N5 | 服务端 OCR 与全文留存 | 初版不做服务端 OCR、不保存识别全文；关键词只匹配执行器附带的可选短文本信号，且只落库命中的关键词 |
 | N6 | 接入桌面工作台“屏幕截图”按钮 | `ai_dispatch/src/renderer/pages.js` 中现有 `shot` 动作保持“未接入”标注，不在本规格范围内；手动抓取如需要另行设计 |
-| N7 | 改造只读监控服务与 APNs | `ai_dispatch/src/monitor/` 不新增截图端点；不新增 APNs 推送，沿用现有告警列表 |
+| N7 | APNs 远程推送 | 不新增 APNs 远程推送，沿用云端告警列表与前台本地轮询通知 |
 
 ### 1.4 系统边界与改动落点
 
@@ -43,7 +43,6 @@
 | `ai_dispatch/src/server/watchdog.js` | 扩展告警类型与字段（`screen_frozen`、`screen_waiting_confirmation`） | 沿用 `ALT-xxxx`、原子落盘、`/api/alerts` 列表与确认接口，保持旧告警兼容 |
 | 建议新增 `ai_dispatch/src/server/screen.js`（含关键词表模块，如 `screen-keywords.js`） | 截图校验、存储、保留清理、哈希/关键词检测、去重与静音 | 落盘复用 `log-store.js` 的原子写工具；损坏备份重建，不阻塞队列 |
 | `ai_dispatch/src/executor/`（建议新增 `screen-capture.js`） | 可选收集端：仅在本地显式开启且领到运行中任务时截图并上报 | 默认关闭；采集失败如实跳过，不伪造截图；不改任务执行主流程 |
-| `ai_dispatch/src/monitor/` | 不参与本功能 | 保持只读、仅服务本机用户数据；iOS 原有只读监控页面不受影响 |
 | `ai_dispatch/src/renderer/` + `src/preload.js` + `src/ipc.js` + `src/core/cloud.js` | 桌面端“云端队列”页新增“画面监测”卡片与告警联动；经主进程 IPC 代理读取 | 渲染层只拿展示所需数据，令牌只在主进程使用；不写本地缓存/日志 |
 | `ios/AIFarmMonitor/` | 云端遥控台（由 `feat/ios-console` / PR #24 引入的 `ConsoleView.swift` 及 `CloudConsoleClient.swift`；若实现时已合并则以合并后结构为准，未合并则先合并或在其上增量实现）只读展示画面告警与截图 | 不提供上传、删除、清理、远程操控；沿用 Keychain 令牌、HTTPS 强制与后台隐私遮罩 |
 

@@ -1,173 +1,85 @@
-// AI Farm Monitor · 根视图
-// 未配置时显示引导页；已配置时显示 6 个页面 + 自定义底部导航（避免原生 TabView 第 6 个标签被折叠进「更多」）
+// AI Farm Monitor · 根视图（纯云端架构）
+// 未配置时显示云端连接引导页（默认预填 https://farm.dannyhsu.top）；
+// 已配置时提供 3 个核心云端标签：云端任务、画面、设置。
 import SwiftUI
 
-enum AppTab: Int, CaseIterable, Identifiable {
-    case overview = 0
+enum AppTab: Hashable {
     case console
-    case agents
-    case tasks
-    case logs
-    case results
-    case system
-
-    var id: Int { rawValue }
+    case screens
+    case settings
 
     var title: String {
         switch self {
-        case .overview: return "总览"
-        case .console: return "遥控"
-        case .agents: return "成员"
-        case .tasks: return "任务"
-        case .logs: return "日志"
-        case .results: return "结果"
-        case .system: return "系统"
+        case .console: return "任务"
+        case .screens: return "画面"
+        case .settings: return "设置"
         }
     }
 
     var icon: String {
         switch self {
-        case .overview: return "square.grid.2x2.fill"
-        case .console: return "paperplane.circle.fill"
-        case .agents: return "person.3.fill"
-        case .tasks: return "checklist"
-        case .logs: return "text.alignleft"
-        case .results: return "doc.text.fill"
-        case .system: return "waveform.path.ecg"
+        case .console: return "checklist"
+        case .screens: return "photo.on.rectangle.angled"
+        case .settings: return "gearshape.fill"
         }
     }
 }
 
 struct RootView: View {
     @EnvironmentObject var store: FarmStore
-    @State private var tab: AppTab = .overview
-    @State private var showSettings = false
+    @State private var tab: AppTab = .console
+    @State private var scope: ConsoleScope = .tasks
 
     var body: some View {
         Group {
-            if store.hasAnyConfiguration {
+            if store.isCloudConfigured {
                 mainView
             } else {
                 SetupView()
             }
         }
-        .sheet(isPresented: $showSettings) {
-            SettingsView()
-                .environmentObject(store)
-        }
-        .onChange(of: store.pendingDeepLinkToConfirm) { jump in
-            if jump {
+        .onAppear(perform: openPendingConfirmation)
+        .onChange(of: store.pendingDeepLinkToConfirm) { _ in openPendingConfirmation() }
+        .onChange(of: store.isCloudConfigured) { configured in
+            if configured {
+                openPendingConfirmation()
+            } else {
                 tab = .console
+                scope = .tasks
             }
         }
+    }
+
+    private func openPendingConfirmation() {
+        guard store.pendingDeepLinkToConfirm && store.isCloudConfigured else { return }
+        tab = .console
+        scope = .attention
+        store.cloudWorkspaceFilter = ""
+        store.pendingDeepLinkToConfirm = false
     }
 
     private var mainView: some View {
-        ZStack {
-            Theme.bg.ignoresSafeArea()
+        TabView(selection: $tab) {
+            NavigationStack {
+                ConsoleView(scope: $scope)
+            }
+            .tabItem { Label(AppTab.console.title, systemImage: AppTab.console.icon) }
+            .badge(store.consoleBadgeCount)
+            .tag(AppTab.console)
 
-            layer(.overview) {
-                OverviewView(showSettings: $showSettings, goToTab: { tab = $0 })
+            NavigationStack {
+                ScreenMonitorView()
             }
-            layer(.console) {
-                ConsoleView(showSettings: $showSettings)
+            .tabItem { Label(AppTab.screens.title, systemImage: AppTab.screens.icon) }
+            .tag(AppTab.screens)
+
+            NavigationStack {
+                SettingsView()
             }
-            layer(.agents) {
-                AgentsView()
-            }
-            layer(.tasks) {
-                TasksView()
-            }
-            layer(.logs) {
-                LogsView()
-            }
-            layer(.results) {
-                ResultsView()
-            }
-            layer(.system) {
-                SystemView(showSettings: $showSettings)
-            }
+            .tabItem { Label(AppTab.settings.title, systemImage: AppTab.settings.icon) }
+            .tag(AppTab.settings)
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            CustomTabBar(selection: $tab, consoleBadge: store.consoleBadgeCount)
-        }
-    }
-
-    private func layer<Content: View>(_ t: AppTab, @ViewBuilder content: () -> Content) -> some View {
-        let active = tab == t
-        return NavigationStack {
-            content()
-        }
-        .opacity(active ? 1 : 0)
-        .allowsHitTesting(active)
-        .accessibilityHidden(!active)
-        .zIndex(active ? 1 : 0)
-    }
-}
-
-// MARK: - 自定义底部导航
-
-struct CustomTabBar: View {
-    @Binding var selection: AppTab
-    var consoleBadge: Int = 0
-
-    var body: some View {
-        HStack(spacing: 0) {
-            ForEach(AppTab.allCases) { t in
-                Button {
-                    if selection != t {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    }
-                    selection = t
-                } label: {
-                    VStack(spacing: 3) {
-                        ZStack(alignment: .topTrailing) {
-                            ZStack {
-                                if selection == t {
-                                    Capsule()
-                                        .fill(Theme.brand.opacity(0.24))
-                                        .frame(width: 36, height: 26)
-                                }
-                                Image(systemName: t.icon)
-                                    .font(.system(size: 15, weight: selection == t ? .bold : .regular))
-                                    .foregroundStyle(selection == t ? Theme.brandDeep : Theme.faint)
-                            }
-                            if t == .console && consoleBadge > 0 {
-                                Text(consoleBadge > 99 ? "99+" : "\(consoleBadge)")
-                                    .font(.system(size: 9, weight: .bold))
-                                    .foregroundStyle(Color.white)
-                                    .padding(.horizontal, 4)
-                                    .padding(.vertical, 1)
-                                    .background(Capsule().fill(Theme.bad))
-                                    .offset(x: 6, y: -3)
-                            }
-                        }
-                        .frame(height: 26)
-                        Text(t.title)
-                            .font(.system(size: 10, weight: selection == t ? .bold : .medium))
-                            .foregroundStyle(selection == t ? Theme.text : Theme.faint)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 7)
-                    .padding(.bottom, 2)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(t.title)
-                .accessibilityAddTraits(selection == t ? .isSelected : [])
-            }
-        }
-        .padding(.horizontal, 4)
-        .background(
-            ZStack {
-                Rectangle().fill(.ultraThinMaterial)
-                VStack {
-                    Rectangle().fill(Theme.line).frame(height: 0.6)
-                    Spacer()
-                }
-            }
-            .ignoresSafeArea(edges: .bottom)
-        )
+        .tint(Theme.brandDeep)
     }
 }
 

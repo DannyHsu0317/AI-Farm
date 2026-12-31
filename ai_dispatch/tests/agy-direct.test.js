@@ -53,8 +53,16 @@ async function main() {
     parsed.ok && parsed.response === 'OK' && parsed.usageMeasured && parsed.usage.totalTokens === 136 && parsed.gateStatus === 'PASS');
 
   const textFallback = agy.parseAgyPrintJson('OK plain text');
-  ok('纯文本输出回退标 UNMEASURED',
-    textFallback.ok && textFallback.usageMeasured === false && textFallback.gateStatus === 'UNMEASURED');
+  ok('纯文本非 JSON 输出（TEXT_FALLBACK）诚实拒绝假完成并标 FAIL',
+    !textFallback.ok && textFallback.status === 'TEXT_FALLBACK' &&
+    textFallback.usageMeasured === false && textFallback.gateStatus === 'FAIL' &&
+    textFallback.response === '',
+    JSON.stringify(textFallback));
+
+  const missingStatus = agy.parseAgyPrintJson(JSON.stringify({ response: 'hello without status' }));
+  ok('JSON 缺少 status 字段拒绝假完成并标 MISSING_STATUS / FAIL',
+    !missingStatus.ok && missingStatus.status === 'MISSING_STATUS' && missingStatus.gateStatus === 'FAIL',
+    JSON.stringify(missingStatus));
 
   // 3. 额度差值计算
   const delta = agy.computeUsageDelta(
@@ -89,8 +97,51 @@ async function main() {
   });
   ok('runAgyDirectTask 完成只读直派与前后额度采样',
     runRes.ok && runRes.response === 'OK' && runRes.usage.totalTokens === 136 &&
+    runRes.conversationId === 'conv-1' &&
     runRes.quotaDelta.gateStatus === 'PASS' && runRes.quotaDelta.buckets[0].deltaPct === -1,
     JSON.stringify(runRes));
+
+  // 4b. SUCCESS 但空 response 必须判为 EMPTY_RESPONSE / FAIL（防假完成）
+  const emptyRespParsed = agy.parseAgyPrintJson(JSON.stringify({
+    conversation_id: 'conv-empty',
+    status: 'SUCCESS',
+    response: '   \n\t ',
+    usage: { input_tokens: 10, output_tokens: 0, total_tokens: 10 }
+  }));
+  ok('parseAgyPrintJson 拒绝 SUCCESS+空 response（标 EMPTY_RESPONSE / FAIL）',
+    !emptyRespParsed.ok && emptyRespParsed.status === 'EMPTY_RESPONSE' && emptyRespParsed.gateStatus === 'FAIL',
+    JSON.stringify(emptyRespParsed));
+
+  // 4c. 透传第 4 参数 cwd/signal 且尊重已取消 AbortSignal
+  let gotExtraOpts = null;
+  const acRun = new AbortController();
+  const extraRes = await agy.runAgyDirectTask({
+    prompt: '透传测试',
+    cwd: '/tmp/work',
+    signal: acRun.signal,
+    measureUsage: false,
+    execFileFn: async (_bin, _args, _timeout, extraOpts) => {
+      gotExtraOpts = extraOpts;
+      return { stdout: sampleJson };
+    }
+  });
+  ok('runAgyDirectTask 返回 conversationId 并透传 cwd/signal',
+    extraRes.ok && extraRes.conversationId === 'conv-1' &&
+    gotExtraOpts && gotExtraOpts.cwd === '/tmp/work' && gotExtraOpts.signal === acRun.signal,
+    JSON.stringify({ extraRes, hasExtra: !!gotExtraOpts }));
+
+  const acAborted = new AbortController();
+  acAborted.abort();
+  let spawnCount = 0;
+  const abortRes = await agy.runAgyDirectTask({
+    prompt: '中止测试',
+    signal: acAborted.signal,
+    measureUsage: false,
+    execFileFn: async () => { spawnCount += 1; return { stdout: sampleJson }; }
+  });
+  ok('runAgyDirectTask 遇已中止 signal 立即返回 ABORTED 且不触发 exec',
+    !abortRes.ok && abortRes.status === 'ABORTED' && abortRes.gateStatus === 'FAIL' && spawnCount === 0,
+    JSON.stringify(abortRes));
 
   // 5. CLI 报错处理
   const errRes = await agy.runAgyDirectTask({

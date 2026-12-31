@@ -112,6 +112,7 @@ contextBridge.exposeInMainWorld('api', {
   cloudConfigSave: patch => ipcRenderer.invoke('cloud:configSave', patch),
   cloudTestConnection: payload => ipcRenderer.invoke('cloud:testConnection', payload),
   cloudStatus: () => ipcRenderer.invoke('cloud:status'),
+  cloudTaskDetail: payload => ipcRenderer.invoke('cloud:taskDetail', payload),
   cloudAlertAck: payload => ipcRenderer.invoke('cloud:alertAck', payload),
   cloudTaskApprove: payload => ipcRenderer.invoke('cloud:taskApprove', payload),
   cloudTaskReject: payload => ipcRenderer.invoke('cloud:taskReject', payload),
@@ -133,11 +134,6 @@ contextBridge.exposeInMainWorld('api', {
   naiwaSetPrefs: patch => ipcRenderer.invoke('naiwa:setPrefs', patch),
   naiwaSetDockEdge: (edge, peeked) => ipcRenderer.invoke('naiwa:setDockEdge', { edge, peeked }),
   naiwaToggleMain: () => ipcRenderer.invoke('naiwa:toggleMain'),
-
-  // iPad 同 Wi-Fi 只读监看
-  readonlyMonitorStatus: () => ipcRenderer.invoke('readonlyMonitor:status'),
-  readonlyMonitorStart: opts => ipcRenderer.invoke('readonlyMonitor:start', opts),
-  readonlyMonitorStop: () => ipcRenderer.invoke('readonlyMonitor:stop'),
 
   // 轻活 / 重活分档路由
   tierRoutingGet: () => ipcRenderer.invoke('tierRouting:get'),

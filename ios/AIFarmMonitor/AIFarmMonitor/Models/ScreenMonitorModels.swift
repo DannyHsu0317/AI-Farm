@@ -12,6 +12,14 @@ struct CloudScreenEntry: Codable, Identifiable, Equatable {
     let capturedAt: Double?
     let uploadedAt: Double?
 
+    static let recentOnlineWindowMs: Double = 180_000
+
+    func isRecent(nowMs: Double, maxAgeMs: Double = CloudScreenEntry.recentOnlineWindowMs) -> Bool {
+        guard let ts = uploadedAt ?? capturedAt else { return false }
+        let age = nowMs - ts
+        return age >= -60_000 && age <= maxAgeMs
+    }
+
     var shortHash: String {
         guard let h = sha256, !h.isEmpty else { return "—" }
         return String(h.prefix(12))

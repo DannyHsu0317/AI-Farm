@@ -202,6 +202,7 @@ async function createCloudServer(options) {
     heartbeatTimeoutMs: o.heartbeatTimeoutMs,
     dispatchMode: o.dispatchMode,
     autoDispatchAllowlist: o.autoDispatchAllowlist,
+    allowEchoResult: o.allowEchoResult,
     executors,
     logFile: o.logFile,
     alertsFile: o.alertsFile,

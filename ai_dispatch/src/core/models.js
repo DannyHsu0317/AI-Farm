@@ -15,6 +15,7 @@
 
 const https = require('https');
 const http = require('http');
+const tls = require('tls');
 const fs = require('fs');
 const path = require('path');
 const { readJSON, writeJSON } = require('./config');
@@ -247,6 +248,25 @@ function usageSummary(userDataDir, nowOverride) {
 
 // ---------- HTTP（Node 内置，无第三方依赖） ----------
 
+function getProxyUrl() {
+  const raw = String(process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy || '').trim();
+  if (!raw) return null;
+  try {
+    const u = new URL(raw);
+    if (u.protocol === 'http:' || u.protocol === 'https:') return u;
+    return null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function scrubKeyText(text, secretVal) {
+  let out = String(text == null ? '' : text);
+  const s = String(secretVal || '').trim();
+  if (s.length >= 4 && out.includes(s)) out = out.split(s).join('[REDACTED]');
+  return out.replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]');
+}
+
 function postJson(url, headers, body, timeoutMs, signal, allowLocalHttp) {
   return new Promise((resolve, reject) => {
     if (signal && signal.aborted) {
@@ -257,52 +277,122 @@ function postJson(url, headers, body, timeoutMs, signal, allowLocalHttp) {
     let u = null;
     try { u = new URL(uv.url); } catch (e) { return reject(new Error('baseUrl 无效')); }
     const data = Buffer.from(JSON.stringify(body), 'utf8');
-    let onAbort = null;
-    const lib = u.protocol === 'http:' ? http : https;
-    const req = lib.request({
-      hostname: u.hostname,
-      port: u.port || (u.protocol === 'http:' ? 80 : 443),
-      path: u.pathname + u.search,
-      method: 'POST',
-      headers: Object.assign({
-        'Content-Type': 'application/json',
-        'Content-Length': data.length
-      }, headers),
-      timeout: clampNum(timeoutMs, 1000, 300000, 60000)
-    }, res => {
-      const chunks = [];
-      let total = 0;
-      let tooBig = false;
-      res.on('data', c => {
-        if (tooBig) return;
-        total += c.length;
-        if (total > MAX_RESPONSE_BYTES) {
-          tooBig = true;
-          req.destroy(new Error('响应体超过大小上限'));
-          return;
-        }
-        chunks.push(c);
+    const effTimeout = clampNum(timeoutMs, 1000, 300000, 60000);
+    const proxyUrl = (u.protocol === 'https:' && !isLoopbackHost(u.hostname)) ? getProxyUrl() : null;
+
+    function sendDirectOrTunneled(reqOpts, tunnelSocket, onSettled) {
+      let onAbort = null;
+      const lib = u.protocol === 'http:' ? http : https;
+      const req = lib.request(reqOpts, res => {
+        const chunks = [];
+        let total = 0;
+        let tooBig = false;
+        res.on('data', c => {
+          if (tooBig) return;
+          total += c.length;
+          if (total > MAX_RESPONSE_BYTES) {
+            tooBig = true;
+            req.destroy(new Error('响应体超过大小上限'));
+            return;
+          }
+          chunks.push(c);
+        });
+        res.on('end', () => {
+          if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+          if (tooBig) return;
+          const text = Buffer.concat(chunks).toString('utf8');
+          let json = null;
+          try { json = JSON.parse(text); } catch (e) { /* 保留原始文本 */ }
+          onSettled(null, { status: res.statusCode, json: json, text: text });
+        });
       });
-      res.on('end', () => {
+      if (signal) {
+        onAbort = () => {
+          req.destroy(new Error('请求已中止'));
+          if (tunnelSocket) { try { tunnelSocket.destroy(); } catch (e) { /* ignore */ } }
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+      req.on('timeout', () => { req.destroy(new Error('请求超时')); });
+      req.on('error', err => {
         if (signal && onAbort) signal.removeEventListener('abort', onAbort);
-        if (tooBig) return;
-        const text = Buffer.concat(chunks).toString('utf8');
-        let json = null;
-        try { json = JSON.parse(text); } catch (e) { /* 保留原始文本 */ }
-        resolve({ status: res.statusCode, json: json, text: text });
+        if (tunnelSocket) { try { tunnelSocket.destroy(); } catch (e) { /* ignore */ } }
+        onSettled(err);
       });
+      req.write(data);
+      req.end();
+    }
+
+    if (!proxyUrl) {
+      sendDirectOrTunneled({
+        hostname: u.hostname,
+        port: u.port || (u.protocol === 'http:' ? 80 : 443),
+        path: u.pathname + u.search,
+        method: 'POST',
+        headers: Object.assign({
+          'Content-Type': 'application/json',
+          'Content-Length': data.length
+        }, headers),
+        timeout: effTimeout
+      }, null, (err, res) => (err ? reject(err) : resolve(res)));
+      return;
+    }
+
+    const targetPort = Number(u.port) || 443;
+    const proxyClient = proxyUrl.protocol === 'https:' ? https : http;
+    let settled = false;
+    let onProxyAbort = null;
+    const finishOnce = (err, res) => {
+      if (settled) return;
+      settled = true;
+      if (signal && onProxyAbort) signal.removeEventListener('abort', onProxyAbort);
+      if (err) reject(err);
+      else resolve(res);
+    };
+    const proxyReq = proxyClient.request({
+      host: proxyUrl.hostname,
+      port: Number(proxyUrl.port) || (proxyUrl.protocol === 'https:' ? 443 : 80),
+      method: 'CONNECT',
+      path: `${u.hostname}:${targetPort}`,
+      headers: { Host: `${u.hostname}:${targetPort}` }
     });
     if (signal) {
-      onAbort = () => { req.destroy(new Error('请求已中止')); };
-      signal.addEventListener('abort', onAbort, { once: true });
+      onProxyAbort = () => { proxyReq.destroy(new Error('请求已中止')); };
+      signal.addEventListener('abort', onProxyAbort, { once: true });
     }
-    req.on('timeout', () => { req.destroy(new Error('请求超时')); });
-    req.on('error', err => {
-      if (signal && onAbort) signal.removeEventListener('abort', onAbort);
-      reject(err);
+    proxyReq.setTimeout(effTimeout, () => {
+      proxyReq.destroy(new Error('代理连接超时'));
     });
-    req.write(data);
-    req.end();
+    proxyReq.on('error', err => finishOnce(err));
+    proxyReq.on('connect', (res, socket) => {
+      if (signal && signal.aborted) {
+        socket.destroy();
+        finishOnce(new Error('请求已中止'));
+        return;
+      }
+      if (res.statusCode !== 200) {
+        socket.destroy();
+        finishOnce(new Error(`代理 CONNECT 失败：HTTP ${res.statusCode}`));
+        return;
+      }
+      const tlsSocket = tls.connect({ socket, servername: u.hostname });
+      tlsSocket.once('error', err => finishOnce(err));
+      const agent = new https.Agent({ keepAlive: false });
+      agent.createConnection = () => tlsSocket;
+      sendDirectOrTunneled({
+        hostname: u.hostname,
+        port: targetPort,
+        path: u.pathname + u.search,
+        method: 'POST',
+        headers: Object.assign({
+          'Content-Type': 'application/json',
+          'Content-Length': data.length
+        }, headers),
+        timeout: effTimeout,
+        agent
+      }, tlsSocket, finishOnce);
+    });
+    proxyReq.end();
   });
 }
 
@@ -387,10 +477,10 @@ async function probeProvider(provider, userDataDir) {
     const status = ok ? '可用' : statusFromHttp(r.status);
     const gateStatus = ok ? 'PASS' : (r.status === 429 ? 'UNMEASURED' : 'FAIL');
     appendUsage(userDataDir, { ts: at, providerId: p.id, model: p.defaultModel + '（探针）', ok: ok, latencyMs: latencyMs, error: ok ? '' : status });
-    return { status: status, gateStatus: gateStatus, detail: ok ? '' : String((r.json && r.json.error && r.json.error.message) || r.text || '').slice(0, 200), at: at, latencyMs: latencyMs };
+    return { status: status, gateStatus: gateStatus, detail: ok ? '' : scrubKeyText((r.json && r.json.error && r.json.error.message) || r.text || '', key.value).slice(0, 200), at: at, latencyMs: latencyMs };
   } catch (e) {
     appendUsage(userDataDir, { ts: at, providerId: p.id, model: p.defaultModel + '（探针）', ok: false, latencyMs: Date.now() - t0, error: '连接失败' });
-    return { status: '连接失败', gateStatus: 'FAIL', detail: String(e.message || e).slice(0, 200), at: at, latencyMs: Date.now() - t0 };
+    return { status: '连接失败', gateStatus: 'FAIL', detail: scrubKeyText(e.message || e, key.value).slice(0, 200), at: at, latencyMs: Date.now() - t0 };
   }
 }
 
@@ -481,13 +571,13 @@ async function callModel(registry, userDataDir, params) {
         });
       }
       lastStatus = statusFromHttp(r.status);
-      lastError = String((r.json && r.json.error && r.json.error.message) || r.text || lastStatus).slice(0, 300);
+      lastError = scrubKeyText((r.json && r.json.error && r.json.error.message) || r.text || lastStatus, key.value).slice(0, 300);
       appendUsage(userDataDir, { ts: Date.now(), providerId: p.id, model: model, ok: false, latencyMs: latencyMs, member: params.member || '', error: lastStatus });
       // 401/403/429/4xx 不重试
       if (r.status < 500) break;
     } catch (e) {
       lastStatus = '连接失败';
-      lastError = String(e.message || e).slice(0, 300);
+      lastError = scrubKeyText(e.message || e, key.value).slice(0, 300);
       appendUsage(userDataDir, { ts: Date.now(), providerId: p.id, model: model, ok: false, latencyMs: Date.now() - t0, member: params.member || '', error: lastStatus });
     }
     if (attempt < maxAttempts && backoffMs > 0) await sleep(backoffMs * attempt);

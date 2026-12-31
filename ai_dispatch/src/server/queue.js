@@ -310,6 +310,7 @@ class TaskQueue {
         : process.env.AI_FARM_AUTO_DISPATCH_ALLOWLIST
     );
     this.executors = Array.isArray(o.executors) ? o.executors.slice() : [];
+    this.allowEchoResult = o.allowEchoResult === true || process.env.AI_FARM_ALLOW_ECHO_RESULT === '1';
     this.onWarn = typeof o.onWarn === 'function' ? o.onWarn : null;
 
     this._flushTimer = null;
@@ -1050,6 +1051,19 @@ class TaskQueue {
       }
       if (resStr && resStr.length > this.maxResultChars) {
         return { ok: false, code: 413, error: `result 超过字符上限（${this.maxResultChars}）` };
+      }
+    }
+
+    if (targetStatus === QUEUE_STATUS.DONE_UNVERIFIED && o.result && typeof o.result === 'object' && !Array.isArray(o.result)) {
+      const mode = String(o.result.mode || '').trim().toLowerCase();
+      if (mode === 'echo' && !this.allowEchoResult) {
+        return { ok: false, code: 400, error: '云端队列禁止接收 echo 回显假完成结果（done_unverified），请使用真实执行处理器' };
+      }
+      if (o.result.ok === false || String(o.result.gateStatus || '').trim().toUpperCase() === 'FAIL') {
+        return { ok: false, code: 400, error: '云端队列禁止将 FAIL/ok=false 结果标记为 done_unverified' };
+      }
+      if (String(o.result.agyStatus || o.result.status || '').trim().toUpperCase() === 'TEXT_FALLBACK') {
+        return { ok: false, code: 400, error: '云端队列禁止将 TEXT_FALLBACK 非结构化结果标记为 done_unverified' };
       }
     }
 

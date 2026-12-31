@@ -4,7 +4,7 @@
 
 ## 1. 统一 Agent Adapter（`ai_dispatch/src/core/agents.js`）
 
-`buildAgentView(name, member, opts)` 输出 schemaVersion=2 的统一视图，供桌面工作台、监控 API `/api/v1/monitor/agents*`、iOS 使用：
+`buildAgentView(name, member, opts)` 输出 `schemaVersion=3`（向后兼容 v2 字段）的统一视图，供桌面工作台与调度中心使用：
 
 - 标识：`agentId / displayName / type / role / platform`；
 - 能力：`capabilities / specialties / taskTypes / availableTools / supportedTaskTypes`；
@@ -12,7 +12,7 @@
 - **三态状态分离**：`modelStatus`（模型服务可用性）、`connectionStatus`（平台连接，access+conn）、`executionEnvironmentStatus`（模型接口 / 本机客户端 / 外部平台 / 人工交接）；
 - 运行态与统计：`currentTask / heartbeatAt / lastError / usageStatistics / permissionScope`。
 
-新增成员字段时：同步 `config.js`（normalize / denormalize / upgradeMembers）、`members.js` 视图、`agents.js` 视图、默认配置、渲染层表单、测试，以及 iOS `Models.swift` 的兼容解码。
+新增成员字段时：同步 `config.js`（normalize / denormalize / upgradeMembers）、`members.js` 视图、`agents.js` 视图、默认配置、渲染层表单与测试；涉及云端 API 字段时同步 iOS `CloudConsoleModels.swift` 与 `api_contract_check.js`。
 
 ## 2. 平台适配器（`src/core/platforms.js` + `config/platforms.default.json`）
 

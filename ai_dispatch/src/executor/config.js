@@ -23,6 +23,7 @@
 'use strict';
 
 const os = require('os');
+const netGuard = require('../core/net-guard');
 
 function clampNum(val, min, max, fallback) {
   if (val === undefined || val === null || String(val).trim() === '') return fallback;
@@ -41,6 +42,26 @@ function validateServerUrl(raw) {
     throw new Error('AI_FARM_SERVER_URL 必须使用 https（仅本机 localhost / 127.0.0.1 允许 http）');
   }
   return s;
+}
+
+function isLoopbackServerUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || '').trim());
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    return netGuard.isLoopbackHost(u.hostname);
+  } catch (e) {
+    return false;
+  }
+}
+
+function parseAllowAgyDirect(raw) {
+  if (raw === true) return true;
+  if (raw === false) return false;
+  const s = String(raw == null ? '' : raw).trim().toLowerCase();
+  if (!s) return 'auto';
+  if (/^(1|true|yes|on)$/i.test(s)) return true;
+  if (/^(0|false|no|off)$/i.test(s)) return false;
+  return 'auto';
 }
 
 function loadExecutorConfig(envOrOpts) {
@@ -81,6 +102,21 @@ function loadExecutorConfig(envOrOpts) {
   const normalizedHandler = handlerMode === 'echo'
     ? 'echo'
     : (handlerMode === 'gui' ? 'gui' : 'default');
+  if (normalizedHandler === 'echo' && !isLoopbackServerUrl(serverUrl)) {
+    throw new Error('禁止对远端云端队列使用 echo 回显处理器（防止假完成）；仅本机回环联调允许 echo，请使用 default 真执行通道');
+  }
+  const allowAgyDirect = parseAllowAgyDirect(
+    src.allowAgyDirect !== undefined ? src.allowAgyDirect : src.AI_FARM_ALLOW_AGY_DIRECT
+  );
+  const agyBin = String(
+    src.agyBin !== undefined ? src.agyBin : (src.AI_FARM_AGY_BIN || '')
+  ).trim();
+  const agyTimeoutSec = clampNum(
+    src.agyTimeoutSec !== undefined ? src.agyTimeoutSec : src.AI_FARM_AGY_TIMEOUT_SEC,
+    10,
+    300,
+    90
+  );
   const rawGuiMode = String(
     src.guiMode !== undefined ? src.guiMode : (src.AI_FARM_GUI_MODE || 'observe')
   ).trim().toLowerCase();
@@ -142,6 +178,9 @@ function loadExecutorConfig(envOrOpts) {
     leaseMs,
     heartbeatMs,
     handlerMode: normalizedHandler,
+    allowAgyDirect,
+    agyBin,
+    agyTimeoutSec,
     guiMode,
     guiTransport,
     guiBin,
@@ -159,4 +198,4 @@ function loadExecutorConfig(envOrOpts) {
   });
 }
 
-module.exports = { loadExecutorConfig, validateServerUrl };
+module.exports = { loadExecutorConfig, validateServerUrl, isLoopbackServerUrl };

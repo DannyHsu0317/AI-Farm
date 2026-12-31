@@ -157,7 +157,7 @@ console.log('=== 0. 原有 7 项基线测试 ===');
   const srcDir = path.resolve(__dirname, '..', '..', 'ios', 'AIFarmMonitor', 'AIFarmMonitor');
   const entries = collectSwift(srcDir, srcDir, []);
   const r = auditSwiftSources(entries);
-  ok(`基线-7 真实 iOS 源码树审计零 ERROR（${entries.length} 文件 / ${r.typesCount} 类型）`, entries.length >= 30 && r.errors.length === 0, r.errors);
+  ok(`基线-7 真实 iOS 源码树审计零 ERROR（${entries.length} 文件 / ${r.typesCount} 类型）`, entries.length >= 15 && r.errors.length === 0, r.errors);
 }
 
 console.log('\n=== 1. G1 反例测试（didSet / willSet / 多行声明 / 多绑定 / 跨类型同名）===');
@@ -403,8 +403,9 @@ console.log('\n=== 2. G2 反例测试（required / convenience / self.init / 多
       'struct OptModel {',
       '  let reqOpt: Optional<Int>',
       '  let reqAlias: OptInt',
-      '  var autoOpt: Optional<Int>',
-      '  var autoAlias: OptInt',
+      '  var reqGen: Optional<Int>',
+      '  var reqAliasVar: OptInt',
+      '  var autoSugar: Int?',
       '  var obsReq: Int { didSet { print(obsReq) } }',
       '  init() {}',
       '}'
@@ -412,12 +413,13 @@ console.log('\n=== 2. G2 反例测试（required / convenience / self.init / 多
   }]);
   const g2Errs = ruleErrors(rOpt, 'G2');
   ok(
-    'G2 Optional 存储属性：let Optional<T>/别名与无默认 didSet 必检，var Optional<T>/别名放行',
+    'G2 Optional 存储属性：仅 var T? 语法糖自动 nil 放行，let/Optional<T>/别名/无默认 didSet 必检',
     g2Errs.some(e => e.includes('reqOpt')) &&
     g2Errs.some(e => e.includes('reqAlias')) &&
+    g2Errs.some(e => e.includes('reqGen')) &&
+    g2Errs.some(e => e.includes('reqAliasVar')) &&
     g2Errs.some(e => e.includes('obsReq')) &&
-    !g2Errs.some(e => e.includes('autoOpt')) &&
-    !g2Errs.some(e => e.includes('autoAlias')),
+    !g2Errs.some(e => e.includes('autoSugar')),
     g2Errs
   );
 }
@@ -847,7 +849,7 @@ console.log('\n=== 6. 三态汇总契约、闭包捕获列表与真实 30 文件
 }
 
 {
-  // 真实 30 文件全仓定向变异验证：确认全仓同时存在 Overview.stale: Bool 与 SystemHealth.stale: Bool? 时仍能检出历史真实缺陷
+  // 真实 20 文件全仓（纯云端架构）定向变异验证：确认 G1 / G4 / G5 精准检出注入缺陷
   const srcDir = path.resolve(__dirname, '..', '..', 'ios', 'AIFarmMonitor', 'AIFarmMonitor');
   const realEntries = collectSwift(srcDir, srcDir, []);
 
@@ -866,25 +868,21 @@ console.log('\n=== 6. 三态汇总契约、闭包捕获列表与真实 30 文件
     return mutated;
   }
 
-  const mG5 = auditSwiftSources(mutate('App/FarmStore.swift', 'if snap.overview.stale {', 'if let stale = snap.overview.stale, stale {'));
-  const mG1 = auditSwiftSources(mutate('Models/Models.swift', 'let memberId: String?\n    let adapter: AgentAdapter?', 'let memberId: String?\n    let statusDimensions: StatusDimensions3D?\n    let adapter: AgentAdapter?'));
-  const mG2 = auditSwiftSources(mutate('Models/Models.swift', '        self.cancelled = cancelled\n', ''));
-  const mG4Api = auditSwiftSources(mutate('Services/APIClient.swift', 'if let v = query[key] ?? nil, !v.isEmpty {', 'if let v = query[key], !v.isEmpty {'));
+  const mG1 = auditSwiftSources(mutate('Models/CloudConsoleModels.swift', '    let memberId: String?\n', '    let memberId: String?\n    let memberId: String?\n'));
   const mG4Cloud = auditSwiftSources(mutate('Services/CloudConsoleClient.swift', 'if let v = query[key] ?? nil, !v.isEmpty {', 'if let v = query[key], !v.isEmpty {'));
+  const mG5 = auditSwiftSources(mutate('App/RootView.swift', 'guard store.pendingDeepLinkToConfirm && store.isCloudConfigured else { return }', 'guard let _ = store.pendingDeepLinkToConfirm, store.isCloudConfigured else { return }'));
 
   ok(
-    '真实 30 文件全仓变异验证：5 个历史真实 Xcode 编译错误全部被 G1–G5 精准检出',
-    ruleErrors(mG5, 'G5').some(e => e.includes('FarmStore.swift')) &&
-    ruleErrors(mG1, 'G1').some(e => e.includes('Models.swift') && e.includes('statusDimensions')) &&
-    ruleErrors(mG2, 'G2').some(e => e.includes('Models.swift') && e.includes('cancelled')) &&
-    ruleErrors(mG4Api, 'G4').some(e => e.includes('APIClient.swift')) &&
-    ruleErrors(mG4Cloud, 'G4').some(e => e.includes('CloudConsoleClient.swift')),
-    { mG5: mG5.errors, mG1: mG1.errors, mG2: mG2.errors, mG4Api: mG4Api.errors, mG4Cloud: mG4Cloud.errors }
+    '真实纯云端 iOS 源码变异验证：G1/G4/G5 注入编译错误全部被精准检出',
+    ruleErrors(mG1, 'G1').some(e => e.includes('CloudConsoleModels.swift') && e.includes('memberId')) &&
+    ruleErrors(mG4Cloud, 'G4').some(e => e.includes('CloudConsoleClient.swift')) &&
+    ruleErrors(mG5, 'G5').some(e => e.includes('RootView.swift')),
+    { mG1: mG1.errors, mG4Cloud: mG4Cloud.errors, mG5: mG5.errors }
   );
 }
 
 {
-  // 校验全部 19 项 swiftc 编译器真值语料与 auditSwiftSources 预期完全一致
+  // 校验全部 swiftc 编译器真值语料与 auditSwiftSources 预期完全一致
   const mismatches = [];
   for (const fx of SWIFTC_FIXTURES) {
     const r = auditSwiftSources([{ rel: `${fx.id}.swift`, src: fx.code }]);

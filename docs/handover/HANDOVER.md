@@ -1,17 +1,27 @@
 # HANDOVER · 交接核心文件（最重要）
 
-> 更新：2026-12-29（`release/1.16.0`，基于 `main` @ `65c180c`，PR #1–#16、#18–#25、#27–#30、#33–#69 已全部合入；#17 已 revert，#26 / #32 已关闭未合并）· 所有信息已对仓库实际状态核实
+> 更新：2026-12-31（分支 `chore/remove-tailscale-cloud-only`，已合入 `main` @ `0b36acc` / PR #81）· 所有信息已对仓库实际状态核实
 > **新 AI 助理：请从本文件"接力入口"开始；统一入口另见仓库根 `AGENTS.md`。**
+
+## 当前开发分支 · 双端工作入口与复核
+
+- 本地分支 `feature/simplify-desktop-ios` 基于已合入 PR #80 的 `main` `1bc6859`。版本仍为 `1.16.0`。
+- Windows 主导航为本地任务、云端队列、画面监测、成员、设置。原有页面从所属分组进入。本地任务清单、阶段、卡片三种视图互斥，本地审核和云端待处理分别计数。
+- iOS 主标签为任务、画面、设置。任务分全部任务和待处理，支持按工作区筛选。Windows 和 iOS 均可在任务详情读取结果，再经确认复核通过或退回队列。
+- 本地任务拆解会继承工作区、模板约束和输入文件，保留每一步的验收标准与执行方式。前置结论经审核后，下游交接会附上可见依赖的结果摘要和文件引用。
+- 隔离验证基线：Node 25 套 896 项、桌面回归 133 项、响应式 17 项，均通过。另实测 Windows 确认通过后转 `verified`，确认退回后转 `pending`，两种操作在确认前都保持原状态。Swift 静态检查 20 个文件、0 错误、0 警告，云端契约 `--fixture` 与 `--cloud-only` 各 41 项通过。
+- Windows 已生成未签名目录包，并核对包内应用和执行器资源。交互验收在隔离开发实例执行。
+- 合成工单已验证两段流程。本地两位成员串行交接并汇总证据。云端成员提案由管理员批准后，Windows 轮询执行器领取并通过测试处理器写出临时产物，由独立成员复核。待验项包括本地结果自动转入云端、真实 AI 与共享资料连接、macOS 编译、iOS 签名和真机操作。
 
 ## 1. 当前项目版本
 
-- **v1.16.0**（`ai_dispatch/package.json` = 1.16.0；发布分支 `release/1.16.0` 基于 `main` @ `65c180c`，涵盖 PR #63–#69）
+- **v1.16.0**（`ai_dispatch/package.json` = 1.16.0；当前纯云端清理 PR #80 分支 `chore/remove-tailscale-cloud-only` 已合入 `main` @ `0b36acc` / PR #81）
 
 ## 2. 目录
 
 - 仓库根：`AI-Farm`
-- Windows 子项目：`ai_dispatch/`（Electron 桌面端 + 监控服务 + 测试 + `scripts/ai-bootstrap.js`）
-- iOS 子项目：`ios/AIFarmMonitor/`；工具：`ios/tools/`
+- Windows 子项目：`ai_dispatch/`（Electron 桌面端 + 云端队列服务 + 执行器 + 测试 + `scripts/ai-bootstrap.js`；原桌面本地监控 `src/monitor/` 与 `readonly-monitor.js` 已全仓清理移除）
+- iOS 子项目：`ios/AIFarmMonitor/`（纯云端 HTTPS 3 标签）；工具：`ios/tools/`
 - 交接文档：`docs/handover/`；对外入口文档：根 `README.md`、`AGENTS.md`、`INSTALL_AI.md`、`QUICKSTART.md`、`docs/*.md`
 
 ## 3. Git 状态（`release/1.13.0`，基于 `main` @ `dedb76a`，2026-12-28）
@@ -28,9 +38,13 @@
 
 - 云端任务队列已部署（`deploy/deploy.sh`，systemd + Caddy，Bearer 令牌鉴权）；`deploy/proxy.sh` 为可选网络代理安装脚本；具体地址与凭据不写入文档。
 - 桌面端 `1.10.0` 已于 2026-12-24 在 Windows 打包并覆盖安装验证，原有用户数据完整（已备份），含云端队列面板与执行器启停管理（PR #9）；2026-12-25 在 PR #14 将 Electron 升级至 44.13.3 / electron-builder ^26.18.0 后，已重新打包、覆盖安装并启动验证通过（含 PR #10 项目切换器、PR #11 赛马/批注 UI）；打包版执行器启动 `spawn ENOENT` 问题已由 PR #16 修复（运行时解压到 `resources/executor-runtime/`，`spawn` 事件后才报告 running）。执行器空闲退出问题已由 PR #7 修复并合并。
-- 2026-12-29 验证基线（v1.16.0 封版实测）：`npm test` **25 套 1030 项 / 0 失败**（含 `member-registry` 12/0、`status-dict` 10/0、`topbar-engine` 11/0、`core` 231/0、`monitor` 152/0、`server` 110/0、`ipc-contract` 94/0、`provider-panel` 34/0、`mcp` 34/0、`honest-gates` 32/0、`executor` 31/0 等）；CDP `regression.test.js` **132/0**、`responsive.test.js` **17/0**（34 图 0 破图）；`ios/tools/api_contract_check.js` live **44/0** / `--fixture` **45/0**；`ios/tools/check_swift.js` **30 个 Swift 文件 / 135 个类型 / 0 错误 / 0 警告**；`ai-bootstrap.js check` 通过。本次未部署云端生产 VPS（`ssh farm` 零操作）。
-- v1.13.0 已打包（NSIS 安装包 + 便携版）并在备份 `%APPDATA%\AI 调度台`（90 文件）与 `%APPDATA%\AI 调度台-开发`（544 文件）后静默覆盖安装验证：`app.asar` 与注册表版本均为 `1.13.0`，数据 `6/1/9` 完整，核心面板（首页/云端/画面/告警/成员 6 卡/模型供应商 6 卡/设置 About `1.13.0`）与奶蛙独立悬浮窗（`peek_right.webp` 512×512）正常。
-- iOS 云构建尚未首跑，无 Apple Secrets，未真机验证；PR #12 的 ATS 收紧、旧令牌迁移 Keychain 与后台隐私遮罩仅通过 Swift 静态检查（0 错误 0 警告）。
+- 2026-12-31 验证基线（`feat/executor-real-handler-no-fake-done` PR #82 P0/P1 加固，基于 `main` @ `1bc6859`）：
+  - `npm test`：**25 套 902 项 / 0 失败**（含 `TEXT_FALLBACK`/缺 `status` 拒绝、服务端默认禁 `echo`/`FAIL`/`TEXT_FALLBACK`、远端 `ALLOWED_REMOTE_MODES` 白名单、原子产物落盘失败显式抛错）；
+  - `node ai_dispatch/scripts/verify-executor-live.js`：**11/11 通过**（零 mock 实调本机 `agy` 1.6.7 只读端到端 + 真实服务端 HTTP 400 拒 `echo` 负向实测）；
+  - `ios/tools/check_swift.js`：**20 个纯云端 Swift 文件 / 64 个类型 / G1–G5 审计 56 类型 / 0 错误 / 0 警告**；
+  - `ios/tools/api_contract_check.js`：纯云端 `--fixture` **38/0**（Windows 无 `swiftc` 显式 `SKIP`）；macOS CI 执行 `--fixture --require-swift-decode`；
+  - 隐私扫描：0 命中。
+- iOS 云构建：已于 `main` @ `8692694` 首跑成功（Run `52476359194`），本 PR 触发最新云构建产出纯云端 unsigned IPA（需经 Apple 签名或 Sideloadly 重签方可真机安装）。
 
 ## 5. 历史阶段验证记录（`feat/cloud-ready`，2026-12-23，当时测试数字）
 
@@ -63,8 +77,8 @@
 
 ## 8. 改代码前检查
 
-- 改 Windows 核心前跑全量测试基线：`npm test` **25 套 1030 项**、CDP regression **132** / responsive **17**（2026-12-29 实测，需 CDP 19230 与已安装依赖）、`check_swift.js` **30 文件 / 135 类型 / 0 错误 0 警告**、`api_contract_check.js` live **44/44** / `--fixture` **45/45**。
-- 改 Swift 前：`node ios/tools/check_swift.js`（0 错误 0 警告基线）；增删文件重跑 `gen-xcodeproj.js`；`api_contract_check.js` 需监控服务运行。
+- 改 Windows 核心前跑全量测试基线：`npm test` **24 套 869 项**、CDP regression **132** / responsive **17**（2026-12-29 实测，需 CDP 19230 与已安装依赖）、`check_swift.js` **20 文件 / 64 类型 / 0 错误 0 警告**、`api_contract_check.js --fixture` **19/19**。
+- 改 Swift 前：`node ios/tools/check_swift.js`（0 错误 0 警告基线）；增删文件重跑 `gen-xcodeproj.js`；`api_contract_check.js --fixture` 自带隔离临时云端服务。
 - 跑 regression/responsive 先启动开发实例 `npm start -- --remote-debugging-port=19230`；不要用真实数据目录做写入测试。
 - 涉及删除/覆盖用户数据、公开仓库内容、push：必须先获用户同意。
 
@@ -72,17 +86,16 @@
 
 | 区域 | 原因 |
 | --- | --- |
-| `src/core/tasks.js` 状态机/白名单 | 桌面端、监控端、iOS 契约；改坏会破坏大量测试 |
-| `src/monitor/server.js` 只读语义与鉴权 | 安全边界；禁止写接口、禁止放宽预览白名单 |
-| `src/core/agents.js` 三态契约 | iOS 契约测试按字段断言 |
+| `src/core/tasks.js` 状态机/白名单 | 桌面端核心契约；改坏会破坏大量测试 |
+| `src/server/server.js` / `auth.js` / `oauth.js` | 云端队列鉴权、工作区隔离与 OAuth 2.1 `state` 8192 raw 回传 |
+| `src/core/agents.js` 三态契约 | 桌面工作台与调度中心字段契约 |
 | `src/core/models.js` `tool_calls` 不自动执行、`apiKeyEnv` 仅存变量名 | 安全边界 |
 | `src/core/scheduler.js` 排除规则与 IPC 强制校验 | 防止绕过禁用/规则/并发/额度 |
 | `src/preload.js` 白名单 | 渲染层唯一出口 |
-| iOS `Models.swift` 兼容解码 | 破坏兼容会导致旧端崩溃 |
+| iOS `CloudConsoleModels.swift` / `ServerConfig.swift` / `Info.plist` | 纯云端 HTTPS 契约与标准严格 ATS（无本地网络例外） |
 | `src/main.js` 单实例锁与奶蛙悬浮窗单例（PR #43） | 破坏会导致升级重复安装/双开与重复悬浮窗 |
 | `src/core/executor-gemini.js` 加密 Key 与月度预算硬闸门（PR #42） | 密钥不落明文、超额不发起网络请求 |
 | `src/core/agy-direct.js` 只读直派与额度 delta（PR #45） | 只允许只读 `agy -p`，额度缺失标 `UNMEASURED` |
-| `src/core/readonly-monitor.js` 同 Wi-Fi 只读监看（PR #39） | 默认关闭、GET-only、需显式确认 |
 | `src/core/member-registry.js` 唯一成员注册中心（PR #64） | 不可变 `memberId`、`legacyNames` 兼容与禁密钥入库边界 |
 | `src/core/status-dict.js` 三维状态字典与根因遮罩（PR #65） | `config > connection > execution` 遮罩与 `FAIL > UNMEASURED > PASS` 诚实门禁 |
 | `src/renderer/topbar-engine.js` 顶栏异常优先引擎（PR #66） | 本地/云端拆分信号、6s 防抖与优先级顺序 |

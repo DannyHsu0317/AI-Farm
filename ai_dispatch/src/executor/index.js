@@ -39,7 +39,19 @@ async function main() {
       binPath: config.guiBin
     });
   } else {
-    handler = createDefaultHandler({ dataDir, appDir });
+    handler = createDefaultHandler({
+      dataDir,
+      appDir,
+      allowAgyDirect: config.allowAgyDirect,
+      agyBin: config.agyBin,
+      agyTimeoutSec: config.agyTimeoutSec,
+      geminiMonthlyCapHkd: config.geminiMonthlyCapHkd
+    });
+    const hasArkEnv = Boolean(process.env.ARK_API_KEY || process.env.VOLCENGINE_ARK_API_KEY || process.env.DOUBAO_API_KEY);
+    const hasGemEnv = Boolean(process.env.GEMINI_API_KEY);
+    process.stdout.write(
+      `[executor] 处理器就绪：mode=default（真执行） · allowAgyDirect=${config.allowAgyDirect} · arkKey=${hasArkEnv} · geminiKey=${hasGemEnv}\n`
+    );
   }
 
   const client = new QueueClient({

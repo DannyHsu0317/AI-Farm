@@ -23,7 +23,7 @@ npm start
 | 模型服务商配置 | `models.json`（只存环境变量名，不存密钥） |
 | 调度中心配置 | `scheduler.json`、`scheduling-plan.md` |
 | 调度/模型用量 | `data\model-usage.json` |
-| 监控令牌与自签证书 | `monitor\config.json`、`monitor\certs\`（**只在本机，切勿分享**） |
+| 云端队列加密配置 | `cloud-panel.json`（`safeStorage` 加密保存云端令牌，**只在本机，切勿分享**） |
 | 项目产物 | `projects\<项目>\01_原件_只读 / 02_输出_可写 / 03_交接记录 / 04_待确认` |
 | 运行日志 | `logs\app-YYYYMMDD.log` |
 
@@ -53,11 +53,11 @@ setx OPENAI_API_KEY "你自己的密钥"
 
 - 首页/派发区可创建任务、智能分配（规则打分推荐）、拆解为串行/并行子任务并由总调度官汇总、转交、失败重试、汇总项目结果到 `02_输出_可写`。
 - 「模型服务」和「设置」中的未接入/未配置状态均按实际能力显示；当前没有自动执行外部平台（仅手动交接或已配置的 CLI/API 路径），不要把它当作全自动执行器。
-- 历史记录与结果仅保存在你的用户目录；换机时备份 `%APPDATA%\AI 调度台` 即可迁移（**注意其中含监控令牌/证书，勿发给他人**）。
+- 历史记录与结果仅保存在你的用户目录；换机时备份 `%APPDATA%\AI 调度台` 即可迁移（**注意其中含本机加密凭据，勿发给他人**）。
 
-## 6. iOS 只读监控（可选）
+## 6. iOS 云端遥控端（可选）
 
-每台电脑有自己的监控令牌与证书：启动 `ai_dispatch\start-monitor.bat` 后在 `%APPDATA%\AI 调度台\monitor\config.json` 查看配置；手机端通过 Tailscale 连接自己的 Windows 主机，令牌存在 iPhone Keychain。不要在同事之间共用令牌或私钥。构建方法见 `ios/AIFarmMonitor/CI.md`。
+iOS 端通过公开 HTTPS 域名直连云端队列服务（默认 `https://farm.dannyhsu.top`），无需本地监控服务或自定义证书；每位成员使用独立的 Bearer 令牌（存于 iPhone Keychain），不要在同事之间共用管理员令牌。构建方法见 `ios/AIFarmMonitor/CI.md`。
 
 ## 7. 常见问题
 

@@ -114,13 +114,25 @@ const FIXTURES = [
     ].join('\n')
   },
   {
-    id: 'G2-var-optional-generic-auto-nil',
+    id: 'G2-var-optional-sugar-auto-nil',
     rule: 'G2',
     expectCompileOk: true,
     expectAuditStatus: 'PASS',
     code: [
+      'struct AutoOptSugar {',
+      '  var a: Int?',
+      '  init() {}',
+      '}'
+    ].join('\n')
+  },
+  {
+    id: 'G2-var-optional-generic-uninit',
+    rule: 'G2',
+    expectCompileOk: false,
+    expectAuditStatus: 'ERROR',
+    code: [
       'typealias OptInt = Int?',
-      'struct AutoOpt {',
+      'struct AutoOptGeneric {',
       '  var a: Optional<Int>',
       '  var b: OptInt',
       '  init() {}',

@@ -3,6 +3,8 @@
 > 交接文件 · 状态标签：OPEN（待处理）/ IN_PROGRESS / VERIFIED（已验证无问题）/ BLOCKED（受外部条件阻塞）
 > 原则：所有"未实现/未验证"均为事实陈述，交接文档不把它们写成已完成。
 
+双端工作入口改版分支已通过 Windows 隔离环境测试及 iOS 静态与 HTTP 契约校验。该版本的 Swift 编译、iOS 签名和真机操作仍待验证。合成成员与测试处理器已分别验证本地串行证据交接和云端批准后领活。真实 AI、共享资料、本地任务到云端的自动接力仍需联合验收。
+
 ## 一、已知 Bug / 缺陷
 
 | # | 问题 | 状态 | 说明 |
@@ -33,11 +35,11 @@
 |---|---|---|---|
 | 1 | iOS xcodebuild 真实编译 | OPEN | CI 工作流已写好但从未运行；首跑可能暴露编译错误 |
 | 2 | iOS 真机安装/运行/界面渲染/明暗主题/启动图 | OPEN | 依赖 #1 |
-| 3 | iPhone 侧证书信任链 + Tailscale 连通 | OPEN | server.cer 已在 Windows 端生成并实测（Windows 侧 TLS 正常），iPhone 侧未做 |
-| 4 | 监控服务长期运行稳定性 / 断网重连长时表现 | OPEN | 短时冒烟通过；7×24 未观察 |
-| 5 | monitor-autostart.ps1 -Mode task（计划任务） | OPEN | 需要管理员权限，未实测；startup 模式 status 已验证 |
-| 6 | Electron 主进程崩溃后心跳清理 | OPEN | 正常退出路径已测；强杀后心跳残留（监控端按 stale 处理，属设计行为） |
-| 7 | PR #12 iOS 安全改动真机表现（ATS、Keychain 迁移、隐私遮罩、外部链接拦截） | OPEN / BLOCKED | 静态检查通过；云构建未首跑、真机未验证 |
+| 3 | 早期本地证书与私网直连连通项 | CLOSED（架构已移除） | 桌面本地只读监控通道、自签名证书与私网直连已全仓移除，改为直连公开 HTTPS 域名 `https://farm.dannyhsu.top`（Let's Encrypt 证书） |
+| 4 | 云端服务与执行器长期稳定性 | OPEN | 短时端到端与线上探活通过；7×24 长期稳定性待持续观察 |
+| 5 | 早期本地监控开机自启脚本 | CLOSED（已删除） | 已随本地只读监控通道一并下线移除 |
+| 6 | 早期本地心跳残留项 | CLOSED（已删除） | 本地心跳写入器已移除 |
+| 7 | iOS 纯云端真机签名与实机运行表现 | OPEN / BLOCKED | GitHub Actions `macos-latest` Xcode Archive 已通过并产出 unsigned IPA；真机安装需 Apple 签名或 Sideloadly 重签 |
 
 ## 四、需要真实 API Key 才能验证的功能
 

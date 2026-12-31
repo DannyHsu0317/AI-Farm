@@ -5,7 +5,7 @@
 - **本地代码目录**：统一建议使用不含版本号的 `AI-Farm`（例如 `D:\workbd\AI-Farm`）；版本号仅在 `ai_dispatch/package.json`、`README.md` 与桌面端「设置 → 关于与运行环境」中维护。
 - **安装版用户数据**：`%APPDATA%\AI 调度台\`（包含 `data/`、`logs/`、加密配置文件、项目输出目录）。
 - **开发版用户数据**：`%APPDATA%\AI 调度台-开发\`（与安装版完全隔离）。
-- **启动脚本**：`ai_dispatch/start.bat`、`ai_dispatch/start-monitor.bat`、`ai_dispatch/scripts/monitor-autostart.ps1` 均基于相对路径（`%~dp0` / `$PSScriptRoot`），不包含硬编码的旧目录名。
+- **启动脚本**：`ai_dispatch/start.bat` 基于相对路径（`%~dp0`），不包含硬编码的旧目录名。
 
 > 因此，将本地仓库目录从 `AI-Farm-v1.9.0` 改名为 `AI-Farm` **不会影响**已安装桌面端或用户数据。
 

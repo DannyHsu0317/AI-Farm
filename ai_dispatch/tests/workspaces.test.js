@@ -12,7 +12,6 @@ const tasksMod = require('../src/core/tasks');
 const workspaces = require('../src/core/workspaces');
 const templates = require('../src/core/templates');
 const { createCloudServer } = require('../src/server/server');
-const { MonitorStore } = require('../src/monitor/store');
 
 let pass = 0;
 let fail = 0;
@@ -110,32 +109,12 @@ async function main() {
     ok('allowedWorkspacesFor(null) 仅返回 shared', workspaces.allowedWorkspacesFor(null).join(',') === 'shared');
     ok('normalizeAccessRole 空值返回 member', workspaces.normalizeAccessRole('') === 'member');
     ok('parseWorkspaceStrict 非法值返回 null', workspaces.parseWorkspaceStrict('invalid-ws') === null);
-
-    console.log('\n--- 4. MonitorStore 按成员权限过滤 ---');
-    const dataDir = path.join(tmpDir, 'mon', 'data');
-    fs.mkdirSync(dataDir, { recursive: true });
-    fs.writeFileSync(path.join(dataDir, 'members.json'), '{}', 'utf8');
-    fs.writeFileSync(path.join(dataDir, 'history.json'), '[]', 'utf8');
-    fs.writeFileSync(path.join(dataDir, 'projects.json'), JSON.stringify({
-      projects: [{
-        id: 'p1', name: 'P1', tasks: [
-          { id: 'T-1', title: '清单核对', workspace: 'engineering', status: '空闲' },
-          { id: 'T-2', title: '申报审核', workspace: 'accounting', status: '空闲' },
-          { id: 'T-3', title: '公告', workspace: 'shared', status: '空闲' }
-        ]
-      }]
-    }), 'utf8');
-    const store = new MonitorStore({ userDataDir: path.join(tmpDir, 'mon'), dataDir, processCheck: false });
-    const mEng = await store.tasks({ viewerRole: 'member', viewerWorkspace: 'engineering' });
-    const mAcc = await store.tasks({ viewerRole: 'member', viewerWorkspace: 'accounting' });
-    ok('MonitorStore: engineering member 看不到 accounting', mEng.items.length === 2 && !mEng.items.some(t => t.workspace === 'accounting'));
-    ok('MonitorStore: accounting member 看不到 engineering', mAcc.items.length === 2 && !mAcc.items.some(t => t.workspace === 'engineering'));
   } finally {
     if (srv) await srv.close();
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   }
 
-  console.log('\n--- 5. 内置通用模板、旧 ID 别名兼容与通用护栏规则 ---');
+  console.log('\n--- 4. 内置通用模板、旧 ID 别名兼容与通用护栏规则 ---');
   ok('内置模板共 4 个', templates.TEMPLATES.length === 4);
   const expectedIds = 'doc-checklist-tracking,parts-list-verification,monthly-task-pack,claim-review-checks';
   ok('listTemplates 仅列出规范新 ID', templates.listTemplates(admin).map(t => t.id).join(',') === expectedIds);

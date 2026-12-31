@@ -73,7 +73,7 @@ actor CloudConsoleClient {
             data = d
             response = r
         } catch let error as URLError {
-            throw APIClient.mapURLError(error)
+            throw APIError.mapURLError(error)
         } catch {
             throw APIError.network(error.localizedDescription)
         }
@@ -86,7 +86,7 @@ actor CloudConsoleClient {
             do {
                 return try JSONDecoder().decode(T.self, from: data)
             } catch {
-                throw APIError.decoding(APIClient.describeDecoding(error))
+                throw APIError.decoding(APIError.describeDecoding(error))
             }
         case 400:
             throw APIError.server(400, decodeErrorBody(data) ?? "请求参数不正确")
@@ -147,6 +147,12 @@ actor CloudConsoleClient {
         return try await send(method: "POST", path: "/api/tasks/\(seg)/approve", bodyData: data, as: CloudActionResponse.self)
     }
 
+    func verifyTask(id: String, verdict: CloudReviewVerdict) async throws -> CloudActionResponse {
+        let seg = encodeSegment(id)
+        let data = try JSONEncoder().encode(["verdict": verdict.rawValue])
+        return try await send(method: "POST", path: "/api/tasks/\(seg)/verify", bodyData: data, as: CloudActionResponse.self)
+    }
+
     func rejectTask(id: String, reason: String = "rejected_from_ios_console") async throws -> CloudActionResponse {
         let seg = encodeSegment(id)
         let data = try JSONEncoder().encode(["reason": reason])
@@ -194,7 +200,7 @@ actor CloudConsoleClient {
             data = d
             response = r
         } catch let error as URLError {
-            throw APIClient.mapURLError(error)
+            throw APIError.mapURLError(error)
         } catch {
             throw APIError.network(error.localizedDescription)
         }

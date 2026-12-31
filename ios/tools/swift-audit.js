@@ -350,7 +350,7 @@ function parseTypeNode(st) {
     const baseName = parts[parts.length - 1];
     const fullName = parts.join('.');
     if ((baseName === 'Optional' && (parts.length === 1 || fullName === 'Swift.Optional')) && args.length === 1) {
-      node = { kind: 'optional', inner: args[0] };
+      node = { kind: 'optional', inner: args[0], sugar: false };
     } else if ((baseName === 'Dictionary' && (parts.length === 1 || fullName === 'Swift.Dictionary')) && args.length === 2) {
       node = { kind: 'dict', key: args[0], value: args[1] };
     } else if ((baseName === 'Array' && (parts.length === 1 || fullName === 'Swift.Array')) && args.length === 1) {
@@ -365,7 +365,7 @@ function parseTypeNode(st) {
   // 后缀：? / ! / & Protocol / -> Ret
   while (!st.eof() && node) {
     if (!st.peek().newlineBefore && st.match('?')) {
-      node = { kind: 'optional', inner: node };
+      node = { kind: 'optional', inner: node, sugar: true };
     } else if (!st.peek().newlineBefore && st.match('!')) {
       node = { kind: 'iuo', inner: node };
     } else if (!st.peek().newlineBefore && st.match('&')) {
@@ -1891,22 +1891,16 @@ function auditG2(allTypes, env, recordError, recordUnknown, bumpChecked) {
 
       for (const p of storedProps) {
         if (p.hasDefault) continue;
-        const opt = classifyTypeOptionality(p.typeNode, typeScope, env);
-        // Swift 规则：let 可选属性没有隐式 nil 默认值，必须初始化；var 仅在明确为 Optional 时自动初始化为 nil
-        if (!p.isLet && opt === 'OPTIONAL') continue;
+        // Swift 规则：仅语法糖 `var x: T?` 具备隐式 nil 默认初始化；
+        // `let`、`var x: Optional<T>` 以及 `typealias OptT = T?; var x: OptT` 均必须在 init 中显式赋值。
+        const isSyntacticOptionalSugar = Boolean(p.typeNode && p.typeNode.kind === 'optional' && p.typeNode.sugar === true);
+        if (!p.isLet && isSyntacticOptionalSugar) continue;
 
         if (cfg.assigned.has(p.name)) continue;
 
         if (cfg.uncertainProps.has(p.name)) {
           recordUnknown('G2', td.rel, ini.line,
             `${td.qualifiedName}.init 对 \`${p.isLet ? 'let' : 'var'} ${p.name}: ${typeToString(p.typeNode)}\` 仅在无法静态证明穷尽的分支（如外部枚举 switch）中赋值，需由 Swift 编译器确认`,
-            `${td.qualifiedName}.${p.name}`);
-          continue;
-        }
-
-        if (!p.isLet && opt === 'UNKNOWN') {
-          recordUnknown('G2', td.rel, ini.line,
-            `${td.qualifiedName}.init 未显式初始化 \`var ${p.name}: ${typeToString(p.typeNode)}\`，且无法静态确定该类型是否为 Optional`,
             `${td.qualifiedName}.${p.name}`);
           continue;
         }

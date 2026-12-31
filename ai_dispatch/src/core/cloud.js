@@ -15,6 +15,7 @@ const crypto = require('crypto');
 const netGuard = require('./net-guard');
 
 const CONFIG_FILE = 'cloud-panel.json';
+const DEFAULT_SERVER_URL = 'https://farm.dannyhsu.top';
 const LOCAL_SCREEN_STATE_FILE = 'executor-screen-state.json';
 const MAX_SCREENSHOT_BYTES = 512000;
 const SAFE_SCREEN_ID_RE = /^[A-Za-z0-9._-]{1,80}$/;
@@ -98,6 +99,24 @@ function clampRefreshSec(val) {
   return Math.max(MIN_REFRESH_SEC, Math.min(MAX_REFRESH_SEC, n));
 }
 
+function isLoopbackUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || '').trim());
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    return netGuard.isLoopbackHost(u.hostname);
+  } catch (e) {
+    return false;
+  }
+}
+
+function resolveEffectiveHandlerMode(serverUrl, rawHandlerMode) {
+  const mode = VALID_HANDLERS.has(rawHandlerMode) ? rawHandlerMode : 'default';
+  if (mode === 'echo' && serverUrl && !isLoopbackUrl(serverUrl)) {
+    return { handlerMode: 'default', coercedFromEcho: true };
+  }
+  return { handlerMode: mode, coercedFromEcho: false };
+}
+
 function validateServerUrl(raw) {
   const s = String(raw == null ? '' : raw).trim().replace(/\/+$/, '');
   if (!s) return { ok: true, url: '' };
@@ -137,11 +156,13 @@ function getPublicConfig(userDataDir, safeStorage) {
       refreshIntervalSec: DEFAULT_REFRESH_SEC
     };
   }
+  const eff = resolveEffectiveHandlerMode(raw.serverUrl || '', raw.handlerMode);
   return {
     serverUrl: raw.serverUrl || '',
     adminTokenConfigured: Boolean(raw.adminTokenEnc),
     executorTokenConfigured: Boolean(raw.executorTokenEnc),
-    handlerMode: VALID_HANDLERS.has(raw.handlerMode) ? raw.handlerMode : 'default',
+    handlerMode: eff.handlerMode,
+    coercedFromEcho: eff.coercedFromEcho,
     autoClaim: raw.autoClaim === true,
     autoRefresh: raw.autoRefresh === true,
     refreshIntervalSec: clampRefreshSec(raw.refreshIntervalSec),
@@ -170,9 +191,11 @@ function getDecryptedSecrets(userDataDir, safeStorage) {
     decryptError = '系统安全加密（safeStorage）当前不可用，无法解密已保存的令牌';
   }
 
+  const eff = resolveEffectiveHandlerMode(raw.serverUrl || '', raw.handlerMode);
   return {
     serverUrl: raw.serverUrl || '',
-    handlerMode: VALID_HANDLERS.has(raw.handlerMode) ? raw.handlerMode : 'default',
+    handlerMode: eff.handlerMode,
+    coercedFromEcho: eff.coercedFromEcho,
     autoClaim: raw.autoClaim === true,
     adminToken: String(adminToken || '').trim(),
     executorToken: String(executorToken || '').trim(),
@@ -205,6 +228,12 @@ function saveConfig(userDataDir, patch, safeStorage) {
       return { ok: false, error: '执行器 handler 模式仅允许 default 或 echo' };
     }
     next.handlerMode = mode;
+  }
+  if (next.handlerMode === 'echo' && next.serverUrl && !isLoopbackUrl(next.serverUrl)) {
+    if (p.handlerMode === 'echo') {
+      return { ok: false, error: '禁止对远端云端队列保存 echo 模式（防假完成），请使用 default 真执行通道' };
+    }
+    next.handlerMode = 'default';
   }
   if (p.autoClaim !== undefined) {
     next.autoClaim = p.autoClaim === true;
@@ -709,6 +738,35 @@ async function fetchCloudStatus(userDataDir, safeStorage, opts) {
   };
 }
 
+async function fetchCloudTaskDetail(userDataDir, safeStorage, params) {
+  const auth = resolveAdminAuth(userDataDir, safeStorage);
+  if (!auth.ok) return { ok: false, error: auth.error };
+  const taskId = String(params?.taskId || '').trim();
+  if (!/^Q-\d+$/.test(taskId)) return { ok: false, error: '任务编号无效' };
+  const { serverUrl, adminToken, executorToken } = auth.secrets;
+  const scrub = value => scrubSecrets(value, [adminToken, executorToken]);
+  const response = await httpGetJson(serverUrl, `/api/tasks/${encodeURIComponent(taskId)}`, adminToken);
+  if (!response.ok) return { ok: false, statusCode: response.statusCode, error: scrub(response.error) };
+  const task = response.data?.task;
+  if (task?.id !== taskId) return { ok: false, error: '云端未返回对应任务' };
+  const result = task.result == null || typeof task.result === 'string'
+    ? task.result
+    : JSON.stringify(task.result, null, 2);
+  return {
+    ok: true,
+    task: {
+      id: taskId,
+      title: scrub(task.title),
+      workspace: scrub(task.workspace),
+      status: scrub(task.status),
+      routingStatus: scrub(task.routing?.status),
+      description: scrub(task.description || task.payload?.description),
+      result: scrub(result),
+      error: scrub(task.error)
+    }
+  };
+}
+
 async function ackCloudAlert(userDataDir, safeStorage, params, opts) {
   const auth = resolveAdminAuth(userDataDir, safeStorage);
   if (!auth.ok) return { ok: false, error: auth.error };
@@ -896,6 +954,7 @@ async function probeCloudConnection(userDataDir, safeStorage, opts) {
 
 module.exports = {
   CONFIG_FILE,
+  DEFAULT_SERVER_URL,
   LOCAL_SCREEN_STATE_FILE,
   MAX_SCREENSHOT_BYTES,
   MIN_REFRESH_SEC,
@@ -904,6 +963,8 @@ module.exports = {
   configPathOf,
   isEncryptionAvailable,
   clampRefreshSec,
+  isLoopbackUrl,
+  resolveEffectiveHandlerMode,
   validateServerUrl,
   scrubSecrets,
   getPublicConfig,
@@ -914,6 +975,7 @@ module.exports = {
   fetchCloudScreenshots,
   fetchCloudScreenshotImage,
   fetchCloudStatus,
+  fetchCloudTaskDetail,
   ackCloudAlert,
   approveCloudTask,
   rejectCloudTask,

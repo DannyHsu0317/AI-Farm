@@ -32,15 +32,33 @@ function resolveAgyBin(explicitBin) {
   return process.platform === 'win32' ? 'agy.exe' : 'agy';
 }
 
-function defaultExecFile(bin, args, timeoutMs) {
+function defaultExecFile(bin, args, timeoutMs, extraOpts) {
+  const xo = extraOpts || {};
   return new Promise((resolve, reject) => {
-    execFile(bin, args, {
+    if (xo.signal && xo.signal.aborted) {
+      reject(new Error('executor_shutdown'));
+      return;
+    }
+    const execOpts = {
       timeout: timeoutMs,
       windowsHide: true,
       shell: false,
-      maxBuffer: 2 * 1024 * 1024
-    }, (err, stdout, stderr) => {
+      maxBuffer: 4 * 1024 * 1024
+    };
+    if (xo.signal) execOpts.signal = xo.signal;
+    if (xo.cwd) {
+      try {
+        if (fs.existsSync(xo.cwd) && fs.statSync(xo.cwd).isDirectory()) {
+          execOpts.cwd = xo.cwd;
+        }
+      } catch (e) { /* ignore invalid cwd */ }
+    }
+    execFile(bin, args, execOpts, (err, stdout, stderr) => {
       if (err) {
+        if (xo.signal && xo.signal.aborted) {
+          reject(new Error('executor_shutdown'));
+          return;
+        }
         const msg = String(stderr || err.message || err).trim();
         reject(new Error(msg || 'agy 执行失败'));
         return;
@@ -98,7 +116,7 @@ function buildAgyArgs(opts) {
   return args;
 }
 
-/** 解析 `agy --print --output-format json` 输出；非 JSON 时诚实标 UNMEASURED */
+/** 解析 `agy --print --output-format json` 输出；非 JSON 时诚实标 UNMEASURED，成功但空内容标 FAIL */
 function parseAgyPrintJson(stdout) {
   const text = String(stdout || '').trim();
   if (!text) {
@@ -114,43 +132,64 @@ function parseAgyPrintJson(stdout) {
       usageMeasured: false
     };
   }
+  let obj = null;
   try {
-    const obj = JSON.parse(text);
-    if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
-      const status = String(obj.status || 'SUCCESS').trim().toUpperCase();
-      const rawUsage = (obj.usage && typeof obj.usage === 'object') ? obj.usage : null;
-      const usageMeasured = !!(rawUsage && (
-        Number.isFinite(Number(rawUsage.input_tokens)) ||
-        Number.isFinite(Number(rawUsage.output_tokens)) ||
-        Number.isFinite(Number(rawUsage.total_tokens))
-      ));
-      const ok = status === 'SUCCESS' || status === 'OK';
-      return {
-        ok,
-        status,
-        gateStatus: ok ? (usageMeasured ? GATE_STATUS.PASS : GATE_STATUS.UNMEASURED) : GATE_STATUS.FAIL,
-        conversationId: String(obj.conversation_id || ''),
-        response: typeof obj.response === 'string' ? obj.response : '',
-        durationSeconds: Number.isFinite(Number(obj.duration_seconds)) ? Number(obj.duration_seconds) : null,
-        numTurns: Number.isFinite(Number(obj.num_turns)) ? Number(obj.num_turns) : null,
-        usage: usageMeasured ? {
-          inputTokens: Number(rawUsage.input_tokens) || 0,
-          outputTokens: Number(rawUsage.output_tokens) || 0,
-          thinkingTokens: Number(rawUsage.thinking_tokens) || 0,
-          cacheReadTokens: Number(rawUsage.cache_read_tokens) || 0,
-          totalTokens: Number(rawUsage.total_tokens) || 0
-        } : null,
-        usageMeasured
-      };
+    const parsed = JSON.parse(text);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) obj = parsed;
+  } catch (e) {
+    const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    for (let i = lines.length - 1; i >= 0; i--) {
+      if (!lines[i].startsWith('{')) continue;
+      try {
+        const cand = JSON.parse(lines[i]);
+        if (cand && typeof cand === 'object' && !Array.isArray(cand) &&
+          (Object.prototype.hasOwnProperty.call(cand, 'status') || Object.prototype.hasOwnProperty.call(cand, 'response'))) {
+          obj = cand;
+          break;
+        }
+      } catch (e2) { /* continue */ }
     }
-  } catch (e) { /* 回退纯文本 */ }
+  }
+
+  if (obj) {
+    const status = String(obj.status || '').trim().toUpperCase();
+    const rawUsage = (obj.usage && typeof obj.usage === 'object') ? obj.usage : null;
+    const usageMeasured = !!(rawUsage && (
+      Number.isFinite(Number(rawUsage.input_tokens)) ||
+      Number.isFinite(Number(rawUsage.output_tokens)) ||
+      Number.isFinite(Number(rawUsage.total_tokens))
+    ));
+    const response = typeof obj.response === 'string' ? obj.response : '';
+    const statusOk = status === 'SUCCESS' || status === 'OK';
+    const hasContent = response.trim().length > 0;
+    const finalStatus = !status ? 'MISSING_STATUS' : ((statusOk && !hasContent) ? 'EMPTY_RESPONSE' : status);
+    const ok = statusOk && hasContent;
+    return {
+      ok,
+      status: finalStatus,
+      gateStatus: ok ? (usageMeasured ? GATE_STATUS.PASS : GATE_STATUS.UNMEASURED) : GATE_STATUS.FAIL,
+      conversationId: String(obj.conversation_id || ''),
+      response,
+      durationSeconds: Number.isFinite(Number(obj.duration_seconds)) ? Number(obj.duration_seconds) : null,
+      numTurns: Number.isFinite(Number(obj.num_turns)) ? Number(obj.num_turns) : null,
+      usage: usageMeasured ? {
+        inputTokens: Number(rawUsage.input_tokens) || 0,
+        outputTokens: Number(rawUsage.output_tokens) || 0,
+        thinkingTokens: Number(rawUsage.thinking_tokens) || 0,
+        cacheReadTokens: Number(rawUsage.cache_read_tokens) || 0,
+        totalTokens: Number(rawUsage.total_tokens) || 0
+      } : null,
+      usageMeasured
+    };
+  }
 
   return {
-    ok: true,
+    ok: false,
     status: 'TEXT_FALLBACK',
-    gateStatus: GATE_STATUS.UNMEASURED,
+    gateStatus: GATE_STATUS.FAIL,
     conversationId: '',
-    response: text,
+    response: '',
+    rawPreview: text.slice(0, 200),
     durationSeconds: null,
     numTurns: null,
     usage: null,
@@ -257,6 +296,7 @@ async function runAgyDirectTask(opts) {
       ok: false,
       status: 'INVALID_ARGS',
       gateStatus: GATE_STATUS.FAIL,
+      conversationId: '',
       model,
       effort,
       readonly,
@@ -273,10 +313,32 @@ async function runAgyDirectTask(opts) {
     };
   }
 
+  if (o.signal && o.signal.aborted) {
+    return {
+      ok: false,
+      status: 'ABORTED',
+      gateStatus: GATE_STATUS.FAIL,
+      conversationId: '',
+      model,
+      effort,
+      readonly,
+      latencyMs: 0,
+      durationSeconds: null,
+      numTurns: null,
+      response: '',
+      usage: null,
+      usageMeasured: false,
+      quotaBefore: null,
+      quotaAfter: null,
+      quotaDelta: { gateStatus: GATE_STATUS.UNMEASURED, buckets: [] },
+      error: 'executor_shutdown'
+    };
+  }
+
   const quotaBefore = measureUsage ? await readUsageSnapshot(bin, execFn, 15000) : null;
   const t0 = Date.now();
   try {
-    const r = await execFn(bin, args, (timeoutSec + 15) * 1000);
+    const r = await execFn(bin, args, (timeoutSec + 15) * 1000, { signal: o.signal, cwd: o.cwd });
     const latencyMs = Date.now() - t0;
     const parsed = parseAgyPrintJson(r.stdout);
     const quotaAfter = measureUsage ? await readUsageSnapshot(bin, execFn, 15000) : null;
@@ -285,6 +347,7 @@ async function runAgyDirectTask(opts) {
       ok: parsed.ok,
       status: parsed.status,
       gateStatus: parsed.gateStatus,
+      conversationId: parsed.conversationId || '',
       model,
       effort,
       readonly,
@@ -297,14 +360,23 @@ async function runAgyDirectTask(opts) {
       quotaBefore: quotaBefore && quotaBefore.ok ? quotaBefore.buckets : null,
       quotaAfter: quotaAfter && quotaAfter.ok ? quotaAfter.buckets : null,
       quotaDelta,
-      error: parsed.ok ? '' : ('agy 返回状态：' + parsed.status)
+      error: parsed.ok
+        ? ''
+        : (parsed.status === 'EMPTY_RESPONSE'
+          ? 'agy 返回空内容，拒绝标记完成'
+          : (parsed.status === 'TEXT_FALLBACK'
+            ? 'agy 未返回合法 JSON 结构化结果（TEXT_FALLBACK），拒绝假完成'
+            : (parsed.status === 'MISSING_STATUS'
+              ? 'agy JSON 缺少有效 SUCCESS 状态，拒绝假完成'
+              : ('agy 返回状态：' + parsed.status))))
     };
   } catch (err) {
     const latencyMs = Date.now() - t0;
     return {
       ok: false,
-      status: 'EXEC_ERROR',
+      status: (o.signal && o.signal.aborted) ? 'ABORTED' : 'EXEC_ERROR',
       gateStatus: GATE_STATUS.FAIL,
+      conversationId: '',
       model,
       effort,
       readonly,

@@ -4,13 +4,10 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const http = require('http');
 
 const modelsMod = require('../src/core/models');
 const router = require('../src/core/router');
 const tasksMod = require('../src/core/tasks');
-const { MonitorStore } = require('../src/monitor/store');
-const { createMonitorServer } = require('../src/monitor/server');
 
 let pass = 0;
 let fail = 0;
@@ -118,66 +115,14 @@ async function main() {
     });
     ok('main 非 important 失败止步于 main', !r4.ok && JSON.stringify(called4) === '["main"]');
 
-    console.log('\n--- 6. 本月通道用量统计与 Monitor 暴露 ---');
+    console.log('\n--- 6. 本月通道用量统计 ---');
     const summary = modelsMod.usageSummary(tmpDir);
     ok('usageSummary 含月度总 calls 与 tokens', summary.monthlyCalls >= 7 && summary.monthlyTotalTokens === 6500, summary);
     ok('usageSummary 按 provider 聚合', !!summary.monthlyByProvider.p_cheap && !!summary.monthlyByProvider.p_main && !!summary.monthlyByProvider.p_review);
     ok('usageSummary 按 tier 聚合', !!summary.monthlyByTier.cheap && !!summary.monthlyByTier.main && !!summary.monthlyByTier.review);
     ok('usageSummary 计算估算美元消耗', summary.monthlyEstimatedCostUsd > 0, summary.monthlyEstimatedCostUsd);
-
-    const store = new MonitorStore({ userDataDir: tmpDir, dataDir: path.join(tmpDir, 'data'), processCheck: false });
-    const monUsage = store.monthlyUsage();
-    ok('MonitorStore.monthlyUsage 返回本月各通道用量', monUsage.totalTokens === 6500 && !!monUsage.byProvider.p_main && !!monUsage.byTier.review);
-
-    const ov = await store.overview();
-    ok('overview 附带 modelUsage 字段', !!ov.modelUsage && ov.modelUsage.totalTokens === 6500);
-
-    // HTTP 端到端验证 /api/monitor/usage 只读接口
-    const monDataDir = path.join(tmpDir, 'data');
-    fs.mkdirSync(monDataDir, { recursive: true });
-    fs.writeFileSync(path.join(monDataDir, 'members.json'), '{}', 'utf8');
-    fs.writeFileSync(path.join(monDataDir, 'projects.json'), '{"projects":[]}', 'utf8');
-    fs.writeFileSync(path.join(monDataDir, 'history.json'), '[]', 'utf8');
-    const monSrv = await createMonitorServer({
-      userDataDir: tmpDir,
-      dataDir: monDataDir,
-      port: 0,
-      bindList: ['127.0.0.1'],
-      insecure: true,
-      processCheck: false,
-      pollMs: 60000
-    });
-    try {
-      const doReq = (method, p) => new Promise((resolve, reject) => {
-        const req = http.request({
-          hostname: '127.0.0.1',
-          port: monSrv.port,
-          path: p,
-          method,
-          headers: { Authorization: 'Bearer ' + monSrv.token }
-        }, res => {
-          const chunks = [];
-          res.on('data', c => chunks.push(c));
-          res.on('end', () => {
-            const text = Buffer.concat(chunks).toString('utf8');
-            let json = null;
-            try { json = JSON.parse(text); } catch (e) { /* ignore */ }
-            resolve({ status: res.statusCode, json });
-          });
-        });
-        req.on('error', reject);
-        req.end();
-      });
-      const getUsage = await doReq('GET', '/api/monitor/usage');
-      ok('GET /api/monitor/usage 返回 200 且含本月 byProvider/byTier',
-        getUsage.status === 200 && getUsage.json && getUsage.json.ok === true &&
-        getUsage.json.totalTokens === 6500 && !!getUsage.json.byProvider.p_main && !!getUsage.json.byTier.review,
-        getUsage.json);
-      const postUsage = await doReq('POST', '/api/monitor/usage');
-      ok('POST /api/monitor/usage 返回 405（保持只读）', postUsage.status === 405);
-    } finally {
-      await monSrv.close();
-    }
+    const recent = modelsMod.readUsage(tmpDir, 20);
+    ok('readUsage 保留完整路由调用明细', Array.isArray(recent) && recent.length >= 7);
   } finally {
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   }

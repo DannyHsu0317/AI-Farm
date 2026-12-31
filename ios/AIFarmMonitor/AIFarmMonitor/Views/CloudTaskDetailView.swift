@@ -12,9 +12,16 @@ struct CloudTaskDetailView: View {
     @State private var copiedHint: Bool = false
     @State private var showRejectConfirm: Bool = false
     @State private var acting: Bool = false
+    @State private var showReviewConfirm = false
+    @State private var reviewVerdict: CloudReviewVerdict = .approve
 
     private var current: CloudTaskItem {
         return task ?? initialTask
+    }
+
+    private var canReviewResult: Bool {
+        let role = store.cloudHealth?.accessRole
+        return current.status == "done_unverified" && (role == "admin" || role == "member")
     }
 
     var body: some View {
@@ -26,8 +33,7 @@ struct CloudTaskDetailView: View {
                         ErrorBanner(text: err, onRetry: { Task { await reload() } })
                     }
                     summaryCard
-                    screenEntryCard
-                    if current.isPendingApproval {
+                    if current.isPendingApproval && store.cloudHealth?.accessRole == "admin" {
                         approvalBar
                     }
                     if let routing = current.routing {
@@ -41,6 +47,12 @@ struct CloudTaskDetailView: View {
                     }
                     if let res = current.resultText, !res.isEmpty {
                         textCard(title: "执行结果", body: res, copyable: true)
+                    }
+                    if canReviewResult {
+                        reviewActions
+                    }
+                    if current.workerId?.isEmpty == false || current.routing?.targetExecutor?.isEmpty == false {
+                        screenEntryCard
                     }
                     if let errMsg = current.error, !errMsg.isEmpty {
                         textCard(title: "失败原因", body: errMsg, copyable: false)
@@ -56,14 +68,7 @@ struct CloudTaskDetailView: View {
         .navigationTitle("任务 \(current.id)")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItemGroup(placement: .navigationBarTrailing) {
-                NavigationLink {
-                    ScreenMonitorView(initialExecutorId: current.workerId ?? current.routing?.targetExecutor)
-                } label: {
-                    Image(systemName: "photo.on.rectangle.angled")
-                        .foregroundStyle(Theme.info)
-                }
-                .accessibilityLabel("画面监测")
+            ToolbarItem(placement: .navigationBarTrailing) {
                 Button {
                     Task { await reload() }
                 } label: {
@@ -92,6 +97,60 @@ struct CloudTaskDetailView: View {
         }
     }
 
+    private var reviewActions: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionHeader(title: "复核执行结果")
+            Button {
+                reviewVerdict = .approve
+                showReviewConfirm = true
+            } label: {
+                Label("复核通过", systemImage: "checkmark.circle")
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Theme.brandDeep)
+
+            Button {
+                reviewVerdict = .reject
+                showReviewConfirm = true
+            } label: {
+                Label("退回队列", systemImage: "arrow.uturn.backward")
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.bordered)
+        }
+        .disabled(acting || loading)
+        .card()
+        .confirmationDialog(
+            reviewVerdict == .approve ? "确认复核通过？" : "确认退回队列？",
+            isPresented: $showReviewConfirm,
+            titleVisibility: .visible
+        ) {
+            if reviewVerdict == .approve {
+                Button("确认通过") { Task { await review(.approve) } }
+            } else {
+                Button("确认退回队列", role: .destructive) { Task { await review(.reject) } }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            if reviewVerdict == .reject {
+                Text("任务退回后可被执行器重新领取。")
+            }
+        }
+    }
+
+    private func review(_ verdict: CloudReviewVerdict) async {
+        guard !acting else { return }
+        acting = true
+        defer { acting = false }
+        do {
+            task = try await store.verifyCloudTask(id: current.id, verdict: verdict)
+            errorText = nil
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+
     private var summaryCard: some View {
         let st = current.isPendingApproval ? "pending_approval" : (current.status ?? "unknown")
         return VStack(alignment: .leading, spacing: 8) {
@@ -99,7 +158,7 @@ struct CloudTaskDetailView: View {
                 Text(current.id)
                     .font(.system(size: 13, weight: .bold, design: .monospaced))
                     .foregroundStyle(Theme.info)
-                Pill(text: st, color: st == "done" ? Theme.ok : (st == "failed" ? Theme.bad : Theme.warn))
+                Pill(text: st == "done_unverified" ? "待复核" : (st == "verified" ? "已复核" : st), color: (st == "done" || st == "verified") ? Theme.ok : (st == "failed" ? Theme.bad : Theme.warn))
                 Pill(text: current.workspace ?? "shared", color: Theme.purple)
                 Pill(text: "P\(current.effectivePriority)", color: Theme.info)
             }
@@ -192,8 +251,11 @@ struct CloudTaskDetailView: View {
             KeyValueRow(key: "模式", value: Fmt.orDash(r.mode))
             KeyValueRow(key: "状态", value: Fmt.orDash(r.status))
             KeyValueRow(key: "目标执行器", value: Fmt.orDash(r.targetExecutor))
-            if let reason = r.reason, !reason.isEmpty {
-                KeyValueRow(key: "判定原因", value: reason)
+            if let tid = current.effectiveTicketId {
+                KeyValueRow(key: "工单编号", value: tid)
+            }
+            if let reason = r.effectiveBlockReason, !reason.isEmpty {
+                KeyValueRow(key: "拦截原因", value: reason)
             }
             if let by = r.approvedBy, !by.isEmpty {
                 KeyValueRow(key: "批准人", value: by)
@@ -206,12 +268,28 @@ struct CloudTaskDetailView: View {
         return VStack(alignment: .leading, spacing: 6) {
             SectionHeader(title: "Watchdog 异常标记")
             KeyValueRow(key: "类型", value: Fmt.orDash(flag.kind), valueColor: Theme.bad)
-            if let msg = flag.message, !msg.isEmpty {
-                Text(msg)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(Theme.text)
+            if let reason = flag.effectiveReason, !reason.isEmpty {
+                KeyValueRow(key: "原因", value: reason)
             }
-            KeyValueRow(key: "禁止自动重跑", value: flag.autoRerunBlocked == true ? "是（待人工）" : "否")
+            if flag.flaggedAt != nil {
+                KeyValueRow(key: "标记时间", value: Fmt.full(flag.flaggedAt))
+            }
+            if let requiresHuman = flag.requiresHumanAction {
+                KeyValueRow(
+                    key: "需人工处理",
+                    value: requiresHuman ? "是（待人工）" : "否",
+                    valueColor: requiresHuman ? Theme.bad : Theme.subtext
+                )
+            } else {
+                KeyValueRow(key: "需人工处理", value: "未知", valueColor: Theme.subtext)
+            }
+            if let blocked = flag.autoRerunBlocked {
+                KeyValueRow(
+                    key: "禁止自动重跑",
+                    value: blocked ? "是" : "否",
+                    valueColor: blocked ? Theme.warn : Theme.subtext
+                )
+            }
         }
         .card()
     }

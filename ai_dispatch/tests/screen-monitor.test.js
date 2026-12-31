@@ -106,6 +106,7 @@ async function main() {
     },
     dispatchMode: 'auto',
     autoDispatchAllowlist: '*',
+    allowEchoResult: true,
     screenOcrFn: () => ocrTextToReturn,
     screenWaitKeywords: '等待确认,需要签名,Approve',
     now: () => fakeNow,

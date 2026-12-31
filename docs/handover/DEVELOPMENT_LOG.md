@@ -5,6 +5,20 @@
 
 ---
 
+## 2026-12-31 · 执行器真执行切换与防假完成门禁（`feat/executor-real-handler-no-fake-done`，基于 `main` @ `1bc6859`）
+
+- **问题根因**：
+  1. `src/executor/handlers.js` 误调用不存在的 `agyDirectMod.runAgyDirect`（真实导出为 `runAgyDirectTask`）；
+  2. `buildTaskMessages` 未读取 iOS/MCP 投递的 `payload.description` / `task.description`；
+  3. `src/core/models.js` 的 `postJson` 不支持 HTTPS 代理 `CONNECT` 隧道，且错误文本未脱敏 API Key；
+  4. 远端队列允许配置/保存/启动 `echo` 回显处理器，`done_unverified` 上报前缺少产出非空与防假完成校验。
+- **改动文件**：`src/core/{agy-direct,models,cloud,executor-manager}.js`、`src/executor/{config,handlers,executor,index}.js`、`src/ipc.js`、`src/renderer/pages.js`、`tests/{agy-direct,executor,ipc-contract}.test.js`、`scripts/verify-executor-live.js`、`ai_dispatch/docs/CHANGELOG.md`、`docs/handover/{HANDOVER,DEVELOPMENT_LOG}.md`。
+- **验证结果**：25 套 `npm test` **902/0**；真实 `agy.exe` 1.6.7 端到端脚本 `verify-executor-live.js` **11/11**（`conversationId=128e2141-a3c5-4afd-b00d-4cf7fe2a3fba`、`contentSha256=aa6b90c3a00bcf491a85c8c779ca8accd0834ef27ba6d452081adfa9bd6d0a9b`、`totalTokens=15182`，含真实服务端默认 HTTP 400 拒 `echo`）；`check_swift.js` **0/0**；`api_contract_check.js --fixture` **38/0**；隐私扫描 **0 命中**。
+- **PR #82 P0/P1 加固（独立提交）**：关闭 `TEXT_FALLBACK` / 缺 `status` 假完成漏洞（`agy-direct.js` + `handlers.js`），服务端 `queue.js` / `server.js` 默认禁收 `echo`/`FAIL`/`TEXT_FALLBACK`，`executor.js` 增加远端 `ALLOWED_REMOTE_MODES` 白名单与 `executed=true` 校验，`config.js` / `cloud.js` 委托 `netGuard.isLoopbackHost`，`writeExecutionArtifacts` 原子落盘且失败显式告警抛错。
+- **待复核与未验项**：PR #82 与 PR #83（`feature/simplify-desktop-ios`）均待 **Gemini 复审**与用户批准合并；未带真实 Ark/Gemini API Key 做线上实时调用；未部署 VPS、未重新打包 Windows NSIS 安装包。
+
+---
+
 ## v1.6.0（2026-12-22，交接起点之前的原始版本）
 
 **主题：新增第 6 名成员 Meta Muse（外部 AI Agent）**
@@ -464,3 +478,40 @@ docs/18 存在一处与实际配置不符的描述）。
 - **汇总合入 PR #63–#69**：在 P0–P4 基础上完成 **PR #69（`fix/p5-three-party-acceptance`）** 三方验收修补：`evaluateCloud3DStatus` 接入云端/设置页三维条、顶栏健康态收敛并删除重复 `#gsAlert`、`topbar-engine.js` trailing-edge 防抖/故障指纹聚合/恢复自动解除忽略、`member-registry.js` 深层递归密钥扫描/持久化 `memberId` 不可变/改名复用 `preferLegacy`、停用≠故障与历史失败分离、`settings` 移至 `icon-rail` 底部、非 Win `frame: true`、胶囊字号 ≥ `11.5px`、`DESIGN.md` 同步 v1.16.0、`api_contract_check.js --fixture`（45/45 零 SKIP）。
 - **全量验证（2026-12-29 实测）**：25 套纯 Node 单元测试 **1030 通过 / 0 失败**；CDP `regression.test.js` **132/0**、`responsive.test.js` **17/0**（34 图 0 破图）；`api_contract_check.js` live **44/0** / `--fixture` **45/0**；`check_swift.js` **30 文件 / 135 类型 / 0 错误 / 0 警告**；`ai-bootstrap.js check` 通过；`5ef88e3..HEAD` 隐私扫描 0 命中。
 - **打包与安装验证**：详见 GitHub Release `v1.16.0` 与发布汇报（云端 VPS `ssh farm` 未部署）。
+
+
+## 全仓清理 Tailscale 与本地只读监控通道（2026-12-29，`chore/remove-tailscale-cloud-only`，基于 `main` @ `8692694`）
+
+- **目标**：全仓删除桌面端本地只读监控通道（`src/monitor/*`、`readonly-monitor.js`）、`server.cer` 与自签名证书脚本（`monitor-cert.js`、`monitor-autostart.ps1`、`start-monitor.bat`）及 Tailscale IP 配置；桌面端与 iOS App 全面指向公开云端 HTTPS 服务 `https://farm.dannyhsu.top`。
+- **桌面端改动**：
+  - 删除 `ai_dispatch/src/monitor/`、`src/core/readonly-monitor.js`、`scripts/monitor-cert.js`、`scripts/monitor-autostart.ps1`、`start-monitor.bat`、`tests/monitor.test.js`、`tests/readonly-monitor.test.js`。
+  - 清理 `src/main.js`、`src/ipc.js`、`src/preload.js`、`src/renderer/pages.js`、`src/renderer/app.js`、`package.json`（含移除 `monitor-src/*` 打包资源）、`scripts/ai-bootstrap.js` 及 `tests/{e2e,routing,workspaces,ipc-contract,onboarding,ios-swift-audit}.test.js`。
+  - `src/core/cloud.js` 导出 `DEFAULT_SERVER_URL = 'https://farm.dannyhsu.top'`，设置页 `#cloudServerUrl` 默认预填 `https://farm.dannyhsu.top`；`ipc-contract.test.js` 增加负向断言防止 `readonlyMonitor:*` 回流。
+- **iOS 端改动（纯云端 HTTPS）**：
+  - 删除 11 个旧本地监控 Swift 文件（`APIClient`、`WebSocketClient`、`Models`、`OverviewView`、`AgentsView`、`TasksView`、`TaskDetailView`、`LogsView`、`ResultsView`、`FilePreviewView`、`SystemView`）。
+  - 新增 `Services/APIError.swift`，将 `ErrorBody` 移至 `CloudConsoleModels.swift`；`ServerConfig.swift` 预置 `defaultCloudURL = "https://farm.dannyhsu.top"` 并在启动时清理历史遗留本地监控 UserDefaults/Keychain 项；`RootView.swift` 收敛为 3 个云端标签（遥控台 / 画面 / 设置）；`SettingsView.swift` 移除 Windows 主机 IP、Tailscale、`server.cer` 引导与明文 HTTP 调试开关；`Info.plist` 移除 `NSAppTransportSecurity`（`NSAllowsLocalNetworking`）与 `NSLocalNetworkUsageDescription`，采用系统标准严格 ATS，`CFBundleURLName` 对齐为 `com.aifarm.monitor`。
+  - 重写 `ios/tools/api_contract_check.js` 对接云端队列服务（`src/server/server.js`），更新 `.github/workflows/desktop-ci.yml` 与全套文档。
+- **实测结果（2026-12-29）**：
+  - `npm test`：**24 套 869 通过 / 0 失败**（无需 OpenSSL）；
+  - CDP `regression.test.js`：**132/0**、`responsive.test.js`：**17/0**（34 图 0 破图）；
+  - `ios/tools/gen-xcodeproj.js` + `check_swift.js`：**20 文件 / 64 类型 / G1–G5 审计 56 类型 / 0 错误 / 0 警告**；
+  - `ios/tools/api_contract_check.js --fixture`：**19/19 通过**；
+  - `ai-bootstrap.js check` 通过；`git diff main` 隐私扫描 **0 命中**。
+- **未验项**：iOS 真机签名与实机运行（unsigned IPA 需经 Apple 签名或 Sideloadly 重签方可装机）、桌面正式版打包与静默覆盖安装、APNs 远程推送。
+
+## 双端工作入口与结果复核（2026-12-31，`feature/simplify-desktop-ios`）
+
+- Windows 收拢为五个主导航入口。原有派发、运行、审核、历史和高级工具保留在所属分组。模型、成员探测和云端连接回到各自管理页，画面和告警各有入口。
+- iOS 三个主标签为任务、画面和设置。全部任务与待处理共享工作区筛选，画面页集中展示执行器状态，设置页集中显示连接和实时活动。
+- Windows 新增 `cloud:taskDetail` 读取既有云端任务详情，返回展示需要的字段并清理已知令牌。Windows 与 iOS 复用云端复核接口和现有角色约束，在详情中展示现有结果，复核通过或退回都要二次确认。
+- 隔离实测：`npm test` 25 套 890 项、Electron 回归 133 项、响应式 17 项，均通过。Windows 实际打开两项合成任务结果，确认前任务均维持待复核，确认后分别更新为已复核与待执行。
+- `ai-bootstrap.js check` 通过。`npm run pack` 生成未签名 Windows 目录包，使用本机已安装的 Electron 44.13.3 分发文件。
+- iOS 静态自检 20 个文件、0 错误、0 警告，`--fixture` 和 `--cloud-only` 各 41 项通过。契约测试覆盖同工作区复核、执行器和跨工作区拒绝。当前 Windows 环境跳过 Swift 实际解码，待 macOS 编译、签名和真机验收。
+
+## 串行任务的证据交接（2026-12-31，`feature/simplify-desktop-ios`）
+
+- 子任务与汇总继承父任务工作区、输入文件和模板约束，子任务保留指定的验收标准和执行方式。拆解校验当前视图对父任务的工作区访问权限。
+- 回收结果时在既有派发台账记录结果文件。生成后续交接只引用显式依赖中同工作区或共享的结果。摘要与文件引用随审核通过的结果传递，旧任务的产物字段仍可展示。
+- 回归用两位合成成员复现工作区和验收字段丢失，并验证前置待审核时拒绝派发下游。两步均获审核后，汇总能引用双方结果。Node 全量测试 25 套 896 项，桌面回归 133 项，响应式 17 项。
+- 隔离云端工单验证成员提案、管理员放行、Windows 真实轮询、测试处理器落盘和独立成员复核。执行器和其他工作区身份均无法复核。真实平台调用与本地到云端的自动交接仍待验收。
+- 重打 Windows 未签名目录包，核对包内 IPC、交接模块、云端队列页面和执行器与当前源码一致。
