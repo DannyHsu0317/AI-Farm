@@ -951,6 +951,73 @@ async function main() {
       ok('服务端默认拒绝 echo/ECHO/TEXT_FALLBACK/FAIL 回写 done_unverified（全部 400 且保持 running）',
         badStatuses.every(s => s === 400) && stillRunning && stillRunning.status === 'running',
         { badStatuses, status: stillRunning && stillRunning.status });
+
+      // Prompt 透传全链路回归（API -> 队列 -> ticket -> claim -> executor）
+      const q10Shape = await request(guardSrv.url + '/api/tasks', {
+        method: 'POST',
+        headers: hGuard,
+        body: {
+          title: '合成资产核验（模拟 Q-0010 形状）',
+          workspace: 'engineering',
+          prompt: '资产清单：SYN-ALPHA-01、SYN-BETA-02、SYN-GAMMA-03',
+          instructions: '请逐项回显全部 3 个合成编号'
+        }
+      });
+      const q10Task = q10Shape.json && q10Shape.json.task;
+      const q10Claim = q10Task ? await request(guardSrv.url + `/api/tasks/${q10Task.id}/claim`, {
+        method: 'POST', headers: hGuard, body: { workerId: 'admin' }
+      }) : null;
+      const q10Claimed = q10Claim && q10Claim.json && q10Claim.json.task;
+      ok('POST /api/tasks 顶层 prompt+instructions 完整透传至 task/ticket/claim',
+        q10Shape.status === 201 &&
+        q10Task.description.includes('SYN-ALPHA-01') &&
+        q10Task.description.includes('请逐项回显全部 3 个合成编号') &&
+        q10Task.payload.prompt.includes('SYN-GAMMA-03') &&
+        q10Task.ticket && q10Task.ticket.hasPrompt === true && q10Task.ticket.promptChars > 0 &&
+        q10Claimed && q10Claimed.payload && q10Claimed.payload.prompt.includes('SYN-BETA-02') &&
+        q10Claimed.description.includes('SYN-ALPHA-01'),
+        { task: q10Task && { desc: q10Task.description, ticket: q10Task.ticket } });
+
+      // POST /api/dispatch dry-run & confirm 均透传顶层 description/instructions/expect/basis
+      const dpPreview = await request(guardSrv.url + '/api/dispatch', {
+        method: 'POST',
+        headers: hGuard,
+        body: { title: 'Dispatch 预览透传', workspace: 'engineering', description: '预览说明内容-XYZ', confirm: false }
+      });
+      const dpConfirm = await request(guardSrv.url + '/api/dispatch', {
+        method: 'POST',
+        headers: hGuard,
+        body: { title: 'Dispatch 实派透传', workspace: 'engineering', instructions: '实派指令-UVW', expect: 'JSON回执', basis: '合成基线', confirm: true }
+      });
+      const dpTicket = dpPreview.json && dpPreview.json.preview && dpPreview.json.preview.routing &&
+        (dpPreview.json.preview.routing.ticket || dpPreview.json.preview.routing.plannedTicket);
+      ok('POST /api/dispatch（预览与确认）透传顶层 description/instructions/expect/basis',
+        dpPreview.status === 200 &&
+        dpTicket && dpTicket.hasPrompt === true && dpTicket.promptChars > 0 &&
+        dpConfirm.status === 201 &&
+        dpConfirm.json.task.description.includes('实派指令-UVW') &&
+        dpConfirm.json.task.payload.expect === 'JSON回执' &&
+        dpConfirm.json.task.payload.basis === '合成基线',
+        { dpPreview: dpPreview.json && dpPreview.json.preview && dpPreview.json.preview.routing, dpConfirm: dpConfirm.json && dpConfirm.json.task });
+
+      // 顶层 messages 在受控工作区 accounting 不得绕过模板护栏
+      const accTopTok = 'acc-top-' + crypto.randomBytes(18).toString('hex');
+      const accTopDir = path.join(tmpDir, 'acc-top-msg');
+      fs.mkdirSync(accTopDir, { recursive: true });
+      const accTopSrv = await createCloudServer({
+        memberTokens: { [accTopTok]: { memberId: 'acc_m', accessRole: 'member', workspace: 'accounting' } },
+        dataDir: accTopDir, host: '127.0.0.1', port: 0, sweepMs: 60000
+      });
+      try {
+        const blockedTop = await request(accTopSrv.url + '/api/tasks', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + accTopTok },
+          body: { title: '试图绕过护栏', messages: [{ role: 'user', content: 'hi' }] }
+        });
+        ok('受控工作区普通成员顶层 messages 同样受模板护栏拦截（400）', blockedTop.status === 400, blockedTop.json);
+      } finally {
+        await accTopSrv.close();
+      }
     } finally {
       await guardSrv.close();
     }

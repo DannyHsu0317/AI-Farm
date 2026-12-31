@@ -43,6 +43,9 @@ const MCP_TOOLS = Object.freeze([
         priority: { type: 'integer', minimum: 1, maximum: 10, description: 'Task priority from 1 (lowest) to 10 (highest).' },
         important: { type: 'boolean', description: 'Flag task as important.' },
         templateId: { type: 'string', description: 'Optional built-in task template ID.' },
+        prompt: { type: 'string', description: 'Full task prompt text (unified with description and instructions).' },
+        description: { type: 'string', description: 'Full task description text (unified with prompt and instructions).' },
+        instructions: { type: 'string', description: 'Detailed execution instructions (unified with prompt and description).' },
         payload: { type: 'object', description: 'Optional JSON payload for the task.' }
       },
       required: ['title'],

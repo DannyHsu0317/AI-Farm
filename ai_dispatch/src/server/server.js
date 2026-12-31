@@ -16,7 +16,7 @@ const bridge = require('../core/bridge');
 const templatesMod = require('../core/templates');
 const { canAccessWorkspace, normalizeAccessRole } = require('../core/workspaces');
 const { parseMemberTokens, authenticateRequest } = require('./auth');
-const { TaskQueue, parseWorkspaceStrict } = require('./queue');
+const { TaskQueue, parseWorkspaceStrict, normalizeTaskPromptPayload } = require('./queue');
 const { isCreatorAllowlisted } = require('./router');
 const { OAuthServer } = require('./oauth');
 const { createMcpHandler } = require('./mcp');
@@ -379,11 +379,12 @@ async function createCloudServer(options) {
         return { ok: false, code: 403, error: 'Forbidden: 无权使用该工作区模板' };
       }
     }
-    const hasMessages = !!(b.payload && typeof b.payload === 'object' && Array.isArray(b.payload.messages) && b.payload.messages.length > 0);
+    const normalizedPrompt = normalizeTaskPromptPayload(b);
+    let sanitizedPayload = normalizedPrompt.payload;
+    const hasMessages = !!(sanitizedPayload && typeof sanitizedPayload === 'object' && Array.isArray(sanitizedPayload.messages) && sanitizedPayload.messages.length > 0);
     if (!isAdmin && targetWorkspace === 'accounting' && hasMessages && !(tpl && tpl.workspace === 'accounting')) {
       return { ok: false, code: 400, error: '受控工作区（accounting）的普通成员提交带 messages 的任务必须绑定合法的受控工作区模板（templateId）' };
     }
-    let sanitizedPayload = b.payload;
     if (sanitizedPayload && typeof sanitizedPayload === 'object' && Array.isArray(sanitizedPayload.messages) &&
         (tpl || targetWorkspace === 'accounting')) {
       const nonSystem = sanitizedPayload.messages.filter(m => {
@@ -407,6 +408,7 @@ async function createCloudServer(options) {
         owner: isAdmin ? (b.owner || '') : principal.memberId,
         workspace: targetWorkspace,
         templateId: tpl ? tpl.id : String(b.templateId || '').trim(),
+        description: normalizedPrompt.canonicalPrompt,
         payload: sanitizedPayload
       })
     };

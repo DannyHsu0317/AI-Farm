@@ -7,6 +7,20 @@
 
 ---
 
+## Unreleased · 2026-12-31（`fix/prompt-passthrough-pipeline`，基于 `main` @ `afe46d9`）
+
+**主题：修复派单 `prompt` 透传全链路（API → 队列 → Ticket → 执行器）**
+
+- `ai_dispatch/src/server/queue.js`：新增并导出 `normalizeTaskPromptPayload`，在 `create()` 与 `previewDispatch()` 中统一归集顶层与 `payload` 内的 `prompt` / `instructions` / `description` / `desc` / `expect` / `basis` / `messages`（单字段不翻倍膨胀），持久化顶层 `task.description` 与规范化 `payload.prompt`。
+- `ai_dispatch/src/server/server.js`：`validateTaskCreateRequest` 在受控工作区 `accounting` 护栏校验前先执行 `normalizeTaskPromptPayload`，防止顶层 `messages` 绕过护栏并确保 `POST /api/tasks` 与 `POST /api/dispatch` 全量透传。
+- `ai_dispatch/src/server/mcp.js`：`farm_create_task.inputSchema` 补齐可选顶层 `prompt`、`description`、`instructions` 字段。
+- `ai_dispatch/src/server/router.js` & `ios/AIFarmMonitor/AIFarmMonitor/Models/CloudConsoleModels.swift`：新增 `extractTaskPromptText`，`buildTicket` 输出非敏感元数据 `hasPrompt` / `promptChars`，同步 iOS `CloudTicketInfo` 可选解码字段（兼容旧票据）。
+- `ai_dispatch/src/executor/handlers.js`：`buildTaskMessages` 去重合并顶层与 `payload` 全部说明字段并保留非控制类结构化参数（如 `assets`/`items`/`files`/`checklist`/`context`，上限 8000 字符）；`finalizeRealResult` 回传 `promptReceived` / `promptChars`。
+- `ai_dispatch/src/core/cloud.js`：`fetchCloudTaskDetail` 补齐 `prompt`/`instructions`/`desc` 描述回退。
+- 回归测试：`server.test.js`、`mcp.test.js`、`executor.test.js` 新增顶层多字段透传、去重、结构化参数与 `accounting` 顶层 `messages` 护栏测试。
+
+---
+
 ## Unreleased · 2026-12-31（`feat/executor-real-handler-no-fake-done`，基于 `main` @ `1bc6859`，合入 PR #83 后同步）
 
 **主题：执行器从 echo 切真执行（自动调 `agy` CLI / 模型路由）并加硬防假完成门禁**

@@ -49,6 +49,8 @@ struct CloudTicketInfo: Codable, Equatable {
     let workspace: String?
     let priority: Int?
     let tier: String?
+    let hasPrompt: Bool?
+    let promptChars: Int?
     let createdAt: Double?
     // 向后兼容旧字段名（仅当对应新字段在 JSON 中不存在时才回退）
     let id: String?
@@ -77,7 +79,7 @@ struct CloudTicketInfo: Codable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case ticketId, taskId, sessionId, workdirKey, targetExecutor
-        case workspace, priority, tier, createdAt
+        case workspace, priority, tier, hasPrompt, promptChars, createdAt
         case id, executorId
     }
 
@@ -93,6 +95,8 @@ struct CloudTicketInfo: Codable, Equatable {
         workspace = try c.decodeIfPresent(String.self, forKey: .workspace)
         priority = try c.decodeIfPresent(Int.self, forKey: .priority)
         tier = try c.decodeIfPresent(String.self, forKey: .tier)
+        hasPrompt = try c.decodeIfPresent(Bool.self, forKey: .hasPrompt)
+        promptChars = try c.decodeIfPresent(Int.self, forKey: .promptChars)
         createdAt = try c.decodeIfPresent(Double.self, forKey: .createdAt)
         id = try c.decodeIfPresent(String.self, forKey: .id)
         executorId = try c.decodeIfPresent(String.self, forKey: .executorId)
@@ -112,6 +116,8 @@ struct CloudTicketInfo: Codable, Equatable {
         try c.encodeIfPresent(workspace, forKey: .workspace)
         try c.encodeIfPresent(priority, forKey: .priority)
         try c.encodeIfPresent(tier, forKey: .tier)
+        try c.encodeIfPresent(hasPrompt, forKey: .hasPrompt)
+        try c.encodeIfPresent(promptChars, forKey: .promptChars)
         try c.encodeIfPresent(createdAt, forKey: .createdAt)
         try c.encodeIfPresent(id, forKey: .id)
         try c.encodeIfPresent(executorId, forKey: .executorId)

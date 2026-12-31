@@ -92,32 +92,86 @@ function hasUsableMessages(msgs) {
   return msgs.some(m => m && typeof m === 'object' && typeof m.content === 'string' && m.content.trim().length > 0);
 }
 
+const CONTROL_PAYLOAD_KEYS = new Set([
+  'prompt', 'instructions', 'description', 'desc', 'title', 'expect', 'basis',
+  'messages', 'guiAction', 'idempotent', 'actionable', 'kind',
+  'targetExecutor', 'tierOverride', 'allowAgyDirect', 'provider', 'model', 'syntheticAcceptance'
+]);
+const MAX_EXTRA_PAYLOAD_JSON_CHARS = 8000;
+
+function extractUnifiedPromptParts(task) {
+  const t = (task && typeof task === 'object') ? task : {};
+  const payload = (t.payload && typeof t.payload === 'object' && !Array.isArray(t.payload)) ? t.payload : {};
+  const parts = [];
+  const seen = new Set();
+  for (const src of [payload, t]) {
+    for (const k of ['prompt', 'instructions', 'description', 'desc']) {
+      if (typeof src[k] === 'string') {
+        const trimmed = src[k].trim();
+        if (trimmed && !seen.has(trimmed)) {
+          seen.add(trimmed);
+          parts.push(trimmed);
+        }
+      }
+    }
+  }
+  return parts;
+}
+
 function buildTaskMessages(task) {
   const t = (task && typeof task === 'object') ? task : {};
-  const payload = (t.payload && typeof t.payload === 'object') ? t.payload : {};
+  const payload = (t.payload && typeof t.payload === 'object' && !Array.isArray(t.payload)) ? t.payload : {};
   if (hasUsableMessages(payload.messages)) {
-    return { messages: payload.messages, synthesized: false };
+    const msgChars = payload.messages
+      .filter(m => m && typeof m === 'object' && typeof m.content === 'string')
+      .reduce((sum, m) => sum + m.content.trim().length, 0);
+    return {
+      messages: payload.messages,
+      synthesized: false,
+      promptReceived: msgChars > 0,
+      promptChars: msgChars
+    };
   }
   const bodyParts = [];
-  const promptText = String(
-    payload.prompt || payload.instructions || payload.description || payload.desc || t.description || t.desc || ''
-  ).trim();
+  const promptParts = extractUnifiedPromptParts(t);
+  const promptText = promptParts.join('\n\n');
   const titleText = String(t.title || payload.title || '').trim();
   const expectText = String(payload.expect || t.expect || '').trim();
   const basisText = String(payload.basis || t.basis || '').trim();
-  if (!promptText && !titleText) {
-    return { messages: null, synthesized: false };
+
+  const extraObj = {};
+  for (const [k, v] of Object.entries(payload)) {
+    if (CONTROL_PAYLOAD_KEYS.has(k) || v === undefined || v === null || v === '') continue;
+    extraObj[k] = v;
+  }
+  let extraPayloadJson = '';
+  if (Object.keys(extraObj).length > 0) {
+    try {
+      const rawJson = JSON.stringify(extraObj, null, 2);
+      extraPayloadJson = rawJson.length > MAX_EXTRA_PAYLOAD_JSON_CHARS
+        ? rawJson.slice(0, MAX_EXTRA_PAYLOAD_JSON_CHARS) + '\n...(truncated)'
+        : rawJson;
+    } catch (e) { extraPayloadJson = ''; }
+  }
+
+  if (!promptText && !extraPayloadJson && !titleText) {
+    return { messages: null, synthesized: false, promptReceived: false, promptChars: 0 };
   }
   if (t.id) bodyParts.push(`任务编号：${t.id}`);
   if (titleText) bodyParts.push(`任务标题：${titleText}`);
   if (t.workspace) bodyParts.push(`工作区：${t.workspace}`);
   if (promptText) bodyParts.push(`任务说明：\n${promptText}`);
+  if (extraPayloadJson) bodyParts.push(`附加任务参数（JSON）：\n${extraPayloadJson}`);
   if (expectText) bodyParts.push(`预期交付物：${expectText}`);
   if (basisText) bodyParts.push(`依据：${basisText}`);
   bodyParts.push('请输出清晰、可核验的执行结果；若信息不足或无法完成，请如实说明缺口，不得编造数据。');
+
+  const promptChars = promptText.length + extraPayloadJson.length;
   return {
     messages: [{ role: 'user', content: bodyParts.join('\n\n') }],
-    synthesized: true
+    synthesized: true,
+    promptReceived: promptChars > 0,
+    promptChars
   };
 }
 
@@ -272,6 +326,8 @@ function finalizeRealResult(opts) {
     providerId: o.providerId || '',
     model: o.model || '',
     synthesizedPrompt: Boolean(o.synthesizedPrompt),
+    promptReceived: Boolean(o.promptReceived),
+    promptChars: Number.isFinite(Number(o.promptChars)) ? Number(o.promptChars) : 0,
     contentSha256,
     contentChars
   }, extra);
@@ -414,15 +470,15 @@ function createDefaultHandler(options) {
         usage: res.usage || null,
         estimatedCostUsd: res.estimatedCostUsd || 0,
         synthesizedPrompt: built.synthesized,
+        promptReceived: built.promptReceived,
+        promptChars: built.promptChars,
         ctx,
         task
       });
     }
 
     // 2) 真实执行：按三路分工路由（轻活→豆包方舟20模型、设计审查→Gemini、重活→Antigravity agy CLI）
-    const descForRouting = String(
-      task.desc || task.description || payload.desc || payload.description || payload.prompt || payload.instructions || ''
-    ).trim();
+    const descForRouting = extractUnifiedPromptParts(task).join('\n\n');
     const routingTask = Object.assign({}, task, { desc: descForRouting });
     const tierRules = tierRoutingMod.loadTierRules(dataDir);
     const panelMeta = readProviderPanelMeta(dataDir);
@@ -482,6 +538,8 @@ function createDefaultHandler(options) {
         usage: agyRes.usage || null,
         estimatedCostUsd: 0,
         synthesizedPrompt: built.synthesized,
+        promptReceived: built.promptReceived,
+        promptChars: built.promptChars,
         ctx,
         task,
         extra: {
@@ -542,6 +600,8 @@ function createDefaultHandler(options) {
         usage: callRes.usage || null,
         estimatedCostUsd: callRes.estimatedCostUsd || 0,
         synthesizedPrompt: built.synthesized,
+        promptReceived: built.promptReceived,
+        promptChars: built.promptChars,
         ctx,
         task,
         extra: {
@@ -585,6 +645,8 @@ function createDefaultHandler(options) {
         usage: callRes.usage || null,
         estimatedCostUsd: callRes.estimatedCostUsd || 0,
         synthesizedPrompt: built.synthesized,
+        promptReceived: built.promptReceived,
+        promptChars: built.promptChars,
         ctx,
         task,
         extra: {
@@ -642,6 +704,8 @@ function createDefaultHandler(options) {
         usage: res.usage || null,
         estimatedCostUsd: res.estimatedCostUsd || 0,
         synthesizedPrompt: built.synthesized,
+        promptReceived: built.promptReceived,
+        promptChars: built.promptChars,
         ctx,
         task
       });

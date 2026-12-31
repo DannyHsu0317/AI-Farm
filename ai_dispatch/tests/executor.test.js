@@ -671,6 +671,66 @@ async function main() {
         rejects({ result: { mode: 'agy-direct', executed: true, content: 'bad', gateStatus: 'FAIL' } }, 'https://farm.dannyhsu.top', /FAIL/) &&
         validReal && validReal.content === '有效产出' &&
         validGui && validGui.mode === 'gui-agent-desktop');
+
+      // 8.7 Prompt 透传全字段回归：顶层 prompt/instructions 去重合并 + payload 结构化字段保留 + promptReceived/promptChars 证据
+      const multiMsg = buildTaskMessages({
+        id: 'Q-PASSTHRU',
+        title: '多字段透传合成任务',
+        workspace: 'engineering',
+        prompt: '顶层指令-TOP',
+        instructions: '执行细节-INST',
+        description: '顶层指令-TOP', // 重复内容应去重
+        payload: {
+          assets: ['ASSET-A1', 'ASSET-B2'],
+          syntheticAcceptance: true
+        }
+      });
+      const multiContent = multiMsg.messages && multiMsg.messages[0] ? multiMsg.messages[0].content : '';
+      ok('buildTaskMessages 合并顶层 prompt/instructions、去重相同文本并保留结构化 payload.assets',
+        multiMsg.promptReceived === true &&
+        multiMsg.promptChars > 0 &&
+        multiContent.includes('顶层指令-TOP') &&
+        multiContent.split('顶层指令-TOP').length === 2 &&
+        multiContent.includes('执行细节-INST') &&
+        multiContent.includes('ASSET-A1') &&
+        multiContent.includes('ASSET-B2') &&
+        !multiContent.includes('syntheticAcceptance'),
+        { multiMsg, multiContent });
+
+      let capturedWireText = '';
+      const qWire = srv.queue.create({
+        title: '全链路透传到执行器（合成 Q-0010 形状）',
+        workspace: 'engineering',
+        prompt: '合成清单：SYN-WIRE-01 / SYN-WIRE-02',
+        payload: { assets: ['SYN-WIRE-03'] }
+      }).task;
+      const origArkWire = process.env.ARK_API_KEY;
+      try {
+        process.env.ARK_API_KEY = 'fake-ark-wire-test-only';
+        const exWire = new TaskExecutor({
+          config: cfgRun,
+          logger: quietLogger,
+          handler: createDefaultHandler({
+            dataDir: tmpDir,
+            modelCallFn: async (_reg, _dir, p) => {
+              capturedWireText = (p.messages || []).map(m => m.content).join('\n');
+              return { ok: true, content: '收到并核对 SYN-WIRE-01/02/03', model: p.modelOverride, usage: { totalTokens: 33 } };
+            }
+          })
+        });
+        await exWire.runOnce();
+      } finally {
+        if (origArkWire === undefined) delete process.env.ARK_API_KEY; else process.env.ARK_API_KEY = origArkWire;
+      }
+      const gotWire = srv.queue.get(qWire.id);
+      ok('执行器收到完整顶层 prompt 与 payload.assets 并回传 promptReceived/promptChars 证据',
+        gotWire.status === 'done_unverified' &&
+        gotWire.result.promptReceived === true &&
+        gotWire.result.promptChars > 0 &&
+        capturedWireText.includes('SYN-WIRE-01') &&
+        capturedWireText.includes('SYN-WIRE-02') &&
+        capturedWireText.includes('SYN-WIRE-03'),
+        { status: gotWire.status, result: gotWire.result, capturedWireText });
     } finally {
       try { fs.rmSync(agyWdBase, { recursive: true, force: true }); } catch (e) { /* ignore */ }
     }
