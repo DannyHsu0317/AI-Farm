@@ -20,6 +20,7 @@ const routerMod = require('../core/router');
 const templatesMod = require('../core/templates');
 const executorGeminiMod = require('../core/executor-gemini');
 const executorArkMod = require('../core/executor-ark');
+const freeProvidersMod = require('../core/executor-free-providers');
 const tierRoutingMod = require('../core/task-tier-routing');
 const agyDirectMod = require('../core/agy-direct');
 const { scrubSecrets } = require('../core/cloud');
@@ -58,6 +59,19 @@ function readProviderPanelMeta(dataDir) {
   const doubaoCatalog = executorArkMod.normalizeArkModelCatalog(doubaoRaw.customModels);
   const geminiRaw = rawCards.gemini || {};
   const agyRaw = rawCards.antigravity || {};
+  const freeCards = freeProvidersMod.FREE_PROVIDER_IDS.map(fid => {
+    const spec = freeProvidersMod.getSpec(fid);
+    const raw = rawCards[fid] || {};
+    return {
+      id: fid,
+      name: spec.name,
+      model: raw.model || spec.defaultModel,
+      selectionMode: raw.selectionMode === 'manual' ? 'manual' : 'auto',
+      models: freeProvidersMod.normalizeCatalog(fid, raw.customModels),
+      thinkingEffort: raw.thinkingEffort || spec.defaultThinkingEffort,
+      quotaGateStatus: 'UNMEASURED'
+    };
+  });
   return {
     cards: [
       {
@@ -83,7 +97,7 @@ function readProviderPanelMeta(dataDir) {
         thinkingEffort: agyRaw.thinkingEffort || 'high',
         quotaGateStatus: 'UNMEASURED'
       }
-    ]
+    ].concat(freeCards)
   };
 }
 
@@ -163,12 +177,66 @@ function ensureArkProvider(registry, modelId) {
   };
 }
 
+function ensureFreeProvider(registry, providerId, modelId) {
+  const spec = freeProvidersMod.getSpec(providerId);
+  const reg = registry || { schemaVersion: 1, tiers: { cheap: [], main: [], review: [] }, providers: [] };
+  const apiKeyEnv = freeProvidersMod.resolveEnvKeyName(providerId);
+  const existing = modelsMod.findProvider(reg, providerId);
+  if (existing) {
+    return {
+      registry: reg,
+      provider: Object.assign({}, existing, {
+        baseUrl: existing.baseUrl || spec.endpoint,
+        apiFormat: existing.apiFormat || spec.apiFormat,
+        apiKeyEnv: apiKeyEnv || existing.apiKeyEnv || spec.apiKeyEnv,
+        defaultModel: modelId || existing.defaultModel || spec.defaultModel,
+        enabled: true
+      })
+    };
+  }
+  const entry = {
+    id: spec.id,
+    name: spec.name,
+    baseUrl: spec.endpoint,
+    apiFormat: spec.apiFormat,
+    apiKeyEnv: apiKeyEnv || spec.apiKeyEnv,
+    defaultModel: modelId || spec.defaultModel,
+    models: spec.defaultModels.map(m => m.id),
+    capabilities: spec.apiFormat === 'responses' ? ['chat', 'json-output'] : ['chat', 'function-calling', 'json-output'],
+    timeoutMs: 60000,
+    retry: { maxAttempts: 2, backoffMs: 1000 },
+    usageTracking: true,
+    enabled: true,
+    tier: 'cheap'
+  };
+  return {
+    registry: Object.assign({}, reg, { providers: reg.providers.concat([entry]) }),
+    provider: entry
+  };
+}
+
 function activeSecretValues() {
   return [
     executorArkMod.getEnvArkKey(),
+    freeProvidersMod.getEnvKey('adaption'),
+    freeProvidersMod.getEnvKey('amd'),
+    freeProvidersMod.getEnvKey('groq'),
     process.env.GEMINI_API_KEY,
     process.env.AI_FARM_EXECUTOR_TOKEN
   ].filter(Boolean);
+}
+
+function isCodeTask(task, descText) {
+  const tt = String((task && task.taskType) || '').trim().toLowerCase();
+  if (['code', 'debug', 'refactor', 'script', 'test'].includes(tt)) return true;
+  const text = `${(task && task.title) || ''} ${descText || ''}`.toLowerCase();
+  return /(代码|编程|脚本|重构|调试|修复|单元测试|开发|\bcode\b|\bdebug\b|\brefactor\b|\bscript\b|\btest\b|\bbug\b)/.test(text);
+}
+
+function annotateFallbackContent(content, fallbackFrom, fallbackReason, currentProvider) {
+  const raw = typeof content === 'string' ? content : '';
+  if (!fallbackFrom || !fallbackReason || !raw.trim()) return raw;
+  return `[降级标注：首选 ${fallbackFrom} 失败（${fallbackReason}），已自动降级至 ${currentProvider}]\n\n${raw}`;
 }
 
 function resolveAllowAgySetting(payloadAllow, optAllow, envAllow) {
@@ -187,6 +255,9 @@ function normalizePinnedProvider(raw) {
   if (s === 'agy' || s === 'antigravity') return 'antigravity';
   if (s === 'doubao' || s === 'ark' || s === 'volcengine') return 'doubao';
   if (s === 'gemini') return 'gemini';
+  if (s === 'adaption' || s === 'adaptionlabs') return 'adaption';
+  if (s === 'amd' || s === 'tokenlab') return 'amd';
+  if (s === 'groq') return 'groq';
   return '';
 }
 
@@ -257,11 +328,14 @@ function finalizeRealResult(opts) {
     }
     throw new Error('执行通道返回空内容，拒绝假完成（done_unverified 需包含可核验产出）');
   }
-  const cleanContent = scrubSecrets(rawContent, activeSecretValues());
+  const extra = (o.extra && typeof o.extra === 'object') ? o.extra : {};
+  const annotatedContent = (extra.fallback === true && extra.fallbackFrom && extra.fallbackReason)
+    ? annotateFallbackContent(rawContent, extra.fallbackFrom, extra.fallbackReason, o.providerId || o.mode)
+    : rawContent;
+  const cleanContent = scrubSecrets(annotatedContent, activeSecretValues());
   const contentSha256 = crypto.createHash('sha256').update(cleanContent, 'utf8').digest('hex');
   const contentChars = cleanContent.length;
   const executedAt = Date.now();
-  const extra = (o.extra && typeof o.extra === 'object') ? o.extra : {};
   const meta = Object.assign({
     mode: o.mode,
     gateStatus: o.gateStatus || 'PASS',
@@ -386,6 +460,9 @@ function createDefaultHandler(options) {
     const gemCap = o.geminiMonthlyCapHkd !== undefined ? o.geminiMonthlyCapHkd : process.env.AI_FARM_GEMINI_MONTHLY_CAP_HKD;
     const gemBudget = executorGeminiMod.checkMonthlyBudget(dataDir, gemCap);
     const hasArkKey = Boolean(executorArkMod.getEnvArkKey());
+    const hasAdaptionKey = Boolean(freeProvidersMod.getEnvKey('adaption'));
+    const hasAmdKey = Boolean(freeProvidersMod.getEnvKey('amd'));
+    const hasGroqKey = Boolean(freeProvidersMod.getEnvKey('groq'));
     const hasGemKey = Boolean(String(process.env.GEMINI_API_KEY || '').trim()) && !gemBudget.capReached;
 
     // 1) 若测试或调用方显式注入了 callFn，沿用原有 routerMod.routeAndCall 协议
@@ -440,7 +517,7 @@ function createDefaultHandler(options) {
       process.env.AI_FARM_ALLOW_AGY_DIRECT
     );
 
-    const tryAgy = async (fallbackFrom, fallbackReason) => {
+    const tryAgy = async (fallbackFrom, fallbackReason, fallbackMeta) => {
       if (ctx && ctx.signal && ctx.signal.aborted) {
         throw new Error('executor_shutdown');
       }
@@ -484,7 +561,7 @@ function createDefaultHandler(options) {
         synthesizedPrompt: built.synthesized,
         ctx,
         task,
-        extra: {
+        extra: Object.assign({
           readonly: true,
           agyStatus,
           agyConversationId: agyRes.conversationId || '',
@@ -493,29 +570,16 @@ function createDefaultHandler(options) {
           quotaDelta: agyRes.quotaDelta || { gateStatus: 'UNMEASURED', buckets: [] },
           fallbackFrom: fallbackFrom || '',
           fallbackReason: fallbackReason || ''
-        }
+        }, fallbackMeta || {})
       });
     };
 
-    let agyFallbackReason = '';
-    if (preferredProvider === 'antigravity' && allowAgySetting !== false) {
-      try {
-        return await tryAgy('', '');
-      } catch (agyErr) {
-        if (ctx && ctx.signal && ctx.signal.aborted) throw agyErr;
-        if (pinnedProvider === 'antigravity' || (!hasArkKey && !hasGemKey)) {
-          throw new Error(`Antigravity (agy) 执行失败：${agyErr.message || agyErr}`);
-        }
-        agyFallbackReason = scrubSecrets(String(agyErr.message || agyErr), activeSecretValues()).slice(0, 200);
-      }
-    }
-
     const doubaoCard = panelMeta.cards.find(c => c.id === 'doubao') || {};
-    const tryArk = async (fallbackFrom, fallbackReason) => {
+    const tryArk = async (fallbackFrom, fallbackReason, fallbackMeta) => {
       const picked = executorArkMod.selectArkModelForTask(
         routingTask,
         doubaoCard,
-        { manualModel: payload.model && preferredProvider === 'doubao' ? payload.model : '' }
+        { manualModel: payload.model && pinnedProvider === 'doubao' ? payload.model : '' }
       );
       const arkEnv = ensureArkProvider(registry, picked.model);
       const callRes = await modelCallFn(arkEnv.registry, dataDir, {
@@ -544,22 +608,64 @@ function createDefaultHandler(options) {
         synthesizedPrompt: built.synthesized,
         ctx,
         task,
-        extra: {
+        extra: Object.assign({
           displayName: picked.displayName,
           purpose: picked.purpose,
           selectionReason: picked.reason,
           fallbackFrom: fallbackFrom || '',
           fallbackReason: fallbackReason || ''
-        }
+        }, fallbackMeta || {})
       });
     };
 
-    const tryGemini = async (fallbackFrom, fallbackReason) => {
+    const tryFreeProvider = async (fid, fallbackFrom, fallbackReason, fallbackMeta) => {
+      const spec = freeProvidersMod.getSpec(fid);
+      const card = panelMeta.cards.find(c => c.id === fid) || {};
+      const manualM = (payload.model && (!pinnedProvider || pinnedProvider === fid)) ? payload.model : '';
+      const picked = freeProvidersMod.selectModelForProvider(fid, routingTask, card, { manualModel: manualM });
+      const envObj = ensureFreeProvider(registry, fid, picked.model);
+      const callRes = await modelCallFn(envObj.registry, dataDir, {
+        providerId: fid,
+        modelOverride: picked.model,
+        messages,
+        member: spec.name,
+        taskId: task.id || '',
+        tier: tierInfo.tier || 'light',
+        signal: ctx && ctx.signal
+      });
+      if (!callRes || !callRes.ok) {
+        throw new Error((callRes && callRes.error) || `${spec.name} 调用失败`);
+      }
+      return finalizeRealResult({
+        mode: `${fid}-executor`,
+        gateStatus: 'PASS',
+        tier: tierInfo.tier,
+        providerId: fid,
+        model: callRes.model || picked.model,
+        content: callRes.content,
+        toolCalls: callRes.toolCalls,
+        latencyMs: callRes.latencyMs,
+        usage: callRes.usage || null,
+        estimatedCostUsd: callRes.estimatedCostUsd || 0,
+        synthesizedPrompt: built.synthesized,
+        ctx,
+        task,
+        extra: Object.assign({
+          displayName: picked.displayName,
+          purpose: picked.purpose,
+          selectionReason: picked.reason,
+          fallbackFrom: fallbackFrom || '',
+          fallbackReason: fallbackReason || ''
+        }, fallbackMeta || {})
+      });
+    };
+
+    const tryGemini = async (fallbackFrom, fallbackReason, fallbackMeta) => {
       if (gemBudget.capReached) {
         throw new Error(`已达到本月 Gemini 费用上限（HK$${gemBudget.monthlyCapHkd}），拒绝执行 Gemini API 调用`);
       }
       const gemCard = panelMeta.cards.find(c => c.id === 'gemini') || {};
-      const modelId = (payload.model && preferredProvider === 'gemini' ? payload.model : '') || gemCard.model || 'gemini-flash-latest';
+      const modelId = (payload.model && (!pinnedProvider || pinnedProvider === 'gemini') ? payload.model : '') || gemCard.model || 'gemini-flash-latest';
       const gemEnv = ensureGeminiProvider(registry, modelId);
       const callRes = await modelCallFn(gemEnv.registry, dataDir, {
         providerId: 'gemini',
@@ -587,33 +693,95 @@ function createDefaultHandler(options) {
         synthesizedPrompt: built.synthesized,
         ctx,
         task,
-        extra: {
+        extra: Object.assign({
           fallbackFrom: fallbackFrom || '',
           fallbackReason: fallbackReason || ''
-        }
+        }, fallbackMeta || {})
       });
     };
 
-    // 根据三路分工首选执行，缺密钥时透明回退至已配置密钥通道
-    if (preferredProvider === 'doubao' && hasArkKey) {
-      return await tryArk('', '');
+    const codeFlag = isCodeTask(routingTask, descForRouting);
+
+    // 显式指定 provider：严格调用对应通道，不静默越界
+    const availMap = {
+      adaption: hasAdaptionKey,
+      doubao: hasArkKey,
+      amd: hasAmdKey,
+      groq: hasGroqKey,
+      gemini: hasGemKey,
+      antigravity: (allowAgySetting !== false) && (tierInfo.tier === 'heavy' || allowAgySetting === true)
+    };
+    const runnerMap = {
+      adaption: (fbFrom, fbReason, fbMeta) => tryFreeProvider('adaption', fbFrom, fbReason, fbMeta),
+      doubao: (fbFrom, fbReason, fbMeta) => tryArk(fbFrom, fbReason, fbMeta),
+      amd: (fbFrom, fbReason, fbMeta) => tryFreeProvider('amd', fbFrom, fbReason, fbMeta),
+      groq: (fbFrom, fbReason, fbMeta) => tryFreeProvider('groq', fbFrom, fbReason, fbMeta),
+      gemini: (fbFrom, fbReason, fbMeta) => tryGemini(fbFrom, fbReason, fbMeta),
+      antigravity: (fbFrom, fbReason, fbMeta) => tryAgy(fbFrom, fbReason, fbMeta)
+    };
+
+    if (pinnedProvider) {
+      if (pinnedProvider === 'antigravity') {
+        if (allowAgySetting === false) {
+          throw new Error('任务指定使用 Antigravity (agy)，但当前禁止 agy 直派');
+        }
+        return await tryAgy('', '');
+      }
+      if (!availMap[pinnedProvider]) {
+        if (pinnedProvider === 'gemini' && gemBudget.capReached) {
+          throw new Error(`已达到本月 Gemini 费用上限（HK$${gemBudget.monthlyCapHkd}），拒绝执行 Gemini API 调用`);
+        }
+        const label = pinnedProvider === 'doubao' ? '豆包（火山方舟）未配置 ARK_API_KEY' : `${pinnedProvider} 未配置 API Key`;
+        throw new Error(`任务指定使用 ${label}`);
+      }
+      return await runnerMap[pinnedProvider]('', '');
     }
-    if (preferredProvider === 'gemini' && hasGemKey) {
-      return await tryGemini('', '');
+
+    // 有序自动降级执行链（轻任务→Adaption/豆包；代码→Adaption glm-5.2；审查→Gemini；难活→Gemini/Adaption/agy）
+    let orderedCandidates = [];
+    if (tierInfo.tier === 'review') {
+      orderedCandidates = ['gemini', 'adaption', 'doubao', 'amd', 'groq'];
+    } else if (codeFlag) {
+      orderedCandidates = ['adaption', 'doubao', 'amd', 'groq', 'gemini', 'antigravity'];
+    } else if (tierInfo.tier === 'heavy') {
+      orderedCandidates = ['gemini', 'adaption', 'antigravity', 'doubao', 'amd', 'groq'];
+    } else {
+      orderedCandidates = ['adaption', 'doubao', 'amd', 'groq', 'gemini'];
     }
-    if (pinnedProvider === 'doubao' && !hasArkKey) {
-      throw new Error('任务指定使用豆包（火山方舟），但未配置 ARK_API_KEY');
+    if (allowAgySetting === true && !orderedCandidates.includes('antigravity')) {
+      orderedCandidates.push('antigravity');
     }
-    if (pinnedProvider === 'gemini' && !hasGemKey) {
-      throw new Error(gemBudget.capReached
-        ? `已达到本月 Gemini 费用上限（HK$${gemBudget.monthlyCapHkd}），拒绝执行 Gemini API 调用`
-        : '任务指定使用 Gemini，但未配置 GEMINI_API_KEY');
+
+    const configuredChain = orderedCandidates.filter(id => availMap[id]);
+    const fallbackAttempts = [];
+    let firstFailFrom = '';
+    let firstFailReason = '';
+
+    for (let i = 0; i < configuredChain.length; i++) {
+      const cid = configuredChain[i];
+      const tAttempt = Date.now();
+      try {
+        const hadRuntimeFail = fallbackAttempts.length > 0;
+        const fbMeta = hadRuntimeFail ? { fallback: true, fallbackAttempts: fallbackAttempts.slice() } : {};
+        return await runnerMap[cid](firstFailFrom, firstFailReason, fbMeta);
+      } catch (err) {
+        if (ctx && ctx.signal && ctx.signal.aborted) throw err;
+        const cleanMsg = scrubSecrets(String((err && err.message) || err), activeSecretValues()).slice(0, 200);
+        fallbackAttempts.push({
+          providerId: cid,
+          model: cid,
+          error: cleanMsg,
+          latencyMs: Date.now() - tAttempt
+        });
+        if (!firstFailFrom) {
+          firstFailFrom = cid;
+          firstFailReason = cleanMsg;
+        }
+      }
     }
-    if (hasArkKey && preferredProvider !== 'doubao') {
-      return await tryArk(preferredProvider || 'default', agyFallbackReason);
-    }
-    if (hasGemKey && preferredProvider !== 'gemini') {
-      return await tryGemini(preferredProvider || 'default', agyFallbackReason);
+
+    if (configuredChain.length > 0) {
+      throw new Error(`全部已配置模型通道均失败：${fallbackAttempts.map(a => `${a.providerId}(${a.error})`).join('；')}`);
     }
 
     // 检查用户 models.json 是否配置了其它可用服务商密钥

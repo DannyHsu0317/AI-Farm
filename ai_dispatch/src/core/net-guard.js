@@ -9,7 +9,10 @@ const PROVIDER_ENV_ALLOWLIST = Object.freeze({
   deepseek: ['DEEPSEEK_API_KEY'],
   openai: ['OPENAI_API_KEY'],
   gemini: ['GEMINI_API_KEY', 'GOOGLE_API_KEY'],
-  doubao: ['ARK_API_KEY', 'VOLCENGINE_ARK_API_KEY', 'DOUBAO_API_KEY']
+  doubao: ['ARK_API_KEY', 'VOLCENGINE_ARK_API_KEY', 'DOUBAO_API_KEY'],
+  adaption: ['ADAPTION_API_KEY'],
+  amd: ['AMD_API_KEY', 'AMD_TOKENLAB_API_KEY'],
+  groq: ['GROQ_API_KEY']
 });
 
 const PROVIDER_HOST_ALLOWLIST = Object.freeze({
@@ -22,7 +25,10 @@ const PROVIDER_HOST_ALLOWLIST = Object.freeze({
     'ark.cn-shanghai.volces.com',
     'ark.cn-guangzhou.volces.com',
     'ark.ap-southeast.bytepluses.com'
-  ]
+  ],
+  adaption: ['api.prod.adaptionlabs.ai'],
+  amd: ['api.tokenlab.amd.com'],
+  groq: ['api.groq.com']
 });
 
 const OFFICIAL_ENV_TO_PROVIDER = Object.freeze({
@@ -34,7 +40,11 @@ const OFFICIAL_ENV_TO_PROVIDER = Object.freeze({
   GOOGLE_API_KEY: 'gemini',
   ARK_API_KEY: 'doubao',
   VOLCENGINE_ARK_API_KEY: 'doubao',
-  DOUBAO_API_KEY: 'doubao'
+  DOUBAO_API_KEY: 'doubao',
+  ADAPTION_API_KEY: 'adaption',
+  AMD_API_KEY: 'amd',
+  AMD_TOKENLAB_API_KEY: 'amd',
+  GROQ_API_KEY: 'groq'
 });
 
 const BLOCKED_ENV_NAMES = new Set([

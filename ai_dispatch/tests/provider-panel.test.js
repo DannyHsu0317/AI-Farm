@@ -56,8 +56,8 @@ async function main() {
     // 1. 初始 3 张真实 Model Provider 卡片（workbuddy/gpt/metamuse 已剥离回成员域）与诚实 UNMEASURED 默认状态
     const init = pp.getPublicSnapshot(tmpDir, safe, appDir);
     const ids = init.cards.map(c => c.id);
-    ok('仅包含 3 张真实模型供应商卡片',
-      JSON.stringify(ids) === JSON.stringify(['gemini', 'antigravity', 'doubao']),
+    ok('包含 6 张真实模型供应商卡片（含 Adaption / AMD / Groq）',
+      JSON.stringify(ids) === JSON.stringify(['gemini', 'antigravity', 'doubao', 'adaption', 'amd', 'groq']),
       JSON.stringify(ids));
     ok('Gemini 默认月上限 HK$78、默认模型 gemini-flash-latest 且无写死旧型号',
       init.cards[0].monthlyCapHkd === 78 && init.cards[0].model === 'gemini-flash-latest' && init.cards[0].quotaGateStatus === 'UNMEASURED');

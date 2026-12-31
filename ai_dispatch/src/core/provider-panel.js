@@ -21,6 +21,7 @@ const crypto = require('crypto');
 const { execFile } = require('child_process');
 const executorGeminiMod = require('./executor-gemini');
 const executorArkMod = require('./executor-ark');
+const freeProvidersMod = require('./executor-free-providers');
 const modelsMod = require('./models');
 const { GATE_STATUS, summarizeGates } = require('./honest-status');
 const statusDict = require('./status-dict');
@@ -68,6 +69,42 @@ const PROVIDER_DEFS = Object.freeze([
     supportsLiveRefresh: false,
     endpoint: executorArkMod.DEFAULT_ARK_ENDPOINT,
     notePlaceholder: '火山方舟 OpenAI 兼容接口（填 ep-... 接入点或模型 ID），免费额度在方舟控制台查看'
+  }),
+  Object.freeze({
+    id: 'adaption',
+    name: 'Adaption Labs',
+    kind: 'responses-api',
+    modeLabel: 'Responses API',
+    quotaMode: 'unmeasured',
+    defaultThinkingEffort: 'medium',
+    defaultMonthlyCapHkd: null,
+    supportsLiveRefresh: false,
+    endpoint: freeProvidersMod.FREE_PROVIDER_SPECS.adaption.endpoint,
+    notePlaceholder: freeProvidersMod.FREE_PROVIDER_SPECS.adaption.notePlaceholder
+  }),
+  Object.freeze({
+    id: 'amd',
+    name: 'AMD Token Lab',
+    kind: 'openai-compat-api',
+    modeLabel: 'OpenAI 兼容 API',
+    quotaMode: 'unmeasured',
+    defaultThinkingEffort: 'low',
+    defaultMonthlyCapHkd: null,
+    supportsLiveRefresh: true,
+    endpoint: freeProvidersMod.FREE_PROVIDER_SPECS.amd.endpoint,
+    notePlaceholder: freeProvidersMod.FREE_PROVIDER_SPECS.amd.notePlaceholder
+  }),
+  Object.freeze({
+    id: 'groq',
+    name: 'Groq Free',
+    kind: 'openai-compat-api',
+    modeLabel: 'LPU OpenAI 兼容',
+    quotaMode: 'unmeasured',
+    defaultThinkingEffort: 'low',
+    defaultMonthlyCapHkd: null,
+    supportsLiveRefresh: true,
+    endpoint: freeProvidersMod.FREE_PROVIDER_SPECS.groq.endpoint,
+    notePlaceholder: freeProvidersMod.FREE_PROVIDER_SPECS.groq.notePlaceholder
   })
 ]);
 
@@ -466,6 +503,28 @@ function computeCardGate(def, info) {
       status: (info.lastPing && info.lastPing.gateStatus) || GATE_STATUS.UNMEASURED,
       reason: (info.lastPing && (info.lastPing.error || info.lastPing.status)) || '尚未执行 ping'
     });
+  } else if (freeProvidersMod.getSpec(def.id)) {
+    const spec = freeProvidersMod.getSpec(def.id);
+    if (spec.supportsLiveRefresh) {
+      checks.push({
+        id: 'models',
+        label: '实时模型列表',
+        status: info.modelsGateStatus || GATE_STATUS.UNMEASURED,
+        reason: info.modelsGateReason || ''
+      });
+    }
+    checks.push({
+      id: 'quota',
+      label: '额度探测',
+      status: GATE_STATUS.UNMEASURED,
+      reason: spec.assetSummary
+    });
+    checks.push({
+      id: 'ping',
+      label: '连通测试',
+      status: (info.lastPing && info.lastPing.gateStatus) || GATE_STATUS.UNMEASURED,
+      reason: (info.lastPing && (info.lastPing.error || info.lastPing.status)) || '尚未执行 ping'
+    });
   } else {
     // WorkBuddy / GPT / Meta Muse：无公开额度 API，恒标 UNMEASURED
     checks.push({
@@ -505,6 +564,17 @@ function buildCardView(def, cfg, sec, cache, gemCfg, safeStorage, userDataDir, n
     }
     if (!model) model = dailyDefaultModel;
     freeQuotaSummary = `${models.length} 个语言模型 · 官方标称各 50 万免费 tokens（剩余额度请看方舟控制台）`;
+  } else if (freeProvidersMod.getSpec(def.id)) {
+    const spec = freeProvidersMod.getSpec(def.id);
+    models = freeProvidersMod.normalizeCatalog(def.id, saved.customModels, cached.models);
+    dailyDefaultModel = spec.defaultModel;
+    if (saved.selectionMode === 'manual' || saved.selectionMode === 'auto') {
+      selectionMode = saved.selectionMode;
+    } else {
+      selectionMode = 'auto';
+    }
+    if (!model) model = dailyDefaultModel;
+    freeQuotaSummary = spec.assetSummary;
   } else {
     selectionMode = 'manual';
   }
@@ -526,13 +596,15 @@ function buildCardView(def, cfg, sec, cache, gemCfg, safeStorage, userDataDir, n
     : Boolean(sec.keysEnc && sec.keysEnc[def.id]);
   const envKeyPresent = def.id === 'gemini'
     ? Boolean(gemCfg.envKeyPresent)
-    : (def.id === 'doubao' ? Boolean(executorArkMod.getEnvArkKey()) : false);
+    : (def.id === 'doubao'
+      ? Boolean(executorArkMod.getEnvArkKey())
+      : (freeProvidersMod.getSpec(def.id) ? Boolean(freeProvidersMod.getEnvKey(def.id)) : false));
 
   let localUsage = null;
-  if (def.id === 'doubao' && userDataDir) {
+  if ((def.id === 'doubao' || freeProvidersMod.getSpec(def.id)) && userDataDir) {
     try {
       const sum = modelsMod.usageSummary(userDataDir, nowOverride);
-      const row = (sum && sum.monthlyByProvider && sum.monthlyByProvider.doubao) || null;
+      const row = (sum && sum.monthlyByProvider && sum.monthlyByProvider[def.id]) || null;
       if (row) {
         localUsage = {
           month: sum.month || '',
@@ -651,6 +723,17 @@ function saveProviderCard(userDataDir, patch, safeStorage, appDir) {
         }
         next.model = norm;
       }
+    } else if (freeProvidersMod.getSpec(providerId)) {
+      const rawModel = String(p.model || '').trim();
+      if (!rawModel) {
+        next.model = '';
+      } else {
+        const norm = freeProvidersMod.normalizeModelId(rawModel);
+        if (!norm) {
+          return { ok: false, error: '模型 ID 仅允许字母、数字、斜杠、点、冒号、下划线或连字符' };
+        }
+        next.model = norm;
+      }
     } else {
       next.model = String(p.model || '').trim().slice(0, 120);
     }
@@ -680,6 +763,13 @@ function saveProviderCard(userDataDir, patch, safeStorage, appDir) {
     }
     if (Array.isArray(p.customModels) || p.endpointId !== undefined) {
       next.customModels = catalog;
+    }
+  } else if (freeProvidersMod.getSpec(providerId)) {
+    if (p.selectionMode === 'auto' || p.selectionMode === 'manual') {
+      next.selectionMode = p.selectionMode;
+    }
+    if (Array.isArray(p.customModels)) {
+      next.customModels = freeProvidersMod.normalizeCatalog(providerId, p.customModels);
     }
   }
 
@@ -714,6 +804,14 @@ function saveProviderCard(userDataDir, patch, safeStorage, appDir) {
     const catalog = executorArkMod.normalizeArkModelCatalog(next.customModels);
     executorArkMod.syncModelsRegistry(userDataDir, appDir, {
       model: next.model || executorArkMod.DAILY_DEFAULT_ARK_MODEL,
+      catalogIds: catalog.map(m => m.id),
+      enabled: true
+    });
+  } else if (freeProvidersMod.getSpec(providerId)) {
+    const spec = freeProvidersMod.getSpec(providerId);
+    const catalog = freeProvidersMod.normalizeCatalog(providerId, next.customModels);
+    freeProvidersMod.syncModelsRegistry(userDataDir, appDir, providerId, {
+      model: next.model || spec.defaultModel,
       catalogIds: catalog.map(m => m.id),
       enabled: true
     });
@@ -868,6 +966,69 @@ async function refreshAntigravity(options) {
   };
 }
 
+async function refreshFreeProvider(options, providerId) {
+  const o = options || {};
+  const spec = freeProvidersMod.getSpec(providerId);
+  if (!spec || !spec.supportsLiveRefresh) {
+    return {
+      ok: false,
+      status: '未测（UNMEASURED）',
+      gateStatus: GATE_STATUS.UNMEASURED,
+      error: '该服务商无公开实时模型列表 API，仅支持手动维护'
+    };
+  }
+  const userDataDir = o.userDataDir || '';
+  const safeStorage = o.safeStorage || null;
+  const appDir = o.appDir || '';
+  const now = o.nowOverride || Date.now();
+  const cache = readCache(userDataDir);
+  const prevEntry = cache.cards[providerId] || {};
+  const apiKey = getCardDecryptedKey(userDataDir, providerId, safeStorage) || freeProvidersMod.getEnvKey(providerId);
+  if (!apiKey) {
+    cache.cards[providerId] = Object.assign({}, prevEntry, {
+      modelsGateStatus: GATE_STATUS.UNMEASURED,
+      modelsGateReason: `尚未配置 ${spec.name} API Key，未发起实时刷新`,
+      lastCheckedAt: now,
+      lastError: `尚未配置 ${spec.name} API Key`
+    });
+    writeJsonAtomic(fileOf(userDataDir, CACHE_FILE), cache);
+    return { ok: false, status: '未配置密钥', gateStatus: GATE_STATUS.UNMEASURED, error: cache.cards[providerId].lastError };
+  }
+  const res = await freeProvidersMod.fetchOpenAiCompatibleModels({
+    providerId,
+    apiKey,
+    requestFn: o.requestFn || o.fetchFreeModelsFn,
+    timeoutMs: o.timeoutMs
+  });
+  if (res.ok) {
+    cache.cards[providerId] = Object.assign({}, prevEntry, {
+      models: res.models,
+      modelsGateStatus: res.gateStatus,
+      modelsGateReason: `实时拉取 ${res.models.length} 个模型`,
+      lastRefreshedAt: now,
+      lastCheckedAt: now,
+      lastError: ''
+    });
+    writeJsonAtomic(fileOf(userDataDir, CACHE_FILE), cache);
+    const cfg = readConfig(userDataDir);
+    const curModel = (cfg.cards[providerId] && cfg.cards[providerId].model) || spec.defaultModel;
+    freeProvidersMod.syncModelsRegistry(userDataDir, appDir, providerId, {
+      model: curModel,
+      catalogIds: res.models.map(m => m.id),
+      enabled: true
+    });
+    return { ok: true, status: '已刷新', gateStatus: res.gateStatus, count: res.models.length };
+  }
+  cache.cards[providerId] = Object.assign({}, prevEntry, {
+    modelsGateStatus: res.gateStatus || GATE_STATUS.FAIL,
+    modelsGateReason: res.error || res.status || '刷新失败',
+    lastCheckedAt: now,
+    lastError: scrubSecrets(res.error || res.status || '刷新失败', [apiKey])
+  });
+  writeJsonAtomic(fileOf(userDataDir, CACHE_FILE), cache);
+  return { ok: false, status: res.status || '刷新失败', gateStatus: res.gateStatus || GATE_STATUS.FAIL, error: cache.cards[providerId].lastError };
+}
+
 async function refreshAll(options) {
   const o = options || {};
   const userDataDir = o.userDataDir || '';
@@ -883,7 +1044,17 @@ async function refreshAll(options) {
   if (!targetId || targetId === 'antigravity') {
     results.antigravity = await refreshAntigravity(o);
   }
-  if (targetId && targetId !== 'gemini' && targetId !== 'antigravity') {
+  if (!targetId || targetId === 'amd') {
+    if (targetId === 'amd' || getCardDecryptedKey(userDataDir, 'amd', safeStorage) || freeProvidersMod.getEnvKey('amd')) {
+      results.amd = await refreshFreeProvider(o, 'amd');
+    }
+  }
+  if (!targetId || targetId === 'groq') {
+    if (targetId === 'groq' || getCardDecryptedKey(userDataDir, 'groq', safeStorage) || freeProvidersMod.getEnvKey('groq')) {
+      results.groq = await refreshFreeProvider(o, 'groq');
+    }
+  }
+  if (targetId && !results[targetId]) {
     results[targetId] = {
       ok: false,
       status: '未测（UNMEASURED）',
@@ -949,7 +1120,40 @@ async function pingProvider(options) {
       }
     });
     writeJsonAtomic(fileOf(userDataDir, CACHE_FILE), nextCache);
+    if (freeProvidersMod.getSpec(providerId)) {
+    const spec = freeProvidersMod.getSpec(providerId);
+    const cfg = readConfig(userDataDir);
+    const savedCard = cfg.cards[providerId] || {};
+    const apiKey = getCardDecryptedKey(userDataDir, providerId, safeStorage);
+    const r = await freeProvidersMod.runMinimalTest({
+      providerId,
+      userDataDir,
+      safeStorage,
+      appDir,
+      apiKey,
+      modelOverride: o.modelOverride !== undefined ? String(o.modelOverride || '').trim() : (savedCard.model || spec.defaultModel),
+      savedModel: savedCard.model || spec.defaultModel,
+      requestFn: o.requestFn,
+      nowOverride: o.nowOverride
+    });
+    const nextCache = readCache(userDataDir);
+    nextCache.cards[providerId] = Object.assign({}, nextCache.cards[providerId] || {}, {
+      lastPing: {
+        ok: Boolean(r.ok),
+        status: r.status || (r.ok ? '可用' : '未通过'),
+        gateStatus: r.gateStatus || (r.ok ? GATE_STATUS.PASS : GATE_STATUS.FAIL),
+        latencyMs: Number(r.latencyMs) || 0,
+        model: r.model || '',
+        error: r.error || '',
+        at: o.nowOverride || Date.now()
+      }
+    });
+    writeJsonAtomic(fileOf(userDataDir, CACHE_FILE), nextCache);
     const snapshot = getPublicSnapshot(userDataDir, safeStorage, appDir, o.nowOverride);
+    return Object.assign({}, r, { snapshot, card: snapshot.cards.find(c => c.id === providerId) });
+  }
+
+  const snapshot = getPublicSnapshot(userDataDir, safeStorage, appDir, o.nowOverride);
     return Object.assign({}, r, { snapshot, card: snapshot.cards.find(c => c.id === 'gemini') });
   }
 
@@ -969,7 +1173,40 @@ async function pingProvider(options) {
       }
     });
     writeJsonAtomic(fileOf(userDataDir, CACHE_FILE), nextCache);
+    if (freeProvidersMod.getSpec(providerId)) {
+    const spec = freeProvidersMod.getSpec(providerId);
+    const cfg = readConfig(userDataDir);
+    const savedCard = cfg.cards[providerId] || {};
+    const apiKey = getCardDecryptedKey(userDataDir, providerId, safeStorage);
+    const r = await freeProvidersMod.runMinimalTest({
+      providerId,
+      userDataDir,
+      safeStorage,
+      appDir,
+      apiKey,
+      modelOverride: o.modelOverride !== undefined ? String(o.modelOverride || '').trim() : (savedCard.model || spec.defaultModel),
+      savedModel: savedCard.model || spec.defaultModel,
+      requestFn: o.requestFn,
+      nowOverride: o.nowOverride
+    });
+    const nextCache = readCache(userDataDir);
+    nextCache.cards[providerId] = Object.assign({}, nextCache.cards[providerId] || {}, {
+      lastPing: {
+        ok: Boolean(r.ok),
+        status: r.status || (r.ok ? '可用' : '未通过'),
+        gateStatus: r.gateStatus || (r.ok ? GATE_STATUS.PASS : GATE_STATUS.FAIL),
+        latencyMs: Number(r.latencyMs) || 0,
+        model: r.model || '',
+        error: r.error || '',
+        at: o.nowOverride || Date.now()
+      }
+    });
+    writeJsonAtomic(fileOf(userDataDir, CACHE_FILE), nextCache);
     const snapshot = getPublicSnapshot(userDataDir, safeStorage, appDir, o.nowOverride);
+    return Object.assign({}, r, { snapshot, card: snapshot.cards.find(c => c.id === providerId) });
+  }
+
+  const snapshot = getPublicSnapshot(userDataDir, safeStorage, appDir, o.nowOverride);
     return {
       ok: Boolean(r.ok),
       status: r.status,
@@ -1014,8 +1251,74 @@ async function pingProvider(options) {
       }
     });
     writeJsonAtomic(fileOf(userDataDir, CACHE_FILE), nextCache);
+    if (freeProvidersMod.getSpec(providerId)) {
+    const spec = freeProvidersMod.getSpec(providerId);
+    const cfg = readConfig(userDataDir);
+    const savedCard = cfg.cards[providerId] || {};
+    const apiKey = getCardDecryptedKey(userDataDir, providerId, safeStorage);
+    const r = await freeProvidersMod.runMinimalTest({
+      providerId,
+      userDataDir,
+      safeStorage,
+      appDir,
+      apiKey,
+      modelOverride: o.modelOverride !== undefined ? String(o.modelOverride || '').trim() : (savedCard.model || spec.defaultModel),
+      savedModel: savedCard.model || spec.defaultModel,
+      requestFn: o.requestFn,
+      nowOverride: o.nowOverride
+    });
+    const nextCache = readCache(userDataDir);
+    nextCache.cards[providerId] = Object.assign({}, nextCache.cards[providerId] || {}, {
+      lastPing: {
+        ok: Boolean(r.ok),
+        status: r.status || (r.ok ? '可用' : '未通过'),
+        gateStatus: r.gateStatus || (r.ok ? GATE_STATUS.PASS : GATE_STATUS.FAIL),
+        latencyMs: Number(r.latencyMs) || 0,
+        model: r.model || '',
+        error: r.error || '',
+        at: o.nowOverride || Date.now()
+      }
+    });
+    writeJsonAtomic(fileOf(userDataDir, CACHE_FILE), nextCache);
     const snapshot = getPublicSnapshot(userDataDir, safeStorage, appDir, o.nowOverride);
+    return Object.assign({}, r, { snapshot, card: snapshot.cards.find(c => c.id === providerId) });
+  }
+
+  const snapshot = getPublicSnapshot(userDataDir, safeStorage, appDir, o.nowOverride);
     return Object.assign({}, r, { snapshot, card: snapshot.cards.find(c => c.id === 'doubao') });
+  }
+
+  if (freeProvidersMod.getSpec(providerId)) {
+    const spec = freeProvidersMod.getSpec(providerId);
+    const cfg = readConfig(userDataDir);
+    const savedCard = cfg.cards[providerId] || {};
+    const apiKey = getCardDecryptedKey(userDataDir, providerId, safeStorage);
+    const r = await freeProvidersMod.runMinimalTest({
+      providerId,
+      userDataDir,
+      safeStorage,
+      appDir,
+      apiKey,
+      modelOverride: o.modelOverride !== undefined ? String(o.modelOverride || '').trim() : (savedCard.model || spec.defaultModel),
+      savedModel: savedCard.model || spec.defaultModel,
+      requestFn: o.requestFn,
+      nowOverride: o.nowOverride
+    });
+    const nextCache = readCache(userDataDir);
+    nextCache.cards[providerId] = Object.assign({}, nextCache.cards[providerId] || {}, {
+      lastPing: {
+        ok: Boolean(r.ok),
+        status: r.status || (r.ok ? '可用' : '未通过'),
+        gateStatus: r.gateStatus || (r.ok ? GATE_STATUS.PASS : GATE_STATUS.FAIL),
+        latencyMs: Number(r.latencyMs) || 0,
+        model: r.model || '',
+        error: r.error || '',
+        at: o.nowOverride || Date.now()
+      }
+    });
+    writeJsonAtomic(fileOf(userDataDir, CACHE_FILE), nextCache);
+    const snapshot = getPublicSnapshot(userDataDir, safeStorage, appDir, o.nowOverride);
+    return Object.assign({}, r, { snapshot, card: snapshot.cards.find(c => c.id === providerId) });
   }
 
   const snapshot = getPublicSnapshot(userDataDir, safeStorage, appDir, o.nowOverride);
@@ -1063,6 +1366,9 @@ function selectModelForTask(task, card, options) {
   const c = (card && typeof card === 'object') ? card : {};
   if (c.id === 'doubao') {
     return executorArkMod.selectArkModelForTask(task, c, options);
+  }
+  if (freeProvidersMod.getSpec(c.id)) {
+    return freeProvidersMod.selectModelForProvider(c.id, task, c, options);
   }
   const ov = options && options.manualModel ? String(options.manualModel).trim() : '';
   const model = ov || String(c.model || '').trim();

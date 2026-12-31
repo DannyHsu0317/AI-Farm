@@ -2811,6 +2811,9 @@ function startExecutorWithCurrentConfig(opts) {
   }
   const gem = executorGeminiMod.getDecryptedKey(ctx.userDataDir, safeStorage);
   const arkApiKey = providerPanelMod.getCardDecryptedKey(ctx.userDataDir, 'doubao', safeStorage);
+  const adaptionApiKey = providerPanelMod.getCardDecryptedKey(ctx.userDataDir, 'adaption', safeStorage);
+  const amdApiKey = providerPanelMod.getCardDecryptedKey(ctx.userDataDir, 'amd', safeStorage);
+  const groqApiKey = providerPanelMod.getCardDecryptedKey(ctx.userDataDir, 'groq', safeStorage);
   const autoReconnect = o.autoReconnect !== undefined ? o.autoReconnect === true : secrets.autoClaim === true;
   const r = executorManager.start({
     appDir: ctx.appDir || appMain.ROOT,
@@ -2822,6 +2825,9 @@ function startExecutorWithCurrentConfig(opts) {
     geminiApiKey: (gem.enabled && gem.apiKey) ? gem.apiKey : '',
     geminiMonthlyCapHkd: gem.monthlyCapHkd,
     arkApiKey: arkApiKey || '',
+    adaptionApiKey: adaptionApiKey || '',
+    amdApiKey: amdApiKey || '',
+    groqApiKey: groqApiKey || '',
     autoReconnect,
     handlerMode,
     onStatus: st => broadcast('executor:status', Object.assign({}, st, {

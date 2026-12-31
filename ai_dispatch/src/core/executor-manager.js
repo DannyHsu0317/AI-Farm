@@ -214,7 +214,7 @@ class ExecutorManager {
     if (Number.isFinite(Number(o.reconnectBaseMs)) && Number(o.reconnectBaseMs) >= 100) {
       this.reconnectBaseMs = Math.round(Number(o.reconnectBaseMs));
     }
-    this._secrets = [executorToken, o.adminToken, o.geminiApiKey, o.arkApiKey].filter(Boolean);
+    this._secrets = [executorToken, o.adminToken, o.geminiApiKey, o.arkApiKey, o.adaptionApiKey, o.amdApiKey, o.groqApiKey].filter(Boolean);
     this._stdoutBuf = '';
     this._stderrBuf = '';
     if (!_isReconnect) this.logs = [];
@@ -249,6 +249,15 @@ class ExecutorManager {
     }
     if (o.arkApiKey && String(o.arkApiKey).trim()) {
       childEnv.ARK_API_KEY = String(o.arkApiKey).trim();
+    }
+    if (o.adaptionApiKey && String(o.adaptionApiKey).trim()) {
+      childEnv.ADAPTION_API_KEY = String(o.adaptionApiKey).trim();
+    }
+    if (o.amdApiKey && String(o.amdApiKey).trim()) {
+      childEnv.AMD_API_KEY = String(o.amdApiKey).trim();
+    }
+    if (o.groqApiKey && String(o.groqApiKey).trim()) {
+      childEnv.GROQ_API_KEY = String(o.groqApiKey).trim();
     }
     if (Number.isFinite(Number(o.geminiMonthlyCapHkd)) && Number(o.geminiMonthlyCapHkd) > 0) {
       childEnv.AI_FARM_GEMINI_MONTHLY_CAP_HKD = String(Number(o.geminiMonthlyCapHkd));
