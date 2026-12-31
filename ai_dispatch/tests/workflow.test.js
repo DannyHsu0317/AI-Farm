@@ -525,7 +525,64 @@ async function main() {
       wfMod.priorResults(monoLedger, 'proj-wf', cMono2.task.id, 3).length === 0,
       { id1: cMono1.task.id, id2: cMono2.task.id, monoSeq1, monoSeq2 });
 
-    console.log('\n--- 10. 派发台账损坏隔离与 fail-closed ---');
+    console.log('\n--- 10. 串行分工保留验收标准并传递已复核的前置成果 ---');
+    const parent = await h3.get('task:create')(trustedEvent, {
+      title: '合成设备核查', owner: 'MemberA', workspace: 'engineering',
+      input: ['sample-evidence.md'], expect: '核查记录', basis: '合成资料第 2 页', acceptance: '列出证据编号'
+    });
+    const split = await h3.get('task:split')(trustedEvent, {
+      parentTaskId: parent.task.id, mode: 'serial', aggregate: true, viewer: engViewer,
+      steps: [
+        { title: '收集证据', owner: 'MemberA', execMode: '手动交接' },
+        { title: '交叉核对证据', owner: 'MemberB', acceptance: '说明依据和缺口' }
+      ]
+    });
+    const [collect, check] = split.tasks;
+    const stored = JSON.parse(fs.readFileSync(path.join(dataDir, 'projects.json'), 'utf8')).projects[0].tasks;
+    const group = [collect.id, check.id, split.aggregate.id].map(id => stored.find(task => task.id === id));
+    ok('拆解保留工作区、输入文件、执行方式与继承或覆盖的验收标准',
+      group.every(task => task.workspace === 'engineering' && task.input[0] === 'sample-evidence.md') &&
+      group[0].execMode === '手动交接' && group[0].acceptance === '列出证据编号' &&
+      group[1].acceptance === '说明依据和缺口' && group[2].acceptance === '列出证据编号');
+
+    const foreignSplit = await h3.get('task:split')(trustedEvent, {
+      parentTaskId: parent.task.id, viewer: accViewer, steps: [{ title: '跨工作区复制', owner: 'MemberAcc' }]
+    });
+    const foreignPrompt = await h3.get('handoff:prompt')(trustedEvent, {
+      taskId: collect.id, member: collect.owner, viewer: accViewer
+    });
+    ok('受限视图不能拆解其他工作区任务或读取拆解后的交接提示词',
+      !foreignSplit.ok && !foreignPrompt.ok);
+
+    const handoff = { taskId: check.id, member: check.owner, viewer: engViewer, confirm: true };
+    const mark = await h3.get('handoff:mark')(trustedEvent, {
+      taskId: collect.id, member: collect.owner, viewer: engViewer, confirm: true
+    });
+    const imported = await h3.get('result:import')(trustedEvent, {
+      taskId: collect.id, member: collect.owner, viewer: engViewer, content: 'FIXTURE-EVIDENCE-002'
+    });
+    const beforeApproval = await h3.get('handoff:prompt')(trustedEvent, handoff);
+    const blocked = await h3.get('handoff:mark')(trustedEvent, handoff);
+    ok('证据仍待复核时，下游交接不带该结果且服务端拒绝派发',
+      mark.ok && imported.ok && beforeApproval.ok && !beforeApproval.prompt.includes('FIXTURE-EVIDENCE-002') &&
+      !blocked.ok && /依赖未就绪/.test(blocked.error));
+
+    const verified = await h3.get('result:review')(trustedEvent, { taskId: collect.id, verdict: '已确认', viewer: engViewer });
+    const next = await h3.get('handoff:prompt')(trustedEvent, handoff);
+    ok('审核通过后，下游提示词带有前置结果摘要和文件路径',
+      verified.ok && next.ok && next.prompt.includes('FIXTURE-EVIDENCE-002') && next.prompt.includes(imported.file));
+
+    const nextMark = await h3.get('handoff:mark')(trustedEvent, handoff);
+    const nextResult = await h3.get('result:import')(trustedEvent, { ...handoff, content: 'FIXTURE-CROSS-CHECK-002' });
+    const nextReview = await h3.get('result:review')(trustedEvent, { ...handoff, verdict: '已确认' });
+    const summary = await h3.get('handoff:prompt')(trustedEvent, {
+      taskId: split.aggregate.id, member: split.aggregate.owner, viewer: engViewer
+    });
+    ok('第二位成员完成复核阶段后，汇总能引用两项已审核结果',
+      nextMark.ok && nextResult.ok && nextReview.ok && summary.ok &&
+      summary.prompt.includes('FIXTURE-EVIDENCE-002') && summary.prompt.includes('FIXTURE-CROSS-CHECK-002'));
+
+    console.log('\n--- 11. 派发台账损坏隔离与 fail-closed ---');
     const missingLedPath = path.join(tmpDir, 'missing-ledger.json');
     const missingLoaded = wfMod.loadLedger(missingLedPath);
     ok('台账文件确实不存在时返回空台账', missingLoaded.version === 1 && missingLoaded.entries.length === 0);

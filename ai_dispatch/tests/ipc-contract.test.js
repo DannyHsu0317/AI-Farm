@@ -455,7 +455,7 @@ async function main() {
 
     console.log('\n--- 7. 云端队列面板与执行器启停（阶段一 + 阶段二）---');
     const cloudPreload = [
-      'cloudConfigGet', 'cloudConfigSave', 'cloudStatus',
+      'cloudConfigGet', 'cloudConfigSave', 'cloudStatus', 'cloudTaskDetail',
       'cloudAlertAck', 'cloudTaskApprove', 'cloudTaskReject', 'cloudSetDispatchMode',
       'cloudScreenshots', 'cloudScreenshotImage', 'cloudLocalScreenState',
       'cloudExecutorStatus', 'cloudExecutorStart', 'cloudExecutorStop', 'onExecutorStatus'
@@ -465,7 +465,7 @@ async function main() {
       cloudPreload.filter(k => !exposedApi || typeof exposedApi[k] !== 'function'));
 
     const cloudChannels = [
-      'cloud:configGet', 'cloud:configSave', 'cloud:status',
+      'cloud:configGet', 'cloud:configSave', 'cloud:status', 'cloud:taskDetail',
       'cloud:alertAck', 'cloud:taskApprove', 'cloud:taskReject', 'cloud:setDispatchMode',
       'cloud:screenshots', 'cloud:screenshotImage', 'cloud:localScreenState',
       'cloud:executorStatus', 'cloud:executorStart', 'cloud:executorStop'
@@ -511,7 +511,11 @@ async function main() {
         !rawDisk.includes(cloudAdmTok) && !rawDisk.includes(cloudExecTok),
         { config: getRes.config });
 
-      const createdTask = cloudSrv.queue.create({ title: '云端面板测试任务', workspace: 'shared' }).task;
+      const createdTask = cloudSrv.queue.create({
+        title: '云端面板测试任务',
+        workspace: 'shared',
+        payload: { description: '复核依据 Bearer ' + cloudAdmTok }
+      }).task;
       const stRes = await handlers.get('cloud:status')(trustedEvent);
       const leaked = [saveRes, getRes, stRes].some(obj => {
         const s = JSON.stringify(obj || {});
@@ -522,6 +526,13 @@ async function main() {
         stRes.tasks.items.some(t => t.id === createdTask.id) && !leaked,
         { ok: stRes.ok, h: stRes.health && stRes.health.status, tCount: stRes.tasks && stRes.tasks.items.length, leaked });
 
+      const detail = await handlers.get('cloud:taskDetail')(trustedEvent, { taskId: createdTask.id });
+      ok('云端任务详情读到真实任务与依据，脱敏令牌且不回传原始载荷',
+        detail.ok && detail.task.id === createdTask.id && detail.task.description === '复核依据 Bearer [REDACTED]' &&
+        !('payload' in detail.task) && !JSON.stringify(detail).includes(cloudAdmTok));
+      const brokenDetail = await handlers.get('cloud:taskDetail')(trustedEvent, { taskId: 'invalid' });
+      ok('云端任务详情拒绝无效编号', !brokenDetail.ok && brokenDetail.error === '任务编号无效');
+
       // 令牌错误与网络错误如实回报，不伪造数据
       const wrongTok = 'cp-bad-' + crypto.randomBytes(18).toString('hex');
       await handlers.get('cloud:configSave')(trustedEvent, { adminToken: wrongTok });
@@ -530,6 +541,10 @@ async function main() {
       ok('管理员令牌错误如实返回 401 且不泄漏令牌',
         !st401.ok && st401.health.statusCode === 401 && !s401Str.includes(wrongTok),
         { ok: st401.ok, code: st401.health && st401.health.statusCode });
+
+      const detail401 = await handlers.get('cloud:taskDetail')(trustedEvent, { taskId: createdTask.id });
+      ok('云端任务详情保留服务端 401 并脱敏',
+        !detail401.ok && detail401.statusCode === 401 && !JSON.stringify(detail401).includes(wrongTok));
 
       // 恢复管理员令牌，启动真实 echo 子进程，验证防重入、完成任务、日志脱敏与停止
       await handlers.get('cloud:configSave')(trustedEvent, { adminToken: cloudAdmTok });
@@ -542,6 +557,11 @@ async function main() {
         if (cur && cur.status === 'done_unverified') { doneTask = cur; break; }
       }
       const exSt = await handlers.get('cloud:executorStatus')(trustedEvent);
+      const detailWithResult = await handlers.get('cloud:taskDetail')(trustedEvent, { taskId: createdTask.id });
+      ok('云端任务详情读到已执行但待复核的任务产物',
+        detailWithResult.ok && detailWithResult.task.status === 'done_unverified' &&
+        JSON.parse(detailWithResult.task.result).mode === 'echo');
+
       const exStop = await handlers.get('cloud:executorStop')(trustedEvent);
       const exLogsStr = JSON.stringify([exStart1, exStartDup, exSt, exStop]);
       ok('executor 一键启停真实执行 echo 任务、防重入且日志不含令牌',

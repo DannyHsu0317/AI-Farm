@@ -623,6 +623,16 @@ const wfPrompt = wf.assemblePrompt(wfTask, 'A', wfProj, {
   '不自动向外部平台发送敏感文件', '原件只读', '输出目录', '待确认']
   .forEach(k => ok('交接提示词含「' + k + '」', wfPrompt.indexOf(k) >= 0, k));
 
+const scopedHandoff = wf.assemblePrompt({ ...wfTask, workspace: 'engineering', dependsOn: ['T-100', 'T-101'] }, 'A', wfProj, {
+  upstreamTasks: [
+    { id: 'T-100', workspace: 'shared', status: '已完成', output: 'allowed-fixture.md' },
+    { id: 'T-101', workspace: 'accounting', status: '已完成', output: 'foreign-fixture.md' },
+    { id: 'T-102', workspace: 'engineering', status: '已完成', output: 'unrelated-fixture.md' }
+  ]
+});
+ok('交接内容只引用声明依赖中同工作区或共享的成果', scopedHandoff.includes('allowed-fixture.md') &&
+  !scopedHandoff.includes('foreign-fixture.md') && !scopedHandoff.includes('unrelated-fixture.md'));
+
 const ledgerFile = path.join(os.tmpdir(), 'ai-dispatch-ledger-' + process.pid + '.json');
 try { fs.unlinkSync(ledgerFile); } catch (e) {}
 const led = wf.loadLedger(ledgerFile);

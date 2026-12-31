@@ -52,7 +52,7 @@ const TAG_COLOR = {
   // 三态状态 / 模型服务 / 诚实门禁
   '平台内建': 'gray', '未探测': 'yellow', '未配置密钥': 'yellow', '密钥无效': 'red',
   'UNMEASURED': 'yellow', 'PASS': 'green', 'FAIL': 'red',
-  'done_unverified': 'yellow', 'verified': 'green', 'done': 'green',
+  '待复核': 'yellow', '已复核': 'green', '已领取': 'blue', '待执行': 'gray', '待审批': 'orange',
   '限流': 'orange', '模型接口': 'blue', '本机客户端': 'blue', '外部平台': 'purple',
   '人工交接': 'orange', '未接入': 'gray', '未启用': 'gray',
   'READ': 'blue', 'ANALYZE': 'purple', 'EXECUTE': 'orange', 'APPROVE': 'red'
@@ -76,6 +76,14 @@ function statusTag(s, source) {
   const ic = STATUS_ICON[s] ? `<img src="${A}${STATUS_ICON[s]}" alt="">` : '';
   const src = source ? `<span class="srcbadge">${esc(source)}</span>` : '';
   return `<span class="tag ${color}">${ic}${esc(s || '—')}${src}</span>`;
+}
+
+function cloudTaskStatusLabel(task) {
+  if (task.status === 'pending' && (task.routing?.status || task.routingStatus) === 'pending_approval') return '待审批';
+  return ({
+    pending: '待执行', claimed: '已领取', running: '运行中', done: '已完成',
+    done_unverified: '待复核', verified: '已复核', failed: '失败', cancelled: '已取消'
+  })[task.status] || '状态未知';
 }
 
 /** 诚实门禁标签：UNMEASURED 始终标黄，严禁静默显示为通过 */
@@ -214,7 +222,7 @@ function fmtTime(ts) {
  * 外部 AI Agent 额外展示：展示状态（未连接 / 在线 / 执行中 / 等待授权 / 执行失败 / 异常）、
  *       任务分配规则、网页入口与启用/停用开关。
  */
-function memberCard(m) {
+function memberCard(m, projectEnabled) {
   const busy = m.status === '运行中';
   const external = m.type === '外部 AI Agent';
   const av = `<img class="mimg" src="${avatarOf(m)}" alt="">`;
@@ -258,8 +266,10 @@ function memberCard(m) {
           <span class="k">交付物</span><span class="v">${(m.deliverables || []).map(esc).join('、') || '—'}</span>
         </div>
         ${ruleNote}
+        ${projectEnabled === false ? '<div class="note">本项目已停用该成员</div>' : ''}
         ${m.connDetail ? `<div class="note">${esc(m.connDetail)}</div>` : ''}
         <div class="ops">
+          ${typeof projectEnabled === 'boolean' ? '<button type="button" class="btn sm" data-proj-member-toggle="' + escAttr(m.name) + '" data-enabled="' + (projectEnabled ? '0' : '1') + '">' + (projectEnabled ? '在本项目停用' : '在本项目启用') + '</button>' : ''}
           <button class="btn sm" data-act="history" data-mem="${esc(m.name)}">任务历史</button>
           ${m.result ? `<button class="btn sm" data-act="result" data-mem="${esc(m.name)}">结果</button>` : ''}
           ${m.log ? `<button class="btn sm" data-act="log" data-mem="${esc(m.name)}">日志</button>` : ''}

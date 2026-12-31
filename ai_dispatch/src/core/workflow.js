@@ -12,6 +12,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const config = require('./config');
 const templatesMod = require('./templates');
+const { canAccessWorkspace } = require('./workspaces');
 
 /** 三种执行方式（与 UI 展示一致，不虚构能力） */
 const EXEC_MODE = {
@@ -134,13 +135,16 @@ function buildHandoffContext(task, memberName, project, options) {
   const o = options || {};
   const std = (p.standards || []).join('、');
   const context = [];
+  const dependsOn = Array.isArray(t.dependsOn) ? t.dependsOn : [];
+  const upstreamTasks = (o.upstreamTasks || []).filter(dep =>
+    dep && dependsOn.includes(dep.id) && canAccessWorkspace({ workspace: t.workspace }, dep.workspace));
   if (t.taskType) context.push('任务类型：' + t.taskType);
-  if (Array.isArray(t.dependsOn) && t.dependsOn.length) {
-    const depInfo = t.dependsOn.map(id => {
-      const dep = (o.upstreamTasks || []).find(x => x.id === id);
+  if (dependsOn.length) {
+    const depInfo = dependsOn.map(id => {
+      const dep = upstreamTasks.find(x => x.id === id);
       if (!dep) return id + '（记录缺失）';
       return id + ' ' + (dep.title || '') + '［' + config.zhStatus(dep.status) +
-        (dep.output ? '，产物 ' + dep.output : '') + '］';
+        (config.zhStatus(dep.status) === config.TASK.DONE && dep.output ? '，产物 ' + dep.output : '') + '］';
     });
     context.push('前置依赖：' + depInfo.join('；'));
   }
@@ -149,7 +153,7 @@ function buildHandoffContext(task, memberName, project, options) {
 
   // 已有成果：已完成前置任务的产物/结论 + 本任务历史回收与退回记录
   const prior = [];
-  for (const dep of (o.upstreamTasks || [])) {
+  for (const dep of upstreamTasks) {
     if (config.zhStatus(dep.status) !== config.TASK.DONE) continue;
     if (dep.output || dep.lastResult) {
       prior.push('前置 ' + dep.id + '「' + (dep.title || '') + '」：' +
