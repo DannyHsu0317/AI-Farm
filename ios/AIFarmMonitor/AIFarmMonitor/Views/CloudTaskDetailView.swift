@@ -215,11 +215,22 @@ struct CloudTaskDetailView: View {
             if flag.flaggedAt != nil {
                 KeyValueRow(key: "标记时间", value: Fmt.full(flag.flaggedAt))
             }
-            KeyValueRow(
-                key: "需人工处理",
-                value: flag.effectiveRequiresHumanAction ? "是（待人工）" : "否",
-                valueColor: flag.effectiveRequiresHumanAction ? Theme.bad : Theme.subtext
-            )
+            if let requiresHuman = flag.requiresHumanAction {
+                KeyValueRow(
+                    key: "需人工处理",
+                    value: requiresHuman ? "是（待人工）" : "否",
+                    valueColor: requiresHuman ? Theme.bad : Theme.subtext
+                )
+            } else {
+                KeyValueRow(key: "需人工处理", value: "未知", valueColor: Theme.subtext)
+            }
+            if let blocked = flag.autoRerunBlocked {
+                KeyValueRow(
+                    key: "禁止自动重跑",
+                    value: blocked ? "是" : "否",
+                    valueColor: blocked ? Theme.warn : Theme.subtext
+                )
+            }
         }
         .card()
     }
