@@ -14,6 +14,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const { auditSwiftSources } = require('./swift-audit');
 
 const IOS_DIR = path.dirname(path.dirname(path.resolve(__filename)));
 const PROJ_DIR = path.join(IOS_DIR, 'AIFarmMonitor');
@@ -178,194 +179,7 @@ function checkImplicitReturn(file, stripped) {
   }
 }
 
-// ---------- G. 类型级编译风险审计（可导出供单元测试复用） ----------
-function stripCommentsAndStringsPreserveLines(src) {
-  let out = '';
-  let i = 0;
-  const n = src.length;
-  let inMl = false;
-  while (i < n) {
-    const c = src[i];
-    const c2 = src.substr(i, 2);
-    if (inMl) {
-      if (c2 === '*/') { inMl = false; out += '  '; i += 2; }
-      else { out += (c === '\n' ? '\n' : ' '); i++; }
-    } else if (c2 === '/*') {
-      inMl = true; out += '  '; i += 2;
-    } else if (c2 === '//') {
-      while (i < n && src[i] !== '\n') { out += ' '; i++; }
-    } else if (c === '"') {
-      out += '"'; i++;
-      while (i < n && src[i] !== '"' && src[i] !== '\n') {
-        if (src[i] === '\\' && i + 1 < n) { out += '  '; i += 2; }
-        else { out += ' '; i++; }
-      }
-      if (i < n && src[i] === '"') { out += '"'; i++; }
-    } else {
-      out += c; i++;
-    }
-  }
-  return out;
-}
-
-/**
- * 审计一组 Swift 文件 [{ rel, src }]，返回 { errors: string[], typesCount: number }
- *   G1: 同一 struct/class/actor 内重复 stored property
- *   G2: 自定义 init(...)（非 init(from:)）漏初始化无默认值的 let 或非可选 var
- *   G3: Codable 类型无自定义 init(from:) 时 CodingKeys 与 stored property 不匹配
- *   G4: [K: V?] 字典在 if let / guard let 中未用 `?? nil` 解包双层 Optional
- *   G5: if let / guard let 绑定全部已知声明均为非可选的属性
- */
-function auditSwiftSources(fileEntries) {
-  const foundErrors = [];
-  const types = new Map();
-  const parsedFiles = fileEntries.map(entry => {
-    const clean = stripCommentsAndStringsPreserveLines(entry.src);
-    return { rel: entry.rel, src: entry.src, clean, cleanLines: clean.split('\n'), rawLines: entry.src.split('\n') };
-  });
-
-  for (const pf of parsedFiles) {
-    const lines = pf.cleanLines;
-    for (let i = 0; i < lines.length; i++) {
-      const m = /^\s*(?:public\s+|internal\s+|private\s+|fileprivate\s+)?(?:final\s+)?(struct|class|actor)\s+([A-Za-z_]\w*)(?:\s*:\s*([^{]+))?\s*\{/.exec(lines[i]);
-      if (!m) continue;
-      const tname = m[2];
-      const protos = (m[3] || '').trim();
-      let depth = 0;
-      let end = i;
-      for (let j = i; j < lines.length; j++) {
-        const opens = (lines[j].match(/\{/g) || []).length;
-        const closes = (lines[j].match(/\}/g) || []).length;
-        depth += opens - closes;
-        if (depth === 0) { end = j; break; }
-      }
-      const stored = new Map();
-      let codingKeys = null;
-      let hasCustomDecode = false;
-      const customInits = [];
-      let d = 0;
-      for (let k = i; k <= end; k++) {
-        const line = lines[k];
-        const prevD = d;
-        const opens = (line.match(/\{/g) || []).length;
-        const closes = (line.match(/\}/g) || []).length;
-        d += opens - closes;
-        if (k > i && prevD === 1) {
-          const cleanTrim = line.trim();
-          // G1 / stored property（基于去注释后的 clean 行判断类型是否含 `?`）
-          const mp = /^(?:@[\w().:\s]+\s+)*(?:private(?:\(set\))?\s+|fileprivate\s+|internal\s+|public\s+)?(let|var)\s+([A-Za-z_]\w*)\s*:\s*([^={]+?)(?:\s*=\s*(.+))?$/.exec(cleanTrim);
-          if (mp && !cleanTrim.startsWith('static ') && !line.includes('{')) {
-            const isLet = mp[1] === 'let';
-            const pname = mp[2];
-            const ptype = mp[3].trim();
-            const hasDef = mp[4] !== undefined;
-            if (stored.has(pname)) {
-              foundErrors.push(`${pf.rel}:${k + 1} [G1] ${tname}.${pname} 重复声明（首次声明于第 ${stored.get(pname).line} 行）`);
-            } else {
-              stored.set(pname, { type: ptype, isLet, hasDef, line: k + 1 });
-            }
-          }
-          // CodingKeys
-          if (/^enum\s+CodingKeys\b/.test(cleanTrim)) {
-            codingKeys = new Set();
-            let ckD = opens - closes;
-            let ckI = k + 1;
-            while (ckI <= end && ckD > 0) {
-              const ckL = lines[ckI].trim();
-              if (ckL.startsWith('case ')) {
-                for (const part of ckL.slice(5).split(',')) {
-                  const cname = part.split('=')[0].trim();
-                  if (cname) codingKeys.add(cname);
-                }
-              }
-              ckD += (lines[ckI].match(/\{/g) || []).length - (lines[ckI].match(/\}/g) || []).length;
-              ckI++;
-            }
-          }
-          // Custom init
-          if (/^(?:public\s+|internal\s+|private\s+|fileprivate\s+)?init\s*\(/.test(cleanTrim)) {
-            if (/from\s+decoder\b/.test(cleanTrim)) {
-              hasCustomDecode = true;
-            } else {
-              let inD = opens - closes;
-              let inJ = k + 1;
-              const buf = [line];
-              while (inJ <= end && inD > 0) {
-                buf.push(lines[inJ]);
-                inD += (lines[inJ].match(/\{/g) || []).length - (lines[inJ].match(/\}/g) || []).length;
-                inJ++;
-              }
-              customInits.push({ line: k + 1, body: buf.join('\n') });
-            }
-          }
-        }
-      }
-      types.set(tname, { rel: pf.rel, line: i + 1, protos, stored, codingKeys, hasCustomDecode, customInits });
-    }
-  }
-
-  const propOptMap = new Map();
-  for (const [tname, info] of types.entries()) {
-    // G2: custom init 漏初始化 let 或非可选 var
-    for (const ci of info.customInits) {
-      for (const [pname, p] of info.stored.entries()) {
-        if (p.hasDef) continue;
-        if (p.isLet || !p.type.endsWith('?')) {
-          const assignRe = new RegExp(`\\b(?:self\\.)?${pname}\\s*=`);
-          if (!assignRe.test(ci.body)) {
-            foundErrors.push(`${info.rel}:${ci.line} [G2] ${tname}.init 缺少对 \`${p.isLet ? 'let' : 'var'} ${pname}: ${p.type}\` 的初始化（声明于第 ${p.line} 行）`);
-          }
-        }
-      }
-    }
-    // G3: CodingKeys 完整性
-    if (info.codingKeys && !info.hasCustomDecode) {
-      for (const pname of info.stored.keys()) {
-        if (!info.codingKeys.has(pname)) {
-          foundErrors.push(`${info.rel}:${info.line} [G3] ${tname} 属性 \`${pname}\` 未包含在 CodingKeys 中`);
-        }
-      }
-    }
-    // Collect prop optionality for G5
-    for (const [pname, p] of info.stored.entries()) {
-      if (!propOptMap.has(pname)) propOptMap.set(pname, []);
-      propOptMap.get(pname).push({ tname, isOpt: p.type.endsWith('?') });
-    }
-  }
-
-  // G4 & G5
-  for (const pf of parsedFiles) {
-    const optDictVars = new Set();
-    const dictRe = /\b([A-Za-z_]\w*)\s*:\s*\[[^\]\n]+:\s*[^\]\n]+\?\]/g;
-    let dm;
-    while ((dm = dictRe.exec(pf.clean)) !== null) optDictVars.add(dm[1]);
-
-    for (let i = 0; i < pf.cleanLines.length; i++) {
-      const line = pf.cleanLines[i];
-      // G4: [K: V?] 字典 if let / guard let 未解包双层 Optional
-      for (const v of optDictVars) {
-        const g4Re = new RegExp(`\\b(?:if|guard)\\s+let\\s+\\w+\\s*=\\s*${v}\\[[^\\]]+\\]\\s*(?:,|\\{)`);
-        if (g4Re.test(line) && !line.includes('?? nil')) {
-          foundErrors.push(`${pf.rel}:${i + 1} [G4] 字典 \`${v}\` 值为 Optional，直接 \`if let / guard let\` 产生双层 Optional（请使用 \`?? nil\`）`);
-        }
-      }
-      // G5: if let / guard let 绑定非 Optional 属性
-      const g5Re = /\b(?:if|guard)\s+let\s+\w+\s*=\s*([A-Za-z_][\w.]*)\.([A-Za-z_]\w*)\b(?!\s*(?:as\?|\(|\[|\?))/g;
-      let gm;
-      while ((gm = g5Re.exec(line)) !== null) {
-        const recv = gm[1];
-        const prop = gm[2];
-        if (recv.includes('?')) continue;
-        const entries = propOptMap.get(prop);
-        if (entries && entries.length > 0 && entries.every(e => !e.isOpt)) {
-          foundErrors.push(`${pf.rel}:${i + 1} [G5] \`${gm[0]}\` 绑定的属性 \`${prop}\` 在所有已知类型中均为非 Optional`);
-        }
-      }
-    }
-  }
-
-  return { errors: foundErrors, typesCount: types.size };
-}
+// Section G 类型级审计实现位于 ./swift-audit.js（AST + 作用域/类型解析 + CFG + 三态结果）
 
 function main() {
   console.log('== A/B/C. Swift 源文件检查 ==');
@@ -483,17 +297,25 @@ function main() {
   else if (!scheme.includes(targetIdMatch[1])) err('scheme 中的 BlueprintIdentifier 与目标 ID 不一致');
   console.log(`  pbxproj 定义对象 ${defs.size} 个，引用 ${refs.size} 个，Sources 含 ${swiftFiles.length} 个 Swift 文件`);
 
-  console.log('== G. 类型级编译风险审计（G1–G5）==');
+  console.log('== G. 类型级编译风险审计（G1–G5，三态 PASS / UNKNOWN / ERROR）==');
   const audit = auditSwiftSources(fileEntries);
   for (const msg of audit.errors) err(msg);
-  console.log(`  已审计 ${audit.typesCount} 个 struct/class/actor，检出 ${audit.errors.length} 个类型级错误`);
+  const ruleLine = Object.entries(audit.rules)
+    .map(([k, v]) => `${k}=${v.status}(err:${v.errors.length},unk:${v.unknowns.length})`)
+    .join('  ');
+  console.log(`  已审计 ${audit.typesCount} 个类型，状态=${audit.status} | ${ruleLine}`);
+  if (audit.unknowns.length > 0) {
+    console.log(`  [说明] 以下 ${audit.unknowns.length} 项静态类型/控制流不可完全判定（标为 UNKNOWN，须以 swiftc / Xcode Archive 为准）：`);
+    for (const u of audit.unknowns.slice(0, 15)) console.log('    - ' + u);
+    if (audit.unknowns.length > 15) console.log(`    ... 其余 ${audit.unknowns.length - 15} 项省略`);
+  }
 
   console.log('');
   if (errors === 0) {
-    console.log(`静态自检完成：0 个错误，${warnings} 个警告`);
+    console.log(`静态自检完成：0 个错误，${warnings} 个警告，G1–G5 状态=${audit.status}（UNKNOWN=${audit.unknowns.length}；辅助静态审计不可替代 Swift 编译器）`);
     process.exit(0);
   } else {
-    console.log(`静态自检发现 ${errors} 个错误，${warnings} 个警告`);
+    console.log(`静态自检发现 ${errors} 个错误，${warnings} 个警告，G1–G5 状态=${audit.status}`);
     process.exit(1);
   }
 }

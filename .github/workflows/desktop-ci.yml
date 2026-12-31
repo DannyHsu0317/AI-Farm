@@ -40,10 +40,11 @@ jobs:
         working-directory: ai_dispatch
         run: npm test
 
-      - name: iOS Swift static & cloud API contract check
+      - name: iOS Swift static, audit regression & cloud API contract check
         run: |
           node ios/tools/gen-xcodeproj.js
           node ios/tools/check_swift.js
+          node ai_dispatch/tests/ios-swift-audit.test.js
           node ios/tools/api_contract_check.js --fixture
 
   build-windows:
