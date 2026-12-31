@@ -99,6 +99,24 @@ function clampRefreshSec(val) {
   return Math.max(MIN_REFRESH_SEC, Math.min(MAX_REFRESH_SEC, n));
 }
 
+function isLoopbackUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || '').trim());
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    return netGuard.isLoopbackHost(u.hostname);
+  } catch (e) {
+    return false;
+  }
+}
+
+function resolveEffectiveHandlerMode(serverUrl, rawHandlerMode) {
+  const mode = VALID_HANDLERS.has(rawHandlerMode) ? rawHandlerMode : 'default';
+  if (mode === 'echo' && serverUrl && !isLoopbackUrl(serverUrl)) {
+    return { handlerMode: 'default', coercedFromEcho: true };
+  }
+  return { handlerMode: mode, coercedFromEcho: false };
+}
+
 function validateServerUrl(raw) {
   const s = String(raw == null ? '' : raw).trim().replace(/\/+$/, '');
   if (!s) return { ok: true, url: '' };
@@ -138,11 +156,13 @@ function getPublicConfig(userDataDir, safeStorage) {
       refreshIntervalSec: DEFAULT_REFRESH_SEC
     };
   }
+  const eff = resolveEffectiveHandlerMode(raw.serverUrl || '', raw.handlerMode);
   return {
     serverUrl: raw.serverUrl || '',
     adminTokenConfigured: Boolean(raw.adminTokenEnc),
     executorTokenConfigured: Boolean(raw.executorTokenEnc),
-    handlerMode: VALID_HANDLERS.has(raw.handlerMode) ? raw.handlerMode : 'default',
+    handlerMode: eff.handlerMode,
+    coercedFromEcho: eff.coercedFromEcho,
     autoClaim: raw.autoClaim === true,
     autoRefresh: raw.autoRefresh === true,
     refreshIntervalSec: clampRefreshSec(raw.refreshIntervalSec),
@@ -171,9 +191,11 @@ function getDecryptedSecrets(userDataDir, safeStorage) {
     decryptError = '系统安全加密（safeStorage）当前不可用，无法解密已保存的令牌';
   }
 
+  const eff = resolveEffectiveHandlerMode(raw.serverUrl || '', raw.handlerMode);
   return {
     serverUrl: raw.serverUrl || '',
-    handlerMode: VALID_HANDLERS.has(raw.handlerMode) ? raw.handlerMode : 'default',
+    handlerMode: eff.handlerMode,
+    coercedFromEcho: eff.coercedFromEcho,
     autoClaim: raw.autoClaim === true,
     adminToken: String(adminToken || '').trim(),
     executorToken: String(executorToken || '').trim(),
@@ -206,6 +228,12 @@ function saveConfig(userDataDir, patch, safeStorage) {
       return { ok: false, error: '执行器 handler 模式仅允许 default 或 echo' };
     }
     next.handlerMode = mode;
+  }
+  if (next.handlerMode === 'echo' && next.serverUrl && !isLoopbackUrl(next.serverUrl)) {
+    if (p.handlerMode === 'echo') {
+      return { ok: false, error: '禁止对远端云端队列保存 echo 模式（防假完成），请使用 default 真执行通道' };
+    }
+    next.handlerMode = 'default';
   }
   if (p.autoClaim !== undefined) {
     next.autoClaim = p.autoClaim === true;
@@ -935,6 +963,8 @@ module.exports = {
   configPathOf,
   isEncryptionAvailable,
   clampRefreshSec,
+  isLoopbackUrl,
+  resolveEffectiveHandlerMode,
   validateServerUrl,
   scrubSecrets,
   getPublicConfig,

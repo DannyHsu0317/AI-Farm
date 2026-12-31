@@ -7,7 +7,26 @@
 
 ---
 
-## Unreleased · 双端任务与复核入口
+## Unreleased · 2026-12-31（`feat/executor-real-handler-no-fake-done`，基于 `main` @ `1bc6859`，合入 PR #83 后同步）
+
+**主题：执行器从 echo 切真执行（自动调 `agy` CLI / 模型路由）并加硬防假完成门禁**
+
+- **修复真实执行链路**：
+  - `src/executor/handlers.js`：修复 `agyDirectMod.runAgyDirect` 未定义 Bug → 改为 `agyDirectMod.runAgyDirectTask`；`buildTaskMessages` 兼容 `payload.description` / `task.description`；`ensureArkProvider` 动态解析 `ARK_ENV_KEYS`（支持 `VOLCENGINE_ARK_API_KEY`）；默认 `allowAgyDirect='auto'`，重活任务自动路由本地 `agy` CLI（默认只读 `--sandbox --mode plan`、透传 `cwd` 与 `signal`、回传 `agyConversationId`），缺密钥或显式指定时按三路分工路由 / 回退并记录 `fallbackFrom` / `fallbackReason`。
+  - `src/core/agy-direct.js`：`defaultExecFile` 支持 `signal`/`cwd` 与 4MB 缓冲；`parseAgyPrintJson` 对多行输出尝试末行 JSON 解析，并将 `SUCCESS` 但空 `response` 判为 `EMPTY_RESPONSE / FAIL`；`runAgyDirectTask` 透传 `conversationId` 并尊重已中止 `signal`。
+  - `src/core/models.js`：`postJson` 支持 HTTPS 代理 `CONNECT` 隧道（保留 `AbortSignal` 与超时清理），并在错误文案中对 API Key / Bearer 令牌脱敏。
+- **远端禁 `echo` 与防假完成硬门禁**：
+  - `src/executor/config.js`、`src/core/cloud.js`、`src/ipc.js`、`src/renderer/pages.js`：远端非回环 URL 禁止配置/保存/启动 `echo` 模式（磁盘遗留远端 `echo` 自动纠偏为 `default` 并告警；仅 `localhost`/`127.0.0.1`/`::1` 允许联调回显）。
+  - `src/executor/executor.js`：新增 `validateResultBeforeReport`，回写 `done_unverified` 前强制拒绝远端 `echo`、空串/空对象/空 `content`、`FAIL`/`ok=false`；`handlers.js` 新增 `finalizeRealResult` 拒绝空文本与仅 `tool_calls` 假完成，计算 `contentSha256`/`contentChars`，在隔离工作目录落盘 `output/result.md` 与 `output/execution-record.json`。
+  - `src/core/executor-manager.js`、`src/executor/index.js`：透传 `allowAgyDirect`/`agyBin`/`agyTimeoutSec` 并打印无密钥布尔摘要。
+- **验证与新增脚本（2026-12-31 实测）**：
+  - PR #82 P0/P1 加固（独立提交）：`parseAgyPrintJson` 对 `TEXT_FALLBACK` / 缺 `status` 改为 `ok:false / FAIL`；`handlers.js` `tryAgy` 严格要求 `SUCCESS`/`OK`；`src/server/queue.js` 与 `server.js` 默认禁收 `echo`/`FAIL`/`TEXT_FALLBACK` 回写 `done_unverified`（HTTP `400`）；`executor.js` 新增远端 `ALLOWED_REMOTE_MODES` 白名单与 `executed=true` 门禁；`config.js`/`cloud.js` 复用 `netGuard.isLoopbackHost` 规范化回环判定；`writeExecutionArtifacts` 改为原子写且目录异常/落盘失败显式告警并抛错（拒绝静默假完成）。
+  - 新增 `ai_dispatch/scripts/verify-executor-live.js`（零 mock 端到端调用本机 `agy` 1.6.7 + 默认禁 `echo` 服务端负向实测）：**11/11 通过**，`Q-0001` 产出 SHA-256 `aa6b90c3...0a9b`（`usage.totalTokens=15182`），状态 `done_unverified -> verified`，`agyConversationId=128e2141-a3c5-4afd-b00d-4cf7fe2a3fba`。
+  - 单元测试：`npm test` 25 套 **902 通过 / 0 失败**（`agy-direct.test.js`、`server.test.js`、`executor.test.js`、`ipc-contract.test.js`、`screen-monitor.test.js` 均已更新/补回归）；`check_swift.js` **20 文件 / 64 类型 / 56 审计类型 / 0 错误 0 警告**；`api_contract_check.js --fixture` **38/0**（Windows 无 `swiftc` 显式 SKIP）；隐私扫描 0 命中。
+
+---
+
+## Unreleased · 双端任务与复核入口（PR #83）
 
 - Windows 将 14 个页面归入五个一级入口。本地清单、阶段和卡片按需切换，成员项目启停回到成员卡，告警和画面各有工作入口。
 - Windows 云端队列提供「全部任务」和「待处理」视图。通过单任务详情读取执行结果，复核通过或退回队列需再次确认。

@@ -489,6 +489,7 @@ async function main() {
       port: 0,
       dispatchMode: 'auto',
       autoDispatchAllowlist: '*',
+      allowEchoResult: true,
       sweepMs: 5000
     });
     const ipcMod = require('../src/ipc');
@@ -973,6 +974,24 @@ async function main() {
       !!(exStartRes && exStartRes.statusDimensions && exStartRes.statusDimensions.schemaVersion === 3 &&
          exStopRes && exStopRes.statusDimensions && exStopRes.statusDimensions.schemaVersion === 3),
       { exStartDims: exStartRes && exStartRes.statusDimensions, exStopDims: exStopRes && exStopRes.statusDimensions });
+
+    // 远端队列严禁保存或启动 echo 模式（防假完成）
+    const remoteEchoSave = await handlers.get('cloud:configSave')(trustedEvent, {
+      serverUrl: 'https://farm.dannyhsu.top',
+      handlerMode: 'echo'
+    });
+    const remoteDefaultSave = await handlers.get('cloud:configSave')(trustedEvent, {
+      serverUrl: 'https://farm.dannyhsu.top',
+      handlerMode: 'default'
+    });
+    const remoteEchoStart = await handlers.get('cloud:executorStart')(trustedEvent, {
+      handlerMode: 'echo'
+    });
+    ok('远端队列云端地址拒绝保存或启动 echo 模式（防假完成）',
+      remoteEchoSave && remoteEchoSave.ok === false && /echo/.test(remoteEchoSave.error || '') &&
+      remoteDefaultSave && remoteDefaultSave.ok === true &&
+      remoteEchoStart && remoteEchoStart.ok === false && /echo/.test(remoteEchoStart.error || ''),
+      { remoteEchoSave, remoteDefaultSave, remoteEchoStart });
   } finally {
     Module._load = origLoad;
     void mainStubPath;

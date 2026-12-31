@@ -913,6 +913,47 @@ async function main() {
     ok('防抖心跳异步落盘失败时回滚租约并通知错误',
       hbRes2.ok === true && flushErrSeen === true && afterExp2 === beforeExp2,
       { flushErrSeen, beforeExp2, afterExp2, ok: hbRes2.ok });
+
+    // PR #82 P1：服务端默认禁止接收 echo / FAIL / TEXT_FALLBACK 假完成结果
+    const guardSrvDir = path.join(tmpDir, 'echo-guard-srv');
+    fs.mkdirSync(guardSrvDir, { recursive: true });
+    const guardTok = 'guard-adm-' + crypto.randomBytes(18).toString('hex');
+    const hGuard = { Authorization: 'Bearer ' + guardTok };
+    const guardSrv = await createCloudServer({
+      token: guardTok,
+      dataDir: guardSrvDir,
+      host: '127.0.0.1',
+      port: 0,
+      dispatchMode: 'auto',
+      autoDispatchAllowlist: '*',
+      sweepMs: 60000
+    });
+    try {
+      const gt = guardSrv.queue.create({ title: '禁 echo 服务端门禁测试', workspace: 'engineering' }).task;
+      const gcl = guardSrv.queue.claim({ taskId: gt.id, workerId: 'admin', leaseMs: 10000 }).task;
+      guardSrv.queue.start(gt.id, { workerId: 'admin', leaseToken: gcl.leaseToken });
+      const badPayloads = [
+        { status: 'done_unverified', result: { mode: 'echo', taskId: gt.id } },
+        { status: 'done_unverified', result: { mode: 'ECHO', taskId: gt.id } },
+        { status: 'done_unverified', result: { mode: 'agy-direct', agyStatus: 'TEXT_FALLBACK', content: 'cli banner' } },
+        { status: 'done_unverified', result: { mode: 'ark-executor', gateStatus: 'FAIL', content: 'x' } }
+      ];
+      const badStatuses = [];
+      for (const body of badPayloads) {
+        const rr = await request(guardSrv.url + `/api/tasks/${gt.id}/result`, {
+          method: 'POST',
+          headers: hGuard,
+          body: Object.assign({ workerId: 'admin', leaseToken: gcl.leaseToken }, body)
+        });
+        badStatuses.push(rr.status);
+      }
+      const stillRunning = guardSrv.queue.get(gt.id);
+      ok('服务端默认拒绝 echo/ECHO/TEXT_FALLBACK/FAIL 回写 done_unverified（全部 400 且保持 running）',
+        badStatuses.every(s => s === 400) && stillRunning && stillRunning.status === 'running',
+        { badStatuses, status: stillRunning && stillRunning.status });
+    } finally {
+      await guardSrv.close();
+    }
   } finally {
     if (srv) await srv.close();
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
