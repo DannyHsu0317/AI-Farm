@@ -434,7 +434,7 @@ final class FarmStore: ObservableObject {
                 ))
             }
         }
-        let nowMs = cloudHealth?.now ?? (Date().timeIntervalSince1970 * 1000.0)
+        let nowMs = Date().timeIntervalSince1970 * 1000.0
         for sc in cloudScreenExecutors where !seen.contains(sc.executorId) {
             seen.insert(sc.executorId)
             let isRecent = sc.latest?.isRecent(nowMs: nowMs) == true

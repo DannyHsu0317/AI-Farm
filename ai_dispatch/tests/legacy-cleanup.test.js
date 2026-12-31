@@ -10,7 +10,8 @@ const {
   LEGACY_TASK_NAME,
   LEGACY_VBS_NAME,
   MARKER_FILENAME,
-  cleanupLegacyMonitorAutostart
+  cleanupLegacyMonitorAutostart,
+  logLegacyCleanupResult
 } = require('../src/core/legacy-cleanup');
 
 let pass = 0;
@@ -147,6 +148,81 @@ function rmSafe(dir) {
   }
 }
 
+// 5b. schtasks /Query 返回 status=1 但为通用错误或空错误时，必须标 error 且不写标记
+{
+  const env = makeTempEnv();
+  try {
+    const resGeneric = cleanupLegacyMonitorAutostart({
+      platform: 'win32',
+      startupDir: env.startupDir,
+      userDataDir: env.userDataDir,
+      execFileSync: () => {
+        const e = new Error('ERROR: The task scheduler service is not running.');
+        e.status = 1;
+        throw e;
+      }
+    });
+    check('schtasks /Query status=1 通用错误时标 error 且不写标记',
+      resGeneric.ok === false && resGeneric.taskStatus === 'error' && !fs.existsSync(env.markerPath),
+      resGeneric);
+
+    const resEmpty = cleanupLegacyMonitorAutostart({
+      platform: 'win32',
+      startupDir: env.startupDir,
+      userDataDir: env.userDataDir,
+      execFileSync: () => {
+        const e = new Error('');
+        e.status = 1;
+        throw e;
+      }
+    });
+    check('schtasks /Query status=1 空错误时标 error 且不写标记',
+      resEmpty.ok === false && resEmpty.taskStatus === 'error' && !fs.existsSync(env.markerPath),
+      resEmpty);
+  } finally {
+    rmSafe(env.root);
+  }
+}
+
+// 5c. logLegacyCleanupResult 日志级别：部分失败绝不能被 vbs=removed 掩盖为 INFO
+{
+  const LEVELS = { INFO: 'info', WARN: 'warn' };
+  const makeRecorder = () => {
+    const logs = [];
+    return { logs, record: (tag, msg, opts) => logs.push({ tag, msg, level: opts && opts.level }) };
+  };
+
+  const r1 = makeRecorder();
+  const ret1 = logLegacyCleanupResult({ ok: false, skipped: false, vbsStatus: 'removed', taskStatus: 'permission_denied', taskError: 'Access denied' }, r1.record, LEVELS);
+  check('logLegacyCleanupResult: vbs=removed + task=permission_denied 输出 WARN 而非 INFO',
+    ret1 === 'WARN' && r1.logs.length === 1 && r1.logs[0].level === 'warn',
+    { ret1, logs: r1.logs });
+
+  const r2 = makeRecorder();
+  const ret2 = logLegacyCleanupResult({ ok: false, skipped: false, vbsStatus: 'removed', taskStatus: 'error', taskError: 'service down' }, r2.record, LEVELS);
+  check('logLegacyCleanupResult: vbs=removed + task=error 输出 WARN 而非 INFO',
+    ret2 === 'WARN' && r2.logs.length === 1 && r2.logs[0].level === 'warn',
+    { ret2, logs: r2.logs });
+
+  const r3 = makeRecorder();
+  const ret3 = logLegacyCleanupResult({ ok: true, skipped: false, vbsStatus: 'removed', taskStatus: 'removed' }, r3.record, LEVELS);
+  check('logLegacyCleanupResult: ok=true 且有清理动作时输出 INFO',
+    ret3 === 'INFO' && r3.logs.length === 1 && r3.logs[0].level === 'info',
+    { ret3, logs: r3.logs });
+
+  const r4 = makeRecorder();
+  const ret4 = logLegacyCleanupResult({ ok: true, skipped: false, vbsStatus: 'not_found', taskStatus: 'not_found' }, r4.record, LEVELS);
+  check('logLegacyCleanupResult: 双方均 not_found 时不记录日志',
+    ret4 === null && r4.logs.length === 0,
+    { ret4, logs: r4.logs });
+
+  const r5 = makeRecorder();
+  const ret5 = logLegacyCleanupResult({ ok: true, skipped: true, reason: 'already_cleaned' }, r5.record, LEVELS);
+  check('logLegacyCleanupResult: skipped=true 时不记录日志',
+    ret5 === null && r5.logs.length === 0,
+    { ret5, logs: r5.logs });
+}
+
 // 6. 非 win32 平台安全跳过
 {
   const calls = [];
@@ -172,8 +248,11 @@ function rmSafe(dir) {
   check('package.json 打包包含 legacy-cleanup.js 并配置 nsis.include=scripts/installer.nsh',
     Array.isArray(pkg.build.files) && pkg.build.files.includes('src/core/legacy-cleanup.js') &&
     pkg.build.nsis && pkg.build.nsis.include === 'scripts/installer.nsh');
-  check('src/main.js 启动流程调用 cleanupLegacyMonitorAutostart',
-    mainJs.includes('cleanupLegacyMonitorAutostart'));
+  const legacyJs = fs.readFileSync(path.join(appDir, 'src', 'core', 'legacy-cleanup.js'), 'utf8');
+  check('src/core/legacy-cleanup.js 不再将裸 err.status === 1 当作计划任务不存在',
+    !legacyJs.includes('err.status === 1'));
+  check('src/main.js 启动流程调用 cleanupLegacyMonitorAutostart 与 logLegacyCleanupResult',
+    mainJs.includes('cleanupLegacyMonitorAutostart') && mainJs.includes('logLegacyCleanupResult'));
 }
 
 console.log(`\n结果: ${pass} 通过, ${fail} 失败`);

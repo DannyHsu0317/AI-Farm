@@ -343,8 +343,15 @@ struct CloudDecodeVerifier {
             sha256: "abc", sizeBytes: 1024, taskId: nil,
             captureTarget: "window", capturedAt: nil, uploadedAt: nil
         )
+        let snapshotNowMs = refNowMs - 300_000
+        let staleVsWallClockEntry = CloudScreenEntry(
+            id: "s-stale-snapshot", executorId: "win-eng-01", workspace: "engineering",
+            sha256: "abc", sizeBytes: 1024, taskId: "Q-1",
+            captureTarget: "window", capturedAt: snapshotNowMs - 30_000, uploadedAt: snapshotNowMs - 20_000
+        )
         check("CloudScreenEntry.isRecent: 30s 前上报返回 true", freshEntry.isRecent(nowMs: refNowMs) == true)
         check("CloudScreenEntry.isRecent: 10 分钟前历史截图返回 false", staleEntry.isRecent(nowMs: refNowMs) == false)
+        check("CloudScreenEntry.isRecent: 相对 5 分钟前健康快照新鲜但相对当前时钟过期返回 false", staleVsWallClockEntry.isRecent(nowMs: refNowMs) == false)
         check("CloudScreenEntry.isRecent: 缺少时间戳返回 false", missingTsEntry.isRecent(nowMs: refNowMs) == false)
 
         print("Swift JSONDecoder 验证汇总：\(passed) 通过，\(failed) 失败")

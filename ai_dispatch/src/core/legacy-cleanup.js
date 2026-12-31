@@ -10,7 +10,7 @@ const LEGACY_TASK_NAME = 'AIFarmMonitor';
 const LEGACY_VBS_NAME = 'AIFarmMonitor.vbs';
 const MARKER_FILENAME = '.legacy-monitor-autostart-cleaned.json';
 const ACCESS_DENIED_RE = /access is denied|拒绝访问|权限/i;
-const NOT_FOUND_RE = /cannot find|找不到|does not exist|不存在/i;
+const NOT_FOUND_RE = /cannot find the file|cannot find the path|system cannot find|找不到指定的文件|找不到指定的路径|does not exist|不存在/i;
 
 function defaultStartupDir(env) {
   const e = env || process.env;
@@ -92,7 +92,7 @@ function cleanupLegacyMonitorAutostart(opts) {
     if (ACCESS_DENIED_RE.test(msg)) {
       taskStatus = 'permission_denied';
       taskError = msg || '拒绝访问';
-    } else if (NOT_FOUND_RE.test(msg) || (err && err.status === 1)) {
+    } else if (NOT_FOUND_RE.test(msg)) {
       taskStatus = 'not_found';
     } else {
       taskStatus = 'error';
@@ -144,10 +144,30 @@ function cleanupLegacyMonitorAutostart(opts) {
   };
 }
 
+function logLegacyCleanupResult(cleanupRes, recordFn, levels) {
+  if (!cleanupRes || cleanupRes.skipped || typeof recordFn !== 'function') return null;
+  const warnLevel = levels && levels.WARN !== undefined ? levels.WARN : 'warn';
+  const infoLevel = levels && levels.INFO !== undefined ? levels.INFO : 'info';
+  if (!cleanupRes.ok) {
+    const details = [];
+    if (cleanupRes.vbsError) details.push(`vbsError=${cleanupRes.vbsError}`);
+    if (cleanupRes.taskError) details.push(`taskError=${cleanupRes.taskError}`);
+    const errSuffix = details.length ? `, ${details.join(', ').replace(/\s+/g, ' ').slice(0, 160)}` : '';
+    recordFn('升级清理', `旧本地监控自启项未完全清理（vbs=${cleanupRes.vbsStatus}, task=${cleanupRes.taskStatus}${errSuffix}），可手动执行：schtasks /Delete /TN ${LEGACY_TASK_NAME} /F`, { level: warnLevel });
+    return 'WARN';
+  }
+  if (cleanupRes.vbsStatus === 'removed' || cleanupRes.taskStatus === 'removed') {
+    recordFn('升级清理', `已清理旧本地监控自启项（vbs=${cleanupRes.vbsStatus}, task=${cleanupRes.taskStatus}）`, { level: infoLevel });
+    return 'INFO';
+  }
+  return null;
+}
+
 module.exports = {
   LEGACY_TASK_NAME,
   LEGACY_VBS_NAME,
   MARKER_FILENAME,
   defaultStartupDir,
-  cleanupLegacyMonitorAutostart
+  cleanupLegacyMonitorAutostart,
+  logLegacyCleanupResult
 };

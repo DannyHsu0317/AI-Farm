@@ -915,8 +915,11 @@ async function main() {
     );
     check('ConsoleView.swift 保留历史 done 状态筛选（与 done_unverified / verified 并存）',
       consoleViewClean.includes('("done",'));
-    check('FarmStore.swift 执行器在线判定基于截图时效 isRecent(nowMs:) 而非仅看历史截图存在',
-      farmStoreClean.includes('isRecent(nowMs:') && !farmStoreClean.includes('isOnline: sc.latest != nil'));
+    check('FarmStore.swift 执行器在线判定基于当前时间与截图时效 isRecent(nowMs:)（不使用过期 cloudHealth?.now）',
+      farmStoreClean.includes('isRecent(nowMs:') &&
+      !farmStoreClean.includes('isOnline: sc.latest != nil') &&
+      !farmStoreClean.includes('cloudHealth?.now') &&
+      farmStoreClean.includes('Date().timeIntervalSince1970 * 1000.0'));
 
     // 5. 真实 Swift JSONDecoder 解码验证
     section('4. 真实 Swift JSONDecoder 解码验证（swiftc）');
