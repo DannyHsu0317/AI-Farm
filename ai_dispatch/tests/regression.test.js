@@ -200,17 +200,26 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   ok('重新探测接口可用', pbj.ok===true, pb);
   ok('探测来源保持真实探测', pbj.src==='真实探测', pb);
 
-  console.log('--- 17. 外观三态切换 ---');
+  console.log('--- 17. 外观三态切换与深色黄标选择器修复 ---');
   const th=await evalJS(`(function(){
-    setTheme('dark'); var d=getComputedStyle(document.body).backgroundColor;
+    setTheme('dark');
+    var d=getComputedStyle(document.body).backgroundColor;
+    var dotProbe=document.createElement('span'); dotProbe.className='status-dot yellow'; document.body.appendChild(dotProbe);
+    var dy=getComputedStyle(dotProbe).backgroundColor;
+    dotProbe.remove();
+    var metaDark=(document.querySelector('meta[name="color-scheme"]')||{}).content||'';
     setTheme('light'); var l=getComputedStyle(document.body).backgroundColor;
+    var metaLight=(document.querySelector('meta[name="color-scheme"]')||{}).content||'';
     setTheme('system'); var s=getComputedStyle(document.body).backgroundColor;
-    return JSON.stringify({d:d,l:l,s:s,force:document.documentElement.dataset.force||''});
+    var metaSys=(document.querySelector('meta[name="color-scheme"]')||{}).content||'';
+    var naiwaImgs=document.querySelectorAll('img[src*="assets/naiwa"]').length;
+    return JSON.stringify({d:d,dy:dy,l:l,s:s,metaDark:metaDark,metaLight:metaLight,metaSys:metaSys,naiwaImgs:naiwaImgs,force:document.documentElement.dataset.force||''});
   })()`);
   const thj=JSON.parse(th);
-  ok('强制深色生效', thj.d==='rgb(29, 28, 25)', thj);
-  ok('强制浅色生效（不受系统深色影响）', thj.l==='rgb(253, 251, 246)', thj);
-  ok('恢复跟随系统后清除强制标记', thj.force==='', thj);
+  ok('强制深色生效（中性炭灰 #1C1C1E）', thj.d==='rgb(28, 28, 30)' && thj.metaDark==='dark', thj);
+  ok('深色黄标状态点生效（修复原 [data-theme="dark"] 失配）', thj.dy==='rgb(255, 214, 10)', thj);
+  ok('强制浅色生效（中性浅灰 #F5F5F7，不受系统深色影响）', thj.l==='rgb(245, 245, 247)' && thj.metaLight==='light', thj);
+  ok('恢复跟随系统后清除强制标记且主窗口无 assets/naiwa 图片', thj.force==='' && thj.metaSys==='light dark' && thj.naiwaImgs===0, thj);
 
   console.log('--- 18. Meta Muse 成员（外部 AI Agent）---');
   const mm1=await evalJS(`(async()=>{

@@ -594,7 +594,7 @@ function buildMainWindowOptions(platform, rootDir, icon) {
   const winOpts = {
     width: 1400, height: 860, minWidth: 1040, minHeight: 660,
     title: 'AI 调度台', icon,
-    backgroundColor: '#f5f5f7',
+    backgroundColor: '#F5F5F7',
     webPreferences: {
       preload: path.join(rootDir, 'src', 'preload.js'),
       contextIsolation: true,
@@ -608,8 +608,8 @@ function buildMainWindowOptions(platform, rootDir, icon) {
     // Apple HIG Principles adapted for Windows 11: native Snap Layouts via titleBarOverlay
     winOpts.titleBarStyle = 'hidden';
     winOpts.titleBarOverlay = {
-      color: '#F1EFE8',
-      symbolColor: '#2B2A26',
+      color: '#ECECEE',
+      symbolColor: '#1D1D1F',
       height: 46
     };
   } else {
@@ -683,8 +683,8 @@ function updateTitleBarOverlay(isDark) {
   if (typeof win.setTitleBarOverlay !== 'function') return false;
   try {
     win.setTitleBarOverlay({
-      color: isDark ? '#24231F' : '#F1EFE8',
-      symbolColor: isDark ? '#F4F1E8' : '#2B2A26',
+      color: isDark ? '#242426' : '#ECECEE',
+      symbolColor: isDark ? '#F5F5F7' : '#1D1D1F',
       height: 46
     });
     return true;

@@ -1,7 +1,7 @@
 # DESIGN.md · AI Farm 双端设计规范
 
-> 版本 v1.16.0，本地待评审的双端任务与复核流程
-> 方法来源：融合 **Apple HIG** 温润表面层级与渐进披露原则（`dickwu/apple-design-skill` 只读审计采纳）、**Linear** 的克制工具秩序（1px 分割线、8px 栅格、等宽数字对齐）以及 Windows 11 原生窗口体验（`titleBarOverlay` / Snap 分屏）。
+> 版本 v1.16.0 · AI Farm V2.1 PR-A 设计系统底座迁移
+> 方法来源：遵循 **Apple HIG** 原则（清晰层级、中性灰阶、渐进披露、系统字体与原生控件）、**Linear** 的克制工具秩序（1px 分割线、8px 栅格、等宽数字对齐）以及 Windows 11 原生窗口体验（`titleBarOverlay` / Snap 分屏）。
 
 ---
 
@@ -9,9 +9,9 @@
 
 1. **按任务导航**。Windows 本地项目任务与云端队列各自保留任务号和权限语义。iOS 显示授权工作区的云端任务，执行结果先经过人工复核。
 2. **Apple 原则 Windows 原生落地**：移除 macOS 红黄绿交通灯；Windows 使用 `titleBarStyle: 'hidden'` + 原生 `titleBarOverlay`（高 `46px`，右侧预留 `144px` Snap 安全区，随深浅色同步）；非 Windows 平台使用 `frame: true` 原生窗框。
-3. **8px 栅格与克制可读**：浅色奶油表面为默认，深色暖炭灰可选；胶囊/标签/状态条字号统一 **≥ `11.5px`（`var(--fs-xs)`）**，仅导航数字徽标保留 `10px`（`var(--fs-badge)`）。
+3. **8px 栅格与克制可读**：中性灰阶为主（浅色默认、深色可选），系统蓝强调色；禁止新增蓝紫渐变、发光按钮及拟人化反馈；胶囊/标签/状态条字号统一 **≥ `11.5px`（`var(--fs-xs)`）**，仅导航数字徽标保留 `10px`（`var(--fs-badge)`）。
 4. **状态按事实与三维正交表达**：`config`（配置）> `connection`（连接）> `execution`（执行）；诚实门禁 `FAIL > UNMEASURED > PASS`；上游未就绪/异常时下游置灰标「受阻」；**主动停用 ≠ 故障**（`member_disabled` / `provider_disabled`，中性灰）；**历史失败与当前活动故障严格分离**。
-5. **安静的伙伴**：奶蛙独立透明悬浮窗（四边无缝贴齐、悬停零裁切高亮、拖出站立露奶肚、跨模式单实例锁），关闭后零 DOM / 零计时器开销。
+5. **去拟人化迁移策略（PR-A 底座）**：全面废弃奶蛙、拟人化和游戏化视觉。PR-A 仅建立设计令牌、桌面线性 SVG 图标集、iOS 原生 SF Symbols 映射与旧 `members/*.png` 头像中性回退底座；`assets/naiwa/` 与独立悬浮窗运行依赖按迁移计划保留至后续退役 PR 删除。
 
 ---
 
@@ -21,19 +21,21 @@
 
 | 语义角色 | CSS 变量 | 浅色（默认） | 深色（可选） | 用途 |
 | --- | --- | --- | --- | --- |
-| 画布背景 | `--content-bg` | `#FDFBF6` | `#1D1C19` | 主工作区背景 |
-| 侧栏背景 | `--sidebar-bg` | `rgba(241,239,232,.94)` | `rgba(36,35,31,.94)` | 左侧导航与顶栏 |
-| 卡片表面 | `--card-bg` | `#FFFFFF` | `#282722` | 卡片 / 弹窗 / 抽屉 |
-| 主标题 | `--title` | `#2B2A26` | `#F4F1E8` | 页面标题、卡片标题 |
-| 正文文本 | `--text` | `#3D3B35` | `#E9E6DC` | 正文、表格内容（对比度 ≥ 4.5:1） |
-| 辅助文本 | `--sub` | `#6E6A60` | `#A7A295` | 次要说明、键名、停用/受阻态 |
-| 分割线 | `--line` | `rgba(90,84,66,.12)` | `rgba(255,255,255,.10)` | 1px 边框与分割线 |
-| 品牌橄榄绿 | `--olive` | `#7A8450` | `#9AA472` | 侧栏当前项高亮 |
-| 主操作蓝 | `--accent` | `#0A84FF` | `#0A84FF` | 主按钮、聚焦环、运行中状态 |
-| 状态 · 运行中 | `--st-running` | `#0A84FF` | `#389BFF` | 运行中边框与状态点 |
-| 状态 · 待确认/UNMEASURED | `--st-pending` | `#FF9F0A` / `#8a5d00` | `#FFB340` / `#f5c542` | 待确认、未实测黄标 |
-| 状态 · 已完成/PASS | `--st-done` | `#34C759` | `#4AD66D` | 完成、在线、健康 |
-| 状态 · 失败/FAIL | `--st-failed` | `#FF3B30` | `#FF6259` | 活动故障、断连、紧急告警 |
+| 画布背景 | `--content-bg` | `#F5F5F7` | `#1C1C1E` | 主工作区背景 |
+| 侧栏背景 | `--sidebar-bg` | `#ECECEE` | `#242426` | 左侧导航与顶栏（同步 `titleBarOverlay`） |
+| 卡片表面 | `--card-bg` | `#FFFFFF` | `#2C2C2E` | 卡片 / 弹窗 / 抽屉 |
+| 浅层衬底 | `--surface-subtle` | `#F2F2F7` | `#323236` | 中性头像底、空态图标底 |
+| 主标题 | `--title` | `#1D1D1F` | `#F5F5F7` | 页面标题、卡片标题 |
+| 正文文本 | `--text` | `#2C2C2E` | `#E5E5EA` | 正文、表格内容（对比度 ≥ 4.5:1） |
+| 辅助文本 | `--sub` | `#636366` | `#A1A1A6` | 次要说明、键名、停用/受阻态 |
+| 分割线 | `--line` | `rgba(60,60,67,.14)` | `rgba(255,255,255,.12)` | 1px 边框与分割线 |
+| 主强调色（系统蓝） | `--accent` / `--accent-fill` | `#0071E3` | `#0A84FF` / `#0A78E6` | 主按钮、侧栏选中态、聚焦环 |
+| 状态 · 运行中 | `--st-running` | `#0071E3` | `#0A84FF` | 运行中边框与状态点 |
+| 状态 · 待确认/UNMEASURED | `--status-yellow` / `--yellow-fg` | `#C78A00` / `#8A5D00` | `#FFD60A` / `#FFD60A` | 待确认、未实测黄标 |
+| 状态 · 已完成/PASS | `--st-done` / `--green` | `#248A3D` | `#30D158` | 完成、在线、健康 |
+| 状态 · 失败/FAIL | `--st-failed` / `--red` | `#D70015` | `#FF453A` | 活动故障、断连、紧急告警 |
+
+iOS `Theme.swift` 对齐同一语义体系（`bg` `#F2F2F7`/`#000000`、`card` `#FFFFFF`/`#1C1C1E`、`accent` `#0071E3`/`#0A84FF`、`ok` `#248A3D`/`#30D158`、`warn` `#B25000`/`#FF9F0A`、`bad` `#D70015`/`#FF453A`），移除 `frogYellow`、`frogBelly`、`frogEye`、`frogPupil`。
 
 ### 2.2 字体与行高
 
@@ -86,11 +88,13 @@
 
 ---
 
-## 5. 动效、无障碍与奶蛙悬浮窗
+## 5. 图标体系、旧头像兼容、动效与无障碍
 
-- 仅动画合成层属性（`transform` / `opacity`），尊重 `prefers-reduced-motion`。
-- `:focus-visible` 外描边，模态灯箱采用原生 `<dialog closedby="any">`。
-- 奶蛙悬浮窗资产见 `docs/mascot/` 与 `assets/naiwa/mascot/*.webp`（透明底抠图 WebP，无表情系统、无 Blender 3D）。
+- **桌面线性 SVG 图标集**（`ai_dispatch/src/renderer/icons.js`）：自绘极简 24×24 线性 SVG（`stroke="currentColor"`，`stroke-width="1.75"`），零第三方受限资源；通过 `LEGACY_ICON_MAP` 兼容旧 `*.png` / `status/*.png` 调用名。
+- **旧成员头像兼容**（`ai_dispatch/src/renderer/components.js`）：`resolveMemberAvatar` / `avatarOf` / `memberAvatarHtml` 自动将旧 `members/*.png`、空值或越界路径安全回退为中性首字徽标/线性角色图标与语义状态点，合法自定义 `data:image/*`（≤420KB）保持兼容，不要求重建成员。
+- **iOS 原生 SF Symbols**（`Components.swift`）：新增 `AppSymbolIcon` 及 `AssetMap.symbolForAsset`，`MascotView` 与 `AvatarView` 保持签名兼容但改渲染原生 SF Symbols 与中性圆形首字徽标（不删 `Assets.xcassets` 与 `build_assets.py`，留待后续阶段退役）。
+- **主题与无障碍**：修复原 `styles.css` `[data-theme="dark"]` 错误选择器，统一走 `@media (prefers-color-scheme:dark)`、`html[data-force="dark"]` 与 `<meta name="color-scheme">` 三态同步；保留 `:focus-visible` 外描边、弹窗 `Escape` 关闭、系统高对比度 `@media (forced-colors:active)` 与 `prefers-reduced-motion`。
+- **过渡期声明**：PR-A 不删除 `assets/naiwa/` 与奶蛙悬浮窗运行依赖/IPC/单实例保护；上述内容将在后续双端视觉迁移与悬浮窗退役阶段（PR-B/PR-C）独立移除。
 - iOS 灵动岛与 Live Activity 限制保持不变（只读深链跳回 App，无 APNs 时仅前台轮询占位）。
 
 ## 6. iOS 入口与状态

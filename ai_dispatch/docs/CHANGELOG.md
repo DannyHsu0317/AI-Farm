@@ -7,6 +7,25 @@
 
 ---
 
+## Unreleased · 2026-12-31（`feat/v2-1-design-system-foundation`，V2.1 PR-A，基于 `main` @ `afe46d9`）
+
+**主题：V2.1 PR-A 设计系统底座迁移（中性灰阶令牌、线性 SVG / SF Symbols 图标体系、旧头像中性回退）**
+
+- **设计令牌与深浅色修复**：
+  - `src/renderer/styles.css` 与 `src/main.js` 切换为中性灰阶 + 系统蓝强调色（浅 `#0071E3` / 深 `#0A84FF`）+ 高对比度语义色与 8px 栅格，移除 3D 图标投影光晕与旧橄榄绿主导航色；同步 `titleBarOverlay` 深浅色背景。
+  - 修复 `styles.css` 原 `[data-theme="dark"]` 错误选择器，统一改用 `--yellow-bg` / `--yellow-fg` / `--yellow-border` / `--status-yellow` 令牌；`setTheme()` 同步更新 `<meta name="color-scheme">`；增加 `@media (forced-colors:active)` 与模态框 `Escape` 关闭。
+- **统一线性 SVG 图标集与旧头像兼容**：
+  - 新增 `src/renderer/icons.js`（自绘 24×24 线性 SVG，零受限资源，含 `LEGACY_ICON_MAP` 兼容旧 `*.png` 名与无障碍 `label` 属性），加入 `package.json` `build.files`。
+  - `src/renderer/components.js` 新增 `resolveMemberAvatar`、`memberAvatarHtml`、`memberMonogram`、`memberRoleIcon`、`memberToneClass`；旧 `members/*.png` 与异常路径安全回退为中性首字/线性图标与状态点，合法 `data:image/*` 保持兼容，成员 ID 与配置零变动。
+  - `index.html` 与 `src/renderer/pages.js` 主窗口全部导航、页头、卡片、状态标签与空态图标切换为线性 SVG（保留桌面五入口、零 `assets/naiwa` 主窗口 `<img>`）。
+- **iOS 设计令牌与原生 SF Symbols 底座**：
+  - `ios/AIFarmMonitor/AIFarmMonitor/App/Theme.swift` 切换为 iOS 中性灰阶 + System Blue + 8pt 间距令牌，移除 `frogYellow` / `frogBelly` / `frogEye` / `frogPupil`。
+  - `ios/AIFarmMonitor/AIFarmMonitor/App/Components.swift` 新增 `AppSymbolIcon` 与 `AssetMap.symbolForAsset`，`MascotView` / `AvatarView` 保持签名兼容但改渲染原生 SF Symbols 与中性圆形首字徽标。
+- **边界遵循**：本轮不删除 `assets/naiwa/`、`naiwa-float` 运行依赖/IPC/单实例锁、`ios/tools/build_assets.py` 或 `Assets.xcassets`，不改 `appId` 与后端 API。
+- **测试**：新增 `tests/design-system.test.js`，同步更新 `tests/regression.test.js`（第 17 节）与 `tests/responsive.test.js`。
+
+---
+
 ## Unreleased · 2026-12-31（`feat/executor-real-handler-no-fake-done`，基于 `main` @ `1bc6859`，合入 PR #83 后同步）
 
 **主题：执行器从 echo 切真执行（自动调 `agy` CLI / 模型路由）并加硬防假完成门禁**

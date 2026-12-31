@@ -56,27 +56,33 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
     var b=document.querySelector('.btn.primary');
     return JSON.stringify({
       activeBg:getComputedStyle(a).backgroundColor,
+      activeColor:getComputedStyle(a).color,
       primaryBg:b?getComputedStyle(b).backgroundColor:'',
       accent:getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(),
-      olive:getComputedStyle(document.documentElement).getPropertyValue('--olive').trim()
+      accentFill:getComputedStyle(document.documentElement).getPropertyValue('--accent-fill').trim()
     });
   })()`);
   const c=JSON.parse(cl);
-  ok('选中项用橄榄绿而非蓝', c.activeBg.indexOf('154, 164, 114')>=0||c.activeBg.indexOf('122, 132, 80')>=0, c);
-  ok('主按钮用蓝色', c.primaryBg.indexOf('10, 132, 255')>=0, c);
+  ok('选中项使用系统蓝淡底而非旧橄榄绿', c.activeBg.indexOf('0, 113, 227')>=0 || c.activeBg.indexOf('10, 132, 255')>=0, c);
+  ok('主按钮使用系统蓝', c.primaryBg.indexOf('0, 113, 227')>=0 || c.primaryBg.indexOf('10, 120, 230')>=0 || c.primaryBg.indexOf('10, 132, 255')>=0, c);
 
-  console.log('--- 奶蛙素材比例 ---');
+  console.log('--- 图标与头像渲染完整性 ---');
   const im=await evalJS(`(function(){
     var out={};
-    ['.navic','.mcard .mimg','.sec-title img','.page-head img','.tag img','.compact .crow img'].forEach(function(sel){
+    ['.navic','.mcard .mimg','.page-head .page-ic','.ui-icon'].forEach(function(sel){
       var e=document.querySelector(sel);
       out[sel]= e?getComputedStyle(e).width+'/'+getComputedStyle(e).height:'n/a';
     });
     var broken=[].slice.call(document.images).filter(function(i){return !i.complete||i.naturalWidth===0;}).length;
-    out.broken=broken; out.total=document.images.length;
+    var naiwaImgs=document.querySelectorAll('img[src*="assets/naiwa"]').length;
+    var neutralAvatars=document.querySelectorAll('.member-avatar[data-avatar-kind="neutral"]').length;
+    out.broken=broken; out.total=document.images.length; out.naiwaImgs=naiwaImgs; out.neutralAvatars=neutralAvatars;
     return JSON.stringify(out);
   })()`);
+  const imj=JSON.parse(im);
   console.log('  图标尺寸:', im);
+  ok('零破图且主窗口零 assets/naiwa 图片', imj.broken===0 && imj.naiwaImgs===0, imj);
+  ok('成员页渲染中性头像组件', imj.neutralAvatars>=1, imj);
 
   console.log('');
   console.log('视觉一致性: '+pass+' 通过, '+fail+' 失败');

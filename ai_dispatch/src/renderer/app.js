@@ -456,7 +456,7 @@ function renderProjectDropdown() {
     const isCur = p.id === activeId;
     const cnt = Array.isArray(p.tasks) ? p.tasks.length : 0;
     const lastTs = p.updatedAt || (Array.isArray(p.tasks) ? p.tasks.reduce((m, t) => Math.max(m, t.updatedAt || 0), 0) : 0);
-    return `<div class="proj-dd-row" style="padding:6px 8px;border-radius:7px;margin-bottom:4px;background:${isCur ? 'rgba(116,139,88,0.12)' : 'transparent'}">
+    return `<div class="proj-dd-row" style="padding:6px 8px;border-radius:7px;margin-bottom:4px;background:${isCur ? 'var(--accent-soft)' : 'transparent'}">
       <div class="row" style="align-items:center;justify-content:space-between;gap:6px">
         <div style="flex:1;min-width:0;cursor:pointer" data-dd-select="${esc(p.id)}">
           <div style="font-weight:${isCur ? '700' : '500'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(p.name)}${p.archived ? ' <span class="tag gray">已归档</span>' : ''}</div>
@@ -2203,12 +2203,13 @@ function openAnnotateModal(taskId) {
 }
 
 // ---------- 成员配置 / 新增 / 编辑 ----------
+// 历史兼容路径值保留，仅展示中性图标标签（绝不加载 assets/naiwa/ 图片）
 const BUILTIN_AVATARS = [
-  ['members/gpt.png', 'GPT'], ['members/workbuddy.png', 'WorkBuddy'],
-  ['members/gemini.png', 'Gemini'], ['members/antigravity.png', 'Antigravity'],
-  ['members/doubao.png', '豆包'], ['members/meta_muse.png', 'Meta Muse'],
-  ['status/idle.png', '默认（空闲）'], ['status/working.png', '执行中'],
-  ['status/waiting.png', '等待交接'], ['status/approval.png', '等待确认']
+  ['members/gpt.png', 'GPT · 中性图标（兼容旧路径）'], ['members/workbuddy.png', 'WorkBuddy · 中性图标（兼容旧路径）'],
+  ['members/gemini.png', 'Gemini · 中性图标（兼容旧路径）'], ['members/antigravity.png', 'Antigravity · 中性图标（兼容旧路径）'],
+  ['members/doubao.png', '豆包 · 中性图标（兼容旧路径）'], ['members/meta_muse.png', 'Meta Muse · 中性图标（兼容旧路径）'],
+  ['status/idle.png', '默认 · 中性图标'], ['status/working.png', '执行中 · 兼容旧值'],
+  ['status/waiting.png', '等待交接 · 兼容旧值'], ['status/approval.png', '等待确认 · 兼容旧值']
 ];
 
 async function ensureModelsForForm() {
@@ -2579,6 +2580,8 @@ function setTheme(t) {
   if (themeOrder.indexOf(t) < 0) t = 'system';
   if (t === 'system') delete document.documentElement.dataset.force;
   else document.documentElement.dataset.force = t;
+  const metaCs = document.querySelector('meta[name="color-scheme"]');
+  if (metaCs) metaCs.setAttribute('content', t === 'system' ? 'light dark' : t);
   localStorage.setItem('nb-theme', t);
   themeIdx = themeOrder.indexOf(t);
   document.querySelectorAll('[data-theme]').forEach(x =>
@@ -2672,6 +2675,11 @@ if ($('topbarExceptionList')) {
 }
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
+    const mask = $('modalMask');
+    if (mask && mask.classList.contains('show')) {
+      closeModal();
+      return;
+    }
     const drawer = $('topbarExceptionDrawer');
     if (drawer && !drawer.hidden) setExceptionDrawerOpen(false);
   }
